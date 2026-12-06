@@ -1,0 +1,28 @@
+// savePdf: a document of two pages as a PDF file (TestWebview).
+
+const DOC = """
+	<!DOCTYPE html><html><head><style>
+	@page { margin: 15mm }
+	body { font-family: sans-serif }
+	h1 { color: #BC0FD1 }
+	.next { break-before: page }
+	</style></head><body>
+	<h1>Invoice 2026-042</h1><p>Page one.</p>
+	<p class="next">Page two.</p>
+	</body></html>
+	"""
+
+func main() {
+	path := os.tempDir() + "/cgr-savepdf-test.pdf"
+	os.remove(path) else {
+	}
+	println(webview.savePdf(DOC, path))
+	data := os.readBytes(path) else err {
+		println(err)
+		return
+	}
+	println(string(data[..5]), data.len() > 1000)
+	os.remove(path) else {
+	}
+	println(webview.savePdf(DOC, "/no/such/folder/x.pdf").isErr())
+}

@@ -1,0 +1,885 @@
+
+// ---------- the copy of the items' properties ----------
+
+// State holds the current properties of every item, so the getters answer at once, and the windows that show them:
+// that of the GUI, and those of its Windows that are open. The pages report what the user changes. (It is used by
+// the generated code; use the items instead.)
+type State struct {
+	window  Option<webview.Window>
+	windows map<string, webview.Window> // the Windows of the design that were opened, by name
+	owners  map<string, string>         // the items in a Window: the name of that Window (the others are on the GUI)
+	changed map<string, bool>           // item.property: changed since the start (a Window that opens shows it)
+	styles  json.Value                  // item name: CSS property: value, from setStyle (a Window that opens gets them)
+	props   json.Value                  // item name: property: value
+	seqs    map<string, float>          // item.property: the sequence number of the newest value from the page
+	kinds   map<string, string>         // the type of every item (Slider, ...)
+	groups  map<string, string>         // the group of every RadioButton that has one
+	theme   string                      // the theme asked for: "light", "dark" or "system"
+	texts   json.Value                  // the texts of the design in the language shown: item name: property: text (wgd_texts)
+	menu    []wgd_Entry                 // the menu bar of the design (wgd_menu), with the commands in props
+	// onMenu runs a handler for a menu command (attach sets it).
+	onMenu func(string) Result<bool, string>
+	// wire makes a window run the handlers of its page (attach sets it: GUI.wgd_wire).
+	wire func(webview.Window) Result<bool, string>
+	// onClosed runs the OnClose handler of a Window the user closed (attach sets it).
+	onClosed func(string) Result<bool, string>
+}
+
+private func newState(start string, kinds, groups map<string, string>, theme string, owners map<string, string>) State {
+	props := json.parse(start) else {
+		panic(`gui: the start values are damaged`)
+	}
+	return State{props: props, kinds: kinds, groups: groups, theme: theme, owners: owners, texts: json.object(), styles: json.object(),
+		onMenu: wgd_noMenu, wire: wgd_noWire, onClosed: wgd_noMenu}
+}
+
+private func wgd_noMenu(method string) Result<bool, string> {
+	return Ok(true)
+}
+
+private func wgd_noWire(w webview.Window) Result<bool, string> {
+	return Ok(true)
+}
+
+// attach makes w the window of the GUI and listens to what the user changes in its page.
+func (s State) attach(w webview.Window) {
+	s.window = Some(w)
+	s.listen(w, "")
+}
+
+// listen listens to the changes the user makes in the page of window w, the GUI ("") or a Window (its name), and
+// answers what the page asks when it starts.
+private func (s State) listen(w webview.Window, page string) {
+	w.on(`gui:changed`, func(d json.Value) {
+		s.store(d.at(0).stringOr(""), d.at(1).stringOr(""), d.at(2), d.at(3).numberOr(0.0))
+	})
+	// What the page shows when it starts: the texts of the design in the current language, and what changed since.
+	w.bind(`GUI.texts`, func(args json.Value) Result<json.Value, string> {
+		return Ok(s.pageState(page))
+	}) else {
+	}
+	// The theme: the page asks for it when it starts (GUI.theme); "system" follows the system when it changes (light
+	// or dark, high contrast, the accent colour); the window itself (its title bar) shows the same.
+	w.bind(`GUI.theme`, func(args json.Value) Result<json.Value, string> {
+		return Ok(s.shownTheme())
+	}) else {
+	}
+	w.onSystemColorsChange(func() {
+		if s.theme == `system` {
+			w.emit(`gui:theme`, s.shownTheme())
+		}
+	})
+	s.windowTheme(w)
+}
+
+// shownTheme is what the GUI shows: {"palette": light, dark, system-light, system-light-hc, system-dark or
+// system-dark-hc, "colors": the colours the system gives for it, as CSS variables}.
+private func (s State) shownTheme() json.Value {
+	if s.theme != `system` {
+		palette := `light`
+		if s.theme == `dark` {
+			palette = `dark`
+		}
+		return json.object().set(`palette`, json.str(palette)).set(`colors`, json.object())
+	}
+	return wgd_systemTheme(webview.systemColors())
+}
+
+// wgd_systemTheme chooses the palette of a GUI that follows the system, with the colours the system gives for it
+// (AUTO_COLORS in codegen/css.cgr; systemValues in frontend/src/theme.ts does the same for the designer).
+private func wgd_systemTheme(sc webview.SystemColors) json.Value {
+	colors := json.object()
+	set := func(key, value string) {
+		if value != "" {
+			colors.set(wgd_cssVar(key), json.str(value))
+		}
+	}
+	palette := `system-light`
+	if sc.highContrast {
+		// the contrast theme says light or dark, by its background
+		palette = `system-light-hc`
+		if wgd_dark(sc.window) {
+			palette = `system-dark-hc`
+		}
+		for _, k := range []string{`background.primary`, `background.secondary`, `surface.elevated`} {
+			set(k, sc.window)
+		}
+		for _, k := range []string{`surface.default`, `surface.hover`, `surface.active`} {
+			set(k, sc.buttonFace)
+		}
+		for _, k := range []string{`brand.primary`, `brand.primaryHover`, `border.focus`} {
+			set(k, sc.highlight)
+		}
+		set(`brand.onPrimary`, sc.highlightText)
+		set(`brand.secondary`, sc.hotlight)
+		set(`brand.secondaryHover`, sc.hotlight)
+		set(`brand.onSecondary`, sc.window)
+		set(`text.primary`, sc.windowText)
+		set(`text.secondary`, sc.windowText)
+		set(`text.muted`, sc.grayText)
+		set(`text.disabled`, sc.grayText)
+		set(`border.default`, sc.buttonText)
+		set(`border.subtle`, sc.grayText)
+	} else if sc.dark {
+		palette = `system-dark`
+		set(`brand.primary`, sc.accentLight2)
+		set(`brand.primaryHover`, sc.accentLight3)
+		set(`border.focus`, sc.accentLight2)
+		if sc.accent != "" {
+			set(`brand.onPrimary`, "#000000")
+		}
+	} else {
+		set(`brand.primary`, sc.accentDark1)
+		set(`brand.primaryHover`, sc.accentDark2)
+		set(`border.focus`, sc.accentDark1)
+		if sc.accent != "" {
+			set(`brand.onPrimary`, `#ffffff`)
+		}
+	}
+	return json.object().set(`palette`, json.str(palette)).set(`colors`, colors)
+}
+
+// wgd_cssVar gives the CSS variable of a palette colour: brand.primaryHover is --wgd-brand-primary-hover.
+private func wgd_cssVar(key string) string {
+	out := `--wgd-`
+	for _, c := range key {
+		if c == '.' {
+			out += "-"
+		} else if c >= 'A' && c <= 'Z' {
+			out += "-" + strings.lower(string(c))
+		} else {
+			out += string(c)
+		}
+	}
+	return out
+}
+
+// wgd_dark reports whether colour #rrggbb is dark.
+private func wgd_dark(c string) bool {
+	if c.len() != 7 {
+		return false
+	}
+	const DIGITS = `0123456789abcdef`
+	lum := 0.0
+	weights := []float{0.299, 0.587, 0.114}
+	for i := 0; i < 3; i++ {
+		h := strings.lower(c[1 + 2 * i..3 + 2 * i])
+		lum += weights[i] * float(strings.index(DIGITS, h[..1]) * 16 + strings.index(DIGITS, h[1..]))
+	}
+	return lum < 128.0
+}
+
+// windowTheme gives window w the theme of the GUI (the title bar on Windows, GTK's preference on Linux).
+private func (s State) windowTheme(w webview.Window) {
+	theme := s.theme
+	if theme == `system` {
+		theme = ""
+	}
+	w.setTheme(theme) else {
+	}
+}
+
+// received records the state of the inputs sent along with an event ([method, values, state, seq]), and gives the
+// values for the handler.
+func (s State) received(args json.Value) map<string, json.Value> {
+	seq := args.at(3).numberOr(0.0)
+	state := args.at(2)
+	for _, name := range state.keys() {
+		props := state.get(name)
+		for _, prop := range props.keys() {
+			s.store(name, prop, props.get(prop), seq)
+		}
+	}
+	// (the values of the items in the other windows from the copy)
+	values := s.values()
+	v := args.at(1)
+	for _, name := range v.keys() {
+		values[name] = v.get(name)
+	}
+	return values
+}
+
+// store records a property value reported by the page with sequence number seq, unless a newer one is recorded.
+private func (s State) store(name, prop string, value json.Value, seq float) {
+	if !s.props.has(name) || prop == "" {
+		return
+	}
+	key := name + "." + prop
+	if s.seqs.has(key) && seq < s.seqs[key] {
+		return
+	}
+	s.seqs[key] = seq
+	s.changed[key] = true
+	s.props.get(name).set(prop, value)
+}
+
+// get gives a property from the copy.
+func (s State) get(name, prop string) json.Value {
+	return s.props.get(name).get(prop)
+}
+
+// set changes a property: in the copy at once, and in the page, which applies it and reports back the value it ended
+// up with. It does nothing before the GUI is attached to a window. An item of a Window that is not open changes in the
+// copy: the Window shows it when it opens.
+func (s State) set(name, prop string, value json.Value) {
+	if s.window.isNone() {
+		return
+	}
+	props := s.props.get(name)
+	props.set(prop, value)
+	s.changed[name + "." + prop] = true
+	if prop == `style` {
+		if !s.styles.has(name) {
+			s.styles.set(name, json.object())
+		}
+		s.styles.get(name).set(value.at(0).stringOr(""), value.at(1))
+	}
+	kind := s.kinds[name]
+	if kind == `MenuCommand` {
+		// (not in the page: the menu bar of the window)
+		s.sendMenu()
+		return
+	}
+	if kind == `Window` {
+		// (the window itself: its title, shown or hidden)
+		if win := s.windows.get(name) {
+			if win.isOpen() && prop == `caption` {
+				win.setTitle(value.stringOr("")) else {
+				}
+			} else if win.isOpen() && prop == `visible` {
+				if value.boolOr(true) {
+					win.show() else {
+					}
+				} else {
+					win.hide() else {
+					}
+				}
+			}
+		}
+		return
+	}
+	w := s.windowOf(name) else {
+		return
+	}
+	if prop == `checked` && value.boolOr(false) && s.groups.has(name) {
+		// Ticking a RadioButton clears the others of its group.
+		for other, group := range s.groups {
+			if other != name && group == s.groups[name] {
+				s.props.get(other).set(`checked`, json.boolean(false))
+			}
+		}
+	} else if prop == `items` {
+		if props.get(`itemIndex`).intOr(-1) >= value.len() {
+			props.set(`itemIndex`, json.integer(-1))
+		}
+	} else if kind == `Slider` && (prop == `value` || prop == `min` || prop == `max`) {
+		props.set(`value`, json.number(clampSlider(props.get(`value`).numberOr(0.0), props.get(`min`).numberOr(0.0), props.get(`max`).numberOr(0.0))))
+	} else if kind == `ProgressBar` && (prop == `value` || prop == `max`) {
+		props.set(`value`, json.number(clamp(props.get(`value`).numberOr(0.0), 0.0, props.get(`max`).numberOr(0.0))))
+	}
+	w.emit(`gui:set`, json.array().add(json.str(name)).add(json.str(prop)).add(value))
+}
+
+// browse lets the user choose files for FileChooser name, with the file dialog of its mode, title and filters, and
+// gives their paths (none when the dialog was cancelled). The page asks for it when its Browse button is clicked.
+func (s State) browse(w webview.Window, name string) json.Value {
+	p := s.props.get(name)
+	title := p.get(`title`).stringOr("")
+	d := webview.FileDialog{title: title}
+	// Lines such as "Images: *.png *.jpg"; a line without a name is named after its patterns.
+	for _, line := range strings.lines(p.get(`filter`).stringOr("")) {
+		label := ""
+		patterns := line
+		if parts := strings.cut(line, ":") {
+			label = strings.trim(parts[0])
+			patterns = parts[1]
+		}
+		list := strings.fieldsFunc(patterns, func(c char) bool {
+			return c == ' ' || c == ',' || c == ';' || c == '\t'
+		})
+		if list.len() == 0 {
+			continue
+		}
+		if label == "" {
+			label = strings.join(list, ", ")
+		}
+		d.filters.append(webview.FileFilter{name: label, patterns: list})
+	}
+	// The dialog starts where the file chosen before is.
+	if first := p.get(`files`).at(0).asString() {
+		d.dir = path.dir(first)
+		d.name = path.base(first)
+	}
+	out := json.array()
+	switch p.get(`mode`).stringOr(`open`) {
+	case `openMany`:
+		for _, f := range w.openFilesWith(d) {
+			out.add(json.str(f))
+		}
+	case `save`:
+		if f := w.saveFileWith(d) {
+			out.add(json.str(f))
+		}
+	case `folder`:
+		if title == "" {
+			title = "Choose a folder"
+		}
+		if f := w.chooseFolder(title) {
+			out.add(json.str(f))
+		}
+	default:
+		if f := w.openFileWith(d) {
+			out.add(json.str(f))
+		}
+	}
+	return out
+}
+
+// clampSlider is what a range input does with a value: whole steps from min, within min and max.
+private func clampSlider(v, lo, hi float) float {
+	if hi < lo {
+		hi = lo
+	}
+	return clamp(lo + math.round(v - lo), lo, hi)
+}
+
+// clamp gives v within lo and hi.
+private func clamp(v, lo, hi float) float {
+	if v > hi {
+		v = hi
+	}
+	if v < lo {
+		v = lo
+	}
+	return v
+}
+
+private func wgd_strings(items []string) json.Value {
+	a := json.array()
+	for _, s := range items {
+		a.add(json.str(s))
+	}
+	return a
+}
+
+private func wgd_table(rows [][]string) json.Value {
+	a := json.array()
+	for _, r := range rows {
+		a.add(wgd_strings(r))
+	}
+	return a
+}
+
+private func wgd_rows(v json.Value) [][]string {
+	var out [][]string
+	for _, r := range v.items() {
+		out.append(wgd_list(r))
+	}
+	return out
+}
+
+private func wgd_string(v json.Value) string {
+	return v.stringOr("")
+}
+
+private func wgd_bool(v json.Value) bool {
+	return v.boolOr(false)
+}
+
+private func wgd_float(v json.Value) float {
+	return v.numberOr(0.0)
+}
+
+private func wgd_int(v json.Value) int {
+	return int(v.numberOr(0.0)) // (int rounds, halves away from zero)
+}
+
+private func wgd_list(v json.Value) []string {
+	var out []string
+	for _, s := range v.items() {
+		if t := s.asString() {
+			out.append(t)
+		}
+	}
+	return out
+}
+
+// ---------- input checks ----------
+
+// validate checks the input items of the GUI (not those in its Dialogs and Drawers; see validate of a Dialog) by
+// their checks in the designer: Required, Min length, Max length and Pattern. It marks the items that are not right,
+// shows the message of the first and gives whether all are right. Hidden and disabled items are left out. A marked
+// item is checked again as the user changes it. false before the GUI is attached.
+func (g GUI) validate() bool {
+	return g.wgd_state.check("")
+}
+
+// clearChecks takes away the marks of validate, for example after the fields were emptied for the next entry.
+func (g GUI) clearChecks() {
+	g.wgd_state.clearChecks("")
+}
+
+// check runs the checks of the page in item name ("": the GUI outside its Dialogs) and gives whether all are right.
+func (s State) check(name string) bool {
+	w := s.windowOf(name) else {
+		return false
+	}
+	v := w.eval(`window.wgdChecks ? window.wgdChecks.check(` + json.str(name).encode() + `) : false`) else {
+		return false
+	}
+	return v.boolOr(false)
+}
+
+// clearChecks takes away the marks of the checks in item name ("": the GUI outside its Dialogs).
+func (s State) clearChecks(name string) {
+	w := s.windowOf(name) else {
+		return
+	}
+	w.eval(`window.wgdChecks && window.wgdChecks.clear(` + json.str(name).encode() + `); true`) else {
+	}
+}
+
+// ---------- the Snackbar ----------
+
+// toast shows a short message at the bottom right of the window that goes away by itself after four seconds: variant
+// is "info", "success", "warning", "error" (each with its colour and icon) or "" (plain). Several stack up.
+func (g GUI) toast(text, variant string) {
+	g.toastFor(text, variant, 4.0)
+}
+
+// toastFor is toast for seconds (0: until the user closes it).
+func (g GUI) toastFor(text, variant string, seconds float) {
+	w := g.wgd_state.window else {
+		return
+	}
+	w.emit(`gui:toast`, json.array().add(json.str(text)).add(json.str(variant)).add(json.number(seconds)))
+}
+
+// ---------- the theme ----------
+
+// setTheme shows the GUI in its light or its dark palette (the Colors tab of the designer): "light", "dark", or
+// "system": the system's light or dark palette, with high contrast when the system has it, and the accent colour the
+// user chose; it follows when the user changes them. The window follows (its title bar on Windows). Another value does
+// nothing.
+func (g GUI) setTheme(theme string) {
+	if theme != `light` && theme != `dark` && theme != `system` {
+		return
+	}
+	g.wgd_state.theme = theme
+	w := g.wgd_state.window else {
+		return
+	}
+	g.wgd_state.windowTheme(w)
+	w.emit(`gui:theme`, g.wgd_state.shownTheme())
+}
+
+// getTheme tells whether the GUI looks light or dark: "light" or "dark" (with "system", as the system now).
+func (g GUI) getTheme() string {
+	if strings.contains(g.getPalette(), `dark`) {
+		return `dark`
+	}
+	return `light`
+}
+
+// getPalette gives the palette the GUI shows: "light" or "dark" (the designer's), or with "system" one of
+// "system-light", "system-light-hc", "system-dark" and "system-dark-hc" (high contrast).
+func (g GUI) getPalette() string {
+	return g.wgd_state.shownTheme().get(`palette`).stringOr(`light`)
+}
+
+// getHighContrast reports whether the GUI shows a high-contrast palette (with "system", when the system has high
+// contrast).
+func (g GUI) getHighContrast() bool {
+	return strings.hasSuffix(g.getPalette(), `-hc`)
+}
+
+// getThemeSetting gives the theme asked for: "light", "dark" or "system".
+func (g GUI) getThemeSetting() string {
+	return g.wgd_state.theme
+}
+
+// ---------- translation ----------
+
+// wgd_Texts are the texts of a design in one language: item name: property: text (a list for the entries of a list).
+private type wgd_Texts struct {
+	all json.Value
+}
+
+// add records a text of the design. The texts are string literals in gui.cgr (wgd_texts), so cgrc -strings lists them
+// and they are translated with the rest of the program (translations/<language>.txt).
+private func (t wgd_Texts) add(name, prop, text string) {
+	if !t.all.has(name) {
+		t.all.set(name, json.object())
+	}
+	t.all.get(name).set(prop, json.str(text))
+}
+
+// addEntry adds text as the next entry of a list (the items of a ComboBox, ...), with the end that is not translated
+// (the type of a column of a DataGrid: " | number").
+private func (t wgd_Texts) addEntry(name, prop, text, end string) {
+	if !t.all.has(name) {
+		t.all.set(name, json.object())
+	}
+	props := t.all.get(name)
+	if !props.has(prop) {
+		props.set(prop, json.array())
+	}
+	props.get(prop).add(json.str(text + end))
+}
+
+// wgd_checkTexts adds the messages of the input checks ({min}, {max} and {n} are filled in by the page).
+private func wgd_checkTexts(t wgd_Texts) {
+	t.add(`wgd_check`, `fill`, "Please fill this in")
+	t.add(`wgd_check`, `min`, "Please use at least {min} characters (now {n})")
+	t.add(`wgd_check`, `max`, "Please use at most {max} characters (now {n})")
+	t.add(`wgd_check`, `pattern`, "This is not in the right form")
+	t.add(`wgd_check`, `tick`, "Please tick this")
+	t.add(`wgd_check`, `choose`, "Please choose one")
+	t.add(`wgd_check`, `file`, "Please choose a file")
+	t.add(`wgd_check`, `folder`, "Please choose a folder")
+	t.add(`wgd_check`, `on`, "Please switch this on")
+	t.add(`wgd_check`, `range`, "Please choose the first and the last day")
+	t.add(`wgd_check`, `boxes`, "Please fill in every box")
+}
+
+// useTexts shows the texts of the design in the current language: in the copy of the properties, the title of the
+// window and (after the page has started) the page. A text the program has changed since is left alone.
+func (s State) useTexts(t wgd_Texts) {
+	first := s.texts.keys().len() == 0
+	before := s.texts
+	s.texts = t.all
+	w := s.window else {
+		return
+	}
+	for _, name := range t.all.keys() {
+		texts := t.all.get(name)
+		for _, prop := range texts.keys() {
+			value := texts.get(prop)
+			if name == `gui` {
+				if prop == `caption` {
+					w.setTitle(value.stringOr("")) else {
+					}
+				}
+				continue
+			}
+			if !s.props.has(name) || !s.props.get(name).has(prop) {
+				continue
+			}
+			if first {
+				s.props.get(name).set(prop, value)
+			} else if s.props.get(name).get(prop).encode() == before.get(name).get(prop).encode() {
+				s.set(name, prop, value)
+			}
+		}
+	}
+	if !first {
+		w.emit(`gui:texts`, s.checkTexts()) else {
+		}
+		for _, win := range s.windows {
+			if win.isOpen() {
+				win.emit(`gui:texts`, s.checkTexts()) else {
+				}
+			}
+		}
+	}
+}
+
+// pageState gives the page of the GUI ("") or of a Window (its name) what it shows when it starts, beyond its
+// markup: the texts in the current language and every property that changed since the start (the program may have
+// changed them before the page started, and a Window that opens again shows what it had), as they are in the copy;
+// the CSS properties of setStyle; and the messages of the input checks.
+private func (s State) pageState(page string) json.Value {
+	out := json.object()
+	add := func(name, prop string, value json.Value) {
+		if !out.has(name) {
+			out.set(name, json.object())
+		}
+		out.get(name).set(prop, value)
+	}
+	for _, name := range s.texts.keys() {
+		if name == `gui` || name == `wgd_check` || !s.props.has(name) || s.owners.get(name).or("") != page {
+			continue
+		}
+		for _, prop := range s.texts.get(name).keys() {
+			if s.props.get(name).has(prop) {
+				add(name, prop, s.props.get(name).get(prop))
+			} else {
+				add(name, prop, s.texts.get(name).get(prop))
+			}
+		}
+	}
+	for key, _ := range s.changed {
+		parts := strings.cut(key, ".") else {
+			continue
+		}
+		name := parts[0]
+		prop := parts[1]
+		if prop == `style` || s.owners.get(name).or("") != page || s.kinds.get(name).or("") == `Window` || !s.props.has(name) {
+			continue
+		}
+		add(name, prop, s.props.get(name).get(prop))
+	}
+	out.set(`wgd_styles`, s.pageStyles(page))
+	out.set(`wgd_check`, s.checkTexts())
+	return out
+}
+
+private func (s State) pageStyles(page string) json.Value {
+	out := json.object()
+	for _, name := range s.styles.keys() {
+		if s.owners.get(name).or("") == page {
+			out.set(name, s.styles.get(name))
+		}
+	}
+	return out
+}
+
+// windowOf gives the window that shows item name ("": the GUI): that of the GUI, or of the Window it is in when that
+// is open.
+func (s State) windowOf(name string) Option<webview.Window> {
+	page := s.owners.get(name).or("")
+	if page == "" {
+		return s.window
+	}
+	w := s.windows.get(page) else {
+		return None
+	}
+	if !w.isOpen() {
+		return None
+	}
+	return Some(w)
+}
+
+// showWindow opens Window name in a window of its own (or brings it to the front when it is open): its page, with its
+// items as they are now.
+func (s State) showWindow(name string) Result<bool, string> {
+	if w := s.windows.get(name) {
+		if w.isOpen() {
+			w.show()?
+			w.focus()?
+			return Ok(true)
+		}
+	}
+	if s.window.isNone() {
+		return Err(`the GUI is not attached to a window yet`)
+	}
+	p := s.props.get(name)
+	theme := s.theme
+	if theme == `system` {
+		theme = ""
+	}
+	w := webview.openWith(webview.Options{title: p.get(`caption`).stringOr(""), width: p.get(`width`).intOr(400), height: p.get(`height`).intOr(300),
+		fixedSize: p.get(`fixedSize`).boolOr(false), background: p.get(`background`).stringOr(""), theme: theme, hidden: true})?
+	s.windows[name] = w
+	s.listen(w, name)
+	s.wire(w)?
+	w.onClose(func() bool {
+		s.onClosed(name) else err {
+			os.stderr().writeLine(`GUI: OnClose of ` + name + `: ` + err) else {
+			}
+		}
+		return true
+	})
+	w.loadAsset(`index.html#wgd-window=` + name)?
+	w.center() else {
+	}
+	if p.get(`visible`).boolOr(true) {
+		w.show()?
+	}
+	return Ok(true)
+}
+
+private func (s State) checkTexts() json.Value {
+	if s.texts.has(`wgd_check`) {
+		return s.texts.get(`wgd_check`)
+	}
+	return json.object()
+}
+
+// setLanguage switches the program to language code ("nl", "de", ...: one with a table in translations/, or "en") and
+// shows the texts of the design and of the menu bar in it; texts the program changed itself stay as they are. false
+// when there is no table for code (then nothing changes). Usually the language of the system is right: the program
+// starts in it.
+func (g GUI) setLanguage(code string) bool {
+	if !text.setLanguage(code) {
+		return false
+	}
+	g.wgd_state.useTexts(wgd_texts())
+	menu := wgd_menu()
+	if menu.len() > 0 {
+		g.wgd_state.setMenu(menu)
+	}
+	return true
+}
+
+// ---------- the menu bar ----------
+
+// wgd_Entry is an entry of the menu bar of the design (wgd_menu): a menu, a command or a separator.
+private type wgd_Entry struct {
+	kind     int // 0 a menu, 1 a command, 2 a separator
+	caption  string
+	shortcut string
+	name     string // a command: its MenuCommand
+	handler  string // a command: the method of GUI it runs ("" for none)
+	items    []wgd_Entry
+}
+
+private func wgd_submenu(caption string, items []wgd_Entry) wgd_Entry {
+	return wgd_Entry{kind: 0, caption: caption, items: items}
+}
+
+private func wgd_command(caption, shortcut, name, handler string) wgd_Entry {
+	return wgd_Entry{kind: 1, caption: caption, shortcut: shortcut, name: name, handler: handler}
+}
+
+private func wgd_separator() wgd_Entry {
+	return wgd_Entry{kind: 2}
+}
+
+// setMenu gives the window the menu bar of the design, its captions in the current language (a caption the program
+// changed stays).
+func (s State) setMenu(entries []wgd_Entry) {
+	s.captions(entries, s.menu.len() == 0)
+	s.menu = entries
+	s.sendMenu()
+}
+
+private func (s State) captions(entries []wgd_Entry, first bool) {
+	for _, e := range entries {
+		if e.kind == 1 && s.props.has(e.name) {
+			props := s.props.get(e.name)
+			if first || props.get(`caption`).stringOr("") == s.oldCaption(s.menu, e.name) {
+				props.set(`caption`, json.str(e.caption))
+			}
+		}
+		s.captions(e.items, first)
+	}
+}
+
+private func (s State) oldCaption(entries []wgd_Entry, name string) string {
+	for _, e := range entries {
+		if e.kind == 1 && e.name == name {
+			return e.caption
+		}
+		c := s.oldCaption(e.items, name)
+		if c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+// sendMenu gives the window the menu bar as it is now (captions and enabled of the commands from the copy).
+private func (s State) sendMenu() {
+	w := s.window else {
+		return
+	}
+	w.setMenu(s.menuItems(s.menu)) else err {
+		os.stderr().writeLine(`gui: the menu bar: ` + err) else {
+		}
+	}
+}
+
+private func (s State) menuItems(entries []wgd_Entry) []webview.MenuItem {
+	var out []webview.MenuItem
+	for _, e := range entries {
+		switch e.kind {
+		case 0:
+			out.append(webview.submenu(e.caption, s.menuItems(e.items)))
+		case 1:
+			props := s.props.get(e.name)
+			it := webview.item(props.get(`caption`).stringOr(e.caption), e.shortcut, s.menuAction(e.handler))
+			it.disabled = !props.get(`enabled`).boolOr(true)
+			out.append(it)
+		default:
+			out.append(webview.separator())
+		}
+	}
+	return out
+}
+
+// menuAction runs the handler of a command, with the values of the input items as the program has them.
+private func (s State) menuAction(handler string) func() {
+	return func() {
+		if handler == "" {
+			return
+		}
+		s.onMenu(handler) else err {
+			os.stderr().writeLine(`GUI.` + handler + `: ` + err) else {
+			}
+		}
+	}
+}
+
+// wgd_VALUES: the property of an input item that is its value in the values of a handler (as values() in gui.js).
+const wgd_VALUES = map<string, string>{
+	`Edit`:         `text`,
+	`Memo`:         `text`,
+	`PinInput`:     `text`,
+	`Autocomplete`: `text`,
+	`CheckBox`:     `checked`,
+	`RadioButton`:  `checked`,
+	`Switch`:       `checked`,
+	`IconButton`:   `checked`,
+	`Slider`:       `value`,
+	`NumberEdit`:   `value`,
+	`DateEdit`:     `value`,
+	`Rating`:       `value`,
+	`ColorPicker`:  `value`,
+	`DateRange`:    `from`,
+	`Tabs`:         `itemIndex`,
+	`Pagination`:   `page`,
+	`MenuButton`:   `itemIndex`,
+	`ChipSet`:      `items`,
+	`TreeView`:     `itemIndex`,
+	`DataGrid`:     `itemIndex`,
+	`Table`:        `itemIndex`,
+	`FileChooser`:  `files`,
+}
+
+// values gives the values of the input items from the copy, for a handler that the page did not start (a menu
+// command): a ComboBox or ListBox gives the text of its choice, as in the page.
+func (s State) values() map<string, json.Value> {
+	out := map<string, json.Value>{}
+	for name, kind := range s.kinds {
+		props := s.props.get(name)
+		if kind == `ComboBox` || kind == `ListBox` {
+			i := props.get(`itemIndex`).intOr(-1)
+			out[name] = json.str(props.get(`items`).at(i).stringOr(""))
+		} else if wgd_VALUES.has(kind) {
+			out[name] = props.get(wgd_VALUES[kind])
+		}
+	}
+	return out
+}
+
+// MenuCommand is a command of the menu bar of the GUI.
+type MenuCommand struct {
+	wgd_s    State
+	wgd_name string
+}
+
+// name gives the name of the command in the designer.
+func (i MenuCommand) name() string {
+	return i.wgd_name
+}
+
+// setEnabled makes the command usable (true) or greys it out (false); its shortcut follows.
+func (i MenuCommand) setEnabled(enabled bool) {
+	i.wgd_s.set(i.wgd_name, `enabled`, json.boolean(enabled))
+}
+
+// getEnabled reports whether the command can be used.
+func (i MenuCommand) getEnabled() bool {
+	return wgd_bool(i.wgd_s.get(i.wgd_name, `enabled`))
+}
+
+// setCaption sets the text of the command in the menu (& marks the letter for Alt).
+func (i MenuCommand) setCaption(caption string) {
+	i.wgd_s.set(i.wgd_name, `caption`, json.str(caption))
+}
+
+// getCaption gives the text of the command in the menu.
+func (i MenuCommand) getCaption() string {
+	return wgd_string(i.wgd_s.get(i.wgd_name, `caption`))
+}

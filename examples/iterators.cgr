@@ -1,0 +1,135 @@
+// Iterators of your own: range over a value with next() Option<T>, over a value with iter(), and over a
+// func() Option<T>. A binary search tree is walked in order with an explicit stack (InOrder), a countdown is a closure,
+// and an interface can be an iterator too.
+type Node struct {
+	value int
+	left  Option<Node>
+	right Option<Node>
+}
+
+type Tree struct {
+	root Option<Node>
+}
+
+func (t Tree) insert(v int) {
+	n := Node{value: v}
+	switch t.root {
+	case None:
+		t.root = Some(n)
+		return
+	case Some(r):
+		cur := r
+		for {
+			if v < cur.value {
+				switch cur.left {
+				case Some(l):
+					cur = l
+				case None:
+					cur.left = Some(n)
+					return
+				}
+			} else {
+				switch cur.right {
+				case Some(x):
+					cur = x
+				case None:
+					cur.right = Some(n)
+					return
+				}
+			}
+		}
+	}
+}
+
+type InOrder struct {
+	stack []Node
+}
+
+func (it InOrder) push(o Option<Node>) {
+	for n := o {
+		it.stack.append(n)
+		o = n.left
+	}
+}
+
+func (it InOrder) next() Option<int> {
+	n := it.stack.pop() else {
+		return None
+	}
+	it.push(n.right)
+	return Some(n.value)
+}
+
+func (t Tree) iter() InOrder {
+	it := InOrder{}
+	it.push(t.root)
+	return it
+}
+
+func countdown(from int) func() Option<int> {
+	n := from
+	return func() Option<int> {
+		if n == 0 {
+			return None
+		}
+		n--
+		return Some(n + 1)
+	}
+}
+
+type Source interface {
+	next() Option<string>
+}
+
+type Words struct {
+	words []string
+	at    int
+}
+
+func (w Words) next() Option<string> {
+	if w.at >= w.words.len() {
+		return None
+	}
+	w.at++
+	return Some(w.words[w.at - 1])
+}
+
+func firstBig(t Tree) Option<int> {
+	for v := range t {
+		if v > 10 {
+			return Some(v)
+		}
+	}
+	return None
+}
+
+func main() {
+	t := Tree{}
+	for _, v := range []int{8, 3, 12, 1, 5, 20, 9} {
+		t.insert(v)
+	}
+	for v := range t {
+		print(v, " ")
+	}
+	println()
+	for i, v := range t {
+		if v == 5 {
+			continue
+		}
+		if v > 12 {
+			break
+		}
+		print(i, ":", v, " ")
+	}
+	println()
+	println(firstBig(t))
+	for x := range countdown(3) {
+		print(x, " ")
+	}
+	println()
+	var s Source = Words{words: []string{"a", "b"}}
+	for w := range s {
+		print(w, " ")
+	}
+	println()
+}

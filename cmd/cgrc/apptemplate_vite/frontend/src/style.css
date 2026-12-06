@@ -1,0 +1,18 @@
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: linear-gradient(160deg, #1f3b57, #2a6f6f);
+  color: #f4f7f9;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+main { text-align: center; max-width: 34em; padding: 2em; }
+h1 { font-weight: 600; margin-top: 0; }
+input, button { font: inherit; padding: .45em .8em; border-radius: 6px; border: 0; }
+input { width: 14em; }
+button { background: #f0b429; color: #1f2933; cursor: pointer; }
+#answer { min-height: 1.5em; font-size: 1.2em; }
+code { background: rgba(255, 255, 255, .15); padding: 0 .3em; border-radius: 3px; }
+.small { font-size: .85em; opacity: .8; }

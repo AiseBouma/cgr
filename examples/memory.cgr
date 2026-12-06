@@ -1,0 +1,69 @@
+// References, parameters and temporary values. Run with CGR_TRACE=1.
+type Node struct {
+	val  int
+	next Option<Node>
+}
+
+func mk(v int, n Option<Node>) Node {
+	return Node{val: v, next: n}
+}
+
+func second(n Node) Option<Node> {
+	return n.next
+}
+
+func valOr(o Option<Node>) int {
+	switch o {
+	case Some(n):
+		return n.val
+	case None:
+		return -1
+	}
+}
+
+func nextOf(o Option<Node>) Option<Node> {
+	switch o {
+	case Some(n):
+		return n.next
+	case None:
+		return None
+	}
+}
+
+func pick(a Node, b Node) Node {
+	x := a
+	{
+		y := b
+		x = y
+		return x
+	}
+}
+
+func drop(n Node) {
+	n = Node{val: 0} // assigning a parameter again must not affect the caller
+	println("param replaced")
+}
+
+func main() {
+	a := mk(1, Some(mk(2, Some(mk(3, Some(mk(4, None)))))))
+	b := second(a)  // the rest of the list
+	a = mk(0, None) // the old head is gone; the rest lives on through b
+	println(valOr(b), valOr(nextOf(b)))
+	switch b {
+	case Some(n):
+		mk(9, None) // an ignored result is freed right away
+		n = n       // self-assignment must not free anything
+		println(n.val)
+		n.next = nextOf(n.next) // node 3 becomes the new next of node 2
+		println(valOr(n.next))
+		c := pick(n, mk(7, None))
+		println(c.val)
+		drop(c)
+		println(c.val)
+	case None:
+	}
+	s := make([]byte, 0)
+	s = []byte("xyz")
+	var e []byte // an empty []byte
+	println(s, s.len(), e.len())
+}

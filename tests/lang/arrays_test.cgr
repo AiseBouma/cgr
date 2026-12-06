@@ -1,0 +1,314 @@
+// Arrays: references and copies, growth by writing past the end, every method, sorting (against a simple sort),
+// slices, nested arrays, panics.
+
+type P struct {
+	x    int
+	name string
+}
+
+func (p P) less(o P) bool {
+	return p.x < o.x
+}
+
+func testReferences(t testing.T) {
+	a := []int{1, 2, 3}
+	b := a
+	b[0] = 9
+	if a[0] != 9 || !sameObject(a, b) {
+		t.error("an array is a reference")
+	}
+	c := a.copy()
+	c[1] = 7
+	d := a[..]
+	d[2] = 7
+	if a[1] != 2 || a[2] != 3 || sameObject(c, a) || c == a || c != []int{9, 7, 3} || !c.equals([]int{9, 7, 3}) {
+		t.errorf("copy: %v %v %v", a, c, d)
+	}
+	change(a)
+	if a.len() != 4 || a[3] != 100 {
+		t.errorf("a function changes the caller's array: %v", a)
+	}
+	// copy of structs shares them, clone does not
+	ps := []P{P{x: 1}, P{x: 2}}
+	cp := ps.copy()
+	cl := ps.clone()
+	cp[0].x = 10
+	cl[1].x = 20
+	if ps[0].x != 10 || ps[1].x != 2 {
+		t.errorf("copy/clone: %v", ps)
+	}
+	// a slice is a copy of the elements
+	s := ps[0..1]
+	s[0].x = 11
+	s.append(P{x: 5})
+	if ps[0].x != 11 || ps.len() != 2 {
+		t.errorf("slice of structs: %v", ps)
+	}
+}
+
+func change(a []int) {
+	a.append(100)
+}
+
+func testGrowth(t testing.T) {
+	var a []int
+	a[3] = 4
+	if fmt.sprintf("%v", a) != "[0 0 0 4]" {
+		t.errorf("write past the end: %v", a)
+	}
+	var ps []P
+	ps[2].x = 5
+	if ps.len() != 3 || ps[0].x != 0 || ps[2].x != 5 || sameObject(ps[0], ps[1]) || ps[0] != ps[1] {
+		t.errorf("struct gap: %v (each element its own struct)", ps)
+	}
+	var grid [][]int
+	grid[2][3] = 1
+	grid[0].append(7)
+	if fmt.sprintf("%v", grid) != "[[7] [] [0 0 0 1]]" {
+		t.errorf("nested: %v", grid)
+	}
+	// growth is limited: a wrong index far away is a panic
+	t.panics(func() {
+		var x []int
+		x[1000000000] = 1
+	})
+	big := []int{}
+	for i := 0; i < 100000; i++ {
+		big[i] = i
+	}
+	if big.len() != 100000 || big.sum() != 4999950000 {
+		t.error("growth one by one")
+	}
+	m := make([]P, 3)
+	if m.len() != 3 || sameObject(m[0], m[1]) || m[0] != m[1] {
+		t.error("make: new structs")
+	}
+}
+
+func testMethods(t testing.T) {
+	a := []int{3, 1, 2, 3}
+	r := fmt.sprintf("%v %v %v %v %v %v %v", a.contains(2), a.index(3), a.count(3), a.sum(), a.min(), a.max(), a.unique())
+	if r != "true 0 2 9 Some(1) Some(3) [3 1 2]" {
+		t.errorf("helpers: %s", r)
+	}
+	var empty []int
+	if fmt.sprintf("%v %v %v %v", empty.min(), empty.max(), empty.sum(), empty.pop()) != "None None 0 None" {
+		t.error("empty")
+	}
+	x := a.pop()
+	if x != Some(3) || a.len() != 3 {
+		t.errorf("pop: %v %v", x, a)
+	}
+	a.truncate(1)
+	if a.len() != 1 || a[0] != 3 {
+		t.errorf("truncate: %v", a)
+	}
+	t.panics(func() {
+		b := []int{1}
+		b.truncate(2)
+	})
+	a.append([]int{4, 5}, []int{6})
+	a.append(7, 8)
+	a.reverse()
+	if fmt.sprintf("%v", a) != "[8 7 6 5 4 3]" {
+		t.errorf("append and reverse: %v", a)
+	}
+	// appending an array to itself
+	self := []int{1, 2}
+	self.append(self)
+	if fmt.sprintf("%v", self) != "[1 2 1 2]" {
+		t.errorf("append to itself: %v", self)
+	}
+	words := []string{"b", "a", "c"}
+	if words.join(", ") != "b, a, c" || words.join() != "bac" || []string{}.join("-") != "" {
+		t.error("join")
+	}
+	if !words.equals([]string{"b", "a", "c"}) || words.equals([]string{"b", "a"}) {
+		t.error("equals")
+	}
+	if []int{1, 2, 3}.size() != 24 || []byte{1, 2}.size() != 2 || []char{'a'}.size() != 4 {
+		t.error("size")
+	}
+	// unique on structs: by content
+	ps := []P{P{x: 1, name: "a"}, P{x: 1, name: "a"}, P{x: 2}}
+	if ps.unique().len() != 2 {
+		t.errorf("unique structs: %d", ps.unique().len())
+	}
+	// a stack
+	stack := []int{1, 2, 3}
+	n := 0
+	for v := stack.pop() {
+		n = n * 10 + v
+	}
+	if n != 321 || stack.len() != 0 {
+		t.errorf("pop loop: %d", n)
+	}
+}
+
+// isSorted checks order and that a is a permutation of orig.
+func sortedOK(a []int, orig []int) bool {
+	for i := 1; i < a.len(); i++ {
+		if a[i - 1] > a[i] {
+			return false
+		}
+	}
+	counts := map<int, int>{}
+	for _, x := range orig {
+		counts[x] = counts.get(x).or(0) + 1
+	}
+	for _, x := range a {
+		c := counts.get(x).or(0)
+		if c == 0 {
+			return false
+		}
+		counts[x] = c - 1
+	}
+	return true
+}
+
+func testSort(t testing.T) {
+	rng := random.new(3)
+	for _, n := range []int{0, 1, 2, 3, 10, 17, 100, 1000, 10000, 100000} {
+		for kind := 0; kind < 5; kind++ {
+			a := []int{}
+			for i := 0; i < n; i++ {
+				switch kind {
+				case 0:
+					a.append(rng.below(1000000))
+				case 1:
+					a.append(i) // sorted
+				case 2:
+					a.append(n - i) // reversed
+				case 3:
+					a.append(rng.below(3)) // many equal
+				case 4:
+					a.append(i % 2 * n + i / 7) // organ pipe-ish
+				}
+			}
+			orig := a.copy()
+			a.sort()
+			if !sortedOK(a, orig) {
+				t.fatalf("sort of %d (kind %d)", n, kind)
+			}
+			b := orig.copy()
+			b.sort(true)
+			if !b.equals(a) {
+				t.fatalf("stable sort of %d (kind %d)", n, kind)
+			}
+			c := orig.copy()
+			c.sort(func(x, y int) bool {
+				return x > y
+			})
+			c.reverse()
+			if !c.equals(a) {
+				t.fatalf("sort with a function of %d (kind %d)", n, kind)
+			}
+		}
+	}
+	// stable: equal keys keep their order
+	ps := []P{}
+	for i := 0; i < 1000; i++ {
+		ps.append(P{x: rng.below(10), name: strings.itoa(i)})
+	}
+	ps.sort(true) // by the method less
+	for i := 1; i < ps.len(); i++ {
+		if ps[i - 1].x > ps[i].x || (ps[i - 1].x == ps[i].x && strings.atoi(ps[i - 1].name).or(0) > strings.atoi(ps[i].name).or(0)) {
+			t.fatalf("stable at %d", i)
+		}
+	}
+	// strings: case-insensitive by default, strings.less for code points
+	ws := []string{"banana", "Apple", "ape", "Zoo", "apple", "éclair", "Eclair"}
+	ws.sort()
+	if ws.join(" ") != "ape Apple apple banana Eclair Zoo éclair" { // (by lower case code points: é after z)
+		t.errorf("strings: %s", ws.join(" "))
+	}
+	ws.sort(strings.less)
+	if ws.join(" ") != "Apple Eclair Zoo ape apple banana éclair" {
+		t.errorf("strings.less: %s", ws.join(" "))
+	}
+	fs := []float{2.5, -1.0, 0.0, 1e10, -1e-10}
+	fs.sort()
+	if fmt.sprintf("%v", fs) != "[-1 -1e-10 0 2.5 1e+10]" {
+		t.errorf("floats: %v", fs)
+	}
+	cs := []char("zaé€A")
+	cs.sort()
+	if string(cs) != "Aazé€" {
+		t.errorf("chars: %s", string(cs))
+	}
+	// shuffle keeps the elements
+	sh := []int{}
+	for i := 0; i < 100; i++ {
+		sh.append(i)
+	}
+	o := sh.copy()
+	sh.shuffle()
+	if sh.equals(o) || !sortedOK(o, sh) {
+		t.error("shuffle")
+	}
+}
+
+func testBounds(t testing.T) {
+	t.panicsWith(func() {
+		a := []int{1}
+		println(a[1])
+	}, "index")
+	t.panics(func() {
+		a := []int{1}
+		k := -1
+		println(a[k])
+	})
+	t.panics(func() {
+		a := []int{1, 2}
+		k := -1
+		a[k] = 3
+	})
+	t.panics(func() {
+		a := []int{1, 2}
+		three := 3
+		println(a[1..three])
+	})
+	t.panics(func() {
+		a := []int{1, 2}
+		two := 2
+		println(a[two..1])
+	})
+	a := []int{1, 2}
+	if a[2..].len() != 0 || a[..0].len() != 0 {
+		t.error("empty slices at the ends")
+	}
+}
+
+func testNested(t testing.T) {
+	m := [][]P{}
+	for i := 0; i < 10; i++ {
+		row := []P{}
+		for j := 0; j < 10; j++ {
+			row.append(P{x: i * 10 + j})
+		}
+		m.append(row)
+	}
+	m[3][4].x = -1
+	total := 0
+	for _, row := range m {
+		for _, p := range row {
+			total += p.x
+		}
+	}
+	if total != 4950 - 35 {
+		t.errorf("nested: %d", total)
+	}
+	// range over an array that grows in the loop: the length at the start
+	a := []int{1, 2, 3}
+	n := 0
+	for _, x := range a {
+		if a.len() < 10 {
+			a.append(x)
+		}
+		n++
+	}
+	if n != 3 { // the length at the start counts
+		t.errorf("range while appending: %d steps", n)
+	}
+	t.logf("range over an array that grows: %d steps", n)
+}

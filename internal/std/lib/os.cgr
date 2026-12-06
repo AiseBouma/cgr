@@ -1,0 +1,752 @@
+// os: files, directories, streams and the process.
+//
+// Errors are returned as a Result with a message in the language of the user (see text): `cannot open "x.txt": the file
+// or directory does not exist`. Reading and writing block the whole worker (its other coroutines wait too); a program
+// that must keep running while it waits for input can read in a worker of its own.
+
+// ---------- whole files ----------
+
+// readFile returns the content of a file as text (invalid UTF-8 becomes U+FFFD).
+func readFile(path string) Result<string, string> {
+	f := open(path)?
+	defer f.close()
+	return f.readAll()
+}
+
+// readBytes returns the content of a file as bytes.
+func readBytes(path string) Result<[]byte, string> {
+	f := open(path)?
+	defer f.close()
+	var all []byte
+	for {
+		b := f.read(65536)?
+		if b.len() == 0 {
+			return Ok(all)
+		}
+		all.append(b)
+	}
+}
+
+// writeFile writes s to a file: a new file, or an existing one that is emptied first. The result is the number of bytes.
+func writeFile(path string, s string) Result<int, string> {
+	return writeBytes(path, []byte(s))
+}
+
+// writeBytes writes b to a file, like writeFile.
+func writeBytes(path string, b []byte) Result<int, string> {
+	f := create(path)?
+	n := f.writeBytes(b)?
+	f.close()?
+	return Ok(n)
+}
+
+// appendFile adds s to the end of a file (a new file if it does not exist yet).
+func appendFile(path string, s string) Result<int, string> {
+	f := openAppend(path)?
+	n := f.write(s)?
+	f.close()?
+	return Ok(n)
+}
+
+// ---------- directories and file information ----------
+
+// FileInfo describes a file or directory (see stat).
+type FileInfo struct {
+	name     string // the last part of the path
+	size     int    // in bytes
+	isDir    bool
+	modified time.Time // the time of the last change
+}
+
+// exists says whether there is a file or directory at path.
+func exists(path string) bool {
+	return sysStat(path) == 0
+}
+
+// isLink says whether path is a symbolic link (to a file or directory, or to nothing).
+func isLink(path string) bool {
+	return sysIsLink(path)
+}
+
+// isDir says whether there is a directory at path.
+func isDir(path string) bool {
+	return sysStat(path) == 0 && statIsDir()
+}
+
+// stat returns information about a file or directory.
+func stat(path string) Result<FileInfo, string> {
+	e := sysStat(path)
+	if e != 0 {
+		return Err(failure("os.stat", path, e))
+	}
+	return Ok(FileInfo{name: baseName(path), size: statSize(), isDir: statIsDir(), modified: time.unixNano(statModified())})
+}
+
+// walk returns every file and directory below root (not root itself), as paths that start with root, sorted, with a
+// directory before what is in it: walk("src") gives ["src/a.cgr" "src/lib" "src/lib/b.cgr"]. Symbolic links to
+// directories are not followed.
+func walk(root string) Result<[]string, string> {
+	var out []string
+	walkInto(root, out)?
+	return Ok(out)
+}
+
+private func walkInto(dir string, out []string) Result<bool, string> {
+	names := listDir(dir)?
+	for _, n := range names {
+		p := path.join(dir, n)
+		out.append(p)
+		if isDir(p) && !isLink(p) {
+			walkInto(p, out)?
+		}
+	}
+	return Ok(true)
+}
+
+// glob returns the paths that match the pattern, sorted: a path in which every part may contain * ? and [...] (see
+// path.match), such as "src/*.cgr" or "*/test_*.txt". A part without a pattern must exist; ** is not special.
+func glob(pattern string) []string {
+	parts := strings.split(pattern, "/")
+	start := "."
+	from := 0
+	if path.isAbs(pattern) {
+		start = parts[0] + "/" // "/", or the drive on Windows: "C:/"
+		from = 1
+	}
+	var out []string
+	globInto(start, parts, from, out)
+	if !path.isAbs(pattern) {
+		for i, p := range out {
+			out[i] = strings.trimPrefix(p, "./")
+		}
+	}
+	out.sort()
+	return out
+}
+
+private func globInto(dir string, parts []string, i int, out []string) {
+	if i == parts.len() {
+		out.append(dir)
+		return
+	}
+	part := parts[i]
+	if part == "" {
+		globInto(dir, parts, i + 1, out)
+		return
+	}
+	if !hasMeta(part) {
+		p := path.join(dir, part)
+		if exists(p) && (i == parts.len() - 1 || isDir(p)) {
+			globInto(p, parts, i + 1, out)
+		}
+		return
+	}
+	switch listDir(dir) {
+	case Ok(names):
+		for _, n := range names {
+			if (n[0] == '.') != (part[0] == '.') { // as in a shell: * does not match a hidden name
+				continue
+			}
+			if path.match(part, n) {
+				p := path.join(dir, n)
+				if i == parts.len() - 1 || isDir(p) {
+					globInto(p, parts, i + 1, out)
+				}
+			}
+		}
+	case Err(_):
+	}
+}
+
+private func hasMeta(s string) bool {
+	return strings.contains(s, "*") || strings.contains(s, "?") || strings.contains(s, "[")
+}
+
+// listDir returns the names in a directory (without "." and ".."), sorted by code point.
+func listDir(path string) Result<[]string, string> {
+	s := sysListDir(path)
+	if e := lastError(); e != 0 {
+		return Err(failure("os.listDir", path, e))
+	}
+	var names []string
+	if s.len() == 0 {
+		return Ok(names)
+	}
+	names = strings.split(s, "\0")
+	names.sort(strings.less)
+	return Ok(names)
+}
+
+// mkdir creates a directory. The directory above it must exist (see mkdirAll).
+func mkdir(path string) Result<bool, string> {
+	if e := sysMkdir(path); e != 0 {
+		return Err(failure("os.mkdir", path, e))
+	}
+	return Ok(true)
+}
+
+// mkdirAll creates a directory and the directories above it that do not exist yet. A directory that already exists
+// is fine.
+func mkdirAll(path string) Result<bool, string> {
+	parts := strings.split(path, "/")
+	p := ""
+	for i, part := range parts {
+		if i > 0 {
+			p += "/"
+		}
+		p += part
+		if part == "" || part == "." || isDir(p) {
+			continue
+		}
+		mkdir(p)?
+	}
+	return Ok(true)
+}
+
+// remove removes a file or an empty directory.
+func remove(path string) Result<bool, string> {
+	if e := sysRemove(path); e != 0 {
+		return Err(failure("os.remove", path, e))
+	}
+	return Ok(true)
+}
+
+// removeAll removes path and, for a directory, everything in it. A path that does not exist is no error (as Go's
+// os.RemoveAll). A symbolic link is removed itself, not what it points to.
+func removeAll(path string) Result<bool, string> {
+	if !exists(path) && !isLink(path) {
+		return Ok(true)
+	}
+	if !isDir(path) || isLink(path) {
+		return remove(path)
+	}
+	all := walk(path)?
+	for i := all.len() - 1; i >= 0; i-- { // (walk gives a directory before what is in it)
+		remove(all[i])?
+	}
+	if exists(path) {
+		remove(path)?
+	}
+	return Ok(true)
+}
+
+// copy copies the file from to the file to (made or overwritten), byte for byte.
+func copy(from, to string) Result<bool, string> {
+	data := readBytes(from)?
+	writeBytes(to, data)?
+	return Ok(true)
+}
+
+// tempDir gives the folder for temporary files: $TMPDIR (Linux) or %TEMP% (Windows), else /tmp; with / on every
+// system.
+func tempDir() string {
+	for _, name := range []string{"TMPDIR", "TEMP", "TMP"} {
+		if d := getenv(name) {
+			if d != "" {
+				d = strings.replace(d, "\\", "/")
+				for d.len() > 1 && strings.hasSuffix(d, "/") && !strings.hasSuffix(d, ":/") {
+					d = d[..d.len() - 1]
+				}
+				return d
+			}
+		}
+	}
+	if platform() == "windows" {
+		return "C:/Windows/Temp"
+	}
+	return "/tmp"
+}
+
+// makeTempDir makes a new, empty folder in tempDir() whose name starts with prefix, and gives its path. Remove it
+// with removeAll when it is no longer needed.
+func makeTempDir(prefix string) Result<string, string> {
+	base := tempDir()
+	for i := 0; ; i++ {
+		p := path.join(base, prefix + strings.itoa(random.between(100000000, 999999999)))
+		if e := sysMkdir(p); e == 0 {
+			return Ok(p)
+		} else if errorName(e) != "EEXIST" || i == 100 {
+			return Err(failure("os.mkdir", p, e))
+		}
+	}
+	return Err("")
+}
+
+// rename gives a file or directory another name (or moves it within the same file system).
+func rename(from, to string) Result<bool, string> {
+	if e := sysRename(from, to); e != 0 {
+		return Err(text.format("os.rename", map<string, string>{"path": from, "to": to, "reason": reason(e)}))
+	}
+	return Ok(true)
+}
+
+// workingDir returns the directory the program runs in.
+func workingDir() Result<string, string> {
+	s := sysWorkingDir()
+	if e := lastError(); e != 0 {
+		return Err(text.format("os.workingDir", map<string, string>{"reason": reason(e)}))
+	}
+	return Ok(s)
+}
+
+// ---------- the process ----------
+
+// args returns the command-line arguments; args()[0] is the name of the program.
+func args() []string {
+	return strings.split(sysArgs(), "\0")
+}
+
+// getenv returns the value of an environment variable, or None if it is not set.
+func getenv(name string) Option<string> {
+	if !sysHasEnv(name) {
+		return None
+	}
+	return Some(sysGetenv(name))
+}
+
+// exit stops the program at once with this exit code (0 is success). Output is written first; defers do not run.
+func exit(code int)
+
+// ---------- streams ----------
+
+// File is an open file, or one of the standard streams (stdin, stdout, stderr). Close a file you opened yourself when
+// you are done with it (defer f.close()); at the end of the program everything that was written is saved anyway.
+// The fields are for the library: use the methods.
+type File struct {
+	handle int    // 0: not open (or closed)
+	name   string // the path, or "stdin", "stdout", "stderr"
+	err    int    // the error of the last readLine, or 0
+}
+
+// Reader is something you can read lines from, like a File (or a type of your own with this method).
+type Reader interface {
+	readLine() Option<string>
+}
+
+// Writer is something you can write text to, like a File (or a type of your own with this method).
+type Writer interface {
+	write(s string) Result<int, string>
+}
+
+// open opens a file for reading.
+func open(path string) Result<File, string> {
+	return openMode(path, 0, "os.open")
+}
+
+// create opens a file for writing: a new file, or an existing one that is emptied first.
+func create(path string) Result<File, string> {
+	return openMode(path, 1, "os.create")
+}
+
+// openAppend opens a file for writing at the end (a new file if it does not exist yet).
+func openAppend(path string) Result<File, string> {
+	return openMode(path, 2, "os.create")
+}
+
+// stdin, stdout and stderr are the standard streams. stdout is the same stream as print and println use.
+func stdin() File {
+	return File{handle: sysStd(0), name: "stdin"}
+}
+
+// stdout returns standard output as a File (for example to pass it as an os.Writer).
+func stdout() File {
+	return File{handle: sysStd(1), name: "stdout"}
+}
+
+// stderr returns standard error as a File.
+func stderr() File {
+	return File{handle: sysStd(2), name: "stderr"}
+}
+
+// readLine reads the next line, without the line ending ("\n" or "\r\n"). None at the end of the file, or on an error:
+// then f.error() says what went wrong. Reading from stdin first writes out what was printed (a question before the
+// answer).
+func (f File) readLine() Option<string> {
+	f.err = 0
+	if f.handle == 0 {
+		f.err = -1
+		return None
+	}
+	s := sysReadLine(f.handle)
+	switch e := lastError(); e {
+	case 0:
+		return Some(s)
+	case -2: // the end of the file
+		return None
+	default:
+		f.err = e
+		return None
+	}
+}
+
+// error returns the error of the last readLine, or None if it simply reached the end of the file.
+func (f File) error() Option<string> {
+	switch f.err {
+	case 0:
+		return None
+	case -1:
+		return Some(text.get("os.notOpen"))
+	}
+	return Some(failure("os.read", f.name, f.err))
+}
+
+// readAll reads the rest of the file as text (invalid UTF-8 becomes U+FFFD).
+func (f File) readAll() Result<string, string> {
+	if f.handle == 0 {
+		return Err(text.get("os.notOpen"))
+	}
+	s := sysReadAll(f.handle)
+	if e := lastError(); e != 0 {
+		return Err(failure("os.read", f.name, e))
+	}
+	return Ok(s)
+}
+
+// read reads at most n bytes; an empty array at the end of the file.
+func (f File) read(n int) Result<[]byte, string> {
+	if f.handle == 0 {
+		return Err(text.get("os.notOpen"))
+	}
+	b := sysRead(f.handle, n)
+	if e := lastError(); e != 0 {
+		return Err(failure("os.read", f.name, e))
+	}
+	return Ok(b)
+}
+
+// write writes s; the result is the number of bytes.
+func (f File) write(s string) Result<int, string> {
+	return f.writeBytes([]byte(s))
+}
+
+// writeLine writes s and a line ending ("\n").
+func (f File) writeLine(s string) Result<int, string> {
+	return f.write(s + "\n")
+}
+
+// writeBytes writes b; the result is the number of bytes.
+func (f File) writeBytes(b []byte) Result<int, string> {
+	if f.handle == 0 {
+		return Err(text.get("os.notOpen"))
+	}
+	if e := sysWrite(f.handle, b); e != 0 {
+		return Err(failure("os.write", f.name, e))
+	}
+	return Ok(b.len())
+}
+
+// flush makes sure that everything written so far is passed on to the file (or the terminal).
+func (f File) flush() Result<bool, string> {
+	if f.handle == 0 {
+		return Err(text.get("os.notOpen"))
+	}
+	if e := sysFlush(f.handle); e != 0 {
+		return Err(failure("os.write", f.name, e))
+	}
+	return Ok(true)
+}
+
+// close closes the file; after that it cannot be used anymore (also not through another variable that refers to the
+// same File). Closing a standard stream only flushes it.
+func (f File) close() Result<bool, string> {
+	if f.handle == 0 {
+		return Err(text.get("os.notOpen"))
+	}
+	std := sysIsStd(f.handle)
+	e := sysClose(f.handle) // frees the handle of a file
+	if !std {
+		f.handle = 0
+	}
+	if e != 0 {
+		return Err(failure("os.close", f.name, e))
+	}
+	return Ok(true)
+}
+
+// ---------- helpers ----------
+
+private func openMode(path string, mode int, id string) Result<File, string> {
+	h := sysOpen(path, mode)
+	if e := lastError(); e != 0 {
+		return Err(failure(id, path, e))
+	}
+	return Ok(File{handle: h, name: path})
+}
+
+// failure: the message with this id for path, with the reason of error e.
+private func failure(id, path string, e int) string {
+	return text.format(id, map<string, string>{"path": path, "reason": reason(e)})
+}
+
+// reason: the reason of error e (an errno), in the language of the user for the common ones.
+private func reason(e int) string {
+	name := errorName(e)
+	if name == "" {
+		return errorText(e)
+	}
+	return text.get("os.error." + name)
+}
+
+private func baseName(path string) string {
+	parts := strings.split(path, "/")
+	for i := parts.len() - 1; i >= 0; i-- {
+		if parts[i] != "" {
+			return parts[i]
+		}
+	}
+	return path
+}
+
+// ---------- running programs ----------
+
+// Command is a program to run: os.Command{name: "git", args: []string{"status"}}.output(). The program is looked up in
+// the PATH (or name is a path); its standard output and error are collected, and input is what it reads.
+type Command struct {
+	name  string              // "ls", or a path: "./tool"
+	args  []string            // the arguments (without the name)
+	input string              // its standard input ("": an empty input)
+	dir   string              // the working directory ("": the current one)
+	env   map<string, string> // extra environment variables (the others are inherited)
+	unset []string            // environment variables the program should not get
+}
+
+// Output is what a program that has finished left behind.
+type Output struct {
+	stdout string // what it wrote to standard output
+	stderr string // what it wrote to standard error
+	code   int    // the exit code: 0 for success; stopped by a signal: 128 + the number of the signal
+}
+
+// ok reports whether the program succeeded (exit code 0).
+func (o Output) ok() bool {
+	return o.code == 0
+}
+
+// output starts the program, waits until it has finished, and returns what it wrote and its exit code. Err only when it
+// could not be started (for example: not found); a program that fails is Ok with an exit code other than 0. While it
+// runs, the other coroutines go on.
+func (c Command) output() Result<Output, string> {
+	var envs []string
+	for _, k := range c.env.sortedKeys() {
+		envs.append(k + "=" + c.env[k])
+	}
+	h := sysRun(c.name, c.args.join("\0"), c.args.len(), c.input, c.dir, envs.join("\0"), envs.len())
+	if e := sysProcError(h); e != 0 {
+		sysProcFree(h)
+		return Err(failure("os.run", c.name, e))
+	}
+	o := Output{stdout: sysProcOut(h, 1), stderr: sysProcOut(h, 2), code: sysProcCode(h)}
+	sysProcFree(h)
+	return Ok(o)
+}
+
+// Process is a program that runs alongside this one, started with Command.start. Its standard output and error come
+// in as one stream of lines; its input is empty.
+type Process struct {
+	h    int
+	pid  int    // the process id
+	rest string // output that has come in but has not been read yet
+	code int
+}
+
+// start starts the program and returns at once; read its output with readLine (or for line := range p) and end with
+// wait. The program gets a process group of its own (on Unix), so kill also stops what it starts. Use the Process in
+// the worker that started it.
+func (c Command) start() Result<Process, string> {
+	var envs []string
+	for _, k := range c.env.sortedKeys() {
+		envs.append(k + "=" + c.env[k])
+	}
+	h := sysStart(c.name, c.args.join("\0"), c.args.len(), c.dir, envs.join("\0"), envs.len(), c.unset.join("\0"), c.unset.len())
+	if e := sysStartError(h); e != 0 {
+		sysStartFree(h)
+		return Err(failure("os.run", c.name, e))
+	}
+	return Ok(Process{h: h, pid: sysStartPid(h), code: -1})
+}
+
+// readLine gives the next line of output (without the "\n" or "\r\n"), and None when the program has ended and
+// everything has been read. It waits for the line; the other coroutines go on meanwhile.
+func (p Process) readLine() Option<string> {
+	for {
+		i := strings.index(p.rest, "\n")
+		if i >= 0 {
+			line := p.rest[..i]
+			p.rest = p.rest[i + 1..]
+			return Some(strings.trimSuffix(line, "\r"))
+		}
+		if p.h == 0 {
+			if p.rest == "" {
+				return None
+			}
+			line := p.rest
+			p.rest = ""
+			return Some(line)
+		}
+		p.rest += sysStartRead(p.h, true)
+		if sysStartDone(p.h) {
+			p.finish()
+		}
+	}
+}
+
+// next makes a Process an iterator: for line := range p { ... } reads the output line by line.
+func (p Process) next() Option<string> {
+	return p.readLine()
+}
+
+// wait waits until the program has ended and gives its exit code (128 + the signal when a signal stopped it). Output
+// that was not read yet stays available for readLine.
+func (p Process) wait() int {
+	for p.h != 0 {
+		p.rest += sysStartRead(p.h, true)
+		if sysStartDone(p.h) {
+			p.finish()
+		}
+	}
+	return p.code
+}
+
+// running reports whether the program has not been seen to end yet.
+func (p Process) running() bool {
+	return p.h != 0
+}
+
+// kill stops the program and everything it started: on Unix SIGTERM to its process group (and SIGKILL three seconds
+// later), on Windows taskkill /T /F. Read on or wait to see it end.
+func (p Process) kill() Result<bool, string> {
+	if p.h == 0 {
+		return Ok(true)
+	}
+	if platform() == "windows" {
+		o := exec("taskkill", []string{"/T", "/F", "/PID", strings.itoa(p.pid)})?
+		if o.code != 0 && p.running() {
+			return Err(strings.trim(o.stdout + o.stderr))
+		}
+		return Ok(true)
+	}
+	if e := sysKillGroup(p.pid); e != 0 {
+		return Err(reason(e))
+	}
+	return Ok(true)
+}
+
+private func (p Process) finish() {
+	p.code = sysStartCode(p.h)
+	sysStartFree(p.h)
+	p.h = 0
+}
+
+// lookPath finds a program in the PATH, as a shell would: os.lookPath("git"). A name with a / (or \ on Windows) is
+// only checked. On Windows it also tries the extensions of PATHEXT (.exe, .cmd, ...).
+func lookPath(name string) Option<string> {
+	win := platform() == "windows"
+	var exts []string
+	if win {
+		exts = strings.split(strings.lower(getenv("PATHEXT").or(".com;.exe;.bat;.cmd")), ";")
+	}
+	if strings.contains(name, "/") || (win && strings.contains(name, "\\")) {
+		return findProgram(name, exts)
+	}
+	sep := ":"
+	if win {
+		sep = ";"
+	}
+	for _, dir := range strings.split(getenv("PATH").or(""), sep) {
+		if dir == "" {
+			continue
+		}
+		if win {
+			dir = strings.trimChars(dir, "\"")
+		}
+		if found := findProgram(path.join(dir, name), exts) {
+			return Some(found)
+		}
+	}
+	return None
+}
+
+private func findProgram(p string, exts []string) Option<string> {
+	if exts.len() == 0 {
+		if exists(p) && !isDir(p) && sysExecutable(p) {
+			return Some(p)
+		}
+		return None
+	}
+	if exists(p) && !isDir(p) && strings.contains(p, ".") {
+		low := strings.lower(p)
+		for _, e := range exts {
+			if e != "" && strings.hasSuffix(low, e) {
+				return Some(p)
+			}
+		}
+	}
+	for _, e := range exts {
+		if e != "" && exists(p + e) && !isDir(p + e) {
+			return Some(p + e)
+		}
+	}
+	return None
+}
+
+// exec runs a program with arguments and waits for it: os.exec("ls", []string{"-l"}). See Command.output.
+func exec(name string, args []string) Result<Output, string> {
+	return Command{name: name, args: args}.output()
+}
+
+// shell runs a command line with sh -c, with everything a shell offers (pipes, *, $HOME, ...):
+// os.shell("ls *.cgr | wc -l"). On Windows it uses cmd /c (dir, %USERPROFILE%, ...). Be careful with text from
+// outside in the command: use exec for that.
+func shell(command string) Result<Output, string> {
+	if platform() == "windows" {
+		return exec("cmd", []string{"/c", command})
+	}
+	return exec("sh", []string{"-c", command})
+}
+
+// platform gives the operating system the program runs on: "linux", "windows", "macos" or "unix" (another one).
+func platform() string {
+	return sysPlatform()
+}
+
+// Written in C. The functions that can fail store the error (an errno, or -2 for the end of a file) for lastError.
+private func lastError() int
+private func errorName(e int) string
+private func errorText(e int) string
+private func sysRun(name string, args string, nargs int, input string, dir string, env string, nenv int) int
+private func sysProcError(h int) int
+private func sysProcOut(h int, which int) string
+private func sysProcCode(h int) int
+private func sysProcFree(h int)
+private func sysStart(name string, args string, nargs int, dir string, env string, nenv int, unset string, nunset int) int
+private func sysStartError(h int) int
+private func sysStartPid(h int) int
+private func sysStartRead(h int, take bool) string
+private func sysStartDone(h int) bool
+private func sysStartCode(h int) int
+private func sysStartFree(h int)
+private func sysKillGroup(pid int) int
+private func sysExecutable(path string) bool
+private func sysIsLink(path string) bool
+private func sysPlatform() string
+private func sysOpen(path string, mode int) int
+private func sysStd(n int) int
+private func sysIsStd(h int) bool
+private func sysReadLine(h int) string
+private func sysReadAll(h int) string
+private func sysRead(h int, n int) []byte
+private func sysWrite(h int, b []byte) int
+private func sysFlush(h int) int
+private func sysClose(h int) int
+private func sysStat(path string) int
+private func statSize() int
+private func statIsDir() bool
+private func statModified() int
+private func sysListDir(path string) string
+private func sysMkdir(path string) int
+private func sysRemove(path string) int
+private func sysRename(from, to string) int
+private func sysWorkingDir() string
+private func sysArgs() string
+private func sysHasEnv(name string) bool
+private func sysGetenv(name string) string

@@ -1,0 +1,25 @@
+type Node struct {
+	val  int
+	next Option<Node>
+}
+
+func main() {
+	var h Option<Node>
+	for i := 0; i < 1000000; i++ {
+		h = Some(Node{val: i, next: h})
+	}
+	total := 0
+	for r := 0; r < 50; r++ {
+		cur := h
+		for {
+			switch cur {
+			case Some(n):
+				total += n.val
+				cur = n.next
+			case None:
+				break
+			}
+		}
+	}
+	println(total)
+}

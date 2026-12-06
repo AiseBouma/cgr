@@ -1,0 +1,156 @@
+// map<K, V>: keys are int, byte, char, bool or string; values of any type (except Option).
+// Read with m[k] (a panic if k is missing) or m.get(k) (an Option); write with m[k] = v.
+// range, keys() and values() follow the insertion order.
+
+type WordCounter struct {
+	counts map<string, int>
+	total  int
+}
+
+func (w WordCounter) count(txt string) {
+	for _, word := range strings.split(txt, " ") {
+		if word == "" {
+			continue
+		}
+		word = strings.lower(word)
+		if w.counts.has(word) {
+			w.counts[word] += 1
+		} else {
+			w.counts[word] = 1
+		}
+		w.total++
+	}
+}
+
+type Point struct {
+	x, y int
+}
+
+// making a map in a function and returning it
+func squares(n int) map<int, int> {
+	var m map<int, int>
+	for i := 1; i <= n; i++ {
+		m[i] = i * i
+	}
+	return m
+}
+
+func sum(m map<int, int>) int {
+	s := 0
+	for _, v := range m {
+		s += v
+	}
+	return s
+}
+
+// a worker gets a copy of the map
+func double(in link map<string, int>, out link map<string, int>) {
+	m := <-in
+	for k, v := range m {
+		m[k] = v * 2
+	}
+	m["extra"] = 1
+	out <- m
+}
+
+func main() {
+	// basics
+	var age map<string, int>
+	age["ann"] = 31
+	age["bob"] = 27
+	age["cas"] = 45
+	age["bob"]++
+	println(age.len(), age["ann"], age["bob"], age.has("dirk"))
+	switch age.get("dirk") {
+	case Some(j):
+		println("dirk is", j)
+	case None:
+		println("dirk is not in it")
+	}
+	println(age.keys(), age.values())
+	println(age.delete("ann"), age.delete("ann"), age.keys())
+	age["ann"] = 32 // now goes to the end
+	println(age.keys())
+
+	// a map in a struct
+	var w WordCounter
+	w.count("the cat and the dog and THE mouse")
+	for word, n := range w.counts {
+		print(word, "=", n, " ")
+	}
+	println("total", w.total)
+
+	// int keys, many inserts and deletes (the table grows and is rebuilt)
+	k := squares(1000)
+	println(k.len(), k[1000], sum(k))
+	for i := 1; i <= 1000; i++ {
+		if i % 3 != 0 {
+			k.delete(i)
+		}
+	}
+	println(k.len(), k[999], sum(k), k.has(998))
+	for i := 1; i <= 10; i++ {
+		k[i] = 0 - i
+	}
+	println(k.len(), k.keys()[0], k.keys()[332], k[5])
+
+	// deleting during range: deleted keys are skipped, new ones are not visited
+	r := map<int, string>{0: "0", 1: "10", 2: "20", 3: "30", 4: "40", 5: "50"}
+	for i, s := range r {
+		if i % 2 == 0 {
+			r.delete(i + 1)
+			r[i + 100] = "new"
+		}
+		print(i, ":", s, " ")
+	}
+	println(r.len())
+
+	// structs as values: m[k].field changes the value in the map
+	points := map<char, Point>{'a': {x: 1, y: 2}, 'b': {x: 3, y: 4}}
+	points['a'].x = 10
+	points['b'].y += 100
+	for c, p := range points {
+		print(c, "=(", p.x, ",", p.y, ") ")
+	}
+	println()
+
+	// arrays as values, and nested maps
+	groups := map<bool, []int>{true: {}, false: {}}
+	for i := 1; i <= 10; i++ {
+		groups[i % 2 == 0].append(i)
+	}
+	println(groups[true], groups[false])
+	index := map<string, map<string, int>>{"en": {"one": 1}}
+	index["en"]["two"] = 2
+	index["de"] = map<string, int>{"eins": 1}
+	for lang, words := range index {
+		println(lang, words.keys(), words.len())
+	}
+
+	// m[k] += on strings, byte keys
+	var txt map<byte, string>
+	for i := 0; i < 3; i++ {
+		txt[byte(i)] = "x"
+		txt[byte(i)] += strings.repeat("y", i)
+	}
+	println(txt.values())
+
+	// sending a map to a worker (copied) and getting it back
+	in := make(link map<string, int>, 1)
+	out := make(link map<string, int>, 1)
+	worker double(in, out)
+	in <- age
+	doubled := <-out
+	println(doubled.keys(), doubled.values(), age.values())
+
+	// clearing, and the same map is usable again afterwards
+	age.clear()
+	println(age.len(), age.keys(), age.has("bob"))
+	age["zoe"] = 9
+	println(age.len(), age["zoe"])
+
+	// two variables, the same map (== compares the entries, sameObject whether it is the same map)
+	alias := age
+	alias["yan"] = 2
+	println(age.len(), alias == age, sameObject(alias, age), age.copy() == age, sameObject(age.copy(), age))
+}

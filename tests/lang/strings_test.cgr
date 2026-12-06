@@ -1,0 +1,243 @@
+// Strings and characters in the language: length, indexing in every order, slices, iteration, building with +=
+// (which shares memory where it can: no string may change), comparison, conversions, the methods of char.
+
+const SAMPLE = "aé€😀b\u{0}Z\u{10FFFF}ü"
+
+func testIndexing(t testing.T) {
+	for _, s := range []string{"", "a", "héllo 😀", SAMPLE, strings.repeat("x€😀", 500), strings.repeat("ab", 3000) + "é"} {
+		cs := []char(s)
+		if s.len() != cs.len() || s.size() != []byte(s).len() {
+			t.errorf("len/size of %q: %d %d", s, s.len(), s.size())
+		}
+		// forwards, backwards, and jumping around: each must give the right character
+		for i := 0; i < cs.len(); i++ {
+			if s[i] != cs[i] {
+				t.fatalf("%q[%d] forwards", s, i)
+			}
+		}
+		for i := cs.len() - 1; i >= 0; i-- {
+			if s[i] != cs[i] {
+				t.fatalf("%q[%d] backwards", s, i)
+			}
+		}
+		rng := random.new(7)
+		for k := 0; k < 300 && cs.len() > 0; k++ {
+			i := rng.below(cs.len())
+			if s[i] != cs[i] {
+				t.fatalf("%q[%d] at random", s, i)
+			}
+		}
+		// slices of every kind
+		for k := 0; k < 100 && cs.len() > 0; k++ {
+			i := rng.below(cs.len() + 1)
+			j := i + rng.below(cs.len() - i + 1)
+			if s[i..j] != string(cs[i..j]) || s[i..] != string(cs[i..]) || s[..j] != string(cs[..j]) {
+				t.fatalf("%q[%d..%d]", s, i, j)
+			}
+		}
+		// range gives positions in characters
+		n := 0
+		for i, c := range s {
+			if i != n || c != cs[i] {
+				t.fatalf("range %q at %d", s, i)
+			}
+			n++
+		}
+		if n != cs.len() {
+			t.errorf("range %q: %d", s, n)
+		}
+	}
+	t.panics(func() {
+		s := "abc"
+		println(s[3])
+	})
+	t.panics(func() {
+		s := "abc"
+		k := -1
+		println(s[k])
+	})
+	t.panics(func() {
+		s := "abc"
+		two := 2
+		println(s[two..1])
+	})
+	t.panics(func() {
+		s := "abc"
+		println(s[1..4])
+	})
+}
+
+// += shares memory with the string before it: what was built before must not change.
+func testBuilding(t testing.T) {
+	s := "start"
+	old := []string{}
+	for i := 0; i < 2000; i++ {
+		old.append(s)
+		s += strings.itoa(i % 10)
+		if i % 3 == 0 {
+			s += "é"
+		}
+	}
+	// every earlier value is a prefix of the next, and still what it was
+	want := "start"
+	for i := 0; i < 2000; i++ {
+		if old[i] != want {
+			t.fatalf("value %d changed: %q", i, old[i][..math.min(30, old[i].len())])
+		}
+		want += strings.itoa(i % 10)
+		if i % 3 == 0 {
+			want += "é"
+		}
+	}
+	// two strings that grow from the same one
+	base := "base"
+	base += "-"
+	a := base
+	b := base
+	a += "A"
+	b += "B"
+	base += "C"
+	if a != "base-A" || b != "base-B" || base != "base-C" {
+		t.errorf("forks: %s %s %s", a, b, base)
+	}
+	// growing in a function and in a struct field
+	h := Holder{}
+	for i := 0; i < 100; i++ {
+		grow(h)
+	}
+	if h.text.len() != 100 || h.text[99] != 'x' {
+		t.errorf("field: %d", h.text.len())
+	}
+	// a string grown in a loop, then indexed (the cache of positions must follow)
+	u := ""
+	for i := 0; i < 500; i++ {
+		u += "€"
+		if u[i] != '€' || u.len() != i + 1 {
+			t.fatalf("after %d", i)
+		}
+	}
+	// character + string and string + character
+	c := 'ü'
+	if c + "x" != "üx" || "x" + c != "xü" || "" + c + c != "üü" {
+		t.error("char + string")
+	}
+}
+
+type Holder struct {
+	text string
+}
+
+func grow(h Holder) {
+	h.text += "x"
+}
+
+func testCompare(t testing.T) {
+	words := []string{"", "a", "A", "ab", "b", "é", "e", "z", "€", "😀", "a\u{0}", "a\u{0}b", "Z"}
+	for _, a := range words {
+		for _, b := range words {
+			ca := []char(a)
+			cb := []char(b)
+			// by code point, as the characters
+			less := false
+			k := 0
+			for k < ca.len() && k < cb.len() && ca[k] == cb[k] {
+				k++
+			}
+			if k < ca.len() && k < cb.len() {
+				less = ca[k] < cb[k]
+			} else {
+				less = ca.len() < cb.len()
+			}
+			if (a < b) != less || (a == b) != (a.size() == b.size() && less == false && !(b < a)) {
+				t.errorf("%q < %q: %v", a, b, a < b)
+			}
+			if (a <= b) != (a < b || a == b) || (a > b) != (b < a) || (a >= b) != !(a < b) {
+				t.errorf("%q and %q: <= > >=", a, b)
+			}
+		}
+	}
+	// the same text made in different ways is equal
+	x := "hé" + "llo"
+	y := string([]char{'h', 'é', 'l', 'l', 'o'})
+	z := string([]byte("héllo"))
+	if x != y || y != z || x != "héllo" {
+		t.error("equal by content")
+	}
+}
+
+// (isDigit is 0..9 only, as digit(): the Arabic-Indic ٣ is not a digit here; isLetter knows every script)
+func testChars(t testing.T) {
+	cases := []string{
+		fmt.sprintf("%v", []bool{'5'.isDigit(), 'a'.isDigit(), '٣'.isDigit(), 'x'.isLetter(), 'ж'.isLetter(), '中'.isLetter(), '1'.isLetter()}),
+		fmt.sprintf("%v", []bool{' '.isSpace(), '\t'.isSpace(), '\u{A0}'.isSpace(), 'x'.isSpace(), 'A'.isUpper(), 'a'.isUpper(), 'Ж'.isUpper(), 'ж'.isLower()}),
+		fmt.sprintf("%v", []bool{'!'.isPunct(), ','.isPunct(), 'a'.isPunct()}),
+		string([]char{'a'.upper(), 'É'.lower(), 'ж'.upper(), 'Σ'.lower(), 'ß'.upper(), '1'.upper()}),
+		fmt.sprintf("%v", []int{'0'.digit(), '9'.digit(), 'a'.digit(), 'F'.digit(), 'z'.digit(), 'g'.digit(), '-'.digit(), '٣'.digit()}),
+	}
+	want := []string{"[true false false true true true false]", "[true true true false true false true true]", "[true true false]", "AéЖσß1",
+		"[0 9 10 15 35 16 -1 -1]"}
+	for i, c := range cases {
+		if c != want[i] {
+			t.errorf("chars %d: %s, want %s", i, c, want[i])
+		}
+	}
+	if 'a' >= 'b' || '€' <= 'z' || '😀' <= '€' {
+		t.error("compare chars")
+	}
+}
+
+func testEscapes(t testing.T) {
+	s := "\t\n\r\\\"\u{41}\x41\u{1F600}"
+	if []char(s).len() != 8 || s[5] != 'A' || s[6] != 'A' || s[7] != '😀' {
+		t.errorf("escapes: %q", s)
+	}
+	raw := `a\nb`
+	if raw.len() != 4 {
+		t.error("raw string")
+	}
+	multi := """
+		line 1
+		  line 2
+		"""
+	if multi != "line 1\n  line 2\n" && multi != "line 1\n  line 2" {
+		t.errorf("multi-line: %q", multi)
+	}
+	if fmt.sprintf("%q", multi).len() == 0 {
+		t.error("q")
+	}
+}
+
+func testInvalidUTF8(t testing.T) {
+	bad := []byte{0x61, 0xff, 0xc3, 0x28, 0xe2, 0x82, 0x62, 0xf0, 0x9f, 0x98}
+	s := string(bad)
+	cs := []char(s)
+	// every invalid sequence becomes U+FFFD, and the string is valid UTF-8 afterwards
+	if string(cs) != s || s.len() != cs.len() {
+		t.errorf("invalid: %q %v", s, cs)
+	}
+	for i, c := range s {
+		if c != s[i] {
+			t.errorf("range and index differ at %d", i)
+		}
+	}
+	if []byte(s)[0] != byte(0x61) || s[0] != 'a' {
+		t.error("first")
+	}
+}
+
+func testRemoveChars(t testing.T) {
+	cases := [][]string{
+		{"a-b c-d", "- ", "abcd"},
+		{"ünïcödé 🙂!", "ïö🙂", "üncdé !"},
+		{"", "x", ""},
+		{"abc", "", "abc"},
+		{"aaa", "a", ""},
+		{"a1b22c333", "0123456789", "abc"},
+		{"no change", "xyz", "no change"},
+	}
+	for _, c := range cases {
+		if got := strings.removeChars(c[0], c[1]); got != c[2] {
+			t.errorf("removeChars(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}

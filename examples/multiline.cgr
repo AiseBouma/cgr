@@ -1,0 +1,40 @@
+// Strings over several lines: """ ... """, with the indentation of the closing """ removed.
+const USAGE = """
+	usage: grid [-v] file
+	  -v   show every step
+	"""
+
+func count(input string, c char) int {
+	n := 0
+	for _, line := range strings.lines(input) {
+		for _, x := range line {
+			if x == c {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func main() {
+	println(USAGE)
+	input := """
+		..#..
+		.###.
+		..#..
+		"""
+	println(count(input, '#'), strings.lines(input).len(), input.len())
+
+	// " and "" need no escape; escapes work; a \ at the end of a line joins two lines
+	text := """
+		"quoted" and \t a tab
+		one \
+		line
+
+		"""
+	print(text)
+	println("|")
+	println("""
+		nested in a call
+		""" + "!")
+}

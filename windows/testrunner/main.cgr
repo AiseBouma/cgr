@@ -1,0 +1,13 @@
+// A small program for cgrc test: main_test.cgr tests these functions (cgrc test in this directory).
+
+func divide(a, b int) int {
+	return a / b
+}
+
+func pick(xs []string, i int) string {
+	return xs[i]
+}
+
+func main() {
+	println(divide(10, 2), pick([]string{"a", "b"}, 1))
+}

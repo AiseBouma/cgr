@@ -1,0 +1,27 @@
+// The theme event on Linux (TestWebview): a second window that asks GTK for dark changes the theme of the program, and
+// so does setTheme.
+
+func main() {
+	w := webview.open("theme", 300, 200) else err {
+		println(err)
+		return
+	}
+	got := make(chan string, 5)
+	w.onThemeChange(func(dark bool) {
+		got <- "theme dark: " + fmt.sprintf("%t", dark)
+	})
+	w2 := webview.openWith(webview.Options{title: "dark", theme: "dark", width: 200, height: 100}) else err {
+		println(err)
+		return
+	}
+	println(<-got)
+	w2.close()
+	// setTheme: back to light, then as the system
+	println(w.setTheme("light"))
+	println(<-got)
+	println(w.setTheme(""), w.setTheme("blue").isErr())
+	// the colours of the system (of the GTK theme here)
+	c := webview.systemColors()
+	println(c.highContrast, c.accent.len() == 7, c.accentDark1.len() == 7, c.window.len() == 7, webview.mixColor("#000000", "#ffffff", 0.5))
+	w.close()
+}

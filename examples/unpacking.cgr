@@ -1,0 +1,76 @@
+// A value unpacked with `case Some(x):` does not need to be kept alive separately as long as the branch cannot do
+// anything that would release the object: the compiler then lets x borrow from the subject. This example forces the
+// cases in which that is NOT allowed; under AddressSanitizer with CGR_BATCH=0 each of them would give a use-after-free
+// if x borrowed wrongly.
+type Box struct {
+	v     int
+	inner Option<Box>
+}
+
+func clearInner(b Box) {
+	b.inner = None
+}
+
+func reset(cur Option<Box>) Option<Box> {
+	return None
+}
+
+func main() {
+	// 1) the branch overwrites the field that was unpacked and uses x afterwards
+	root := Box{v: 1, inner: Some(Box{v: 42})}
+	switch root.inner {
+	case Some(x):
+		root.inner = None
+		println("1:", x.v)
+	case None:
+	}
+
+	// 2) the branch calls an impure function that overwrites the field
+	root2 := Box{v: 2, inner: Some(Box{v: 43})}
+	switch root2.inner {
+	case Some(x):
+		clearInner(root2)
+		println("2:", x.v)
+	case None:
+	}
+
+	// 3) the variable that was switched on is assigned again in the branch, and x is used afterwards
+	var cur Option<Box> = Some(Box{v: 44})
+	switch cur {
+	case Some(x):
+		cur = None
+		println("3:", x.v)
+	case None:
+	}
+
+	// 4) the same, through a function call that overwrites the variable
+	var cur2 Option<Box> = Some(Box{v: 45})
+	switch cur2 {
+	case Some(x):
+		cur2 = reset(cur2)
+		println("4:", x.v)
+	case None:
+	}
+
+	// 5) the subject is a function result: the object is not rooted anywhere else and must live during the whole branch
+	switch Some(Box{v: 46, inner: Some(Box{v: 47})}) {
+	case Some(x):
+		x.inner = None
+		println("5:", x.v)
+	case None:
+	}
+
+	// 6) safe to borrow: only reading, and the subject is assigned as the very last action
+	var list Option<Box> = Some(Box{v: 1, inner: Some(Box{v: 2, inner: Some(Box{v: 3})})})
+	total := 0
+	for {
+		switch list {
+		case Some(b):
+			total += b.v
+			list = b.inner
+		case None:
+			break
+		}
+	}
+	println("6:", total)
+}

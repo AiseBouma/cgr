@@ -1,0 +1,6 @@
+build/
+*.c
+/cgr-gui-designer
+/cgr-gui-designer.exe
+frontend/node_modules/
+frontend/dist/

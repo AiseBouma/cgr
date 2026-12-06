@@ -1,0 +1,241 @@
+// Workers: functions that really run in parallel, each on its own thread with its own heap. They share nothing: a
+// value that goes to another worker over a link (link T) or as an argument of worker f(...) is copied.
+// (The output only comes from main, in a fixed order, so it does not depend on how the threads run.)
+
+type Node struct {
+	value    int
+	name     string
+	children []Node
+	parent   Option<Node>
+}
+
+type Question struct {
+	n      int
+	answer link int
+}
+
+type Measurement struct {
+	id      int
+	labels  []string
+	series  [][]float
+	failure Result<int, string>
+}
+
+func collatz(from, upTo int) int {
+	s := 0
+	for i := from; i < upTo; i++ {
+		x := i
+		for x > 1 {
+			if x % 2 == 0 {
+				x = x / 2
+			} else {
+				x = 3 * x + 1
+			}
+			s++
+		}
+	}
+	return s
+}
+
+func compute(id, from, upTo int, out link Measurement) {
+	m := Measurement{id: id, failure: Ok(collatz(from, upTo))}
+	m.labels.append("part", string(char(48 + id)))
+	m.series.append(make([]float, 2))
+	m.series[0][1] = float(id) / 2
+	out <- m
+}
+
+// ---- copying: cycles and shared objects are preserved ----
+func inspect(in link Node, out link string) {
+	for k := range in {
+		cycle := false
+		switch k.children[0].parent {
+		case Some(o):
+			cycle = sameObject(o, k) // after copying the child points to the copy of the parent
+		case None:
+		}
+		shared := sameObject(k.children[1], k.children[2]) // the same object twice: in the copy too
+		k.value = 0 - 1                                    // changes only the copy
+		out <- k.name + " children=" + string(char(48 + k.children.len())) + " cycle=" + yesNo(cycle) + " shared=" + yesNo(shared)
+	}
+	out.close()
+}
+
+func yesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+// ---- a service: every question has a link of its own for the answer ----
+func service(questions link Question) {
+	for v := range questions {
+		v.answer <- v.n * v.n
+	}
+}
+
+// ---- a worker with coroutines of its own and an ordinary channel inside the worker ----
+func counter(from int, upTo int, out chan int) {
+	for i := from; i < upTo; i++ {
+		out <- i
+	}
+	out.close()
+}
+
+func workerWithCoroutines(n int, out link int) {
+	localChan := make(chan int)
+	run counter(0, n, localChan)
+	s := 0
+	for v := range localChan {
+		s += v
+	}
+	out <- s
+}
+
+// ---- a chain of workers: each passes on to the next ----
+func relay(in link string, out link string, name string) {
+	for s := range in {
+		out <- s + "-" + name
+	}
+	out.close()
+}
+
+// ---- select over links ----
+func source(l link int, n int, step int) {
+	for i := 0; i < n; i++ {
+		l <- i * step
+	}
+	l.close()
+}
+
+// ---- a coroutine of main that computes while another one waits for a worker ----
+func impatient(l link int, done chan int) {
+	done <- <-l
+}
+
+func keepsWaiting(l link int) {
+	<-l // nobody sends: this worker is still waiting when main is done
+}
+
+func main() {
+	// computing in parallel
+	n := 4
+	step := 100000
+	out := make(link Measurement)
+	for w := 0; w < n; w++ {
+		worker compute(w, w * step, (w + 1) * step, out)
+	}
+	results := make([]Measurement, n)
+	for w := 0; w < n; w++ {
+		m := <-out
+		results[m.id] = m
+	}
+	total := 0
+	for _, m := range results {
+		switch m.failure {
+		case Ok(v):
+			total += v
+		case Err(e):
+			println(e)
+		}
+		println(m.id, m.labels, m.series[0])
+	}
+	println("total:", total, total == collatz(0, n * step))
+
+	// copying
+	in := make(link Node, 2)
+	report := make(link string)
+	worker inspect(in, report)
+	for i := 0; i < 3; i++ {
+		parent := Node{value: i, name: "tree" + string(char(48 + i))}
+		shared := Node{name: "shared"}
+		parent.children.append(Node{name: "child", parent: Some(parent)}, shared, shared)
+		in <- parent
+		parent.name = "changed" // after sending: the worker already has a copy
+	}
+	in.close()
+	for r := range report {
+		println(r)
+	}
+
+	// a service with answer links
+	questions := make(link Question)
+	worker service(questions)
+	for i := 1; i <= 3; i++ {
+		v := Question{n: i, answer: make(link int)}
+		questions <- v
+		println(i, "square", <-v.answer)
+	}
+	questions.close()
+
+	// coroutines inside a worker
+	s := make(link int)
+	worker workerWithCoroutines(100, s)
+	println("sum in a worker:", <-s)
+
+	// a chain of three workers
+	begin := make(link string)
+	a := make(link string)
+	b := make(link string)
+	final := make(link string, 5)
+	worker relay(begin, a, "a")
+	worker relay(a, b, "b")
+	worker relay(b, final, "c")
+	for i := 0; i < 3; i++ {
+		begin <- string(char(48 + i))
+	}
+	begin.close()
+	for r := range final {
+		print(r, " ")
+	}
+	println()
+
+	// select over links, until both are closed
+	l1 := make(link int)
+	l2 := make(link int)
+	worker source(l1, 3, 1)
+	worker source(l2, 3, 100)
+	sum1 := 0
+	sum2 := 0
+	open := 2
+	for open > 0 {
+		select {
+		case v, ok := <-l1:
+			if !ok {
+				open--
+				l1 = make(link int)
+				continue
+			}
+			sum1 += v
+		case v, ok := <-l2:
+			if !ok {
+				open--
+				l2 = make(link int)
+				continue
+			}
+			sum2 += v
+		}
+	}
+	println("select:", sum1, sum2)
+	empty := make(link int, 1)
+	select {
+	case v := <-empty:
+		println(v)
+	default:
+		println("nothing ready")
+	}
+
+	// main waits for a worker while a coroutine of main waits on a link
+	r := make(link int)
+	done := make(chan int)
+	run impatient(r, done)
+	worker workerWithCoroutines(10, r)
+	println("through a coroutine:", <-done)
+
+	// messages that are never picked up, and a worker that keeps waiting
+	rest := make(link Node, 3)
+	rest <- Node{name: "never picked up"}
+	worker keepsWaiting(make(link int))
+	println("done")
+}

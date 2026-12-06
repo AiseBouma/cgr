@@ -1,0 +1,16 @@
+{
+  "name": "cgr-gui-designer",
+  "title": "cgr GUI Designer",
+  "version": "1.0.0",
+  "description": "A drag-and-drop GUI designer for cgr desktop apps",
+  "company": "",
+  "copyright": "",
+  "frontend": {
+    "dir": "frontend",
+    "install": "npm install",
+    "dev": "npm run dev",
+    "devServer": "auto",
+    "build": "npm run build",
+    "dist": "frontend/dist"
+  }
+}

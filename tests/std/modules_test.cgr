@@ -1,0 +1,420 @@
+// bigint, hash, crypto, gzip, zip, math and time against Go (testdata, made by go run ./gen).
+
+func load<T>(t testing.T, file string) Option<T> {
+	text := os.readFile("testdata/" + file) else err {
+		t.fatal(err)
+		return None
+	}
+	v := json.decode<T>(text) else err {
+		t.fatal(file + ": " + err)
+		return None
+	}
+	return Some(v)
+}
+
+func unhex(s string) []byte {
+	return hash.fromHex(s).or([]byte{})
+}
+
+type BigCase struct {
+	op   string
+	a    string
+	b    string
+	want string
+}
+
+func testBigint(t testing.T) {
+	cases := load<[]BigCase>(t, "bigint.json").or([]BigCase{})
+	bad := 0
+	for _, c := range cases {
+		got := ""
+		if c.op == "parse" {
+			got = "error"
+			if n := bigint.parse(c.a) {
+				got = n.toString()
+			}
+		} else {
+			a := bigint.parse(c.a).or(bigint.zero())
+			b := bigint.parse(c.b).or(bigint.zero())
+			switch c.op {
+			case "add":
+				got = a.add(b).toString()
+			case "sub":
+				got = a.sub(b).toString()
+			case "mul":
+				got = a.mul(b).toString()
+			case "div":
+				got = a.div(b).toString()
+			case "rem":
+				got = a.rem(b).toString()
+			case "mod":
+				got = a.mod(b).toString()
+			case "gcd":
+				got = a.gcd(b).toString()
+			case "pow":
+				got = a.pow(strings.atoi(c.b).or(0)).toString()
+			case "cmp":
+				got = strings.itoa(a.cmp(b))
+			}
+		}
+		if got != c.want {
+			t.errorf("%s %s %s: got %s, want %s", c.op, c.a, c.b, got, c.want)
+			bad++
+			if bad > 30 {
+				t.fatal("too many")
+			}
+		}
+	}
+	t.logf("%d cases", cases.len())
+}
+
+type HashCase struct {
+	hex     string
+	md5     string
+	sha1    string
+	sha256  string
+	sha512  string
+	key     string
+	hmac256 string
+	hmac512 string
+	crc32   string
+	fnv1a   string
+}
+
+func testHash(t testing.T) {
+	for _, c := range load<[]HashCase>(t, "hash.json").or([]HashCase{}) {
+		b := unhex(c.hex)
+		k := []byte(c.key)
+		got := []string{hash.hex(hash.md5Bytes(b)), hash.hex(hash.sha1Bytes(b)), hash.hex(hash.sha256Bytes(b)), hash.hex(hash.sha512Bytes(b)),
+			hash.hex(hash.hmacSha256Bytes(k, b)), hash.hex(hash.hmacSha512Bytes(k, b)), strings.itoa(hash.crc32Bytes(b)), strings.itoa(hash.fnv1aBytes(b))}
+		want := []string{c.md5, c.sha1, c.sha256, c.sha512, c.hmac256, c.hmac512, c.crc32, c.fnv1a}
+		names := []string{"md5", "sha1", "sha256", "sha512", "hmac256", "hmac512", "crc32", "fnv1a"}
+		for i := 0; i < got.len(); i++ {
+			if got[i] != want[i] {
+				t.errorf("%s of %d bytes: %s, want %s", names[i], b.len(), got[i], want[i])
+			}
+		}
+		// the string forms on valid UTF-8 text
+		s := string(b)
+		if []byte(s).equals(b) && (hash.md5(s) != c.md5 || hash.sha256(s) != c.sha256 || hash.crc32(s) != hash.crc32Bytes(b)) {
+			t.errorf("string forms of %q", s)
+		}
+	}
+}
+
+type Gcm struct {
+	key    string
+	plain  string
+	extra  string
+	sealed string
+}
+
+type Sig struct {
+	seed   string
+	public string
+	msg    string
+	sig    string
+}
+
+type CryptoData struct {
+	gcm  []Gcm
+	sign []Sig
+}
+
+func testCrypto(t testing.T) {
+	d := load<CryptoData>(t, "crypto.json").or(CryptoData{})
+	for _, c := range d.gcm {
+		key := unhex(c.key)
+		plain := crypto.openWith(key, unhex(c.sealed), unhex(c.extra)) else err {
+			t.errorf("open of Go's sealed data: %s", err)
+			continue
+		}
+		if hash.hex(plain) != c.plain {
+			t.error("open gives other data")
+		}
+		// changed data, another key, other extra data: refused
+		bad := unhex(c.sealed)
+		bad[bad.len() - 1] = bad[bad.len() - 1] ^ byte(1)
+		if crypto.openWith(key, bad, unhex(c.extra)).isOk() || crypto.openWith(crypto.newKey(), unhex(c.sealed), unhex(c.extra)).isOk() ||
+			crypto.openWith(key, unhex(c.sealed), []byte("other")).isOk() {
+			t.error("open accepts changed data")
+		}
+		// and back
+		again := crypto.sealWith(key, plain, unhex(c.extra)).or([]byte{})
+		if again.len() != unhex(c.sealed).len() || !crypto.openWith(key, again, unhex(c.extra)).or([]byte{9}).equals(plain) {
+			t.error("seal")
+		}
+	}
+	for _, c := range d.sign {
+		kp := crypto.keyFromSeed(unhex(c.seed)) else err {
+			t.fatal(err)
+			return
+		}
+		if hash.hex(kp.public) != c.public {
+			t.errorf("public key of a seed: %s, want %s", hash.hex(kp.public), c.public)
+		}
+		sig := crypto.sign(unhex(c.seed), unhex(c.msg)).or([]byte{})
+		if hash.hex(sig) != c.sig {
+			t.error("Ed25519 signature differs from Go's")
+		}
+		if !crypto.verify(unhex(c.public), unhex(c.msg), unhex(c.sig)) {
+			t.error("verify of Go's signature")
+		}
+		m := unhex(c.msg)
+		m.append(byte(0))
+		if crypto.verify(unhex(c.public), m, unhex(c.sig)) {
+			t.error("verify accepts another message")
+		}
+	}
+	stored := crypto.hashPassword("geheim wachtwoord €").or("")
+	if !crypto.checkPassword("geheim wachtwoord €", stored) || crypto.checkPassword("geheim wachtwoord", stored) || crypto.checkPassword("x", "garbage") {
+		t.errorf("passwords: %s", stored)
+	}
+}
+
+type Gz struct {
+	plain string
+	gz    string
+}
+
+func testGzip(t testing.T) {
+	for _, c := range load<[]Gz>(t, "gzip.json").or([]Gz{}) {
+		plain := unhex(c.plain)
+		got := gzip.decompress(unhex(c.gz)) else err {
+			t.errorf("decompress of Go's gzip (%d bytes): %s", plain.len(), err)
+			continue
+		}
+		if !got.equals(plain) {
+			t.errorf("decompress of %d bytes: %d other bytes", plain.len(), got.len())
+		}
+		for _, level := range []int{0, 1, 6, 9} {
+			back := gzip.decompress(gzip.compressLevel(plain, level)).or([]byte{9})
+			if !back.equals(plain) {
+				t.errorf("round trip of %d bytes at level %d", plain.len(), level)
+			}
+		}
+		// broken data is an error, not a crash
+		bad := unhex(c.gz)
+		if bad.len() > 20 {
+			bad[bad.len() / 2] = bad[bad.len() / 2] ^ byte(0xff)
+			gzip.decompress(bad)
+			gzip.decompress(bad[..bad.len() / 2])
+		}
+	}
+	if gzip.decompress([]byte("not gzip")).isOk() || gzip.decompress([]byte{}).isOk() {
+		t.error("garbage")
+	}
+}
+
+type ZipData struct {
+	zip   string
+	files map<string, string>
+}
+
+func testZip(t testing.T) {
+	d := load<ZipData>(t, "zip.json").or(ZipData{})
+	files := zip.read(unhex(d.zip)) else err {
+		t.fatal(err)
+		return
+	}
+	if files.len() != d.files.len() {
+		t.errorf("%d files", files.len())
+	}
+	for _, f := range files {
+		if hash.hex(f.data) != d.files.get(f.name).or("?") {
+			t.errorf("%s differs", f.name)
+		}
+		if f.modified.year() != 2026 || f.modified.minute() != 30 {
+			t.errorf("%s: modified %v", f.name, f.modified)
+		}
+	}
+	// and back: write, read
+	again := zip.read(zip.write(files)) else err {
+		t.fatal(err)
+		return
+	}
+	for i, f := range again {
+		if f.name != files[i].name || !f.data.equals(files[i].data) {
+			t.errorf("round trip of %s", f.name)
+		}
+	}
+	// a limit on the size, and broken archives
+	if zip.readLimit(unhex(d.zip), 100).isOk() {
+		t.error("readLimit")
+	}
+	b := unhex(d.zip)
+	for i := 0; i < b.len(); i += 97 {
+		c := b.copy()
+		c[i] = c[i] ^ byte(0x55)
+		zip.read(c) // an error or other data, never a crash
+	}
+	zip.read(b[..b.len() / 2])
+	zip.read([]byte{})
+}
+
+type MathCase struct {
+	x     float
+	floor float
+	ceil  float
+	round float
+	trunc float
+	sqrt  Option<float>
+	sin   float
+	cos   float
+	exp   Option<float>
+	log   Option<float>
+	pow   Option<float>
+}
+
+func close(a, b float) bool {
+	d := a - b
+	if d < 0.0 {
+		d = -d
+	}
+	m := math.max(a, -a)
+	return d <= 1e-14 * math.max(m, 1e-300) || d < 1e-300
+}
+
+func testMath(t testing.T) {
+	for _, c := range load<[]MathCase>(t, "math.json").or([]MathCase{}) {
+		x := c.x
+		if math.floor(x) != c.floor || math.ceil(x) != c.ceil || math.round(x) != c.round || math.trunc(x) != c.trunc {
+			t.errorf("%v: floor %v ceil %v round %v trunc %v", x, math.floor(x), math.ceil(x), math.round(x), math.trunc(x))
+		}
+		if v := c.sqrt {
+			if math.sqrt(x) != v {
+				t.errorf("sqrt %v: %v, want %v", x, math.sqrt(x), v)
+			}
+		}
+		if !close(math.sin(x), c.sin) || !close(math.cos(x), c.cos) {
+			t.errorf("sin/cos %v: %v %v, want %v %v", x, math.sin(x), math.cos(x), c.sin, c.cos)
+		}
+		if v := c.exp {
+			if !close(math.exp(x), v) {
+				t.errorf("exp %v: %v, want %v", x, math.exp(x), v)
+			}
+		}
+		if v := c.log {
+			if !close(math.log(x), v) {
+				t.errorf("log %v: %v, want %v", x, math.log(x), v)
+			}
+		}
+		ax := math.max(x, -x)
+		if v := c.pow {
+			if !close(math.pow(ax, 1.5), v) {
+				t.errorf("pow %v: %v, want %v", ax, math.pow(ax, 1.5), v)
+			}
+		}
+	}
+	if math.abs(math.MIN_INT) != math.MIN_INT || math.abs(-5) != 5 || math.min(2, 3) != 2 || math.max("a", "b") != "b" {
+		t.error("abs/min/max")
+	}
+}
+
+// divFloor, divCeil, divRound and mod: against the float functions for small numbers, the identity
+// a == divFloor(a, b) * b + mod(a, b), the sign of mod, and exact results at the limits of int.
+func testIntegerDivision(t testing.T) {
+	for a := -40; a <= 40; a++ {
+		for b := -9; b <= 9; b++ {
+			if b == 0 {
+				continue
+			}
+			x := float(a) / float(b)
+			if math.divFloor(a, b) != int(math.floor(x)) || math.divCeil(a, b) != int(math.ceil(x)) || math.divRound(a, b) != int(math.round(x)) {
+				t.errorf("%d / %d: floor %d ceil %d round %d", a, b, math.divFloor(a, b), math.divCeil(a, b), math.divRound(a, b))
+			}
+			m := math.mod(a, b)
+			if math.divFloor(a, b) * b + m != a || (m != 0 && (m < 0) != (b < 0)) {
+				t.errorf("mod(%d, %d) = %d", a, b, m)
+			}
+		}
+	}
+	if math.divRound(math.MAX_INT, 2) != 4611686018427387904 || math.divRound(math.MIN_INT, 3) != -3074457345618258603 ||
+		math.divRound(math.MAX_INT, math.MIN_INT) != -1 || math.divFloor(math.MIN_INT, 7) != -1317624576693539402 ||
+		math.mod(math.MIN_INT, 7) != 6 || math.divCeil(math.MAX_INT, 2) != 4611686018427387904 {
+		t.error("the limits of int")
+	}
+	switch testing.catch(func() {
+		math.divCeil(1, 0)
+	}) {
+	case Some(msg):
+		if !strings.contains(msg, "math.divCeil: division by zero") {
+			t.error(msg)
+		}
+	case None:
+		t.error("no panic for a division by zero")
+	}
+}
+
+type Moment struct {
+	unix    int
+	nanos   int
+	year    int
+	month   int
+	day     int
+	hour    int
+	minute  int
+	second  int
+	weekday int
+	yearDay int
+	format  string
+	plus    string
+}
+
+type TimeData struct {
+	moments []Moment
+}
+
+func testTime(t testing.T) {
+	d := load<TimeData>(t, "time.json").or(TimeData{})
+	for _, m := range d.moments {
+		tm := time.unixNano(m.unix * time.SECOND + m.nanos).utc()
+		wd := m.weekday
+		if wd == 0 {
+			wd = 7 // (cgr: ISO, Monday is 1 and Sunday 7; Go: Sunday is 0)
+		}
+		got := []int{tm.year(), tm.month(), tm.day(), tm.hour(), tm.minute(), tm.second(), tm.weekday(), tm.yearDay(), tm.unix()}
+		want := []int{m.year, m.month, m.day, m.hour, m.minute, m.second, wd, m.yearDay, m.unix}
+		if !got.equals(want) {
+			t.errorf("%d: %v, want %v", m.unix, got, want)
+		}
+		f := tm.format("yyyy-MM-dd HH:mm:ss.SSS EEE MMMM")
+		if f != m.format {
+			t.errorf("%d: format %s, want %s", m.unix, f, m.format)
+		}
+		back := time.parseUTC("yyyy-MM-dd HH:mm:ss.SSS EEE MMMM", f) else err {
+			t.errorf("parse %s: %s", f, err)
+			continue
+		}
+		if back.unixNano() != tm.unixNano() {
+			t.errorf("parse %s: %v", f, back)
+		}
+		p := tm.addDate(1, 13, 40).format("yyyy-MM-dd HH:mm:ss")
+		if p != m.plus {
+			t.errorf("%d: addDate(1, 13, 40) %s, want %s", m.unix, p, m.plus)
+		}
+		dt := time.dateUTC(m.year, m.month, m.day, m.hour, m.minute, m.second)
+		if dt.unix() != m.unix {
+			t.errorf("dateUTC of %d: %d", m.unix, dt.unix())
+		}
+	}
+}
+
+// A Time is an int of nanoseconds (1677 up to 2262): beyond that, parse is an error and the constructors stop at the
+// first or last moment, instead of wrapping around.
+func testTimeRange(t testing.T) {
+	if time.parseUTC("yyyy-MM-dd", "3000-01-01").isOk() || time.parseUTC("yyyy-MM-dd", "1500-06-01").isOk() {
+		t.error("parse out of range")
+	}
+	if time.parseUTC("yyyy-MM-dd", "2262-01-01").isErr() || time.parseUTC("yyyy-MM-dd", "1700-01-01").isErr() {
+		t.error("parse inside the range")
+	}
+	late := time.dateUTC(9999, 12, 31, 0, 0, 0)
+	early := time.dateUTC(1, 1, 1, 0, 0, 0)
+	if late.year() != 2262 || early.year() != 1677 || time.unix(253402300799).utc().year() != 2262 || time.unix(-99999999999).utc().year() != 1677 {
+		t.errorf("clamped: %v %v", late, early)
+	}
+	if !early.before(late) {
+		t.error("order")
+	}
+}

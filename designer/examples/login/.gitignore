@@ -1,0 +1,6 @@
+build/
+*.c
+/login
+/login.exe
+frontend/node_modules/
+frontend/dist/

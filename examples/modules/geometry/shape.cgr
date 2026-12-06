@@ -1,0 +1,49 @@
+// Module shape: shapes and their areas. Everything is public, except what is marked private.
+
+type Circle struct {
+	r float
+}
+
+type Rectangle struct {
+	b, h float
+}
+
+// only usable inside this module
+private type Counter struct {
+	n int
+}
+
+func (c Circle) area() float {
+	return math.PI * sq(c.r)
+}
+
+func (r Rectangle) area() float {
+	return r.b * r.h
+}
+
+func (r Rectangle) scale(f float) {
+	r.b *= f
+	r.h *= f
+}
+
+func square(z float) Rectangle {
+	return Rectangle{b: z, h: z}
+}
+
+func sumAreas(cs []Circle, rs []Rectangle) float {
+	var t Counter
+	s := 0.0
+	for _, c := range cs {
+		s += c.area()
+		t.n++
+	}
+	for _, r := range rs {
+		s += r.area()
+		t.n++
+	}
+	return s
+}
+
+private func sq(x float) float {
+	return x * x
+}

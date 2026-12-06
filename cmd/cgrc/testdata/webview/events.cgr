@@ -1,0 +1,28 @@
+// Events (TestWebview): cgr.emit in the page reaches w.on (two listeners for one name), w.emit reaches cgr.on in the
+// page, and after w.off a name is no longer delivered.
+
+func main() {
+	w := webview.open("events", 300, 200) else err {
+		println(err)
+		return
+	}
+	got := make(chan string, 10)
+	w.on("hello", func(d json.Value) {
+		got <- "hello: " + d.encode()
+		w.emit("reply", json.str("pong " + d.get("n").encode()))
+	})
+	w.on("hello", func(d json.Value) {
+		got <- "second listener"
+	})
+	w.on("back", func(d json.Value) {
+		got <- "back: " + d.encode()
+	})
+	w.setHtml("<script>cgr.on('reply', d => cgr.emit('back', d)); cgr.emit('hello', {n: 1})</script>")
+	for i := 0; i < 3; i++ {
+		println(<-got)
+	}
+	w.off("hello")
+	w.eval("cgr.emit('hello', 2); cgr.emit('back', 'after off')")
+	println(<-got)
+	w.close()
+}

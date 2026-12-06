@@ -1,0 +1,168 @@
+// Template for a.sort(...) on a []T. The compiler makes a module of its own from it for every element type (and kind
+// of comparison). LESS(x, y) becomes x < y, x.less(y) or f(x, y); FPARAM and FARG are empty, or pass on the
+// comparison function f (for a.sort(f)). sort gives the array back, so that a.sort() can be used as a value.
+//
+// Not stable (the default): introsort, in place and without extra memory. Quicksort with the median of three as
+// pivot and a partition that spreads equal values over both sides; pieces of up to 16 elements with insertion sort; and
+// if the recursion gets too deep (an unlucky input), heapsort for that piece. That way it is always O(n log n).
+//
+// Stable: merge sort (equal elements keep their order), with a helper array of n/2 elements. A piece that is already
+// in order is not merged, so sorted input costs O(n).
+
+func sort(a []T FPARAM, stable bool) []T {
+	n := a.len()
+	if n < 2 {
+		return a
+	}
+	if stable {
+		var buf []T((n + 1) / 2)
+		for i := 0; i < (n + 1) / 2; i++ {
+			buf.append(a[i])
+		}
+		mergesort(a, buf, 0, n FARG)
+		return a
+	}
+	depth := 0
+	for k := n; k > 0; k >>= 1 {
+		depth += 2
+	}
+	introsort(a, 0, n, depth FARG)
+	return a
+}
+
+private func insertion(a []T, lo, hi int FPARAM) {
+	for i := lo + 1; i < hi; i++ {
+		x := a[i]
+		j := i
+		for j > lo && LESS(x, a[j - 1]) {
+			a[j] = a[j - 1]
+			j--
+		}
+		a[j] = x
+	}
+}
+
+private func swap(a []T, i, j int) {
+	t := a[i]
+	a[i] = a[j]
+	a[j] = t
+}
+
+private func introsort(a []T, lo, hi, depth int FPARAM) {
+	for hi - lo > 16 {
+		if depth == 0 {
+			heapsort(a, lo, hi FARG)
+			return
+		}
+		depth--
+		p := partition(a, lo, hi FARG)
+		// the smallest side recursively, the largest in this loop: the recursion stays O(log n) deep
+		if p - lo < hi - p - 1 {
+			introsort(a, lo, p, depth FARG)
+			lo = p + 1
+		} else {
+			introsort(a, p + 1, hi, depth FARG)
+			hi = p
+		}
+	}
+	insertion(a, lo, hi FARG)
+}
+
+// partition puts the pivot (the median of a[lo], a[mid] and a[hi-1]) in its place p, with nothing larger on the left
+// and nothing smaller on the right, and returns p.
+private func partition(a []T, lo, hi int FPARAM) int {
+	mid := lo + (hi - lo) / 2
+	if LESS(a[mid], a[lo]) {
+		swap(a, mid, lo)
+	}
+	if LESS(a[hi - 1], a[lo]) {
+		swap(a, hi - 1, lo)
+	}
+	if LESS(a[hi - 1], a[mid]) {
+		swap(a, hi - 1, mid)
+	}
+	swap(a, lo, mid)
+	pivot := a[lo]
+	i := lo + 1
+	j := hi - 1
+	for {
+		for i <= j && LESS(a[i], pivot) {
+			i++
+		}
+		for i <= j && LESS(pivot, a[j]) {
+			j--
+		}
+		if i >= j {
+			break
+		}
+		swap(a, i, j)
+		i++
+		j--
+	}
+	swap(a, lo, j)
+	return j
+}
+
+private func heapsort(a []T, lo, hi int FPARAM) {
+	n := hi - lo
+	for i := n / 2 - 1; i >= 0; i-- {
+		siftDown(a, lo, i, n FARG)
+	}
+	for e := n - 1; e > 0; e-- {
+		swap(a, lo, lo + e)
+		siftDown(a, lo, 0, e FARG)
+	}
+}
+
+private func siftDown(a []T, lo, i, n int FPARAM) {
+	for {
+		k := 2 * i + 1
+		if k >= n {
+			return
+		}
+		if k + 1 < n && LESS(a[lo + k], a[lo + k + 1]) {
+			k++
+		}
+		if !LESS(a[lo + i], a[lo + k]) {
+			return
+		}
+		swap(a, lo + i, lo + k)
+		i = k
+	}
+}
+
+private func mergesort(a, buf []T, lo, hi int FPARAM) {
+	if hi - lo <= 16 {
+		insertion(a, lo, hi FARG)
+		return
+	}
+	mid := lo + (hi - lo) / 2
+	mergesort(a, buf, lo, mid FARG)
+	mergesort(a, buf, mid, hi FARG)
+	if !LESS(a[mid], a[mid - 1]) {
+		return // the two halves are already in order together
+	}
+	// the left half into buf, then merge into a; with equal values the one from the left first (stable)
+	n := mid - lo
+	for i := 0; i < n; i++ {
+		buf[i] = a[lo + i]
+	}
+	i := 0
+	j := mid
+	k := lo
+	for i < n && j < hi {
+		if LESS(a[j], buf[i]) {
+			a[k] = a[j]
+			j++
+		} else {
+			a[k] = buf[i]
+			i++
+		}
+		k++
+	}
+	for i < n {
+		a[k] = buf[i]
+		i++
+		k++
+	}
+}

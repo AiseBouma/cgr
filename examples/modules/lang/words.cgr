@@ -1,0 +1,27 @@
+// Module words: a module of the standard library can also be imported under a name of its own (here str).
+import str "strings"
+
+type Tally struct {
+	word  string
+	count int
+}
+
+func countWords(sentence string) []Tally {
+	var r []Tally
+	for _, w := range str.split(str.lower(sentence), " ") {
+		if w.len() == 0 {
+			continue
+		}
+		found := false
+		for _, t := range r {
+			if t.word == w {
+				t.count++
+				found = true
+			}
+		}
+		if !found {
+			r.append(Tally{word: w, count: 1})
+		}
+	}
+	return r
+}

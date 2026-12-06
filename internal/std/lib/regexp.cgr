@@ -1,0 +1,1202 @@
+// regexp: regular expressions, with the syntax of Go (RE2) and Perl. Write a pattern between backquotes, so a \ needs
+// no escape. Matching takes time linear in the length of the text (no exponential backtracking): a Pike VM runs
+// all possibilities side by side and picks the leftmost match, with the priorities of Perl (greedy or lazy).
+//
+//	re := regexp.compile(`(\d+)-(\d+) (\w): (\w+)`)?
+//	g := re.groups("1-3 a: abcde").or([]string{})       // ["1-3 a: abcde" "1" "3" "a" "abcde"]
+//	re.findAll("a1 b22 c333")                           // with `\d+`: ["1" "22" "333"]
+//	re.replace("2026-11-21", "$3.$2.$1")                // with `(\d+)-(\d+)-(\d+)`: "21.11.2026"
+//
+// Syntax: . (any character but \n), [abc] [a-z] [^0-9] [[:alpha:]], \d \w \s \D \W \S (ASCII, as in Go), \pL \p{Lu}
+// \p{Ll} \pN \pP (letters, upper case, lower case in any script, digits 0-9, punctuation), ^ $ \A \z \b \B, groups (...),
+// (?:...), (?P<name>...) or (?<name>...), alternatives a|b, repetition * + ? {n} {n,} {n,m} and their lazy forms *?
+// +? ?? {n,m}?, flags (?i) (case does not matter), (?s) (. also matches \n), (?m) (^ and $ at every line), also as
+// (?i:...). Escapes \n \t \r \f \v \xFF \x{263A} and \ before any punctuation.
+
+// Regexp is a compiled regular expression; it can be used again and again (also by several coroutines).
+type Regexp struct {
+	source string
+	ops    []int // per instruction: the operation (OP_*)
+	args   []int // a character, a class (index in classes) or a capture slot
+	xs     []int // the target of JMP, and the first (preferred) one of SPLIT
+	ys     []int // the second target of SPLIT
+	cls    []Class
+	ncap   int      // the number of groups, without the whole match
+	names  []string // the names of the groups ("" for a group without a name); names[0] is the whole match
+	anchor bool     // the pattern starts with \A (or ^ without (?m)): only try at the start
+	// a match must start with a character of one of these instructions (CHAR or CLASS); skip positions where none
+	// fits. Only when canSkip: no empty match and no . or assertion in front.
+	firstOps  []int
+	firstArgs []int
+	canSkip   bool
+}
+
+// Class is a set of characters: [a-z0-9], \d, \pL, ... (for the library).
+type Class struct {
+	los, his []char // ranges
+	preds    []int  // character tests (P_*), negated when negs is true
+	negs     []bool
+	neg      bool // [^...]
+	fold     bool // (?i): case does not matter
+}
+
+private const (
+	OP_CHAR  = iota
+	OP_ANY   // any character but \n
+	OP_ANYNL // any character
+	OP_CLASS
+	OP_SPLIT
+	OP_JMP
+	OP_SAVE
+	OP_BOL    // ^ without (?m), \A
+	OP_EOL    // $ without (?m), \z
+	OP_BOLINE // ^ with (?m)
+	OP_EOLINE // $ with (?m)
+	OP_WORDB  // \b
+	OP_NWORDB // \B
+	OP_MATCH
+)
+
+private const (
+	P_DIGIT  = 1 + iota // \d: 0-9
+	P_WORD   // \w: 0-9 A-Z a-z _
+	P_SPACE  // \s: \t \n \f \r space
+	P_LETTER // \pL
+	P_UPPER  // \p{Lu}
+	P_LOWER  // \p{Ll}
+	P_NUMBER // \pN
+	P_PUNCT  // \pP
+)
+
+// ---------- parsing ----------
+
+// Node is a part of a parsed pattern (for the library).
+type Node struct {
+	kind  int // N_*
+	c     char
+	cls   int // N_CLASS: the index in the class list
+	subs  []Node
+	min   int
+	max   int // -1: no maximum
+	lazy  bool
+	group int // N_GROUP: the number of the group, 0: (?:...) without capture
+	flags int // N_ANY: with (?s); N_BOL, N_EOL: with (?m)
+}
+
+private const (
+	N_EMPTY = iota
+	N_CHAR
+	N_ANY
+	N_CLASS
+	N_CAT
+	N_ALT
+	N_REP
+	N_GROUP
+	N_BOL
+	N_EOL
+	N_BEGIN // \A
+	N_END   // \z
+	N_WORDB
+	N_NWORDB
+)
+
+private const (
+	F_FOLD  = 1
+	F_DOTNL = 2
+	F_MULTI = 4
+)
+
+private type Parser struct {
+	p     []char
+	i     int
+	flags int
+	ngrp  int
+	names []string
+	cls   []Class
+}
+
+// compile parses a regular expression. An error says what is wrong and where: regexp: missing ) at position 7 in
+// `(a|b`.
+func compile(pattern string) Result<Regexp, string> {
+	ps := Parser{p: []char(pattern), names: []string{""}}
+	root := ps.alt()?
+	if ps.i < ps.p.len() { // only a ) can stop alt early
+		return Err(ps.fail("unexpected )"))
+	}
+	re := Regexp{source: pattern, ncap: ps.ngrp, names: ps.names, cls: ps.cls}
+	re.emit(OP_SAVE, 0, 0, 0)
+	re.gen(root)?
+	re.emit(OP_SAVE, 1, 0, 0)
+	re.emit(OP_MATCH, 0, 0, 0)
+	re.anchor = startsAnchored(root)
+	re.canSkip = re.firstSet(0, make([]bool, re.ops.len()))
+	return Ok(re)
+}
+
+// mustCompile is compile for a pattern that is known to be right: an error is a panic.
+func mustCompile(pattern string) Regexp {
+	switch compile(pattern) {
+	case Ok(re):
+		return re
+	case Err(e):
+		panic(e)
+	}
+}
+
+// matches reports whether pattern matches somewhere in s (the pattern is compiled every time: compile it once for
+// more texts).
+func matches(pattern, s string) Result<bool, string> {
+	re := compile(pattern)?
+	return Ok(re.matches(s))
+}
+
+// escape returns s with a \ before every character that has a meaning in a pattern: escape("1+1=2?") is `1\+1=2\?`.
+func escape(s string) string {
+	var out []char
+	for _, c := range s {
+		if strings.contains(`\.+*?()|[]{}^$`, string(c)) {
+			out.append('\\')
+		}
+		out.append(c)
+	}
+	return string(out)
+}
+
+private func (ps Parser) fail(msg string) string {
+	return "regexp: " + msg + " at position " + strings.itoa(ps.i) + " in `" + string(ps.p) + "`"
+}
+
+private func (ps Parser) more() bool {
+	return ps.i < ps.p.len()
+}
+
+private func (ps Parser) peek() char {
+	if ps.i < ps.p.len() {
+		return ps.p[ps.i]
+	}
+	return char(0)
+}
+
+// alt: alternatives separated by |, up to a ) or the end.
+private func (ps Parser) alt() Result<Node, string> {
+	var subs []Node
+	for {
+		subs.append(ps.cat()?)
+		if !ps.more() || ps.peek() != '|' {
+			break
+		}
+		ps.i++
+	}
+	if subs.len() == 1 {
+		return Ok(subs[0])
+	}
+	return Ok(Node{kind: N_ALT, subs: subs})
+}
+
+// cat: a sequence of repeated atoms.
+private func (ps Parser) cat() Result<Node, string> {
+	var subs []Node
+	for ps.more() && ps.peek() != '|' && ps.peek() != ')' {
+		start := ps.i
+		atom := ps.atom()?
+		if atom.kind == N_EMPTY && ps.i > start && atom.group < 0 { // (?i): flags only
+			continue
+		}
+		subs.append(ps.repeat(atom)?)
+	}
+	if subs.len() == 1 {
+		return Ok(subs[0])
+	}
+	if subs.len() == 0 {
+		return Ok(Node{kind: N_EMPTY})
+	}
+	return Ok(Node{kind: N_CAT, subs: subs})
+}
+
+private func (ps Parser) repeat(atom Node) Result<Node, string> {
+	for ps.more() {
+		c := ps.peek()
+		min, max := 0, 0
+		if c == '*' {
+			min, max = 0, -1
+			ps.i++
+		} else if c == '+' {
+			min, max = 1, -1
+			ps.i++
+		} else if c == '?' {
+			min, max = 0, 1
+			ps.i++
+		} else if c == '{' {
+			save := ps.i
+			switch ps.counts() {
+			case Some(mm):
+				min, max = mm[0], mm[1]
+			case None:
+				ps.i = save
+				return Ok(atom) // not a repetition: { is a character (the caller reads it next)
+			}
+		} else {
+			return Ok(atom)
+		}
+		if atom.kind == N_EMPTY || atom.kind == N_BOL || atom.kind == N_EOL || atom.kind == N_BEGIN || atom.kind == N_END ||
+			atom.kind == N_WORDB || atom.kind == N_NWORDB {
+			return Err(ps.fail("nothing to repeat before " + string(c)))
+		}
+		if atom.kind == N_REP {
+			return Err(ps.fail("a repetition of a repetition (" + string(c) + " after a *, +, ? or {...}): put the first one in (?:...)"))
+		}
+		if max > 1000 || min > 1000 {
+			return Err(ps.fail("repetition count too large (at most 1000)"))
+		}
+		if max >= 0 && min > max {
+			return Err(ps.fail("invalid repetition {" + strings.itoa(min) + "," + strings.itoa(max) + "}"))
+		}
+		lazy := false
+		if ps.more() && ps.peek() == '?' {
+			lazy = true
+			ps.i++
+		}
+		atom = Node{kind: N_REP, subs: []Node{atom}, min: min, max: max, lazy: lazy}
+	}
+	return Ok(atom)
+}
+
+// counts reads {n}, {n,} or {n,m} after the {; None if it is not one.
+private func (ps Parser) counts() Option<[]int> {
+	ps.i++
+	min := ps.number()?
+	max := min
+	if ps.more() && ps.peek() == ',' {
+		ps.i++
+		if ps.more() && ps.peek() == '}' {
+			max = -1
+		} else {
+			max = ps.number()?
+		}
+	}
+	if !ps.more() || ps.peek() != '}' {
+		return None
+	}
+	ps.i++
+	return Some([]int{min, max})
+}
+
+private func (ps Parser) number() Option<int> {
+	start := ps.i
+	n := 0
+	for ps.more() && ps.peek().isDigit() && ps.i - start < 6 {
+		n = n * 10 + ps.peek().digit()
+		ps.i++
+	}
+	if ps.i == start {
+		return None
+	}
+	return Some(n)
+}
+
+// atom: a character, ., a class, an escape, a group or an anchor.
+private func (ps Parser) atom() Result<Node, string> {
+	c := ps.peek()
+	ps.i++
+	if c == '.' {
+		return Ok(Node{kind: N_ANY, flags: ps.flags})
+	}
+	if c == '^' {
+		if ps.flags & F_MULTI != 0 {
+			return Ok(Node{kind: N_BOL, flags: F_MULTI})
+		}
+		return Ok(Node{kind: N_BEGIN})
+	}
+	if c == '$' {
+		if ps.flags & F_MULTI != 0 {
+			return Ok(Node{kind: N_EOL, flags: F_MULTI})
+		}
+		return Ok(Node{kind: N_END})
+	}
+	if c == '[' {
+		return ps.bracket()
+	}
+	if c == '(' {
+		return ps.group()
+	}
+	if c == '\\' {
+		return ps.escape()
+	}
+	if c == '*' || c == '+' || c == '?' {
+		ps.i--
+		return Err(ps.fail("nothing to repeat before " + string(c)))
+	}
+	return Ok(ps.char(c))
+}
+
+// char: a node for character c (a class with both cases under (?i)).
+private func (ps Parser) char(c char) Node {
+	if ps.flags & F_FOLD != 0 && c.lower() != c.upper() {
+		return Node{kind: N_CLASS, cls: ps.addClass(Class{los: []char{c}, his: []char{c}, fold: true})}
+	}
+	return Node{kind: N_CHAR, c: c}
+}
+
+private func (ps Parser) addClass(cl Class) int {
+	ps.cls.append(cl)
+	return ps.cls.len() - 1
+}
+
+private func (ps Parser) group() Result<Node, string> {
+	saved := ps.flags
+	group := 0
+	if ps.more() && ps.peek() == '?' {
+		ps.i++
+		if ps.more() && (ps.peek() == 'P' || ps.peek() == '<') { // (?P<name>...) or (?<name>...)
+			if ps.peek() == 'P' {
+				ps.i++
+			}
+			if !ps.more() || ps.peek() != '<' {
+				return Err(ps.fail("expected < after (?P"))
+			}
+			ps.i++
+			start := ps.i
+			for ps.more() && (ps.peek().isLetter() || ps.peek().isDigit() || ps.peek() == '_') {
+				ps.i++
+			}
+			name := string(ps.p[start..ps.i])
+			if name == "" || !ps.more() || ps.peek() != '>' {
+				return Err(ps.fail("invalid group name"))
+			}
+			ps.i++
+			ps.ngrp++
+			group = ps.ngrp
+			ps.names.append(name)
+		} else { // flags: (?i) for the rest of the group, (?i:...) for this group
+			on := true
+			for {
+				if !ps.more() {
+					return Err(ps.fail("missing )"))
+				}
+				f := ps.peek()
+				ps.i++
+				if f == ')' {
+					return Ok(Node{kind: N_EMPTY, group: -1}) // the flags stay for what follows
+				}
+				if f == ':' {
+					break
+				}
+				if f == '-' {
+					on = false
+					continue
+				}
+				bit := 0
+				if f == 'i' {
+					bit = F_FOLD
+				} else if f == 's' {
+					bit = F_DOTNL
+				} else if f == 'm' {
+					bit = F_MULTI
+				} else {
+					ps.i--
+					return Err(ps.fail("unknown flag " + string(f) + " (i, s and m exist)"))
+				}
+				if on {
+					ps.flags = ps.flags | bit
+				} else {
+					ps.flags = ps.flags & ^bit
+				}
+			}
+		}
+	} else {
+		ps.ngrp++
+		group = ps.ngrp
+		ps.names.append("")
+	}
+	inner := ps.alt()?
+	if !ps.more() || ps.peek() != ')' {
+		return Err(ps.fail("missing )"))
+	}
+	ps.i++
+	ps.flags = saved
+	return Ok(Node{kind: N_GROUP, subs: []Node{inner}, group: group})
+}
+
+private func (ps Parser) escape() Result<Node, string> {
+	if !ps.more() {
+		return Err(ps.fail("\\ at the end of the pattern"))
+	}
+	c := ps.peek()
+	ps.i++
+	switch c {
+	case 'A':
+		return Ok(Node{kind: N_BEGIN})
+	case 'z':
+		return Ok(Node{kind: N_END})
+	case 'b':
+		return Ok(Node{kind: N_WORDB})
+	case 'B':
+		return Ok(Node{kind: N_NWORDB})
+	}
+	cl := Class{fold: ps.flags & F_FOLD != 0}
+	if ps.classEscape(c, cl)? {
+		return Ok(Node{kind: N_CLASS, cls: ps.addClass(cl)})
+	}
+	return Ok(ps.char(ps.escapedChar(c)?))
+}
+
+// classEscape adds \d \w \s \D \W \S \pL ... to cl; false if c is not one of them.
+private func (ps Parser) classEscape(c char, cl Class) Result<bool, string> {
+	pred := 0
+	neg := c.isUpper()
+	lc := c.lower()
+	if lc == 'd' {
+		pred = P_DIGIT
+	} else if lc == 'w' {
+		pred = P_WORD
+	} else if lc == 's' {
+		pred = P_SPACE
+	} else if lc == 'p' {
+		name := ""
+		if ps.more() && ps.peek() == '{' {
+			end := ps.i
+			for end < ps.p.len() && ps.p[end] != '}' {
+				end++
+			}
+			if end == ps.p.len() {
+				return Err(ps.fail("missing } after \\p{"))
+			}
+			name = string(ps.p[ps.i + 1..end])
+			ps.i = end + 1
+		} else if ps.more() {
+			name = string(ps.peek())
+			ps.i++
+		}
+		if name == "L" {
+			pred = P_LETTER
+		} else if name == "Lu" {
+			pred = P_UPPER
+		} else if name == "Ll" {
+			pred = P_LOWER
+		} else if name == "N" || name == "Nd" {
+			pred = P_NUMBER
+		} else if name == "P" {
+			pred = P_PUNCT
+		} else {
+			return Err(ps.fail("unknown character class \\p{" + name + "} (L, Lu, Ll, N and P exist)"))
+		}
+	} else {
+		return Ok(false)
+	}
+	cl.preds.append(pred)
+	cl.negs.append(neg)
+	return Ok(true)
+}
+
+// escapedChar: the character of \n, \t, \x41, \x{263A}, \. ...
+private func (ps Parser) escapedChar(c char) Result<char, string> {
+	switch c {
+	case 'n':
+		return Ok('\n')
+	case 't':
+		return Ok('\t')
+	case 'r':
+		return Ok('\r')
+	case 'f':
+		return Ok(char(12))
+	case 'v':
+		return Ok(char(11))
+	case '0':
+		return Ok(char(0))
+	case 'x':
+		digits := ""
+		if ps.more() && ps.peek() == '{' {
+			end := ps.i
+			for end < ps.p.len() && ps.p[end] != '}' {
+				end++
+			}
+			if end == ps.p.len() {
+				return Err(ps.fail("missing } after \\x{"))
+			}
+			digits = string(ps.p[ps.i + 1..end])
+			ps.i = end + 1
+		} else if ps.i + 2 <= ps.p.len() {
+			digits = string(ps.p[ps.i..ps.i + 2])
+			ps.i += 2
+		}
+		if digits == "" || digits.len() > 6 {
+			return Err(ps.fail("invalid \\x escape"))
+		}
+		n := 0
+		for _, d := range digits {
+			v := d.digit()
+			if v < 0 || v > 15 {
+				return Err(ps.fail("invalid \\x escape"))
+			}
+			n = n * 16 + v
+		}
+		return Ok(char(n))
+	}
+	if c.isPunct() || c == ' ' {
+		return Ok(c)
+	}
+	return Err(ps.fail("invalid escape \\" + string(c)))
+}
+
+// bracket: [abc], [^a-z], [[:alpha:]], [\d.], after the [.
+private func (ps Parser) bracket() Result<Node, string> {
+	cl := Class{fold: ps.flags & F_FOLD != 0}
+	if ps.more() && ps.peek() == '^' {
+		cl.neg = true
+		ps.i++
+	}
+	first := true
+	for {
+		if !ps.more() {
+			return Err(ps.fail("missing ]"))
+		}
+		c := ps.peek()
+		if c == ']' && !first {
+			ps.i++
+			break
+		}
+		first = false
+		ps.i++
+		if c == '[' && ps.more() && ps.peek() == ':' { // [:alpha:]
+			end := ps.i + 1
+			for end + 1 < ps.p.len() && !(ps.p[end] == ':' && ps.p[end + 1] == ']') {
+				end++
+			}
+			if end + 1 >= ps.p.len() {
+				return Err(ps.fail("missing :] after [:"))
+			}
+			name := string(ps.p[ps.i + 1..end])
+			ps.i = end + 2
+			posix(name, cl) else {
+				return Err(ps.fail("unknown class [:" + name + ":]"))
+			}
+			continue
+		}
+		lo := c
+		if c == '\\' {
+			if !ps.more() {
+				return Err(ps.fail("missing ]"))
+			}
+			e := ps.peek()
+			ps.i++
+			if ps.classEscape(e, cl)? {
+				continue
+			}
+			lo = ps.escapedChar(e)?
+		}
+		hi := lo
+		if ps.i + 1 < ps.p.len() && ps.peek() == '-' && ps.p[ps.i + 1] != ']' {
+			ps.i++
+			h := ps.peek()
+			ps.i++
+			if h == '\\' {
+				if !ps.more() {
+					return Err(ps.fail("missing ]"))
+				}
+				e := ps.peek()
+				ps.i++
+				h = ps.escapedChar(e)?
+			}
+			if h < lo {
+				return Err(ps.fail("invalid range " + string(lo) + "-" + string(h)))
+			}
+			hi = h
+		}
+		cl.los.append(lo)
+		cl.his.append(hi)
+	}
+	return Ok(Node{kind: N_CLASS, cls: ps.addClass(cl)})
+}
+
+// posix adds the class [:name:] to cl.
+private func posix(name string, cl Class) Option<bool> {
+	ranges := ""
+	pred := 0
+	switch name {
+	case "alpha":
+		ranges = "azAZ"
+	case "digit":
+		ranges = "09"
+	case "alnum":
+		ranges = "azAZ09"
+	case "upper":
+		ranges = "AZ"
+	case "lower":
+		ranges = "az"
+	case "xdigit":
+		ranges = "09afAF"
+	case "word":
+		pred = P_WORD
+	case "space":
+		pred = P_SPACE
+	case "punct":
+		pred = P_PUNCT
+	default:
+		return None
+	}
+	for i := 0; i + 1 < ranges.len(); i += 2 {
+		cl.los.append(ranges[i])
+		cl.his.append(ranges[i + 1])
+	}
+	if pred != 0 {
+		cl.preds.append(pred)
+		cl.negs.append(false)
+	}
+	return Some(true)
+}
+
+private func startsAnchored(n Node) bool {
+	if n.kind == N_BEGIN {
+		return true
+	}
+	if (n.kind == N_CAT || n.kind == N_GROUP) && n.subs.len() > 0 {
+		return startsAnchored(n.subs[0])
+	}
+	return false
+}
+
+// ---------- compiling to a program ----------
+
+private func (re Regexp) emit(op, arg, x, y int) int {
+	re.ops.append(op)
+	re.args.append(arg)
+	re.xs.append(x)
+	re.ys.append(y)
+	return re.ops.len() - 1
+}
+
+private func (re Regexp) gen(n Node) Result<bool, string> {
+	if re.ops.len() > 100000 {
+		return Err("regexp: the pattern is too large: `" + re.source + "`")
+	}
+	switch n.kind {
+	case N_EMPTY:
+	case N_CHAR:
+		re.emit(OP_CHAR, int(n.c), 0, 0)
+	case N_ANY:
+		if n.flags & F_DOTNL != 0 {
+			re.emit(OP_ANYNL, 0, 0, 0)
+		} else {
+			re.emit(OP_ANY, 0, 0, 0)
+		}
+	case N_CLASS:
+		re.emit(OP_CLASS, n.cls, 0, 0)
+	case N_CAT:
+		for _, s := range n.subs {
+			re.gen(s)?
+		}
+	case N_ALT: // SPLIT L1, next; L1: a; JMP end; next: SPLIT ... (the first alternative is preferred)
+		var jumps []int
+		for i, s := range n.subs {
+			if i < n.subs.len() - 1 {
+				sp := re.emit(OP_SPLIT, 0, 0, 0)
+				re.xs[sp] = re.ops.len()
+				re.gen(s)?
+				jumps.append(re.emit(OP_JMP, 0, 0, 0))
+				re.ys[sp] = re.ops.len()
+			} else {
+				re.gen(s)?
+			}
+		}
+		for _, j := range jumps {
+			re.xs[j] = re.ops.len()
+		}
+	case N_GROUP:
+		if n.group > 0 {
+			re.emit(OP_SAVE, 2 * n.group, 0, 0)
+		}
+		re.gen(n.subs[0])?
+		if n.group > 0 {
+			re.emit(OP_SAVE, 2 * n.group + 1, 0, 0)
+		}
+	case N_REP:
+		x := n.subs[0]
+		for i := 0; i < n.min; i++ {
+			re.gen(x)?
+		}
+		if n.max < 0 { // L: SPLIT body, end; body; JMP L (lazy: the other way round)
+			sp := re.emit(OP_SPLIT, 0, 0, 0)
+			re.gen(x)?
+			re.emit(OP_JMP, sp, sp, 0)
+			re.setSplit(sp, sp + 1, re.ops.len(), n.lazy)
+		} else {
+			var splits []int
+			for i := n.min; i < n.max; i++ {
+				splits.append(re.emit(OP_SPLIT, 0, 0, 0))
+				re.gen(x)?
+			}
+			for _, sp := range splits {
+				re.setSplit(sp, sp + 1, re.ops.len(), n.lazy)
+			}
+		}
+	case N_BOL:
+		re.emit(OP_BOLINE, 0, 0, 0)
+	case N_EOL:
+		re.emit(OP_EOLINE, 0, 0, 0)
+	case N_BEGIN:
+		re.emit(OP_BOL, 0, 0, 0)
+	case N_END:
+		re.emit(OP_EOL, 0, 0, 0)
+	case N_WORDB:
+		re.emit(OP_WORDB, 0, 0, 0)
+	case N_NWORDB:
+		re.emit(OP_NWORDB, 0, 0, 0)
+	}
+	return Ok(true)
+}
+
+// setSplit sets the targets of SPLIT sp: first `more` (more repetitions), then `done`; a lazy one the other way round.
+private func (re Regexp) setSplit(sp, more, done int, lazy bool) {
+	if lazy {
+		re.xs[sp], re.ys[sp] = done, more
+	} else {
+		re.xs[sp], re.ys[sp] = more, done
+	}
+}
+
+// firstSet collects the instructions that can consume the first character; false if a match can start otherwise.
+private func (re Regexp) firstSet(pc int, seen []bool) bool {
+	if seen[pc] {
+		return true
+	}
+	seen[pc] = true
+	switch re.ops[pc] {
+	case OP_JMP:
+		return re.firstSet(re.xs[pc], seen)
+	case OP_SPLIT:
+		return re.firstSet(re.xs[pc], seen) && re.firstSet(re.ys[pc], seen)
+	case OP_SAVE:
+		return re.firstSet(pc + 1, seen)
+	case OP_CHAR, OP_CLASS:
+		re.firstOps.append(re.ops[pc])
+		re.firstArgs.append(re.args[pc])
+		return true
+	}
+	return false
+}
+
+private func (re Regexp) canStart(c char) bool {
+	for i, op := range re.firstOps {
+		if re.step(op, re.firstArgs[i], c) {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------- matching: a Pike VM ----------
+
+private type Threads struct {
+	pcs  []int
+	caps [][]int
+}
+
+private type Machine struct {
+	re    Regexp
+	s     string
+	n     int
+	mark  []int // per instruction: the step in which it was added last
+	step  int
+	lists []Threads // two thread lists, used again at every position
+}
+
+private func (m Machine) add(l Threads, pc int, caps []int, pos int) {
+	if m.mark[pc] == m.step {
+		return
+	}
+	m.mark[pc] = m.step
+	re := m.re
+	switch re.ops[pc] {
+	case OP_JMP:
+		m.add(l, re.xs[pc], caps, pos)
+	case OP_SPLIT:
+		m.add(l, re.xs[pc], caps, pos)
+		m.add(l, re.ys[pc], caps, pos)
+	case OP_SAVE:
+		c := caps[..]
+		c[re.args[pc]] = pos
+		m.add(l, pc + 1, c, pos)
+	case OP_BOL:
+		if pos == 0 {
+			m.add(l, pc + 1, caps, pos)
+		}
+	case OP_EOL:
+		if pos == m.n {
+			m.add(l, pc + 1, caps, pos)
+		}
+	case OP_BOLINE:
+		if pos == 0 || m.s[pos - 1] == '\n' {
+			m.add(l, pc + 1, caps, pos)
+		}
+	case OP_EOLINE:
+		if pos == m.n || m.s[pos] == '\n' {
+			m.add(l, pc + 1, caps, pos)
+		}
+	case OP_WORDB, OP_NWORDB:
+		before := pos > 0 && isWord(m.s[pos - 1])
+		after := pos < m.n && isWord(m.s[pos])
+		if (before != after) == (re.ops[pc] == OP_WORDB) {
+			m.add(l, pc + 1, caps, pos)
+		}
+	default:
+		l.pcs.append(pc)
+		l.caps.append(caps)
+	}
+}
+
+// execAt finds the leftmost match that starts at or after start: the positions (in characters) of the match and its
+// groups, in pairs (-1 for a group that did not take part).
+private func (re Regexp) execAt(s string, start int) Option<[]int> {
+	return re.exec(re.machine(s), start)
+}
+
+private func (re Regexp) machine(s string) Machine {
+	m := Machine{re: re, s: s, n: s.len(), mark: make([]int, re.ops.len()), step: 1, lists: []Threads{Threads{}, Threads{}}}
+	for i := range m.mark {
+		m.mark[i] = -1
+	}
+	return m
+}
+
+// exec is execAt with a machine for s that can be used again (the steps only go up, so the marks stay valid).
+private func (re Regexp) exec(m Machine, start int) Option<[]int> {
+	s := m.s
+	n := m.n
+	m.step++
+	empty := make([]int, 2 * (re.ncap + 1))
+	for i := range empty {
+		empty[i] = -1
+	}
+	clist, nlist := m.lists[0], m.lists[1]
+	clist.pcs.truncate(0)
+	clist.caps.truncate(0)
+	var matched Option<[]int> = None
+	if re.anchor && start > 0 {
+		return None
+	}
+	for pos := start; pos <= n; pos++ {
+		if clist.pcs.len() == 0 && re.canSkip && matched.isNone() { // nothing alive: go to a place where a match can start
+			for pos < n && !re.canStart(s[pos]) {
+				pos++
+			}
+			if pos == n {
+				break
+			}
+		}
+		if matched.isNone() && (!re.anchor || pos == 0) { // a new attempt at pos, after the earlier ones
+			m.add(clist, 0, empty, pos)
+		}
+		if clist.pcs.len() == 0 {
+			if matched.isSome() || re.anchor {
+				break
+			}
+			m.step++
+			continue // nothing alive here (an assertion failed): try the next position
+		}
+		m.step++
+		nlist.pcs.truncate(0)
+		nlist.caps.truncate(0)
+		c := char(0)
+		if pos < n {
+			c = s[pos]
+		}
+		for i, pc := range clist.pcs {
+			op := re.ops[pc]
+			if op == OP_MATCH {
+				matched = Some(clist.caps[i])
+				break // the threads after this one have a lower priority
+			}
+			if pos < n && re.step(op, re.args[pc], c) {
+				m.add(nlist, pc + 1, clist.caps[i], pos + 1)
+			}
+		}
+		clist, nlist = nlist, clist
+		m.step++
+	}
+	return matched
+}
+
+private func (re Regexp) step(op, arg int, c char) bool {
+	if op == OP_CHAR {
+		return int(c) == arg
+	}
+	if op == OP_ANY {
+		return c != '\n'
+	}
+	if op == OP_ANYNL {
+		return true
+	}
+	if op == OP_CLASS {
+		return re.cls[arg].has(c)
+	}
+	return false
+}
+
+// has reports whether c belongs to the class.
+func (cl Class) has(c char) bool {
+	in := cl.hasExact(c)
+	if !in && cl.fold {
+		in = cl.hasExact(c.lower()) || cl.hasExact(c.upper())
+		if in && cl.neg { // [^a] with (?i) must also exclude A
+			return false
+		}
+	}
+	return in
+}
+
+private func (cl Class) hasExact(c char) bool {
+	in := false
+	for i, lo := range cl.los {
+		if c >= lo && c <= cl.his[i] {
+			in = true
+			break
+		}
+	}
+	for i := 0; !in && i < cl.preds.len(); i++ {
+		if pred(cl.preds[i], c) != cl.negs[i] {
+			in = true
+		}
+	}
+	return in != cl.neg
+}
+
+private func pred(p int, c char) bool {
+	switch p {
+	case P_DIGIT:
+		return c >= '0' && c <= '9'
+	case P_WORD:
+		return isWord(c)
+	case P_SPACE:
+		return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == char(12)
+	case P_LETTER:
+		return c.isLetter()
+	case P_UPPER:
+		return c.isUpper()
+	case P_LOWER:
+		return c.isLower()
+	case P_NUMBER:
+		return c.isDigit()
+	case P_PUNCT:
+		return c.isPunct()
+	}
+	return false
+}
+
+private func isWord(c char) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+// ---------- using it ----------
+
+// matches reports whether the pattern matches somewhere in s.
+func (re Regexp) matches(s string) bool {
+	return re.execAt(s, 0).isSome()
+}
+
+// find returns the leftmost match in s.
+func (re Regexp) find(s string) Option<string> {
+	caps := re.execAt(s, 0)?
+	return Some(strings.substr(s, caps[0], caps[1]))
+}
+
+// findIndex returns the position of the leftmost match: [start, end) in characters.
+func (re Regexp) findIndex(s string) Option<[]int> {
+	caps := re.execAt(s, 0)?
+	return Some([]int{caps[0], caps[1]})
+}
+
+// findAll returns every match, from left to right, without overlap.
+func (re Regexp) findAll(s string) []string {
+	var out []string
+	for _, caps := range re.all(s) {
+		out.append(strings.substr(s, caps[0], caps[1]))
+	}
+	return out
+}
+
+// groups returns the leftmost match and its groups: [whole match, group 1, group 2, ...]; a group that did not take
+// part is "".
+func (re Regexp) groups(s string) Option<[]string> {
+	caps := re.execAt(s, 0)?
+	return Some(texts(s, caps))
+}
+
+// groupsAll returns the groups of every match (see groups).
+func (re Regexp) groupsAll(s string) [][]string {
+	var out [][]string
+	for _, caps := range re.all(s) {
+		out.append(texts(s, caps))
+	}
+	return out
+}
+
+// named returns the named groups of the leftmost match: (?P<year>\d+) gives "year".
+func (re Regexp) named(s string) Option<map<string, string>> {
+	caps := re.execAt(s, 0)?
+	m := map<string, string>{}
+	g := texts(s, caps)
+	for i, name := range re.names {
+		if name != "" {
+			m[name] = g[i]
+		}
+	}
+	return Some(m)
+}
+
+// groupNames returns the names of the groups (index 0: the whole match; "" for a group without a name).
+func (re Regexp) groupNames() []string {
+	return re.names[..]
+}
+
+// groupCount returns the number of groups (without the whole match).
+func (re Regexp) groupCount() int {
+	return re.ncap
+}
+
+// replace replaces every match by repl, in which $1 or ${1} is group 1, ${name} a named group, $0 the whole match
+// and $$ a $.
+func (re Regexp) replace(s, repl string) string {
+	return re.replaceWith(s, func(g []string) string { return re.expand(repl, g) })
+}
+
+// replaceFunc replaces every match m by f(m).
+func (re Regexp) replaceFunc(s string, f func(string) string) string {
+	return re.replaceWith(s, func(g []string) string { return f(g[0]) })
+}
+
+// replaceGroups replaces every match by f(its groups) (see groups).
+func (re Regexp) replaceGroups(s string, f func([]string) string) string {
+	return re.replaceWith(s, f)
+}
+
+private func (re Regexp) replaceWith(s string, f func([]string) string) string {
+	var out []string
+	last := 0
+	for _, caps := range re.all(s) {
+		out.append(strings.substr(s, last, caps[0]))
+		out.append(f(texts(s, caps)))
+		last = caps[1]
+	}
+	out.append(strings.substr(s, last, s.len()))
+	return out.join("")
+}
+
+private func (re Regexp) expand(repl string, g []string) string {
+	var out []string
+	i := 0
+	n := repl.len()
+	for i < n {
+		c := repl[i]
+		if c != '$' || i + 1 >= n {
+			out.append(string(c))
+			i++
+			continue
+		}
+		d := repl[i + 1]
+		if d == '$' {
+			out.append("$")
+			i += 2
+			continue
+		}
+		name := ""
+		if d == '{' {
+			end := i + 2
+			for end < n && repl[end] != '}' {
+				end++
+			}
+			if end == n {
+				out.append(string(c))
+				i++
+				continue
+			}
+			name = strings.substr(repl, i + 2, end)
+			i = end + 1
+		} else {
+			end := i + 1
+			for end < n && repl[end].isDigit() {
+				end++
+			}
+			if end == i + 1 {
+				out.append(string(c))
+				i++
+				continue
+			}
+			name = strings.substr(repl, i + 1, end)
+			i = end
+		}
+		k := re.names.index(name)
+		if name != "" && name[0].isDigit() {
+			k = -1
+			if num := strings.atoi(name) {
+				k = num
+			}
+		}
+		if k >= 0 && k < g.len() {
+			out.append(g[k])
+		}
+	}
+	return out.join("")
+}
+
+// split splits s at every match: `\s*,\s*` splits "a , b,c" into ["a" "b" "c"] (as Go's Split).
+func (re Regexp) split(s string) []string {
+	var out []string
+	if s == "" {
+		return []string{""}
+	}
+	last := 0
+	end := 0
+	for _, caps := range re.all(s) {
+		end = caps[0]
+		if caps[1] != 0 { // an empty match at the start does not split
+			out.append(strings.substr(s, last, end))
+		}
+		last = caps[1]
+	}
+	if end != s.len() {
+		out.append(strings.substr(s, last, s.len()))
+	}
+	return out
+}
+
+// toString returns the pattern (println(re) shows it).
+func (re Regexp) toString() string {
+	return re.source
+}
+
+// all: the captures of every match, without overlap; an empty match right after a match does not count (as in Go).
+private func (re Regexp) all(s string) [][]int {
+	var out [][]int
+	pos := 0
+	prevEnd := -1
+	m := re.machine(s)
+	for pos <= s.len() {
+		caps := re.exec(m, pos) else {
+			break
+		}
+		if caps[1] == caps[0] && caps[0] == prevEnd {
+			pos = caps[0] + 1
+			continue
+		}
+		out.append(caps)
+		prevEnd = caps[1]
+		if caps[1] > caps[0] {
+			pos = caps[1]
+		} else {
+			pos = caps[1] + 1
+		}
+	}
+	return out
+}
+
+private func texts(s string, caps []int) []string {
+	var g []string
+	for i := 0; i + 1 < caps.len(); i += 2 {
+		if caps[i] >= 0 && caps[i + 1] >= 0 {
+			g.append(strings.substr(s, caps[i], caps[i + 1]))
+		} else {
+			g.append("")
+		}
+	}
+	return g
+}

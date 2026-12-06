@@ -1,0 +1,117 @@
+// The module os: files, directories and streams. Errors come back as a Result with a message in the language of the
+// user, so a function that does several things in a row can pass every error on with ?.
+
+// Note is one line of a notes file: "date;text".
+type Note struct {
+	date string
+	txt  string
+}
+
+// tempDir: a directory of our own for this example (in $TMPDIR, otherwise /tmp).
+func tempDir() string {
+	base := `/tmp`
+	switch os.getenv(`TMPDIR`) {
+	case Some(d):
+		base = d
+	case None:
+	}
+	return base + "/cgr-files-example"
+}
+
+// save writes the notes to a file, line by line, through a stream.
+func save(path string, notes []Note) Result<int, string> {
+	f := os.create(path)?
+	defer f.close()
+	n := 0
+	for note := range notes {
+		n += f.writeLine(note.date + ";" + note.txt)?
+	}
+	return Ok(n)
+}
+
+// load reads the notes back; a line without ';' is an error.
+func load(path string) Result<[]Note, string> {
+	f := os.open(path)?
+	defer f.close()
+	var notes []Note
+	for {
+		switch f.readLine() {
+		case Some(line):
+			i := strings.index(line, ";")
+			if i < 0 {
+				return Err("not a note: " + line)
+			}
+			notes.append(Note{date: strings.substr(line, 0, i), txt: strings.substr(line, i + 1, line.len())})
+		case None:
+			switch f.error() {
+			case Some(e):
+				return Err(e)
+			case None:
+			}
+			return Ok(notes)
+		}
+	}
+}
+
+// show writes to any stream (os.Writer): a file, or stdout.
+func show(w os.Writer, notes []Note) Result<bool, string> {
+	for i, note := range notes {
+		w.write(strings.itoa(i + 1) + ". " + note.txt + " (" + note.date + ")\n")?
+	}
+	return Ok(true)
+}
+
+func example(dir string) Result<bool, string> {
+	os.mkdirAll(dir + "/archive/2026")?
+	notes := []Note{{date: "2026-11-19", txt: "buy bread"}, {date: "2026-11-20", txt: "call Ann"}}
+	println("bytes written:", save(dir + "/notes.txt", notes)?)
+	os.appendFile(dir + "/notes.txt", "2026-11-21;water the plants\n")?
+
+	back := load(dir + "/notes.txt")?
+	show(os.stdout(), back)?
+
+	info := os.stat(dir + "/notes.txt")?
+	println(info.name, info.size, "bytes, directory:", info.isDir)
+	os.rename(dir + "/notes.txt", dir + "/archive/2026/notes.txt")?
+	println(os.listDir(dir)?, os.listDir(dir + "/archive/2026")?)
+
+	// the whole file at once
+	all := os.readFile(dir + "/archive/2026/notes.txt")?
+	println(strings.split(all, "\n").len() - 1, "lines,", all.size(), "bytes")
+
+	os.writeFile(dir + "/bad.txt", "no separator here\n")?
+	switch load(dir + "/bad.txt") {
+	case Ok(_):
+	case Err(e):
+		println("error:", e)
+	}
+	return Ok(true)
+}
+
+// clean removes what the example made (directories must be empty before they can be removed).
+func clean(dir string) {
+	for path := range []string{"/archive/2026/notes.txt", "/archive/2026", "/archive", "/bad.txt", ""} {
+		if os.exists(dir + path) {
+			os.remove(dir + path)
+		}
+	}
+}
+
+func main() {
+	dir := tempDir()
+	clean(dir)
+	switch example(dir) {
+	case Ok(_):
+	case Err(e):
+		println("error:", e)
+	}
+	clean(dir)
+	println("exists after cleaning:", os.exists(dir))
+	switch os.readFile(dir + "/notes.txt") {
+	case Ok(_):
+	case Err(e):
+		println(strings.replace(e, dir, "<dir>"))
+	}
+	// the standard streams: stderr for messages that are not output
+	os.stderr().writeLine("(this goes to stderr)")
+}

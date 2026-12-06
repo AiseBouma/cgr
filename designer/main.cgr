@@ -1,0 +1,33 @@
+// cgr GUI Designer: a drag-and-drop GUI designer (components, GUI, properties, as in Delphi and Visual Basic) for
+// cgr desktop apps, itself a cgr desktop app with a Svelte + TypeScript frontend.
+//
+// A design always belongs to a cgr app project: New creates one, Open opens one, Save stores the design in it and
+// generates its code (project/project.cgr and codegen/). The methods of backend.App are what the page can call
+// (frontend/src/backend.ts).
+//
+//	cgrc app dev      runs it with hot reload (the first time it runs npm install in frontend/)
+//	cgrc app build    builds it, in build/
+
+import "backend"
+
+func main() {
+	webview.setAssets(embed.dir("frontend/dist"))
+	w := webview.openWith(webview.Options{title: "cgr GUI Designer", width: 1280, height: 800, minWidth: 900, minHeight: 560}) else err {
+		println("cannot open the window:", err)
+		return
+	}
+	app := backend.App{w: w}
+	w.bindAll(app) else err {
+		println(err)
+		return
+	}
+	// The palettes that follow the system: the page shows the new colours when the system changes them.
+	w.onSystemColorsChange(func() {
+		w.emit("designer:syscolors", json.toValue(webview.systemColors()))
+	})
+	w.loadAsset("index.html") else err {
+		println(err)
+	}
+	w.wait()
+	app.stop() // (a cgrc app dev that is still running)
+}

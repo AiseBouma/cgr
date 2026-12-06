@@ -1,0 +1,12 @@
+// Numbers stay as in C after a window opened under a locale with a decimal comma (run by system_test.cgr under
+// LANG=nl_NL.UTF-8): gtk_init sets the locale of the environment.
+
+func main() {
+	println("before:", strings.atof("1.5"), fmt.sprintf("%.2f", 1.5), json.encode(2.5))
+	w := webview.open("x", 100, 100) else err {
+		println("no window:", err)
+		return
+	}
+	println("after:", strings.atof("1.5"), fmt.sprintf("%.2f %v", 1.5, 1.5), json.encode(2.5), 0.25)
+	w.close()
+}

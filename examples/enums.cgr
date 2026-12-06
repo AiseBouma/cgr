@@ -1,0 +1,94 @@
+// Enums: variants with data, an exhaustive switch, recursion (an expression tree), == for enums without data.
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+
+func area(s Shape) float {
+	switch s {
+	case Circle(r):
+		return 3.0 * r * r
+	case Rect(w, h):
+		return w * h
+	case Empty:
+		return 0.0
+	}
+}
+
+func (s Shape) name() string {
+	switch s {
+	case Circle(_):
+		return "circle"
+	case Rect(_, _), Empty:
+		return "other"
+	}
+}
+
+type Dir enum {
+	North
+	East
+	South
+	West
+}
+
+func turn(d Dir) Dir {
+	switch d {
+	case North:
+		return Dir.East
+	case East:
+		return Dir.South
+	case South:
+		return Dir.West
+	default:
+		return Dir.North
+	}
+}
+
+type Expr enum {
+	Num(n int)
+	Add(a, b Expr)
+	Mul(a, b Expr)
+	Neg(x Expr)
+}
+
+func eval(e Expr) int {
+	switch e {
+	case Num(n):
+		return n
+	case Add(a, b):
+		return eval(a) + eval(b)
+	case Mul(a, b):
+		return eval(a) * eval(b)
+	case Neg(x):
+		return 0 - eval(x)
+	}
+}
+
+func main() {
+	shapes := []Shape{Shape.Circle(1.0), Shape.Rect(2.0, 3.0), Shape.Empty}
+	for _, s := range shapes {
+		println(area(s), s.name())
+	}
+	d := Dir.North
+	for i := 0; i < 5; i++ {
+		d = turn(d)
+	}
+	println(d == Dir.East, d != Dir.West)
+	e := Expr.Add(Expr.Num(2), Expr.Mul(Expr.Num(3), Expr.Neg(Expr.Num(4))))
+	println(eval(e))
+	var def Shape
+	println(area(def))
+	counts := map<Dir, int>{}
+	counts[Dir.North] = 2
+	counts[Dir.North] += 1
+	counts[Dir.South] = 1
+	println(counts[Dir.North], counts.len())
+	show()
+}
+
+func show() {
+	println(Shape.Circle(1.5), Shape.Rect(2.0, 3.0), Shape.Empty, Dir.West)
+	fmt.printf("%v | %+v\n", Expr.Add(Expr.Num(1), Expr.Neg(Expr.Num(2))), Shape.Rect(1.0, 2.0))
+	println([]Dir{Dir.North, Dir.South}, map<Dir, int>{Dir.East: 1})
+}

@@ -1,0 +1,8 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; font-family: system-ui, sans-serif; background: #f6f8fa; }
+header, footer { display: flex; gap: .6em; align-items: center; padding: .5em .8em; }
+footer { font-size: .85em; color: #555; justify-content: space-between; }
+#file { color: #555; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+textarea { flex: 1; margin: 0 .8em; padding: .6em; font: 15px/1.5 ui-monospace, monospace; border: 1px solid #ccd; border-radius: 4px; resize: none; }
+button { padding: .3em .8em; }

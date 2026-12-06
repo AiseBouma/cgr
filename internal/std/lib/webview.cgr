@@ -1,0 +1,1605 @@
+// webview: windows with a web page, for programs with a user interface in HTML, CSS and JavaScript. Linux uses GTK
+// with WebKitGTK (to build: the package libwebkit2gtk-4.1-dev), Windows uses WebView2, the Edge engine that comes with
+// Windows 10 and 11.
+//
+//	w := webview.open("Hello", 800, 600)?
+//	w.setHtml("<h1>Hello from cgr</h1>")?
+//	w.wait() // until the user closes the window
+//
+// The page and the program talk to each other. bind makes a cgr function callable from JavaScript, as a function
+// that returns a Promise; eval runs JavaScript in the page and gives its value:
+//
+//	w.bind("add", func(args json.Value) Result<json.Value, string> {
+//		return Ok(json.integer(args.at(0).intOr(0) + args.at(1).intOr(0)))
+//	})?
+//	// in the page: const sum = await add(2, 3)
+//	n := w.eval("document.querySelectorAll('li').length")?.intOr(0)
+//
+// w.bindAll(app) binds every public method of a struct at once, as App.method(...) in the page; the compiler writes
+// the conversion of the arguments and results, and cgrc bindings main.cgr writes bindings.js, which describes them
+// for the editor (JSDoc):
+//
+//	type App struct { notes []Note }
+//	func (a App) add(title string, tags []string) Note { ... }
+//	func (a App) find(id int) Result<Note, string> { ... }   // Err rejects the Promise with the message
+//	w.bindAll(App{})?                                        // or w.bindAllAs("Notes", app)
+//	// in the page: const n = await App.add("first", ["a"]); n.title
+//
+// The parameters and results must be types that JSON can carry (numbers, strings, booleans, arrays, maps with
+// string keys, Option, structs of those, time.Time, json.Value); a Result must have a string error. An argument of
+// the wrong type rejects the Promise with a message that names the parameter.
+//
+// The windows run on a thread of their own. A call waits until the window has done it (setHtml and navigate until
+// the page has loaded), but only the calling coroutine waits: the other coroutines and the workers go on, so a program
+// can serve requests, compute or watch files while its window is open. Every function may be used from any coroutine,
+// also in a worker.
+
+// Options for openWith. The zero values give a resizable window of 800 x 600.
+type Options struct {
+	title       string
+	width       int  // in pixels (scaled on screens with scaling); 0: 800
+	height      int  // 0: 600
+	fixedSize   bool // the user cannot change the size
+	devTools    bool // the developer tools of the browser engine (right click, Inspect)
+	frameless   bool // no title bar and border: the page draws its own (see cgr.window and data-cgr-drag)
+	alwaysOnTop bool // above the other windows
+	hidden      bool // not shown until w.show()
+	minWidth    int  // the smallest size the user can make the page area (0: no limit)
+	minHeight   int
+	background  string // the colour behind the page, seen before it paints: "#1e1e1e" ("": white)
+	translucent bool   // a transparent page shows what is behind the window (see backdrop)
+	backdrop    string // Windows 11: "mica", "acrylic" or "tabbed" behind a translucent window ("": none)
+	theme       string // "light", "dark" or "" (as the system): the title bar (Windows), GTK's preference (Linux)
+}
+
+// Window is an open (or closed) window with a web view. The fields are for the library: use the methods.
+type Window struct {
+	handle       int
+	bindings     map<string, func(json.Value) Result<json.Value, string>>
+	listeners    map<string, []func(json.Value)>
+	actions      map<int, func()> // the menu items and shortcuts, by their number (1 ...)
+	menu         []MenuItem       // the menu of the window (setMenu)
+	shortcuts    []MenuItem       // the shortcuts without a menu item (shortcut)
+	nextAction   int
+	popupActions map<int, func()> // the items of the context menu that is shown (100001 ...)
+	nextPopup    int
+	trayActions  map<int, func()> // the items of the menu of the tray icon (200001 ...)
+	nextTray     int
+	trayClick    func()
+	assetHandler func(AssetRequest) AssetResponse // (setAssetHandler)
+	hasHandler   bool
+	assetsOn     bool   // the requests for assets that are not there come to this window (cgr:asset)
+	devServer    string // cgrc app dev: the address of the dev server of the frontend (CGR_DEV_SERVER), or ""
+	dispatching  bool   // a coroutine receives the calls of the page (see bind)
+}
+
+// open opens a window with an empty page.
+func open(title string, width, height int) Result<Window, string> {
+	return openWith(Options{title: title, width: width, height: height})
+}
+
+// openWith opens a window with the given options. It is an error when there is no display, or on Windows when the
+// WebView2 runtime is not installed.
+func openWith(o Options) Result<Window, string> {
+	width := o.width
+	if width <= 0 {
+		width = 800
+	}
+	height := o.height
+	if height <= 0 {
+		height = 600
+	}
+	flags := 0
+	if o.frameless {
+		flags += 1
+	}
+	if o.alwaysOnTop {
+		flags += 2
+	}
+	if o.hidden {
+		flags += 4
+	}
+	if o.translucent {
+		flags += 8
+	}
+	switch o.theme {
+	case "":
+	case "light":
+		flags += 16
+	case "dark":
+		flags += 32
+	default:
+		return Err("theme is \"light\", \"dark\" or \"\" (as the system), not \"" + o.theme + "\"")
+	}
+	switch o.backdrop {
+	case "":
+	case "mica":
+		flags += 64
+	case "acrylic":
+		flags += 128
+	case "tabbed":
+		flags += 192
+	default:
+		return Err("backdrop is \"mica\", \"acrylic\", \"tabbed\" or \"\", not \"" + o.backdrop + "\"")
+	}
+	if o.background != "" && !isColor(o.background) {
+		return Err("background is a colour as \"#rrggbb\" or \"#rrggbbaa\", not \"" + o.background + "\"")
+	}
+	h := sysOpen(oneLine(o.title) + "\n" + o.background, width, height, o.fixedSize, o.devTools, flags, o.minWidth, o.minHeight)
+	if h == 0 {
+		return Err(lastError())
+	}
+	w := Window{handle: h, trayClick: nothing, assetHandler: noAsset}
+	dev := os.getenv("CGR_DEV_ASSETS").or("")
+	w.devServer = os.getenv("CGR_DEV_SERVER").or("")
+	if dev != "" || w.devServer != "" { // cgrc app dev: the console of the page in the terminal
+		w.onConsole(func(level, text string) {
+			os.stderr().writeLine("[page " + level + "] " + text)
+		})
+	}
+	if w.devServer != "" { // cgrc app dev with a dev server (Vite, ...): the assets come from it
+		enableAssets(w)
+	}
+	return Ok(w)
+}
+
+// isColor: "#rrggbb" or "#rrggbbaa"
+private func isColor(c string) bool {
+	if !strings.hasPrefix(c, "#") || (c.len() != 7 && c.len() != 9) {
+		return false
+	}
+	for _, ch := range strings.trimPrefix(c, "#") {
+		if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// the commands of sysCall (CGR_WV_HTML ... in runtime.h)
+private const (
+	opHtml       = 1
+	opURL        = 2
+	opTitle      = 3
+	opSize       = 4
+	opClose      = 5
+	opPageTitle  = 6
+	opWait       = 7
+	opBind       = 8
+	opEval       = 9
+	opNext       = 10
+	opReply      = 11
+	opOpenFile   = 12
+	opSaveFile   = 13
+	opFolder     = 14
+	opMessage    = 15
+	opWindow     = 16
+	opMenu       = 17
+	opClipGet    = 18
+	opClipSet    = 19
+	opScreens    = 20
+	opAsk        = 21
+	opPopup      = 22
+	opAssetReply = 23
+	opTray       = 24
+	opNotify     = 25
+	opDark       = 26
+	opIcon       = 27
+	opPdf        = 28
+	opSysColors  = 29
+)
+
+private func call(w Window, op int, s string, a int, b int) Result<bool, string> {
+	if !sysCall(w.handle, op, s, a, b) {
+		return Err(lastError())
+	}
+	return Ok(true)
+}
+
+// setHtml shows a page made of html, and returns when it has loaded. Links and resources in it should be full URLs
+// (https://..., file:///...). On Windows the page may be at most 2 MB; use loadFile for more.
+func (w Window) setHtml(html string) Result<bool, string> {
+	return call(w, opHtml, html, 0, 0)
+}
+
+// navigate shows the page at url (https://..., http://..., file:///...), and returns when it has loaded, or with the
+// reason why it could not be loaded.
+func (w Window) navigate(url string) Result<bool, string> {
+	if !hasScheme(url) {
+		return Err("not a URL (it needs a scheme such as https:// or file:///): " + url)
+	}
+	return call(w, opURL, url, 0, 0)
+}
+
+// hasScheme: does s start with a scheme (letters, digits, + - . after a letter) and a colon?
+private func hasScheme(s string) bool {
+	for i, c := range s {
+		if c == ':' {
+			return i > 0
+		}
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+		if !letter && (i == 0 || !(c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.')) {
+			return false
+		}
+	}
+	return false
+}
+
+// loadFile shows a local HTML file (a path relative to the working directory, or absolute); the files it refers to
+// with relative paths (style.css, app.js, images) are loaded from the same directory.
+func (w Window) loadFile(file string) Result<bool, string> {
+	p := file
+	if !path.isAbs(p) {
+		switch os.workingDir() {
+		case Ok(wd):
+			p = path.join(wd, p)
+		case Err(e):
+			return Err(e)
+		}
+	}
+	if !os.exists(p) {
+		return Err("no such file: " + p)
+	}
+	return w.navigate(fileURL(p))
+}
+
+// fileURL makes a file:// URL of an absolute path: file:///home/ann/a.html, file:///C:/Users/ann/a.html.
+private func fileURL(p string) string {
+	s := ""
+	for _, c := range p {
+		switch c {
+		case ' ':
+			s += "%20"
+		case '%':
+			s += "%25"
+		case '#':
+			s += "%23"
+		case '?':
+			s += "%3F"
+		case '\\':
+			s += "/"
+		default:
+			s += c
+		}
+	}
+	if !strings.hasPrefix(s, "/") {
+		s = "/" + s
+	}
+	return "file://" + s
+}
+
+// ---------- printing ----------
+
+// print prints what the window shows, with the print dialog of the system (the page itself can call window.print()).
+// CSS of the page with @media print chooses what goes on paper: @media print { button { display: none } }.
+func (w Window) print() Result<bool, string> {
+	w.eval("setTimeout(function () { window.print() })")?
+	return Ok(true)
+}
+
+// printHtml prints a document the program made (a complete HTML page, for example from the module template), with the
+// print dialog of the system; the window keeps showing what it shows. The document sets up the paper with CSS:
+// @page { size: A4; margin: 15mm }, break-before: page, a <thead> repeated on every page. Pictures and styles must be
+// in the document itself (data: URLs, <style>) or full URLs.
+func (w Window) printHtml(html string) Result<bool, string> {
+	js := "(function (html) { var f = document.createElement('iframe'); f.setAttribute('aria-hidden', 'true'); " +
+		"f.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:600px;border:0'; " +
+		"f.onload = function () { setTimeout(function () { f.contentWindow.focus(); f.contentWindow.print(); " +
+		"setTimeout(function () { f.remove() }, 1000) }, 50) }; f.srcdoc = html; document.body.appendChild(f) })(" +
+		json.str(html).encode() + ")"
+	w.eval(js)?
+	return Ok(true)
+}
+
+// savePdf writes a document the program made (a complete HTML page, as for printHtml) as a PDF file at path, without a
+// dialog: on the paper of the system (A4, or Letter where that is used), with the backgrounds of the document. It
+// returns when the file is written. It needs no window of its own: the document is laid out in a hidden one.
+func savePdf(html, path string) Result<bool, string> {
+	v := openWith(Options{title: "PDF", width: 900, height: 700, hidden: true})?
+	defer v.close()
+	v.setHtml(html)?
+	return call(v, opPdf, path, 0, 0)
+}
+
+// setIcon gives the window an icon (a PNG image, such as embed.file("appicon.png")): in its title bar, the taskbar and
+// the window switcher. Without it a window shows the icon of the program (on Windows the one cgrc app build puts in
+// the .exe).
+func (w Window) setIcon(png []byte) Result<bool, string> {
+	if !sysCallData(w.handle, opIcon, "", 0, 0, png) {
+		return Err(lastError())
+	}
+	return Ok(true)
+}
+
+// setTitle changes the title of the window.
+func (w Window) setTitle(title string) Result<bool, string> {
+	return call(w, opTitle, title, 0, 0)
+}
+
+// setSize changes the size of the page area of the window (in pixels, as in Options).
+func (w Window) setSize(width, height int) Result<bool, string> {
+	return call(w, opSize, "", width, height)
+}
+
+// pageTitle gives the title of the page that is shown (its <title>).
+func (w Window) pageTitle() Result<string, string> {
+	if !sysCall(w.handle, opPageTitle, "", 0, 0) {
+		return Err(lastError())
+	}
+	return Ok(lastResult())
+}
+
+// isOpen reports whether the window is still open.
+func (w Window) isOpen() bool {
+	return w.handle != 0 && sysIsOpen(w.handle)
+}
+
+// close closes the window (nothing happens if it is already closed). A coroutine that waits for it (wait) goes on.
+func (w Window) close() {
+	if w.handle != 0 {
+		sysCall(w.handle, opClose, "", 0, 0)
+	}
+}
+
+// wait waits until the window has been closed: by the user, or by close in another coroutine.
+func (w Window) wait() {
+	if w.handle != 0 {
+		sysCall(w.handle, opWait, "", 0, 0)
+	}
+}
+
+// bind makes f callable from JavaScript in this window as name (a.b.c makes nested objects: window.a.b.c), in the
+// page that is shown and in every page loaded later. f gets the arguments of the call as a JSON array, and gives the
+// value the Promise resolves to, or an error (the Promise is rejected with an Error with that message):
+//
+//	const total = await add(2, 3)        // resolved with the value of Ok
+//	try { await save(text) } catch (e) { e.message }   // rejected with the message of Err
+//
+// Every call runs f in a coroutine of its own (in the worker that called bind), so a slow f does not stop the window,
+// the other calls or the program; f may use the window itself (eval, setTitle). A panic in f rejects the Promise. Any
+// page shown in the window can call f: be careful with navigate to pages you do not control.
+func (w Window) bind(name string, f func(json.Value) Result<json.Value, string>) Result<bool, string> {
+	if !bindName(name) {
+		return Err("not a valid name for JavaScript: \"" + name + "\"")
+	}
+	w.bindings[name] = f
+	call(w, opBind, name, 0, 0)?
+	listen(w)
+	return Ok(true)
+}
+
+// bindName: names of JavaScript separated by dots (letters, digits, _ and $, not starting with a digit).
+private func bindName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, part := range strings.split(name, ".") {
+		if part == "" || (part[0] >= '0' && part[0] <= '9') {
+			return false
+		}
+		for _, c := range part {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '$') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// dispatch receives the calls of the page while the window is open, each one answered by a coroutine of its own.
+// on calls f for every event name that the page sends with cgr.emit(name, data); f gets the data (json.null() without it),
+// each time in a coroutine of its own. Several functions may listen to the same name.
+func (w Window) on(name string, f func(json.Value)) {
+	if !w.listeners.has(name) {
+		var fs []func(json.Value)
+		w.listeners[name] = fs
+	}
+	w.listeners[name].append(f)
+	listen(w)
+}
+
+// off removes the functions that listen to name.
+func (w Window) off(name string) {
+	w.listeners.delete(name)
+}
+
+// once calls f for the next event name from the page only.
+func (w Window) once(name string, f func(json.Value)) {
+	w.onMultiple(name, 1, f)
+}
+
+// onMultiple calls f for the next times events name from the page, and then no more.
+func (w Window) onMultiple(name string, times int, f func(json.Value)) {
+	left := times
+	w.on(name, func(d json.Value) {
+		if left > 0 {
+			left--
+			f(d)
+		}
+	})
+}
+
+// emit sends an event to the page: the functions registered there with cgr.on(name, f) are called with data.
+// It returns as soon as the window has the event.
+func (w Window) emit(name string, data json.Value) Result<bool, string> {
+	js := strings.replace(strings.replace(data.encode(), " ", "\\u2028"), " ", "\\u2029")
+	return call(w, opReply, "window.__cgr&&window.__cgr.event(" + json.encode(name) + "," + js + ")", 0, 0)
+}
+
+// listen starts the coroutine that receives the calls and events of the page (once per window).
+private func listen(w Window) {
+	if !w.dispatching {
+		w.dispatching = true
+		run dispatch(w)
+	}
+}
+
+private func dispatch(w Window) {
+	for sysCall(w.handle, opNext, "", 0, 0) {
+		run answer(w, lastResult())
+	}
+}
+
+// Answer is the state of one call: replied is set once the Promise has been settled.
+private type Answer struct {
+	w       Window
+	id      int
+	name    string
+	replied bool
+}
+
+private func answer(w Window, msg string) {
+	m := json.parse(msg) else {
+		return
+	}
+	if m.get("event").stringOr("") == "cgr:menu" { // a menu item, a shortcut, an item of a context menu or of the tray
+		id := m.get("data").intOr(0)
+		actions := w.actions
+		if id > 200000 {
+			actions = w.trayActions
+		} else if id > 100000 {
+			actions = w.popupActions
+		}
+		switch actions.get(id) {
+		case Some(f):
+			f()
+		case None:
+		}
+		return
+	}
+	if m.get("event").stringOr("") == "cgr:tray" { // a click on the tray icon
+		w.trayClick()
+		return
+	}
+	if m.has("event") { // cgr.emit(name, data) in the page
+		switch w.listeners.get(m.get("event").stringOr("")) {
+		case Some(fs):
+			for _, f := range fs {
+				run f(m.get("data"))
+			}
+		case None:
+		}
+		return
+	}
+	name := m.get("name").stringOr("")
+	a := Answer{w: w, id: m.get("id").intOr(0), name: name}
+	defer settleAfterPanic(a)
+	sysCatch() // a panic stops this coroutine: its message goes to the Promise (and to stderr)
+	switch w.bindings.get(name) {
+	case Some(f):
+		switch f(m.get("args")) {
+		case Ok(v):
+			settle(a, true, v.encode())
+		case Err(e):
+			settle(a, false, json.encode(e))
+		}
+	case None:
+		settle(a, false, json.encode("no cgr function is bound as " + name))
+	}
+}
+
+// settle runs window.__cgr.done(id, ok, value) in the page (value is JSON, which is JavaScript too, apart from two
+// line separators that JavaScript strings could not contain before ES2019).
+private func settle(a Answer, ok bool, value string) {
+	a.replied = true
+	okText := "false"
+	if ok {
+		okText = "true"
+	}
+	js := strings.replace(strings.replace(value, " ", "\\u2028"), " ", "\\u2029")
+	sysCall(a.w.handle, opReply, "window.__cgr&&window.__cgr.done(" + strings.itoa(a.id) + "," + okText + "," + js + ")", 0, 0)
+}
+
+private func settleAfterPanic(a Answer) {
+	if !a.replied {
+		msg := sysCaught()
+		os.stderr().writeLine("panic: " + msg + " [in " + a.name + ", called from JavaScript]")
+		settle(a, false, json.encode("panic: " + msg))
+	}
+}
+
+// playSound plays a sound in the page of the window (with its audio, so the window must be open; it may be hidden):
+// src is a sound file (WAV, MP3, OGG, FLAC, M4A, ...: read now, so the page needs no access to it) or a URL the page can
+// load (cgr://app/sounds/ping.wav from the assets of an app, https://...). It returns at once; the sound plays on.
+// Several sounds play at the same time. An error for a file that cannot be read; a sound the page cannot decode
+// is reported in the console of the page.
+func (w Window) playSound(src string) Result<bool, string> {
+	return w.playSoundWith(src, 1.0, false)
+}
+
+// playSoundWith is playSound with a volume (0 to 1) and, with loop, over and over until stopSounds.
+func (w Window) playSoundWith(src string, volume float, loop bool) Result<bool, string> {
+	url := src
+	if !strings.contains(src, "://") && !strings.hasPrefix(src, "data:") {
+		data := os.readBytes(src)?
+		url = "data:" + soundType(src) + ";base64," + base64.encode(data)
+	}
+	v := math.max(0.0, math.min(volume, 1.0))
+	js := "(function (src, v, loop) { var s = window.__cgrSounds || (window.__cgrSounds = []); var a = new Audio(src); " +
+		"a.volume = v; a.loop = loop; s.push(a); a.onended = function () { var i = s.indexOf(a); if (i >= 0) s.splice(i, 1) }; " +
+		"var p = a.play(); if (p && p.catch) p.catch(function (e) { console.error('playSound: ' + e) }); return true })(" +
+		json.encode(url) + ", " + json.encode(v) + ", " + json.encode(loop) + ")"
+	w.eval(js)?
+	return Ok(true)
+}
+
+// stopSounds stops every sound that playSound started in this window.
+func (w Window) stopSounds() Result<bool, string> {
+	w.eval("(window.__cgrSounds || []).forEach(function (a) { a.pause() }); window.__cgrSounds = []; true")?
+	return Ok(true)
+}
+
+// soundType: the media type of a sound file, by its extension.
+private func soundType(file string) string {
+	switch strings.lower(path.ext(file)) {
+	case ".mp3":
+		return "audio/mpeg"
+	case ".ogg", ".oga", ".opus":
+		return "audio/ogg"
+	case ".flac":
+		return "audio/flac"
+	case ".m4a", ".aac", ".mp4":
+		return "audio/mp4"
+	case ".webm":
+		return "audio/webm"
+	}
+	return "audio/wav"
+}
+
+// eval runs JavaScript in the page and gives its value (converted with JSON.stringify: numbers, strings, booleans,
+// arrays and plain objects; undefined becomes JSON null). An exception is an error with its message. A Promise is not
+// waited for: let the script call a bound function with the result instead.
+func (w Window) eval(js string) Result<json.Value, string> {
+	wrapped := "(function(){try{var v=(0,eval)(" + json.encode(js) + ");return JSON.stringify({ok:true,v:v===undefined?null:v})}" +
+		"catch(e){return JSON.stringify({ok:false,e:String(e&&e.message||e)})}})()"
+	if !sysCall(w.handle, opEval, wrapped, 0, 0) {
+		return Err(lastError())
+	}
+	r := json.parse(lastResult()) else err {
+		return Err("eval: " + err)
+	}
+	if !r.get("ok").boolOr(false) {
+		return Err(r.get("e").stringOr("the script failed"))
+	}
+	return Ok(r.get("v"))
+}
+
+// ---------- the window ----------
+
+// Bounds are the place of the window on the screen and the size of its page area, in pixels.
+type Bounds struct {
+	x      int
+	y      int
+	width  int
+	height int
+}
+
+// windowOp: an operation of the window (see cgr_wv_winop in runtime.h).
+private func windowOp(w Window, op string, a int, b int) Result<bool, string> {
+	return call(w, opWindow, op, a, b)
+}
+
+private func flagBit(on bool) int {
+	if on {
+		return 1
+	}
+	return 0
+}
+
+// setPosition moves the window (its top left corner) to x, y on the screen.
+func (w Window) setPosition(x, y int) Result<bool, string> {
+	return windowOp(w, "pos", x, y)
+}
+
+// center puts the window in the middle of its screen.
+func (w Window) center() Result<bool, string> {
+	return windowOp(w, "center", 0, 0)
+}
+
+// setMinSize sets the smallest size the user can give the page area (0: no limit).
+func (w Window) setMinSize(width, height int) Result<bool, string> {
+	return windowOp(w, "minsize", width, height)
+}
+
+// setMaxSize sets the largest size the user can give the page area (0: no limit).
+func (w Window) setMaxSize(width, height int) Result<bool, string> {
+	return windowOp(w, "maxsize", width, height)
+}
+
+// maximize maximizes the window.
+func (w Window) maximize() Result<bool, string> {
+	return windowOp(w, "maximize", 0, 0)
+}
+
+// minimize minimizes the window.
+func (w Window) minimize() Result<bool, string> {
+	return windowOp(w, "minimize", 0, 0)
+}
+
+// restore gives a maximized or minimized window its normal size again.
+func (w Window) restore() Result<bool, string> {
+	return windowOp(w, "restore", 0, 0)
+}
+
+// toggleMaximize switches between maximized and not.
+func (w Window) toggleMaximize() Result<bool, string> {
+	return windowOp(w, "togglemax", 0, 0)
+}
+
+// setFullscreen shows the page on the whole screen, or not.
+func (w Window) setFullscreen(on bool) Result<bool, string> {
+	return windowOp(w, "fullscreen", flagBit(on), 0)
+}
+
+// setAlwaysOnTop keeps the window above the others, or not.
+func (w Window) setAlwaysOnTop(on bool) Result<bool, string> {
+	return windowOp(w, "top", flagBit(on), 0)
+}
+
+// hide hides the window (it stays open).
+func (w Window) hide() Result<bool, string> {
+	return windowOp(w, "hide", 0, 0)
+}
+
+// show shows a hidden window again and brings it to the front.
+func (w Window) show() Result<bool, string> {
+	return windowOp(w, "show", 0, 0)
+}
+
+// focus brings the window to the front.
+func (w Window) focus() Result<bool, string> {
+	return windowOp(w, "focus", 0, 0)
+}
+
+// bounds gives the place of the window and the size of its page area.
+func (w Window) bounds() Result<Bounds, string> {
+	call(w, opWindow, "bounds", 0, 0)?
+	n := strings.ints(lastResult())
+	if n.len() != 4 {
+		return Err("the window has no size")
+	}
+	return Ok(Bounds{x: n[0], y: n[1], width: n[2], height: n[3]})
+}
+
+// state gives "normal", "maximized", "minimized", "fullscreen" or "hidden".
+func (w Window) state() Result<string, string> {
+	call(w, opWindow, "state", 0, 0)?
+	return Ok(lastResult())
+}
+
+// ---------- the life of the window ----------
+
+// onClose asks f when the user closes the window (the close button, Alt+F4, or cgr.window.close() in the page):
+// the window only closes when f gives true. f runs in a coroutine of its own, and may ask the user (w.confirm).
+// w.close() in the program always closes.
+func (w Window) onClose(f func() bool) {
+	w.on("cgr:close", func(d json.Value) {
+		if f() {
+			w.close()
+		}
+	})
+	windowOp(w, "closehook", 1, 0)
+}
+
+// onDomReady calls f with the address of every page whose document is ready (DOMContentLoaded), before its images
+// and the rest have loaded.
+func (w Window) onDomReady(f func(string)) {
+	w.on("cgr:domready", func(d json.Value) {
+		f(d.stringOr(""))
+	})
+	windowOp(w, "ready", 1, 0)
+}
+
+// onFileDrop calls f with the paths (with /) of the files the user drops on the window. The page itself then does
+// not get them (on Windows the drop events of the page still see them, but the browser does not open them).
+func (w Window) onFileDrop(f func([]string)) {
+	w.on("cgr:drop", func(d json.Value) {
+		var paths []string
+		for _, p := range d.items() {
+			paths.append(strings.replace(p.stringOr(""), "\\", "/"))
+		}
+		f(paths)
+	})
+	windowOp(w, "drop", 1, 0)
+}
+
+// ---------- menus and shortcuts ----------
+
+// MenuItem is an item of a menu: a command (label, shortcut, action), a submenu (label and items) or a separator.
+// Make them with item, submenu and separator. In a label, & marks the letter for Alt: "&File".
+type MenuItem struct {
+	label     string
+	shortcut  string // "Ctrl+O", "Ctrl+Shift+S", "Alt+Enter", "F5", "Ctrl+Plus"
+	action    func()
+	items     []MenuItem
+	separator bool
+	disabled  bool
+}
+
+// item is a menu command: action runs (in a coroutine of its own) when the user chooses it or presses shortcut
+// ("" for none).
+func item(label, shortcut string, action func()) MenuItem {
+	return MenuItem{label: label, shortcut: shortcut, action: action}
+}
+
+// submenu is a menu inside a menu (in the menu bar: File, Edit, ...).
+func submenu(label string, items []MenuItem) MenuItem {
+	return MenuItem{label: label, items: items, action: nothing}
+}
+
+// separator is a line between items.
+func separator() MenuItem {
+	return MenuItem{separator: true, action: nothing}
+}
+
+private func nothing() {
+}
+
+// setMenu gives the window a menu bar (its items are submenus); an empty list removes it. The shortcuts of the
+// items work while the window has the focus, also in the page.
+func (w Window) setMenu(items []MenuItem) Result<bool, string> {
+	w.menu = items
+	return sendMenu(w)
+}
+
+// shortcut runs action when the user presses keys ("Ctrl+K") in the window, without a menu item.
+func (w Window) shortcut(keys string, action func()) Result<bool, string> {
+	w.shortcuts.append(item("", keys, action))
+	return sendMenu(w)
+}
+
+// sendMenu numbers the actions and gives the runtime the menu as lines "depth\tid\tlabel\tshortcut\tflags".
+private func sendMenu(w Window) Result<bool, string> {
+	w.actions.clear()
+	w.nextAction = 0
+	text := menuLines(w, w.menu, 1, "", 0)
+	for _, s := range w.shortcuts {
+		w.nextAction++
+		w.actions[w.nextAction] = s.action
+		text += "0\t" + strings.itoa(w.nextAction) + "\t\t" + oneLine(s.shortcut) + "\th\n"
+	}
+	listen(w)
+	return call(w, opMenu, text, 0, 0)
+}
+
+// addAction numbers an action: of the menu bar and the shortcuts (kind 0), a context menu (1) or the tray (2).
+private func addAction(w Window, kind int, f func()) int {
+	switch kind {
+	case 1:
+		w.nextPopup++
+		w.popupActions[100000 + w.nextPopup] = f
+		return 100000 + w.nextPopup
+	case 2:
+		w.nextTray++
+		w.trayActions[200000 + w.nextTray] = f
+		return 200000 + w.nextTray
+	default:
+		w.nextAction++
+		w.actions[w.nextAction] = f
+		return w.nextAction
+	}
+}
+
+private func menuLines(w Window, items []MenuItem, depth int, text string, kind int) string {
+	for _, it := range items {
+		flags := ""
+		if it.disabled {
+			flags += "d"
+		}
+		id := 0
+		if it.separator {
+			flags += "s"
+		} else if it.items.len() > 0 {
+			flags += "p"
+		} else {
+			id = addAction(w, kind, it.action)
+		}
+		text += strings.itoa(depth) + "\t" + strings.itoa(id) + "\t" + oneLine(it.label) + "\t" + oneLine(it.shortcut) + "\t" + flags + "\n"
+		if it.items.len() > 0 {
+			text = menuLines(w, it.items, depth + 1, text, kind)
+		}
+	}
+	return text
+}
+
+// onContextMenu shows a menu of the program when the user right-clicks an element of the page with the attribute
+// data-cgr-menu (or inside one): f gets its value and gives the items, made at that moment (no items: no menu).
+// Elements without the attribute keep the menu of the browser engine.
+//
+//	<li data-cgr-menu="note:12">...</li>
+//	w.onContextMenu(func(target string) []webview.MenuItem { ... })
+func (w Window) onContextMenu(f func(string) []MenuItem) {
+	w.on("cgr:contextmenu", func(d json.Value) {
+		items := f(d.get("target").stringOr(""))
+		if items.len() == 0 {
+			return
+		}
+		w.popupActions.clear()
+		w.nextPopup = 0
+		call(w, opPopup, menuLines(w, items, 1, "", 1), d.get("x").intOr(0), d.get("y").intOr(0))
+	})
+}
+
+// ---------- the console of the page ----------
+
+// onConsole calls f with every console.log, info, warn, error and debug of the page (level "log", "info", ...), and
+// with uncaught errors and rejected Promises (level "error"). Under cgrc app dev they go to the terminal anyway.
+func (w Window) onConsole(f func(string, string)) {
+	w.on("cgr:console", func(d json.Value) {
+		f(d.get("level").stringOr("log"), d.get("text").stringOr(""))
+	})
+	windowOp(w, "console", 1, 0)
+}
+
+// ---------- screens, theme, colours, zoom ----------
+
+// Screen is a monitor: its place and size, the part not taken by task bars and panels (workArea), its scale
+// (2 on a screen at 200%), whether it is the primary one, and (Window.screen) whether the window is on it. Sizes are
+// in the pixels of the page.
+type Screen struct {
+	x        int
+	y        int
+	width    int
+	height   int
+	workArea Bounds
+	scale    float
+	primary  bool
+	current  bool
+}
+
+// screens gives the monitors of the system.
+func screens() Result<[]Screen, string> {
+	if !sysCall(0, opScreens, "", 0, 0) {
+		return Err(lastError())
+	}
+	return Ok(parseScreens(lastResult()))
+}
+
+// screen gives the monitor the window is on.
+func (w Window) screen() Result<Screen, string> {
+	call(w, opScreens, "", 1, 0)?
+	for _, sc := range parseScreens(lastResult()) {
+		if sc.current {
+			return Ok(sc)
+		}
+	}
+	return Err("the window is on no screen")
+}
+
+private func parseScreens(text string) []Screen {
+	var list []Screen
+	for _, line := range strings.split(text, "\n") {
+		f := strings.split(line, " ")
+		if f.len() != 11 {
+			continue
+		}
+		n := strings.ints(line)
+		scale := 1.0
+		if v := strings.atof(f[8]) {
+			scale = v
+		}
+		list.append(Screen{x: n[0], y: n[1], width: n[2], height: n[3], workArea: Bounds{x: n[4], y: n[5], width: n[6], height: n[7]},
+			scale: scale, primary: f[9] == "1", current: f[10] == "1"})
+	}
+	return list
+}
+
+// darkMode reports whether the system is set to a dark theme (Windows: the mode of apps; Linux: the colour scheme of
+// the desktop, or else the GTK theme). Pages can follow it themselves with the CSS media query prefers-color-scheme.
+func darkMode() bool {
+	return sysCall(0, opDark, "", 0, 0) && lastResult() == "dark"
+}
+
+// SystemColors are the colours of the system (systemColors): whether it is dark and in high contrast, the accent colour
+// the user chose with its lighter and darker shades, and the colours a contrast theme sets. A colour is "#rrggbb";
+// one the system does not have is "".
+type SystemColors struct {
+	dark          bool   // light or dark mode (darkMode)
+	highContrast  bool   // a contrast theme (Windows) or high contrast (Linux desktop or GTK theme)
+	accent        string // the accent colour the user chose (Windows), the selection colour of the GTK theme (Linux)
+	accentLight1  string // lighter shades of the accent (Windows gives them; otherwise mixed with white)
+	accentLight2  string
+	accentLight3  string
+	accentDark1   string // darker shades (Windows gives them; otherwise mixed with black)
+	accentDark2   string
+	accentDark3   string
+	window        string // the background of a window or field
+	windowText    string // its text
+	buttonFace    string // the background of a button
+	buttonText    string // its text
+	highlight     string // the background of selected things
+	highlightText string // their text
+	grayText      string // disabled text
+	hotlight      string // links
+}
+
+// systemColors gives the colours of the system now. With high contrast all of them matter: programs should show their
+// window, text, selection and disabled text in these colours. Otherwise the accent is the colour the user chose for
+// the system; window and the rest are those of the classic theme on Windows, of the GTK theme on Linux.
+func systemColors() SystemColors {
+	var c SystemColors
+	if !sysCall(0, opSysColors, "", 0, 0) {
+		c.dark = darkMode()
+		return c
+	}
+	for _, line := range strings.lines(lastResult()) {
+		f := strings.fields(line)
+		if f.len() != 2 {
+			continue
+		}
+		v := f[1]
+		switch f[0] {
+		case "dark":
+			c.dark = v == "1"
+		case "hc":
+			c.highContrast = v == "1"
+		case "accent":
+			c.accent = v
+		case "accentLight1":
+			c.accentLight1 = v
+		case "accentLight2":
+			c.accentLight2 = v
+		case "accentLight3":
+			c.accentLight3 = v
+		case "accentDark1":
+			c.accentDark1 = v
+		case "accentDark2":
+			c.accentDark2 = v
+		case "accentDark3":
+			c.accentDark3 = v
+		case "window":
+			c.window = v
+		case "windowText":
+			c.windowText = v
+		case "buttonFace":
+			c.buttonFace = v
+		case "buttonText":
+			c.buttonText = v
+		case "highlight":
+			c.highlight = v
+		case "highlightText":
+			c.highlightText = v
+		case "grayText":
+			c.grayText = v
+		case "hotlight":
+			c.hotlight = v
+		}
+	}
+	if c.accent != "" {
+		// shades the system does not give: mixed with white or black
+		if c.accentLight1 == "" {
+			c.accentLight1 = mixColor(c.accent, "#ffffff", 0.25)
+			c.accentLight2 = mixColor(c.accent, "#ffffff", 0.5)
+			c.accentLight3 = mixColor(c.accent, "#ffffff", 0.75)
+		}
+		if c.accentDark1 == "" {
+			c.accentDark1 = mixColor(c.accent, "#000000", 0.2)
+			c.accentDark2 = mixColor(c.accent, "#000000", 0.4)
+			c.accentDark3 = mixColor(c.accent, "#000000", 0.6)
+		}
+	}
+	return c
+}
+
+// mixColor mixes two colours #rrggbb: part 0 is a, 1 is b.
+func mixColor(a, b string, part float) string {
+	if a.len() != 7 || b.len() != 7 {
+		return a
+	}
+	const DIGITS = "0123456789abcdef"
+	hex := func(s string) int {
+		return strings.index(DIGITS, strings.lower(s[..1])) * 16 + strings.index(DIGITS, strings.lower(s[1..2]))
+	}
+	out := "#"
+	for i := 1; i < 7; i += 2 {
+		x := hex(a[i..i + 2])
+		y := hex(b[i..i + 2])
+		v := int(float(x) + (float(y) - float(x)) * part + 0.5)
+		out += DIGITS[v / 16..v / 16 + 1] + DIGITS[v % 16..v % 16 + 1]
+	}
+	return out
+}
+
+// onSystemColorsChange calls f when the colours of the system may have changed: the accent colour, light or dark,
+// high contrast (read them again with systemColors).
+func (w Window) onSystemColorsChange(f func()) {
+	w.on("cgr:syscolors", func(d json.Value) {
+		f()
+	})
+	windowOp(w, "syscolors", 1, 0)
+}
+
+// onThemeChange calls f (with darkMode) when the user switches between a light and a dark theme.
+func (w Window) onThemeChange(f func(bool)) {
+	w.on("cgr:theme", func(d json.Value) {
+		f(d.boolOr(false))
+	})
+	windowOp(w, "theme", 1, 0)
+}
+
+// setTheme changes the theme of the window itself: "light", "dark" or "" (as the system), as Options.theme does when it
+// opens: the title bar on Windows, GTK's preference on Linux. The page has its own colours (a GUI of the designer:
+// g.setTheme).
+func (w Window) setTheme(theme string) Result<bool, string> {
+	switch theme {
+	case "":
+		return windowOp(w, "settheme", 0, 0)
+	case "light":
+		return windowOp(w, "settheme", 1, 0)
+	case "dark":
+		return windowOp(w, "settheme", 2, 0)
+	}
+	return Err("theme is \"light\", \"dark\" or \"\" (as the system), not \"" + theme + "\"")
+}
+
+// setBackground changes the colour behind the page ("#rrggbb", or "#rrggbbaa" with transparency; WebView2 knows only
+// opaque and fully transparent).
+func (w Window) setBackground(color string) Result<bool, string> {
+	if !isColor(color) {
+		return Err("not a colour as \"#rrggbb\" or \"#rrggbbaa\": " + color)
+	}
+	return call(w, opWindow, "background\n" + color, 0, 0)
+}
+
+// setZoom zooms the page (1: normal, 1.5: 150 %).
+func (w Window) setZoom(factor float) Result<bool, string> {
+	if factor <= 0 {
+		return Err("the zoom factor must be more than 0")
+	}
+	return call(w, opWindow, "zoom\n" + strings.ftoa(factor), 0, 0)
+}
+
+// zoom gives the zoom factor of the page.
+func (w Window) zoom() float {
+	call(w, opWindow, "getzoom", 0, 0) else {
+		return 1.0
+	}
+	if z := strings.atof(lastResult()) {
+		return z
+	}
+	return 1.0
+}
+
+// ---------- one instance ----------
+
+// singleInstance makes sure that the program runs once (per user) under id ("com.example.notes": letters, digits,
+// . - _): it gives true in the first instance; a later instance gives false after handing its arguments and working
+// directory to the first one (see onSecondInstance), and should then end.
+//
+//	if !webview.singleInstance("com.example.notes")? { return }
+func singleInstance(id string) Result<bool, string> {
+	if id == "" || id.len() > 80 {
+		return Err("singleInstance needs an id of 1 to 80 characters")
+	}
+	for _, c := range id {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_') {
+			return Err("singleInstance: an id has letters, digits, . - and _, not \"" + id + "\"")
+		}
+	}
+	a := os.args()
+	list := ""
+	for i := 1; i < a.len(); i++ {
+		if list != "" {
+			list += ","
+		}
+		list += json.encode(a[i])
+	}
+	dir := ""
+	if wd := os.workingDir() {
+		dir = wd
+	}
+	switch sysSingle(id, "{\"args\":[" + list + "],\"dir\":" + json.encode(dir) + "}") {
+	case 1:
+		return Ok(true)
+	case 0:
+		return Ok(false)
+	default:
+		return Err(lastError())
+	}
+}
+
+// onSecondInstance calls f with the arguments (without the name of the program) and the working directory of every
+// later instance of the program (see singleInstance). Messages that came before are handed over now.
+func (w Window) onSecondInstance(f func([]string, string)) {
+	w.on("cgr:second", func(d json.Value) {
+		var args []string
+		for _, a := range d.get("args").items() {
+			args.append(a.stringOr(""))
+		}
+		f(args, d.get("dir").stringOr(""))
+	})
+	windowOp(w, "second", 1, 0)
+}
+
+// ---------- assets made by the program ----------
+
+// AssetRequest is a request of the page for an asset that setAssets does not have: path starts with /, query is
+// what follows ?, body is the body of a POST (empty on Linux before WebKitGTK 2.40).
+type AssetRequest struct {
+	method string
+	path   string
+	query  string
+	body   []byte
+}
+
+// AssetResponse is the answer: status 0 is 200, mimeType "" is chosen by the extension of the path.
+type AssetResponse struct {
+	status   int
+	mimeType string
+	body     []byte
+}
+
+// setAssetHandler answers the requests of this window's pages for assets that are not among those of setAssets
+// (cgr://app/... on Linux, https://cgr.localhost/... on Windows) with f, each in a coroutine of its own: a small
+// API for the page without a server.
+//
+//	w.setAssetHandler(func(r webview.AssetRequest) webview.AssetResponse {
+//		if r.path == "/api/time" { return webview.AssetResponse{mimeType: "application/json", body: []byte(...)} }
+//		return webview.AssetResponse{status: 404, body: []byte("not found")}
+//	})
+func (w Window) setAssetHandler(f func(AssetRequest) AssetResponse) {
+	w.assetHandler = f
+	w.hasHandler = true
+	enableAssets(w)
+}
+
+private func noAsset(r AssetRequest) AssetResponse {
+	return AssetResponse{status: 404, mimeType: "text/plain; charset=utf-8", body: []byte("not found: " + r.path)}
+}
+
+// enableAssets: the requests for assets that are not there come to this window (once).
+private func enableAssets(w Window) {
+	if !w.assetsOn {
+		w.assetsOn = true
+		w.on("cgr:asset", func(d json.Value) {
+			serveAsset(w, d)
+		})
+		windowOp(w, "assets", 1, 0)
+	}
+}
+
+// serveAsset answers a request: from the dev server (cgrc app dev), else (or when it has no such file) from the
+// asset handler.
+private func serveAsset(w Window, d json.Value) {
+	var body []byte
+	if b := base64.decode(d.get("body").stringOr("")) {
+		body = b
+	}
+	r := AssetRequest{method: d.get("method").stringOr("GET"), path: d.get("path").stringOr("/"),
+		query: d.get("query").stringOr(""), body: body}
+	resp := noAsset(r)
+	if w.devServer != "" {
+		resp = fromDevServer(w.devServer, r)
+	}
+	if resp.status == 404 && w.hasHandler {
+		resp = w.assetHandler(r)
+	}
+	status := resp.status
+	if status == 0 {
+		status = 200
+	}
+	sysCallData(w.handle, opAssetReply, oneLine(resp.mimeType) + "\n" + r.path, d.get("id").intOr(0), status, resp.body)
+}
+
+// fromDevServer asks the dev server of the frontend (addr: host:port) for r, with HTTP/1.1. (Not the module http,
+// which would bring TLS into every app.)
+private func fromDevServer(addr string, r AssetRequest) AssetResponse {
+	switch devRequest(addr, r) {
+	case Ok(resp):
+		return resp
+	case Err(e):
+		return AssetResponse{status: 502, mimeType: "text/plain; charset=utf-8", body: []byte("the dev server at " + addr + ": " + e)}
+	}
+}
+
+private func devRequest(addr string, r AssetRequest) Result<AssetResponse, string> {
+	c := net.dialTimeout(addr, 5000)?
+	defer c.close()
+	target := r.path
+	if r.query != "" {
+		target += "?" + r.query
+	}
+	req := r.method + " " + target + " HTTP/1.1\r\nHost: " + addr + "\r\nAccept: */*\r\nConnection: close\r\n"
+	if r.body.len() > 0 || r.method == "POST" || r.method == "PUT" {
+		req += "Content-Length: " + strings.itoa(r.body.len()) + "\r\n"
+	}
+	c.write(req + "\r\n")?
+	if r.body.len() > 0 {
+		c.writeBytes(r.body)?
+	}
+	first := c.readLine() else {
+		return Err("no answer")
+	}
+	parts := strings.split(first, " ")
+	if parts.len() < 2 || !strings.hasPrefix(parts[0], "HTTP/") {
+		return Err("not HTTP: " + first)
+	}
+	status := strings.atoi(parts[1])?
+	headers := map<string, string>{}
+	for {
+		line := c.readLine() else {
+			return Err("the headers end early")
+		}
+		if line == "" {
+			break
+		}
+		if i := strings.index(line, ":"); i > 0 {
+			headers[strings.lower(strings.trim(strings.substr(line, 0, i)))] = strings.trim(strings.substr(line, i + 1, line.len()))
+		}
+	}
+	var body []byte
+	if strings.contains(strings.lower(headers.get("transfer-encoding").or("")), "chunked") {
+		for {
+			line := c.readLine() else {
+				return Err("a chunk ends early")
+			}
+			if i := strings.index(line, ";"); i >= 0 {
+				line = strings.substr(line, 0, i)
+			}
+			size := hexValue(strings.trim(line))
+			if size < 0 {
+				return Err("invalid chunk size")
+			}
+			if size == 0 {
+				break
+			}
+			body.append(c.readFull(size)?)
+			c.readLine()
+		}
+	} else if headers.has("content-length") {
+		n := strings.atoi(headers["content-length"])?
+		body = c.readFull(n)?
+	} else if r.method != "HEAD" && status != 204 && status != 304 {
+		body = []byte(c.readAll()?)
+	}
+	return Ok(AssetResponse{status: status, mimeType: headers.get("content-type").or(""), body: body})
+}
+
+private func hexValue(s string) int {
+	if s == "" || s.len() > 15 {
+		return -1
+	}
+	n := 0
+	for _, b := range []byte(strings.lower(s)) {
+		d := strings.index("0123456789abcdef", string([]byte{b}))
+		if d < 0 {
+			return -1
+		}
+		n = n * 16 + d
+	}
+	return n
+}
+
+// ---------- the tray and notifications ----------
+
+// Tray is an icon in the notification area of the desktop (the system tray) with a menu.
+type Tray struct {
+	icon    []byte     // a PNG image (embed.file("icon.png")); empty: a general icon
+	tooltip string     // shown when the mouse is on the icon
+	menu    []MenuItem // the menu (right click; on Linux most desktops show it on any click)
+}
+
+// setTray shows the icon of the window in the tray, or changes it. Its menu items run their actions, a click on the
+// icon calls the function of onTrayClick. A window may be hidden: a program that lives in the tray. On Linux the icon
+// is a StatusNotifierItem (KDE, the GNOME of Ubuntu, XFCE, ...; plain GNOME needs the AppIndicator extension), or
+// GTK's icon in an X11 tray.
+func (w Window) setTray(t Tray) Result<bool, string> {
+	w.trayActions.clear()
+	w.nextTray = 0
+	listen(w)
+	if !sysCallData(w.handle, opTray, oneLine(t.tooltip) + "\n" + menuLines(w, t.menu, 1, "", 2), 1, 0, t.icon) {
+		return Err(lastError())
+	}
+	return Ok(true)
+}
+
+// removeTray takes the icon of the window out of the tray.
+func (w Window) removeTray() Result<bool, string> {
+	return call(w, opTray, "", 0, 0)
+}
+
+// onTrayClick calls f when the user clicks the icon of the window in the tray (with the left button, where the
+// desktop does not show the menu instead).
+func (w Window) onTrayClick(f func()) {
+	w.trayClick = f
+	listen(w)
+}
+
+// notify shows a notification of the desktop: a title and a text. Linux: through the notification service of the
+// desktop (org.freedesktop.Notifications); Windows: as a notification from the icon of the program in the tray.
+func notify(title, text string) Result<bool, string> {
+	if !sysCall(0, opNotify, oneLine(title) + "\n" + text, 0, 0) {
+		return Err(lastError())
+	}
+	return Ok(true)
+}
+
+// ---------- clipboard and browser ----------
+
+// clipboardText gives the text on the clipboard; None if there is none.
+func (w Window) clipboardText() Option<string> {
+	if !sysCall(w.handle, opClipGet, "", 0, 0) {
+		return None
+	}
+	r := lastResult()
+	if r == "" {
+		return None
+	}
+	if r == string(char(1)) {
+		return Some("")
+	}
+	return Some(r)
+}
+
+// setClipboardText puts text on the clipboard.
+func (w Window) setClipboardText(text string) Result<bool, string> {
+	return call(w, opClipSet, text, 0, 0)
+}
+
+// openURL opens url (https://, http://, mailto:) in the browser (or mail program) of the user; vscode:// and
+// vscode-insiders:// links open Visual Studio Code (vscode://file/C:/dir/main.cgr:12:1 opens a file at a line).
+func openURL(url string) Result<bool, string> {
+	ok := false
+	for _, scheme := range []string{"https://", "http://", "mailto:", "vscode://", "vscode-insiders://"} {
+		ok = ok || strings.hasPrefix(url, scheme)
+	}
+	if !ok {
+		return Err("openURL opens https://, http://, mailto: and vscode:// addresses, not " + url)
+	}
+	cmd := os.Command{name: "xdg-open", args: []string{url}}
+	if os.platform() == "windows" {
+		cmd = os.Command{name: "rundll32", args: []string{"url.dll,FileProtocolHandler", url}}
+	} else if os.platform() == "macos" {
+		cmd = os.Command{name: "open", args: []string{url}}
+	}
+	o := cmd.output()?
+	if o.code != 0 {
+		return Err("cannot open " + url + ": " + strings.trim(o.stderr))
+	}
+	return Ok(true)
+}
+
+// ---------- assets: the files of the page inside the program ----------
+
+// setAssets makes files available to the pages of every window, by their names ("index.html", "css/app.css"), as
+// webview.assetURL(name). With embed.dir they are part of the executable, so the program is one file:
+//
+//	webview.setAssets(embed.dir("frontend"))
+//	w.loadAsset("index.html")?
+//
+// Relative links in such a page (style.css, app.js, images, fetch("data.json")) load other assets. A later call
+// replaces all assets.
+func setAssets(files map<string, []byte>) {
+	sysClearAssets()
+	for _, name := range files.keys() {
+		sysAsset(name, files[name])
+	}
+}
+
+// assetURL gives the address of an asset: cgr://app/<name> on Linux, https://cgr.localhost/<name> on Windows.
+func assetURL(name string) string {
+	name = strings.trimPrefix(name, "/")
+	if os.platform() == "windows" {
+		return "https://cgr.localhost/" + name
+	}
+	return "cgr://app/" + name
+}
+
+// loadAsset shows an asset (see setAssets), and returns when the page has loaded. The name may end in a query or a
+// fragment for the page: "index.html#settings" (location.hash), "index.html?id=3".
+func (w Window) loadAsset(name string) Result<bool, string> {
+	file := name
+	if i := strings.indexFunc(file, func(c char) bool {
+		return c == '#' || c == '?'
+	}); i >= 0 {
+		file = file[..i]
+	}
+	if !sysHasAsset(strings.trimPrefix(file, "/")) {
+		return Err("no asset " + name + " (see webview.setAssets)")
+	}
+	return call(w, opURL, assetURL(name), 0, 0)
+}
+
+// ---------- dialogs ----------
+
+// FileDialog describes a file dialog in more detail (openFileWith, openFilesWith, saveFileWith).
+type FileDialog struct {
+	title   string
+	dir     string       // the directory it starts in ("": the system chooses)
+	name    string       // saveFileWith: the suggested name
+	filters []FileFilter // what is shown; the user can always switch to all files
+}
+
+// FileFilter is a named set of patterns: FileFilter{name: "Images", patterns: []string{"*.png", "*.jpg"}}.
+type FileFilter struct {
+	name     string
+	patterns []string
+}
+
+// openFile lets the user choose an existing file; None when the dialog is cancelled. patterns limit what is shown
+// (the user can switch to all files): []string{"*.txt", "*.md"}. Paths have / on every system.
+func (w Window) openFile(title string, patterns []string) Option<string> {
+	var filters []FileFilter
+	if patterns.len() > 0 {
+		filters.append(FileFilter{name: strings.join(patterns, ", "), patterns: patterns})
+	}
+	return w.openFileWith(FileDialog{title: title, filters: filters})
+}
+
+// openFileWith is openFile with a starting directory and named filters.
+func (w Window) openFileWith(d FileDialog) Option<string> {
+	return dialog(w, opOpenFile, dialogText(d), 0)
+}
+
+// openFilesWith lets the user choose one or more files (Ctrl or Shift and click); [] when cancelled.
+func (w Window) openFilesWith(d FileDialog) []string {
+	switch dialog(w, opOpenFile, dialogText(d), 1) {
+	case Some(list):
+		return strings.split(list, "\n")
+	case None:
+		var none []string
+		return none
+	}
+}
+
+// saveFile lets the user choose a name to save as (suggested: name); None when cancelled. Choosing a file that
+// exists is confirmed in the dialog.
+func (w Window) saveFile(title, name string) Option<string> {
+	return w.saveFileWith(FileDialog{title: title, name: name})
+}
+
+// saveFileWith is saveFile with a starting directory and named filters.
+func (w Window) saveFileWith(d FileDialog) Option<string> {
+	return dialog(w, opSaveFile, dialogText(d), 0)
+}
+
+// dialogText: title, directory, name and one line per filter ("Name\tpattern;pattern"), for the runtime.
+private func dialogText(d FileDialog) string {
+	s := oneLine(d.title) + "\n" + oneLine(d.dir) + "\n" + oneLine(d.name)
+	for _, f := range d.filters {
+		s += "\n" + oneLine(f.name) + "\t" + oneLine(strings.join(f.patterns, ";"))
+	}
+	return s
+}
+
+private func oneLine(s string) string {
+	return strings.replace(strings.replace(strings.replace(s, "\n", " "), "\r", " "), "\t", " ")
+}
+
+// chooseFolder lets the user choose a directory; None when cancelled.
+func (w Window) chooseFolder(title string) Option<string> {
+	return dialog(w, opFolder, oneLine(title), 0)
+}
+
+// message shows a message with an OK button, and returns when the user has closed it.
+func (w Window) message(title, text string) {
+	dialog(w, opMessage, title + "\n" + text, 0)
+}
+
+// warning shows a warning (an icon for it) with an OK button.
+func (w Window) warning(title, text string) {
+	dialog(w, opMessage, title + "\n" + text, 2)
+}
+
+// confirm asks a question with Yes and No; true for Yes.
+func (w Window) confirm(title, question string) bool {
+	switch dialog(w, opMessage, title + "\n" + question, 1) {
+	case Some(answer):
+		return answer == "yes"
+	case None:
+		return false
+	}
+}
+
+// MessageDialog is a message with buttons of its own (ask).
+type MessageDialog struct {
+	kind          string // "info" (""), "question", "warning" or "error": the icon
+	title         string
+	message       string
+	buttons       []string // 1 to 3 labels (none: "OK"); & marks the letter for Alt
+	defaultButton string   // the button of Enter ("": the first)
+	cancelButton  string   // the button of Escape and of closing the box ("": with 1 button that one)
+}
+
+// ask shows a message with its own buttons and gives the label of the one the user chose ("" when the box was
+// closed without a cancelButton). On Windows the labels go on the buttons of a standard message box, so keep them short.
+func (w Window) ask(d MessageDialog) Result<string, string> {
+	buttons := d.buttons
+	if buttons.len() == 0 {
+		buttons = []string{"OK"}
+	}
+	if buttons.len() > 3 {
+		return Err("ask: at most 3 buttons")
+	}
+	kind := 0
+	switch d.kind {
+	case "", "info":
+	case "question":
+		kind = 1
+	case "warning":
+		kind = 2
+	case "error":
+		kind = 3
+	default:
+		return Err("ask: kind is \"info\", \"question\", \"warning\" or \"error\", not \"" + d.kind + "\"")
+	}
+	def := 0
+	cancel := -1
+	if buttons.len() == 1 {
+		cancel = 0
+	}
+	for i, b := range buttons {
+		if b == "" {
+			return Err("ask: a button without a label")
+		}
+		if b == d.defaultButton {
+			def = i
+		}
+		if b == d.cancelButton {
+			cancel = i
+		}
+	}
+	text := oneLine(d.title) + "\n" + strings.itoa(def) + "\n" + strings.itoa(cancel)
+	for i := 0; i < 3; i++ {
+		label := ""
+		if i < buttons.len() {
+			label = oneLine(buttons[i])
+		}
+		text += "\n" + label
+	}
+	call(w, opAsk, text + "\n" + d.message, kind, 0)?
+	k := -1
+	if v := strings.atoi(lastResult()) {
+		k = v
+	}
+	if k < 0 || k >= buttons.len() {
+		return Ok("")
+	}
+	return Ok(buttons[k])
+}
+
+// dialog: Some(the result) or None (cancelled, or the window is closed).
+private func dialog(w Window, op int, s string, kind int) Option<string> {
+	if !sysCall(w.handle, op, s, kind, 0) {
+		return None
+	}
+	r := lastResult()
+	if r == "" {
+		return None
+	}
+	return Some(r)
+}
+
+// Written in C (see runtime.h): the GUI thread and the commands it carries out.
+private func sysOpen(title string, width int, height int, fixed bool, devtools bool, flags int, minw int, minh int) int
+private func sysCall(h int, op int, s string, a int, b int) bool
+private func sysCallData(h int, op int, s string, a int, b int, data []byte) bool
+private func sysSingle(id string, msg string) int
+private func sysIsOpen(h int) bool
+private func lastError() string
+private func lastResult() string
+private func sysCatch()
+private func sysClearAssets()
+private func sysHasAsset(name string) bool
+private func sysAsset(name string, data []byte)
+private func sysCaught() string

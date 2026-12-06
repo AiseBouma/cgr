@@ -1,0 +1,169 @@
+// cgr desktop: the desktop parts of the module webview in one small program. It lives in the tray (closing the
+// window hides it), runs once (a second start shows the first window), has a context menu of its own on the tasks,
+// a message box with buttons of its own, notifications, a small API for the page without a server (an asset
+// handler), follows the light or dark theme of the system and passes the console of the page on.
+// Run it from this directory: cgrc -run main.cgr (with --mica: a translucent window, Windows 11).
+
+type Task struct {
+	title string
+	done  bool
+}
+
+func main() {
+	demo() else err {
+		println("error:", err)
+	}
+}
+
+func demo() Result<bool, string> {
+	if !webview.singleInstance("org.cgr.examples.desktop")? {
+		println("cgr desktop runs already: its window comes to the front")
+		return Ok(true)
+	}
+	args := os.args()
+	mica := args.len() > 1 && args[1] == "--mica"
+	backdrop := ""
+	if mica {
+		backdrop = "mica"
+	}
+	background := "#f4f4f6"
+	if webview.darkMode() {
+		background = "#1e1e22"
+	}
+	webview.setAssets(embed.dir("frontend"))
+	w := webview.openWith(webview.Options{title: "cgr desktop", width: 520, height: 460, minWidth: 360, minHeight: 300,
+		background: background, translucent: mica, backdrop: backdrop})?
+	w.center()
+	var tasks []Task
+	tasks.append(Task{title: "Try the context menu"})
+	tasks.append(Task{title: "Close the window and find it in the tray"})
+	send := func() {
+		list := json.array()
+		for _, t := range tasks {
+			list.add(json.object().set("title", json.str(t.title)).set("done", json.boolean(t.done)))
+		}
+		w.emit("tasks", list)
+	}
+	say := func(s string) {
+		w.emit("log", json.str(s))
+	}
+
+	w.on("ready", func(d json.Value) {
+		send()
+	})
+	w.on("add", func(d json.Value) {
+		tasks.append(Task{title: d.stringOr("Task")})
+		send()
+	})
+	w.on("ask", func(d json.Value) {
+		answer := w.ask(webview.MessageDialog{kind: "question", title: "cgr desktop", message: "What shall we do with the tasks?",
+			buttons: []string{"Mark all done", "Remove done", "Nothing"}, defaultButton: "Mark all done", cancelButton: "Nothing"}) else {
+			return
+		}
+		switch answer {
+		case "Mark all done":
+			for _, t := range tasks {
+				t.done = true
+			}
+		case "Remove done":
+			var keep []Task
+			for _, t := range tasks {
+				if !t.done {
+					keep.append(t)
+				}
+			}
+			tasks = keep
+		}
+		say("you chose: " + answer)
+		send()
+	})
+	w.on("notify", func(d json.Value) {
+		webview.notify("cgr desktop", strings.itoa(tasks.len()) + " tasks") else err {
+			say(err)
+		}
+	})
+	w.onContextMenu(func(target string) []webview.MenuItem { // the menu of one task, made when it is opened
+		i := strings.atoi(target) else {
+			var none []webview.MenuItem
+			return none
+		}
+		if i < 0 || i >= tasks.len() {
+			var none []webview.MenuItem
+			return none
+		}
+		t := tasks[i]
+		label := "Mark &done"
+		if t.done {
+			label = "Mark &not done"
+		}
+		return []webview.MenuItem{
+			webview.item(label, "", func() {
+				t.done = !t.done
+				send()
+			}),
+			webview.item("&Copy the title", "", func() {
+				w.setClipboardText(t.title)
+			}),
+			webview.separator(),
+			webview.item("&Remove", "", func() {
+				var keep []Task
+				for _, x := range tasks {
+					if !sameObject(x, t) { // (this task, not another one with the same text)
+						keep.append(x)
+					}
+				}
+				tasks = keep
+				send()
+			}),
+		}
+	})
+	w.setAssetHandler(func(r webview.AssetRequest) webview.AssetResponse { // fetch("api/time") in the page
+		if r.path == "/api/time" {
+			return webview.AssetResponse{mimeType: "application/json", body: []byte("{\"time\":" + json.encode(time.now().toString()) + "}")}
+		}
+		return webview.AssetResponse{status: 404, body: []byte("no " + r.path)}
+	})
+	w.onConsole(func(level, text string) {
+		println("[page " + level + "] " + text)
+	})
+	w.onThemeChange(func(dark bool) {
+		if dark {
+			w.setBackground("#1e1e22")
+		} else {
+			w.setBackground("#f4f4f6")
+		}
+		say("the theme of the system changed")
+	})
+	w.onSecondInstance(func(more []string, dir string) { // started again: show this window
+		w.show()
+		say("started again")
+	})
+
+	quit := false
+	w.setTray(webview.Tray{icon: embed.file("icon.png"), tooltip: "cgr desktop", menu: []webview.MenuItem{
+		webview.item("&Show", "", func() {
+			w.show()
+		}),
+		webview.item("&Notify", "", func() {
+			webview.notify("cgr desktop", "Hello from the tray")
+		}),
+		webview.separator(),
+		webview.item("&Quit", "", func() {
+			quit = true
+			w.close()
+		}),
+	}})?
+	w.onTrayClick(func() {
+		w.show()
+	})
+	w.onClose(func() bool { // the close button hides the window: the program stays in the tray
+		if quit {
+			return true
+		}
+		w.hide()
+		return false
+	})
+	w.loadAsset("index.html")?
+	w.wait()
+	return Ok(true)
+}

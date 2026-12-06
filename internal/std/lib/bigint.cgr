@@ -1,0 +1,414 @@
+// bigint: integers of any size, for computations that do not fit in an int (64 bits).
+//
+//	a := bigint.of(9223372036854775807)
+//	b := a.mul(a).add(bigint.of(1))
+//	println(b.toString())                       // 85070591730234615847396907784232501250
+//	n := bigint.parse("123456789012345678901234567890")?
+//	if n.cmp(b) < 0 { ... }
+//
+// An Int never changes: every operation gives a new one. Compare with cmp or equals (== compares identity, as
+// with every struct). Division rounds towards zero, as with int: div and rem; mod gives a result >= 0.
+
+// Int is an integer of any size. The fields are for the library: use the functions and methods.
+type Int struct {
+	minus bool
+	d     []int // the digits in base 1e9, the least significant first; no zeros at the end (0 is empty)
+}
+
+private const BASE = 1000000000
+
+// zero gives 0.
+func zero() Int {
+	return Int{}
+}
+
+// of gives n as an Int.
+func of(n int) Int {
+	r := Int{minus: n < 0}
+	for n != 0 {
+		d := n % BASE
+		if d < 0 {
+			d = 0 - d // also for the smallest int, where 0 - n does not fit
+		}
+		r.d.append(d)
+		n = n / BASE
+	}
+	return r
+}
+
+// parse reads an integer in decimal, with an optional sign ("-12", "+7", "000123").
+func parse(s string) Result<Int, string> {
+	if s.len() == 0 {
+		return Err("bigint.parse: empty text")
+	}
+	start := 0
+	neg := false
+	if s[0] == '-' || s[0] == '+' {
+		neg = s[0] == '-'
+		start = 1
+	}
+	if start == s.len() {
+		return Err("bigint.parse: not a number: \"" + s + "\"")
+	}
+	for i := start; i < s.len(); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return Err("bigint.parse: not a number: \"" + s + "\"")
+		}
+	}
+	r := Int{minus: neg}
+	end := s.len()
+	for end > start {
+		from := end - 9
+		if from < start {
+			from = start
+		}
+		d := 0
+		for i := from; i < end; i++ {
+			d = d * 10 + (int(s[i]) - 48)
+		}
+		r.d.append(d)
+		end = from
+	}
+	return Ok(norm(r))
+}
+
+// toString gives the number in decimal.
+func (a Int) toString() string {
+	if a.d.len() == 0 {
+		return "0"
+	}
+	var out []char(a.d.len() * 9 + 1)
+	if a.minus {
+		out.append('-')
+	}
+	for i := a.d.len() - 1; i >= 0; i-- {
+		digits := []char{}
+		x := a.d[i]
+		for k := 0; k < 9; k++ {
+			digits.append(char(48 + x % 10))
+			x = x / 10
+			if x == 0 && i == a.d.len() - 1 {
+				break // no leading zeros in the first group
+			}
+		}
+		for k := digits.len() - 1; k >= 0; k-- {
+			out.append(digits[k])
+		}
+	}
+	return string(out)
+}
+
+// toInt gives the number as an int, or None if it does not fit in 64 bits.
+func (a Int) toInt() Option<int> {
+	if a.cmp(of(9223372036854775807)) > 0 || a.cmp(of(-9223372036854775807 - 1)) < 0 {
+		return None
+	}
+	n := 0
+	for i := a.d.len() - 1; i >= 0; i-- {
+		if a.minus {
+			n = n * BASE - a.d[i] // negative all the way, so the smallest int fits
+		} else {
+			n = n * BASE + a.d[i]
+		}
+	}
+	return Some(n)
+}
+
+// sign gives -1, 0 or 1.
+func (a Int) sign() int {
+	if a.d.len() == 0 {
+		return 0
+	}
+	if a.minus {
+		return -1
+	}
+	return 1
+}
+
+// isZero says whether a is 0.
+func (a Int) isZero() bool {
+	return a.d.len() == 0
+}
+
+// cmp gives -1 if a < b, 0 if a == b and 1 if a > b.
+func (a Int) cmp(b Int) int {
+	if a.minus != b.minus {
+		if a.minus {
+			return -1
+		}
+		return 1
+	}
+	c := cmpMag(a.d, b.d)
+	if a.minus {
+		return 0 - c
+	}
+	return c
+}
+
+// equals says whether a and b are the same number.
+func (a Int) equals(b Int) bool {
+	return a.cmp(b) == 0
+}
+
+// neg gives -a.
+func (a Int) neg() Int {
+	if a.d.len() == 0 {
+		return a
+	}
+	return Int{minus: !a.minus, d: a.d}
+}
+
+// abs gives |a|.
+func (a Int) abs() Int {
+	return Int{minus: false, d: a.d}
+}
+
+// add gives a + b.
+func (a Int) add(b Int) Int {
+	if a.minus == b.minus {
+		return Int{minus: a.minus, d: addMag(a.d, b.d)}
+	}
+	if cmpMag(a.d, b.d) >= 0 {
+		return norm(Int{minus: a.minus, d: subMag(a.d, b.d)})
+	}
+	return norm(Int{minus: b.minus, d: subMag(b.d, a.d)})
+}
+
+// sub gives a - b.
+func (a Int) sub(b Int) Int {
+	return a.add(b.neg())
+}
+
+// mul gives a * b.
+func (a Int) mul(b Int) Int {
+	if a.d.len() == 0 || b.d.len() == 0 {
+		return Int{}
+	}
+	r := make([]int, a.d.len() + b.d.len())
+	for i := 0; i < a.d.len(); i++ {
+		carry := 0
+		x := a.d[i]
+		for j := 0; j < b.d.len(); j++ {
+			cur := r[i + j] + x * b.d[j] + carry
+			r[i + j] = cur % BASE
+			carry = cur / BASE
+		}
+		k := i + b.d.len()
+		for carry != 0 {
+			cur := r[k] + carry
+			r[k] = cur % BASE
+			carry = cur / BASE
+			k++
+		}
+	}
+	return norm(Int{minus: a.minus != b.minus, d: r})
+}
+
+// div gives a / b, rounded towards zero (as with int). Dividing by zero is a panic.
+func (a Int) div(b Int) Int {
+	q := divMag(a.d, b.d)
+	return norm(Int{minus: a.minus != b.minus, d: q.quot})
+}
+
+// rem gives the remainder of a / b: a - b * a.div(b), with the sign of a (as % with int).
+func (a Int) rem(b Int) Int {
+	q := divMag(a.d, b.d)
+	return norm(Int{minus: a.minus, d: q.rest})
+}
+
+// mod gives the remainder after rounding a / b down, with the sign of b (as math.mod): mod(-7, 3) is 2, mod(7, -3)
+// is -2; for b > 0 it is 0 .. b-1. (rem has the sign of a, as % with int.)
+func (a Int) mod(b Int) Int {
+	r := a.rem(b)
+	if !r.isZero() && r.minus != b.minus {
+		return r.add(b)
+	}
+	return r
+}
+
+// pow gives a to the power n (n >= 0).
+func (a Int) pow(n int) Int {
+	if n < 0 {
+		fail("bigint.pow: negative exponent " + of(n).toString())
+	}
+	result := of(1)
+	base := a
+	for n > 0 {
+		if n % 2 == 1 {
+			result = result.mul(base)
+		}
+		n = n / 2
+		if n > 0 {
+			base = base.mul(base)
+		}
+	}
+	return result
+}
+
+// gcd gives the greatest common divisor of a and b (>= 0).
+func (a Int) gcd(b Int) Int {
+	x := a.abs()
+	y := b.abs()
+	for !y.isZero() {
+		t := x.rem(y)
+		x = y
+		y = t
+	}
+	return x
+}
+
+// ---- the digits (magnitudes) ----
+
+// norm removes zeros at the end; 0 is never negative.
+private func norm(a Int) Int {
+	n := a.d.len()
+	for n > 0 && a.d[n - 1] == 0 {
+		n--
+	}
+	if n < a.d.len() {
+		a.d.truncate(n)
+	}
+	if n == 0 {
+		a.minus = false
+	}
+	return a
+}
+
+private func cmpMag(a, b []int) int {
+	if a.len() != b.len() {
+		if a.len() < b.len() {
+			return -1
+		}
+		return 1
+	}
+	for i := a.len() - 1; i >= 0; i-- {
+		if a[i] != b[i] {
+			if a[i] < b[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
+}
+
+private func addMag(a, b []int) []int {
+	n := a.len()
+	if b.len() > n {
+		n = b.len()
+	}
+	var r []int(n + 1)
+	carry := 0
+	for i := 0; i < n; i++ {
+		s := carry
+		if i < a.len() {
+			s += a[i]
+		}
+		if i < b.len() {
+			s += b[i]
+		}
+		r.append(s % BASE)
+		carry = s / BASE
+	}
+	if carry > 0 {
+		r.append(carry)
+	}
+	return r
+}
+
+// subMag gives a - b for a >= b.
+private func subMag(a, b []int) []int {
+	var r []int(a.len())
+	borrow := 0
+	for i := 0; i < a.len(); i++ {
+		s := a[i] - borrow
+		if i < b.len() {
+			s -= b[i]
+		}
+		borrow = 0
+		if s < 0 {
+			s += BASE
+			borrow = 1
+		}
+		r.append(s)
+	}
+	n := r.len()
+	for n > 0 && r[n - 1] == 0 {
+		n--
+	}
+	r.truncate(n)
+	return r
+}
+
+// mulSmall gives a * k for 0 <= k < BASE.
+private func mulSmall(a []int, k int) []int {
+	var r []int(a.len() + 1)
+	if k == 0 {
+		return r
+	}
+	carry := 0
+	for _, x := range a {
+		cur := x * k + carry
+		r.append(cur % BASE)
+		carry = cur / BASE
+	}
+	if carry > 0 {
+		r.append(carry)
+	}
+	return r
+}
+
+private type QuotRest struct {
+	quot []int
+	rest []int
+}
+
+// divMag divides magnitudes, long division with one digit (base 1e9) per round.
+private func divMag(a, b []int) QuotRest {
+	if b.len() == 0 {
+		fail("bigint: division by zero")
+	}
+	if cmpMag(a, b) < 0 {
+		return QuotRest{rest: a}
+	}
+	q := make([]int, a.len())
+	rest := []int{}
+	for i := a.len() - 1; i >= 0; i-- {
+		// rest = rest * BASE + a[i]
+		shifted := []int{a[i]}
+		shifted.append(rest)
+		n := shifted.len()
+		for n > 0 && shifted[n - 1] == 0 {
+			n--
+		}
+		shifted.truncate(n)
+		rest = shifted
+		// the largest digit d with b * d <= rest: an estimate from the top digits, then a binary search around it
+		lo := 0
+		hi := BASE - 1
+		if cmpMag(rest, b) < 0 {
+			hi = 0
+		}
+		for lo < hi {
+			mid := (lo + hi + 1) / 2
+			if cmpMag(mulSmall(b, mid), rest) <= 0 {
+				lo = mid
+			} else {
+				hi = mid - 1
+			}
+		}
+		q[i] = lo
+		if lo > 0 {
+			rest = subMag(rest, mulSmall(b, lo))
+		}
+	}
+	n := q.len()
+	for n > 0 && q[n - 1] == 0 {
+		n--
+	}
+	q.truncate(n)
+	return QuotRest{quot: q, rest: rest}
+}
+
+// Written in C: a panic (division by zero, a negative exponent).
+private func fail(msg string)

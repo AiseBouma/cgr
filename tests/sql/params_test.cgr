@@ -1,0 +1,133 @@
+// The ? of the SQL: where they are values and where they are not (strings, quoted names, comments, $$ bodies), how
+// many there must be, and that a value never becomes SQL.
+import "srv"
+
+func same<T>(t testing.T, s srv.Server, what string, got T, want string) {
+	g := fmt.sprintf("%v", got)
+	if g != want {
+		t.errorf("%s: %s = %s, want %s", s.name, what, g, want)
+	}
+}
+
+// ask runs a query with one ? for 42 that gives the columns q (text) and v (the value).
+func ask(t testing.T, s srv.Server, db sql.DB, text string, wantQ string) {
+	switch db.queryRow(text, 42) {
+	case Ok(o):
+		r := o.or(sql.Row{})
+		if r.getString("q") != wantQ || r.getInt("v") != 42 {
+			t.errorf("%s: %s gives q=%q v=%d, want q=%q v=42", s.name, text, r.getString("q"), r.getInt("v"), wantQ)
+		}
+	case Err(e):
+		t.errorf("%s: %s: %s", s.name, text, e)
+	}
+}
+
+func testPlaceholdersInStrings(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		ask(t, s, db, "SELECT '?' AS q, ? AS v", "?")
+		ask(t, s, db, "SELECT 'a?b?c' AS q, ? AS v", "a?b?c")
+		ask(t, s, db, "SELECT 'it''s ?' AS q, ? AS v", "it's ?")
+		ask(t, s, db, "SELECT '' AS q, ? AS v", "")
+		ask(t, s, db, "SELECT ? AS v, '?' AS q", "?")
+		ask(t, s, db, "SELECT 'x' AS q, ? AS v -- what?\n", "x")
+		ask(t, s, db, "SELECT 'x' AS q, /* ? and ? */ ? AS v", "x")
+		ask(t, s, db, "SELECT 'x' AS q, /* a ' quote */ ? AS v", "x")
+		ask(t, s, db, "SELECT 'x' AS q, -- a ' quote\n ? AS v", "x")
+		ask(t, s, db, "SELECT '--' AS q, ? AS v", "--")
+		ask(t, s, db, "SELECT '/*' AS q, ? AS v", "/*")
+		if s.name == "postgres" {
+			ask(t, s, db, "SELECT 1 AS \"a?b\", '?' AS q, ? AS v", "?")
+			ask(t, s, db, "SELECT \"q\" AS q, v FROM (SELECT '?' AS \"q\", ?::int AS v) AS x", "?")
+			ask(t, s, db, "SELECT $$?$$ AS q, ? AS v", "?")
+			ask(t, s, db, "SELECT $$it's ?$$ AS q, ? AS v", "it's ?")
+			ask(t, s, db, "SELECT $tag$a ? $$ b$tag$ AS q, ? AS v", "a ? $$ b")
+			ask(t, s, db, "SELECT E'it\\'s ?' AS q, ? AS v", "it's ?")
+			ask(t, s, db, "SELECT e'\\\\' AS q, ? AS v", "\\")
+			ask(t, s, db, "SELECT E'a\\\\' || '?' AS q, ? AS v", "a\\?")
+			ask(t, s, db, "SELECT U&'d\\0061t\\+000061?' AS q, ? AS v", "data?")
+			ask(t, s, db, "SELECT 'x' AS q, /* outer /* nested ? */ still ? */ ? AS v", "x")
+			ask(t, s, db, "SELECT 'x' AS q, $1 AS v", "x") // $1 written in the SQL
+			ask(t, s, db, "SELECT ?::text AS q, $1::int AS v", "42")
+			ask(t, s, db, "SELECT ('{\"a\": 1}'::jsonb ?? 'a')::text AS q, ? AS v", "true") // ?? is the operator ?
+			ask(t, s, db, "SELECT ('{\"a\": 1}'::jsonb ??| array['b', 'a'])::text AS q, ? AS v", "true")
+			ask(t, s, db, "SELECT a$b AS q, ? AS v FROM (SELECT 'id$' AS a$b) AS x", "id$") // $ in a name is no $tag$
+		} else {
+			ask(t, s, db, "SELECT 1 AS `a?b`, '?' AS q, ? AS v", "?")
+			ask(t, s, db, "SELECT \"?\" AS q, ? AS v", "?")
+			ask(t, s, db, "SELECT 'it\\'s ?' AS q, ? AS v", "it's ?")
+			ask(t, s, db, "SELECT 'x' AS q, # a comment ?\n ? AS v", "x")
+		}
+		return Ok(true)
+	})
+}
+
+func testPlaceholderCounts(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.failsWith(t, s, "too few values", db.queryRowValues("SELECT ? AS a, ? AS b", []sql.Value{sql.Value.Int(1)}), "")
+		srv.failsWith(t, s, "too many values", db.queryRowValues("SELECT ? AS a", []sql.Value{sql.Value.Int(1), sql.Value.Int(2)}), "")
+		srv.failsWith(t, s, "values without ?", db.queryRowValues("SELECT 1 AS a", []sql.Value{sql.Value.Int(1)}), "")
+		same(t, s, "still usable", db.queryRow("SELECT ? AS a", 1)?.or(sql.Row{}).getInt("a"), "1")
+		// many values in one statement
+		// (PostgreSQL must know the type of a ? that has no context: ? + ? is ambiguous, so the cast)
+		one := "CAST(? AS SIGNED)"
+		if s.name == "postgres" {
+			one = "CAST(? AS BIGINT)"
+		}
+		text := "SELECT " + one
+		vals := []sql.Value{sql.Value.Int(0)}
+		for i := 1; i < 200; i++ {
+			text += " + " + one
+			vals.append(sql.Value.Int(i))
+		}
+		r := db.queryRowValues(text + " AS total", vals)?.or(sql.Row{})
+		same(t, s, "200 values", r.getInt("total"), "19900")
+		in := "SELECT count(*) AS n FROM (SELECT 1 AS x) AS t WHERE x IN (?"
+		vals = []sql.Value{sql.Value.Int(1)}
+		for i := 2; i <= 5000; i++ {
+			in += ", ?"
+			vals.append(sql.Value.Int(i))
+		}
+		same(t, s, "IN with 5000 values", db.queryRowValues(in + ")", vals)?.or(sql.Row{}).getInt("n"), "1")
+		return Ok(true)
+	})
+}
+
+// A value is a value, whatever it holds.
+func testNoInjection(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_inject", "name TEXT")
+		defer srv.drop(db, "cgrt_inject")
+		evil := []string{"x'); DROP TABLE cgrt_inject; --", "' OR '1'='1", "\\'; DROP TABLE cgrt_inject; --", "$1", "?", "$$; DROP TABLE cgrt_inject; $$",
+			"\"; DROP TABLE cgrt_inject; --", "`", "\u{0}", "' || pg_sleep(5) || '"}
+		for _, e := range evil {
+			if e == "\u{0}" && s.name == "postgres" {
+				continue // PostgreSQL text cannot hold a NUL
+			}
+			db.exec("INSERT INTO cgrt_inject (name) VALUES (?)", e)?
+			n := db.queryRow("SELECT count(*) AS n FROM cgrt_inject WHERE name = ?", e)?.or(sql.Row{}).getInt("n")
+			same(t, s, "found " + e, n, "1")
+		}
+		same(t, s, "nothing matches ' OR '1'='1", db.query("SELECT * FROM cgrt_inject WHERE name = ?", "nobody' OR '1'='1")?.len(), "0")
+		return Ok(true)
+	})
+}
+
+// Values in other places than VALUES: LIMIT, LIKE, arithmetic, functions.
+func testPlaceholderPlaces(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_place", "name TEXT, n INTEGER")
+		defer srv.drop(db, "cgrt_place")
+		for i := 1; i <= 20; i++ {
+			db.exec("INSERT INTO cgrt_place (name, n) VALUES (?, ?)", "name" + strings.itoa(i), i)?
+		}
+		same(t, s, "LIMIT ?", db.query("SELECT n FROM cgrt_place ORDER BY n LIMIT ?", 3)?.len(), "3")
+		same(t, s, "LIMIT ? OFFSET ?", db.query("SELECT n FROM cgrt_place ORDER BY n LIMIT ? OFFSET ?", 5, 18)?.len(), "2")
+		same(t, s, "LIKE ?", db.query("SELECT n FROM cgrt_place WHERE name LIKE ?", "name1%")?.len(), "11")
+		same(t, s, "BETWEEN", db.query("SELECT n FROM cgrt_place WHERE n BETWEEN ? AND ?", 5, 7)?.len(), "3")
+		r := db.queryRow("SELECT ? * 2 AS a, upper(?) AS b, coalesce(?, 'none') AS c", 21, "abc", sql.Value.Null)?.or(sql.Row{})
+		same(t, s, "expressions", fmt.sprintf("%v %v %v", r.getInt("a"), r.getString("b"), r.getString("c")), "42 ABC none")
+		same(t, s, "UPDATE ... WHERE", db.exec("UPDATE cgrt_place SET n = n + ? WHERE n > ?", 100, 15)?, "5")
+		same(t, s, "DELETE", db.exec("DELETE FROM cgrt_place WHERE n > ?", 100)?, "5")
+		return Ok(true)
+	})
+}

@@ -1,0 +1,349 @@
+// Connections: signing in, TLS, errors of the server and of the network, a connection the server ends, closing,
+// scripts with several statements, notices, procedures, and time limits.
+import "srv"
+
+func same<T>(t testing.T, s srv.Server, what string, got T, want string) {
+	g := fmt.sprintf("%v", got)
+	if g != want {
+		t.errorf("%s: %s = %s, want %s", s.name, what, g, want)
+	}
+}
+
+func testSignIn(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		o := srv.options(t, s)
+		same(t, s, "driver", db.driver(), s.name)
+		same(t, s, "version", db.serverVersion().len() > 0, "true")
+		same(t, s, "ping", db.ping(), "Ok(true)")
+		same(t, s, "isOpen", db.isOpen(), "true")
+		// a wrong password
+		wrong := srv.options(t, s)
+		wrong.password = o.password + "x"
+		text := "password authentication failed"
+		if s.name == "mariadb" {
+			text = "Access denied"
+		}
+		srv.failsWith(t, s, "wrong password", sql.openWith(wrong), text)
+		// also over TLS (SCRAM, or caching_sha2_password in full)
+		wrong.tls = "prefer"
+		srv.failsWith(t, s, "wrong password with TLS", sql.openWith(wrong), text)
+		// a user that does not exist
+		nobody := srv.options(t, s)
+		nobody.user = "cgr_no_such_user"
+		srv.failsWith(t, s, "unknown user", sql.openWith(nobody), "")
+		// a database that does not exist
+		nodb := srv.options(t, s)
+		nodb.database = "cgr_no_such_database"
+		text = "does not exist"
+		if s.name == "mariadb" {
+			text = "cgr_no_such_database"
+		}
+		srv.failsWith(t, s, "unknown database", sql.openWith(nodb), text)
+		// a password with characters that need %-escapes in the URL works through Options (and the URL is read right)
+		p := sql.parseAddress(s.name + "://a%40b:p%3A%2F%40%25w@h:1/d%20b")?
+		same(t, s, "escapes", fmt.sprintf("%s|%s|%s", p.user, p.password, p.database), "a@b|p:/@%w|d b")
+		return Ok(true)
+	})
+}
+
+func testNetworkErrors(t testing.T) {
+	for _, driver := range []string{"postgres", "mariadb"} {
+		start := time.now()
+		r := sql.open(driver + "://u:p@127.0.0.1:1/d")
+		if !r.isErr() || !strings.contains(r.err().or(""), "refused") {
+			t.errorf("%s: a closed port: %v", driver, r)
+		}
+		r = sql.open(driver + "://u:p@cgr-no-such-host.invalid/d?timeout=3")
+		if !r.isErr() {
+			t.errorf("%s: an unknown host: %v", driver, r)
+		}
+		// an address that does not answer: the timeout (here 1 second)
+		start = time.now()
+		r = sql.open(driver + "://u:p@10.255.255.1/d?timeout=1")
+		took := time.since(start)
+		if !r.isErr() || took > 3 * time.SECOND {
+			t.errorf("%s: no answer: %v after %s", driver, r, time.formatDuration(took))
+		}
+		// a server that speaks another protocol: an HTTP server would answer, here one that closes at once
+		l := net.listen("127.0.0.1:0") else err {
+			t.fatal(err)
+			return
+		}
+		addr := l.addr()
+		run func() {
+			for {
+				c := l.accept() else {
+					return
+				}
+				c.write("HTTP/1.0 400 Bad Request\r\n\r\n") else {
+				}
+				c.close()
+			}
+		}()
+		r = sql.open(driver + "://u:p@" + addr + "/d?timeout=2&tls=disable")
+		if !r.isErr() {
+			t.errorf("%s: a server that is no database: %v", driver, r)
+		}
+		l.close()
+	}
+}
+
+func testTLS(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		// the connection of each was made with what the address says; check the modes one by one
+		for _, mode := range []string{"disable", "prefer", "require"} {
+			c := sql.open(srv.with(s, "tls=" + mode)) else err {
+				if mode == "require" && strings.contains(err, "does not offer TLS") {
+					t.logf("%s: the server has no TLS: %s", s.name, err)
+					continue
+				}
+				t.errorf("%s: tls=%s: %s", s.name, mode, err)
+				continue
+			}
+			on := encrypted(t, s, c)
+			if mode == "disable" && on {
+				t.errorf("%s: tls=disable is encrypted", s.name)
+			}
+			if mode == "require" && !on {
+				t.errorf("%s: tls=require is not encrypted", s.name)
+			}
+			t.logf("%s: tls=%s: encrypted %v", s.name, mode, on)
+			// a few queries over it, with a value larger than a TLS record (16 KB)
+			big := strings.repeat("0123456789", 10000)
+			same(t, s, "big over tls=" + mode, c.queryRow("SELECT ? AS x", big)?.or(sql.Row{}).getString("x").len(), "100000")
+			c.close()
+		}
+		if s.ca != "" {
+			c := sql.open(srv.with(s, "tls=verify&ca=" + url.escape(s.ca))) else err {
+				t.errorf("%s: tls=verify with %s: %s", s.name, s.ca, err)
+				return Ok(true)
+			}
+			same(t, s, "verify is encrypted", encrypted(t, s, c), "true")
+			c.close()
+			// without that CA, against the trusted certificates of the system only, the check fails (a test CA is not
+			// one of them)
+			srv.failsWith(t, s, "verify without the CA", sql.open(srv.with(s, "tls=verify")), "certificate is not accepted")
+		} else {
+			t.log("set CGR_TEST_" + strings.upper(s.name) + "_CA to a PEM file to test tls=verify")
+		}
+		// a CA file that does not exist
+		srv.failsWith(t, s, "missing CA file", sql.open(srv.with(s, "tls=verify&ca=/no/such/ca.pem")), "")
+		return Ok(true)
+	})
+}
+
+// encrypted asks the server whether this connection uses TLS.
+func encrypted(t testing.T, s srv.Server, db sql.DB) bool {
+	if s.name == "postgres" {
+		return srv.one(t, s, db, "SELECT coalesce((SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()), false) AS on").getBool("on")
+	}
+	return srv.one(t, s, db, "SHOW SESSION STATUS LIKE 'Ssl_cipher'").getString("Value") != ""
+}
+
+func testServerErrors(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_err", "name VARCHAR(20) UNIQUE NOT NULL")
+		defer srv.drop(db, "cgrt_err")
+		pg := s.name == "postgres"
+		code := func(pgCode string, myCode string) string {
+			if pg {
+				return "[" + pgCode + "]"
+			}
+			return "[" + myCode
+		}
+		srv.failsWith(t, s, "syntax", db.query("SELEKT 1"), code("42601", "1064"))
+		srv.failsWith(t, s, "no table", db.query("SELECT * FROM cgrt_nope"), code("42P01", "1146"))
+		srv.failsWith(t, s, "no column", db.query("SELECT nope FROM cgrt_err"), code("42703", "1054"))
+		db.exec("INSERT INTO cgrt_err (name) VALUES (?)", "a")?
+		srv.failsWith(t, s, "unique", db.exec("INSERT INTO cgrt_err (name) VALUES (?)", "a"), code("23505", "1062"))
+		srv.failsWith(t, s, "not null", db.exec("INSERT INTO cgrt_err (name) VALUES (?)", sql.Value.Null), code("23502", "1048"))
+		if pg { // (MariaDB gives NULL)
+			srv.failsWith(t, s, "division by zero", db.query("SELECT 1 / (SELECT count(*) FROM cgrt_err WHERE name = 'zz') AS x"), "22012")
+		}
+		srv.failsWith(t, s, "error starts with sql:", db.query("SELEKT"), "sql: " + s.name + ": ")
+		// two statements in one exec
+		srv.failsWith(t, s, "two statements", db.exec("DELETE FROM cgrt_err; DELETE FROM cgrt_err"), "")
+		// insert on PostgreSQL without RETURNING says what to do
+		if pg {
+			srv.failsWith(t, s, "insert without RETURNING", db.insert("INSERT INTO cgrt_err (name) VALUES (?)", "b"), "RETURNING")
+		}
+		// after all these errors the connection is in order
+		same(t, s, "ping", db.ping(), "Ok(true)")
+		want := "1"
+		if pg {
+			want = "2" // the insert without RETURNING ran
+		}
+		same(t, s, "rows", db.query("SELECT name FROM cgrt_err")?.len(), want)
+		return Ok(true)
+	})
+}
+
+func testScripts(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_script", "n INTEGER")
+		defer srv.drop(db, "cgrt_script")
+		db.script("INSERT INTO cgrt_script (n) VALUES (1); INSERT INTO cgrt_script (n) VALUES (2);\n\n-- a comment\nINSERT INTO cgrt_script (n) VALUES (3)")?
+		same(t, s, "three", db.query("SELECT n FROM cgrt_script")?.len(), "3")
+		// SELECTs in a script: their rows are skipped
+		db.script("SELECT * FROM cgrt_script; INSERT INTO cgrt_script (n) VALUES (4); SELECT 1, 2, 3; SELECT n FROM cgrt_script")?
+		same(t, s, "four", db.query("SELECT n FROM cgrt_script")?.len(), "4")
+		// an error in the middle: PostgreSQL runs a script as one transaction (nothing happens), MariaDB stops there
+		srv.failsWith(t, s, "error in a script", db.script("INSERT INTO cgrt_script (n) VALUES (5); SELEKT; INSERT INTO cgrt_script (n) VALUES (6)"), "")
+		want := "5"
+		if s.name == "postgres" {
+			want = "4"
+		}
+		same(t, s, "after the error", db.query("SELECT n FROM cgrt_script")?.len(), want)
+		same(t, s, "ping", db.ping(), "Ok(true)")
+		// an empty script, and only comments
+		same(t, s, "empty", db.script(""), "Ok(true)")
+		same(t, s, "comment", db.script("-- nothing\n"), "Ok(true)")
+		// a long script
+		long := ""
+		for i := 0; i < 2000; i++ {
+			long += "INSERT INTO cgrt_script (n) VALUES (" + strings.itoa(i) + ");\n"
+		}
+		db.script(long)?
+		same(t, s, "2000 more", db.queryRow("SELECT count(*) AS c FROM cgrt_script")?.or(sql.Row{}).getInt("c"), strings.itoa(2000 + strings.atoi(want).or(0)))
+		same(t, s, "exec count", db.exec("UPDATE cgrt_script SET n = n + 1 WHERE n < ?", 10)?, srv.pick(s.name == "postgres", "14", "15"))
+		return Ok(true)
+	})
+}
+
+// Messages of the server that come between the answers: notices and warnings.
+func testNotices(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		if s.name == "postgres" {
+			db.script("DO $$ BEGIN RAISE NOTICE 'hello ?'; RAISE WARNING 'careful'; END $$")?
+			srv.script(t, s, db, "CREATE OR REPLACE FUNCTION cgrt_noisy(x int) RETURNS int AS $$ BEGIN RAISE NOTICE 'got %', x; RETURN x * 2; END $$ LANGUAGE plpgsql")
+			defer db.script("DROP FUNCTION IF EXISTS cgrt_noisy(int)")
+			rs := db.query("SELECT cgrt_noisy(n) AS d FROM (VALUES (1), (2), (3)) AS v(n)")?
+			same(t, s, "rows with notices", rs.len(), "3")
+			same(t, s, "value", rs[2].getInt("d"), "6")
+			// a parameter that the server reports (ParameterStatus) after SET
+			db.script("SET application_name = 'cgr tests'")?
+			same(t, s, "after SET", db.ping(), "Ok(true)")
+		} else {
+			// warnings do not stop anything
+			r := db.query("SELECT CAST('12abc' AS SIGNED) AS n")?
+			same(t, s, "warning", r[0].getInt("n"), "12")
+			same(t, s, "SHOW WARNINGS", db.query("SHOW WARNINGS")?.len() > 0, "true")
+		}
+		return Ok(true)
+	})
+}
+
+// A stored procedure on MariaDB gives its rows and then a status: query reads them.
+func testProcedures(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		if s.name == "postgres" {
+			srv.script(t, s, db, "CREATE OR REPLACE FUNCTION cgrt_series(n int) RETURNS TABLE(i int) AS $$ SELECT generate_series(1, n) $$ LANGUAGE sql")
+			defer db.script("DROP FUNCTION IF EXISTS cgrt_series(int)")
+			same(t, s, "set-returning function", db.query("SELECT i FROM cgrt_series(?)", 5)?.len(), "5")
+			srv.script(t, s, db, "CREATE OR REPLACE PROCEDURE cgrt_proc(INOUT x int) LANGUAGE plpgsql AS $$ BEGIN x := x * 10; END $$")
+			defer db.script("DROP PROCEDURE IF EXISTS cgrt_proc(int)")
+			same(t, s, "CALL with INOUT", db.queryRow("CALL cgrt_proc(?)", 4)?.or(sql.Row{}).getInt("x"), "40")
+		} else {
+			db.script("DROP PROCEDURE IF EXISTS cgrt_proc")?
+			srv.script(t, s, db, "CREATE PROCEDURE cgrt_proc(IN n INT) BEGIN SELECT n AS a, n * 2 AS b; END")
+			defer db.script("DROP PROCEDURE IF EXISTS cgrt_proc")
+			r := db.query("CALL cgrt_proc(?)", 21)?
+			same(t, s, "CALL", r.len(), "1")
+			if r.len() == 1 {
+				same(t, s, "b", r[0].getInt("b"), "42")
+			}
+			same(t, s, "after CALL", db.ping(), "Ok(true)")
+			db.script("CALL cgrt_proc(1); CALL cgrt_proc(2)")?
+			same(t, s, "after CALL in a script", db.ping(), "Ok(true)")
+		}
+		return Ok(true)
+	})
+}
+
+func testStatementTimeout(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		start := time.now()
+		if s.name == "postgres" {
+			db.script("SET statement_timeout = 200")?
+			srv.failsWith(t, s, "timeout", db.query("SELECT pg_sleep(5)"), "57014")
+			db.script("SET statement_timeout = 0")?
+		} else {
+			srv.failsWith(t, s, "timeout", db.query("SET STATEMENT max_statement_time = 0.2 FOR SELECT count(*) FROM information_schema.columns a, information_schema.columns b, information_schema.columns c"), "")
+		}
+		if time.since(start) > 3 * time.SECOND {
+			t.errorf("%s: the timeout took %s", s.name, time.formatDuration(time.since(start)))
+		}
+		same(t, s, "usable", db.ping(), "Ok(true)")
+		return Ok(true)
+	})
+}
+
+// The server ends the connection (KILL, pg_terminate_backend): the next call is an error, and the DB is closed.
+func testKilled(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		victim := srv.connect(t, s)
+		q := "SELECT pg_backend_pid() AS id"
+		if s.name == "mariadb" {
+			q = "SELECT CONNECTION_ID() AS id"
+		}
+		id := srv.one(t, s, victim, q).getInt("id")
+		if s.name == "postgres" {
+			db.query("SELECT pg_terminate_backend(?)", id)?
+		} else {
+			db.exec("KILL CONNECTION " + strings.itoa(id))?
+		}
+		time.sleep(200 * time.MILLISECOND)
+		r := victim.query("SELECT 1 AS x")
+		same(t, s, "after the kill", r.isErr(), "true")
+		t.logf("%s: %v", s.name, r)
+		same(t, s, "closed", victim.isOpen(), "false")
+		srv.failsWith(t, s, "then", victim.query("SELECT 1 AS x"), "closed")
+		victim.close()
+		// killing the query only (MariaDB: KILL QUERY, PostgreSQL: pg_cancel_backend) leaves the connection open
+		victim = srv.connect(t, s)
+		defer victim.close()
+		id = srv.one(t, s, victim, q).getInt("id")
+		done := make(chan string, 1)
+		run func() {
+			sleep := "SELECT pg_sleep(5)"
+			if s.name == "mariadb" {
+				sleep = "SELECT SLEEP(5) AS s"
+			}
+			done <- fmt.sprintf("%v", victim.query(sleep).isErr())
+		}()
+		time.sleep(300 * time.MILLISECOND)
+		if s.name == "postgres" {
+			db.query("SELECT pg_cancel_backend(?)", id)?
+			same(t, s, "cancelled query fails", <-done, "true")
+		} else {
+			db.exec("KILL QUERY " + strings.itoa(id))?
+			<-done // MariaDB: SLEEP gives 1 when killed, or an error
+		}
+		same(t, s, "still open", victim.ping(), "Ok(true)")
+		return Ok(true)
+	})
+}
+
+func testClose(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		c := srv.connect(t, s)
+		c.close()
+		c.close() // twice is fine
+		same(t, s, "isOpen", c.isOpen(), "false")
+		srv.failsWith(t, s, "query", c.query("SELECT 1 AS x"), "closed")
+		srv.failsWith(t, s, "exec", c.exec("SELECT 1"), "closed")
+		srv.failsWith(t, s, "script", c.script("SELECT 1"), "closed")
+		srv.failsWith(t, s, "ping", c.ping(), "closed")
+		srv.failsWith(t, s, "transaction", c.transaction(func() Result<bool, string> {
+			return Ok(true)
+		}), "closed")
+		// the server sees the connection go (no connections left behind): open and close many
+		for i := 0; i < 200; i++ {
+			x := srv.connect(t, s)
+			x.ping()?
+			x.close()
+		}
+		same(t, s, "after 200 connections", db.ping(), "Ok(true)")
+		return Ok(true)
+	})
+}

@@ -1,0 +1,28 @@
+// Integers, variables, assignment and functions.
+func add(a, b int) int {
+	return a + b
+}
+
+func square(n int) int {
+	return n * n
+}
+
+func main() {
+	var x int = 40
+	y := add(x, 2)
+	println("answer:", y)
+
+	x = square(x) - 1
+	println("x =", x)
+
+	var z int
+	z = -x / 3 % 7
+	println("z =", z)
+
+	{
+		// a variable of an inner block is gone at its end (it may not have the name of an outer one, as x)
+		w := 5
+		println("inner:", w)
+	}
+	println("outer:", x)
+}

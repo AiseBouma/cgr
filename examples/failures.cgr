@@ -1,0 +1,61 @@
+// Failures that come back: done := worker f(x) gives a link Result<R, string> (run gives a chan) that receives
+// Ok(the result) when f returns, or Err(the panic message) when it panics. The program goes on either way.
+
+type Job struct {
+	n int
+}
+
+func square(n int) int {
+	if n < 0 {
+		panic("negative: " + strings.itoa(n))
+	}
+	return n * n
+}
+
+func (j Job) work() string {
+	a := []int{1, 2}
+	return "item " + strings.itoa(a[j.n])
+}
+
+func quiet() {
+	println("quiet ran")
+}
+
+func names() Result<[]string, string> {
+	return Ok([]string{"a", "b"})
+}
+
+func main() {
+	d1 := worker square(7)
+	d2 := worker square(-1)
+	println(<-d1, <-d2)
+	c1 := run Job{n: 1}.work()
+	c2 := run Job{n: 5}.work()
+	println(<-c1)
+	println(<-c2)
+	q := run quiet()
+	println(<-q)
+	nm := worker names()
+	println(<-nm)
+	f := func(x int) int {
+		return 100 / x
+	}
+	z := run f(0)
+	println(<-z)
+	// a server-like loop: every request in a coroutine of its own, failures counted
+	failed := 0
+	var dones []chan Result<int, string>
+	for _, n := range []int{3, -2, 4, -9} {
+		dones.append(run square(n))
+	}
+	for _, d := range dones {
+		switch <-d {
+		case Ok(v):
+			println("ok", v)
+		case Err(e):
+			failed++
+			println("failed:", e)
+		}
+	}
+	println(failed, "failed; main goes on")
+}

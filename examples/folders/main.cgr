@@ -1,0 +1,14 @@
+// folders: a module made of several files. shapes/ is one module (import "shapes"): its files share one namespace,
+// so circle.cgr uses the private square of shape.cgr and rect.cgr adds a method to Circle. util/fmtx.cgr is a module
+// of one file, as before (import "util/fmtx").
+
+import "shapes"
+
+func main() {
+	var all []shapes.Shape
+	all.append(shapes.Circle{r: 1.0}, shapes.Rect{w: 2.0, h: 3.0})
+	for _, s := range all {
+		println(shapes.describe(s))
+	}
+	println(shapes.Circle{r: 2.0}.diameter())
+}

@@ -1,0 +1,411 @@
+// The standard library against Go's own packages: strings.atoi and the like (strconv), strings, regexp, base64, csv
+// and path, with the vectors in testdata (made by go run ./gen; positions converted to characters). Where cgr differs
+// from Go on purpose, the generator writes what cgr does.
+
+func load<T>(t testing.T, file string) Option<T> {
+	text := os.readFile("testdata/" + file) else err {
+		t.fatal(err)
+		return None
+	}
+	v := json.decode<T>(text) else err {
+		t.fatal(file + ": " + err)
+		return None
+	}
+	return Some(v)
+}
+
+type ConvCase struct {
+	in    string
+	kind  string
+	ok    bool
+	value string
+}
+
+func testConv(t testing.T) {
+	cases := load<[]ConvCase>(t, "conv.json").or([]ConvCase{})
+	bad := 0
+	for _, c := range cases {
+		got := ""
+		ok := false
+		switch c.kind {
+		case "atoi":
+			if n := strings.atoi(c.in) {
+				got = strings.itoa(n)
+				ok = true
+			}
+		case "atou":
+			if n := strings.atou(c.in) {
+				got = strings.utoa(n)
+				ok = true
+			}
+		case "atof":
+			if f := strings.atof(c.in) {
+				got = fmt.sprintf("%v", f)
+				ok = true
+				if strings.ftoa(f) != got && got != "+Inf" && got != "-Inf" && got != "NaN" {
+					t.errorf("ftoa(%s) = %s, %%v %s", c.in, strings.ftoa(f), got)
+				}
+			}
+		}
+		if ok != c.ok || (ok && got != c.value && !(c.value == "-0" && got == "-0")) {
+			t.errorf("%s(%q): got %v %s, want %v %s", c.kind, c.in, ok, got, c.ok, c.value)
+			bad++
+			if bad > 40 {
+				t.fatal("too many")
+			}
+		}
+	}
+	t.logf("%d cases", cases.len())
+}
+
+type StrCase struct {
+	f    string
+	args []string
+	n    int
+	want string
+}
+
+func q(xs []string) string {
+	return fmt.sprintf("%q", xs)
+}
+
+func qq(xss [][]string) string {
+	parts := []string{}
+	for _, xs := range xss {
+		parts.append(q(xs))
+	}
+	return "[" + parts.join(" ") + "]"
+}
+
+func testStrings(t testing.T) {
+	cases := load<[]StrCase>(t, "strings.json").or([]StrCase{})
+	bad := 0
+	for _, c := range cases {
+		a := c.args
+		got := ""
+		switch c.f {
+		case "index":
+			got = strings.itoa(strings.index(a[0], a[1]))
+		case "lastIndex":
+			got = strings.itoa(strings.lastIndex(a[0], a[1]))
+		case "contains":
+			got = fmt.sprintf("%v", strings.contains(a[0], a[1]))
+		case "hasPrefix":
+			got = fmt.sprintf("%v", strings.hasPrefix(a[0], a[1]))
+		case "hasSuffix":
+			got = fmt.sprintf("%v", strings.hasSuffix(a[0], a[1]))
+		case "count":
+			got = strings.itoa(strings.count(a[0], a[1]))
+		case "split":
+			got = q(strings.split(a[0], a[1]))
+		case "splitN":
+			got = q(strings.splitN(a[0], a[1], c.n))
+		case "replace":
+			got = strings.replace(a[0], a[1], a[2])
+		case "trimPrefix":
+			got = strings.trimPrefix(a[0], a[1])
+		case "trimSuffix":
+			got = strings.trimSuffix(a[0], a[1])
+		case "trimChars":
+			got = strings.trimChars(a[0], a[1])
+		case "cut":
+			got = "None"
+			if p := strings.cut(a[0], a[1]) {
+				got = q(p)
+			}
+		case "fields":
+			got = q(strings.fields(a[0]))
+		case "trim":
+			got = strings.trim(a[0])
+		case "trimLeft":
+			got = strings.trimLeft(a[0])
+		case "upper":
+			got = strings.upper(a[0])
+		case "lower":
+			got = strings.lower(a[0])
+		case "repeat":
+			got = strings.repeat(a[0], c.n)
+		case "reverse":
+			got = strings.reverse(a[0])
+		case "lines":
+			got = q(strings.lines(a[0]))
+		case "padLeft":
+			got = strings.padLeft(a[0], c.n, '*')
+		case "equalFold":
+			got = fmt.sprintf("%v", strings.equalFold(a[0], a[1]))
+		default:
+			t.fatal("unknown " + c.f)
+		}
+		if got != c.want {
+			t.errorf("%s(%q, %d): got %q, want %q", c.f, a, c.n, got, c.want)
+			bad++
+			if bad > 60 {
+				t.fatal("too many")
+			}
+		}
+	}
+	t.logf("%d cases", cases.len())
+}
+
+type ReCase struct {
+	pattern   string
+	err       bool
+	input     string
+	find      Option<string>
+	index     []int
+	all       []string
+	groups    []string
+	repl      string
+	replace   string
+	split     []string
+	groupsAll [][]string
+}
+
+func testRegexp(t testing.T) {
+	cases := load<[]ReCase>(t, "regexp.json").or([]ReCase{})
+	bad := 0
+	fail := func(c ReCase, what string, got string, want string) {
+		if bad < 60 {
+			t.errorf("`%s` on %q: %s: got %s, want %s", c.pattern, c.input, what, got, want)
+		}
+		bad++
+	}
+	for _, c := range cases {
+		re := regexp.compile(c.pattern) else err {
+			if !c.err {
+				fail(c, "compile", err, "ok")
+			}
+			continue
+		}
+		if c.err {
+			fail(c, "compile", "ok", "an error")
+			continue
+		}
+		s := c.input
+		if fmt.sprintf("%v", re.find(s)) != fmt.sprintf("%v", c.find) {
+			fail(c, "find", fmt.sprintf("%v", re.find(s)), fmt.sprintf("%v", c.find))
+		}
+		wantIdx := "None"
+		if c.index.len() == 2 {
+			wantIdx = fmt.sprintf("Some(%v)", c.index)
+		}
+		if fmt.sprintf("%v", re.findIndex(s)) != wantIdx {
+			fail(c, "findIndex", fmt.sprintf("%v", re.findIndex(s)), wantIdx)
+		}
+		if q(re.findAll(s)) != q(c.all) {
+			fail(c, "findAll", q(re.findAll(s)), q(c.all))
+		}
+		wantG := "None"
+		if c.groups.len() > 0 {
+			wantG = "Some(" + q(c.groups) + ")"
+		}
+		gotG := "None"
+		if g := re.groups(s) {
+			gotG = "Some(" + q(g) + ")"
+		}
+		if gotG != wantG {
+			fail(c, "groups", gotG, wantG)
+		}
+		ga := re.groupsAll(s)
+		if qq(ga) != qq(c.groupsAll) {
+			fail(c, "groupsAll", qq(ga), qq(c.groupsAll))
+		}
+		if re.replace(s, c.repl) != c.replace {
+			fail(c, "replace " + c.repl, fmt.sprintf("%q", re.replace(s, c.repl)), fmt.sprintf("%q", c.replace))
+		}
+		if q(re.split(s)) != q(c.split) {
+			fail(c, "split", q(re.split(s)), q(c.split))
+		}
+		if re.matches(s) != c.find.isSome() {
+			fail(c, "matches", fmt.sprintf("%v", re.matches(s)), fmt.sprintf("%v", c.find.isSome()))
+		}
+	}
+	if bad > 0 {
+		t.logf("%d differences", bad)
+	}
+	t.logf("%d cases", cases.len())
+}
+
+type B64Enc struct {
+	bytes []int
+	std   string
+	url   string
+}
+
+type B64Dec struct {
+	in    string
+	ok    bool
+	bytes []int
+}
+
+type B64 struct {
+	encode []B64Enc
+	decode []B64Dec
+}
+
+func toBytes(xs []int) []byte {
+	b := []byte{}
+	for _, x := range xs {
+		b.append(byte(x))
+	}
+	return b
+}
+
+func testBase64(t testing.T) {
+	d := load<B64>(t, "base64.json").or(B64{})
+	for _, c := range d.encode {
+		b := toBytes(c.bytes)
+		if base64.encode(b) != c.std || base64.encodeURL(b) != c.url {
+			t.errorf("encode %v: %s %s, want %s %s", c.bytes, base64.encode(b), base64.encodeURL(b), c.std, c.url)
+		}
+		back := base64.decode(c.std).or([]byte{9, 9, 9})
+		back2 := base64.decodeURL(c.url).or([]byte{9, 9, 9})
+		if !back.equals(b) || !back2.equals(b) {
+			t.errorf("decode of %s", c.std)
+		}
+	}
+	for _, c := range d.decode {
+		switch base64.decode(c.in) {
+		case Ok(b):
+			if !c.ok || !b.equals(toBytes(c.bytes)) {
+				t.errorf("decode(%q) = %v, want ok %v %v", c.in, b, c.ok, c.bytes)
+			}
+		case Err(e):
+			if c.ok {
+				t.errorf("decode(%q): %s, want %v", c.in, e, c.bytes)
+			}
+		}
+	}
+}
+
+type CsvCase struct {
+	rows [][]string
+	text string
+}
+
+func testCsv(t testing.T) {
+	cases := load<[]CsvCase>(t, "csv.json").or([]CsvCase{})
+	for _, c := range cases {
+		back := csv.parse(c.text) else err {
+			t.errorf("parse %q: %s", c.text, err)
+			continue
+		}
+		if qq(back) != qq(c.rows) {
+			t.errorf("parse %q: %s, want %s", c.text, qq(back), qq(c.rows))
+		}
+		mine := csv.format(c.rows)
+		again := csv.parse(mine).or([][]string{})
+		if qq(again) != qq(c.rows) {
+			t.errorf("format %s gives %q, which reads as %s", qq(c.rows), mine, qq(again))
+		}
+	}
+}
+
+type PathCase struct {
+	f    string
+	args []string
+	want string
+}
+
+func testPath(t testing.T) {
+	cases := load<[]PathCase>(t, "path.json").or([]PathCase{})
+	for _, c := range cases {
+		a := c.args
+		got := ""
+		switch c.f {
+		case "clean":
+			got = path.clean(a[0])
+		case "base":
+			got = path.base(a[0])
+		case "dir":
+			got = path.dir(a[0])
+		case "ext":
+			got = path.ext(a[0])
+		case "isAbs":
+			got = fmt.sprintf("%v", path.isAbs(a[0]))
+		case "join":
+			got = path.join(a[0], a[1])
+		case "match":
+			got = fmt.sprintf("%v", path.match(a[0], a[1]))
+		}
+		if got != c.want {
+			t.errorf("%s(%q): got %q, want %q", c.f, a, got, c.want)
+		}
+	}
+}
+
+type JsonCase struct {
+	in    string
+	valid bool
+	canon string
+}
+
+type JsonEnc struct {
+	kind string
+	in   string
+	want string
+}
+
+type JsonData struct {
+	parse  []JsonCase
+	encode []JsonEnc
+}
+
+// canon writes v with sorted keys, strings as %q and numbers as %v (the form of the generator).
+func canon(v json.Value) string {
+	switch v.kind() {
+	case "null":
+		return "null"
+	case "bool":
+		return fmt.sprintf("%v", v.boolOr(false))
+	case "number":
+		return fmt.sprintf("%v", v.numberOr(0.0))
+	case "string":
+		return fmt.sprintf("%q", v.stringOr(""))
+	case "array":
+		parts := []string{}
+		for _, e := range v.items() {
+			parts.append(canon(e))
+		}
+		return "[" + parts.join(",") + "]"
+	}
+	keys := v.keys()
+	keys.sort(strings.less)
+	parts := []string{}
+	for _, k := range keys.unique() {
+		parts.append(fmt.sprintf("%q", k) + ":" + canon(v.get(k)))
+	}
+	return "{" + parts.join(",") + "}"
+}
+
+func testJson(t testing.T) {
+	d := load<JsonData>(t, "json.json").or(JsonData{})
+	for _, c := range d.parse {
+		switch json.parse(c.in) {
+		case Ok(v):
+			if !c.valid {
+				t.errorf("parse %q: accepted (%s), Go refuses it", c.in, v.encode())
+			} else if canon(v) != c.canon {
+				t.errorf("parse %q: %s, want %s", c.in, canon(v), c.canon)
+			} else if canon(json.parse(v.encode()).or(json.null())) != c.canon {
+				t.errorf("encode of %q: %s does not read back", c.in, v.encode())
+			}
+		case Err(e):
+			if c.valid {
+				t.errorf("parse %q: %s, Go accepts it", c.in, e)
+			}
+		}
+	}
+	for _, c := range d.encode {
+		got := ""
+		if c.kind == "string" {
+			got = json.encode(c.in)
+		} else {
+			got = json.encode(strings.atof(c.in).or(0.0))
+		}
+		if got != c.want {
+			t.errorf("encode %s %q: %s, want %s", c.kind, c.in, got, c.want)
+		}
+	}
+	t.logf("%d documents", d.parse.len())
+}

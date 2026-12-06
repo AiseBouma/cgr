@@ -1,0 +1,160 @@
+// crypto: encryption, signatures and password hashing, with OpenSSL's libcrypto (linked only when the program uses this
+// module; on Windows it comes with MSYS2's openssl package, as for TLS).
+//
+// Encryption with a secret key (AES-256-GCM): seal encrypts and adds a check, open decrypts and refuses data that was
+// changed or sealed with another key.
+//
+//	key := crypto.newKey()                                  // 32 random bytes; keep them secret
+//	sealed := crypto.seal(key, []byte("the plans"))?
+//	plain := crypto.open(key, sealed)?
+//
+// Signatures (Ed25519): sign with the secret key, anyone with the public key can verify.
+//
+//	keys := crypto.generateKey()
+//	sig := crypto.sign(keys.secret, msg)?
+//	ok := crypto.verify(keys.public, msg, sig)
+//
+// Passwords (scrypt): store hashPassword(pw); checkPassword compares in constant time.
+//
+//	stored := crypto.hashPassword("secret")?               // "$scrypt$15$8$1$<salt>$<hash>"
+//	if crypto.checkPassword("secret", stored) { ... }
+
+// KEY_SIZE is the size of a key for seal and open (AES-256), and of an Ed25519 key.
+const KEY_SIZE = 32
+
+// newKey makes a random key for seal and open.
+func newKey() []byte {
+	return random.secureBytes(KEY_SIZE)
+}
+
+// seal encrypts plain with key (32 bytes) with AES-256-GCM. The result is a random nonce (12 bytes), the encrypted data
+// and a tag (16 bytes) that open checks.
+func seal(key []byte, plain []byte) Result<[]byte, string> {
+	return sealWith(key, plain, []byte{})
+}
+
+// sealWith is seal with additional data: it is not encrypted (nor part of the result) but open must get the same data,
+// for example the id of the record the sealed data belongs to.
+func sealWith(key []byte, plain []byte, extra []byte) Result<[]byte, string> {
+	checkKey(key, "seal")?
+	out := sysSeal(key, random.secureBytes(12), plain, extra)
+	return result(out)
+}
+
+// open decrypts what seal made with the same key; an error if the key is wrong or the data was changed.
+func open(key []byte, sealed []byte) Result<[]byte, string> {
+	return openWith(key, sealed, []byte{})
+}
+
+// openWith is open for sealWith: extra must be the same.
+func openWith(key []byte, sealed []byte, extra []byte) Result<[]byte, string> {
+	checkKey(key, "open")?
+	if sealed.len() < 28 {
+		return Err("crypto.open: too short to be sealed data")
+	}
+	return result(sysOpen(key, sealed, extra))
+}
+
+// sealText is seal for text, with the result in base64 (URL-safe, for cookies, URLs and JSON).
+func sealText(key []byte, s string) Result<string, string> {
+	return Ok(base64.encodeURL(seal(key, []byte(s))?))
+}
+
+// openText opens what sealText made.
+func openText(key []byte, sealed string) Result<string, string> {
+	b := base64.decodeURL(sealed) else {
+		return Err("crypto.open: not base64")
+	}
+	return Ok(string(open(key, b)?))
+}
+
+// KeyPair is an Ed25519 key pair: public (32 bytes) can be shared, secret (the private key: its 32-byte seed) must be
+// kept secret.
+type KeyPair struct {
+	public []byte
+	secret []byte
+}
+
+// generateKey makes a new random Ed25519 key pair.
+func generateKey() KeyPair {
+	return keyFromSeed(random.secureBytes(KEY_SIZE)).or(KeyPair{})
+}
+
+// keyFromSeed gives the key pair of a secret key (a 32-byte seed), for example one read from a file.
+func keyFromSeed(secret []byte) Result<KeyPair, string> {
+	checkKey(secret, "keyFromSeed")?
+	pub := result(sysPublicKey(secret))?
+	return Ok(KeyPair{public: pub, secret: secret})
+}
+
+// sign signs msg with the secret (private) key; the signature is 64 bytes.
+func sign(secret []byte, msg []byte) Result<[]byte, string> {
+	checkKey(secret, "sign")?
+	return result(sysSign(secret, msg))
+}
+
+// verify says whether sig is a valid signature of msg by the secret key that belongs to public.
+func verify(public []byte, msg []byte, sig []byte) bool {
+	if public.len() != KEY_SIZE || sig.len() != 64 {
+		return false
+	}
+	return sysVerify(public, msg, sig)
+}
+
+// hashPassword makes a salted scrypt hash of a password to store (N=2^15, r=8, p=1: about 0.1 s and 32 MB):
+// "$scrypt$15$8$1$<salt>$<hash>", with salt and hash in base64.
+func hashPassword(password string) Result<string, string> {
+	salt := random.secureBytes(16)
+	h := result(sysScrypt([]byte(password), salt, 1 << 15, 8, 1, 32))?
+	return Ok("$scrypt$15$8$1$" + base64.encodeURL(salt) + "$" + base64.encodeURL(h))
+}
+
+// checkPassword says whether password is the one hashPassword made stored from (in constant time). False also when
+// stored is not such a hash.
+func checkPassword(password, stored string) bool {
+	parts := strings.split(stored, "$")
+	if parts.len() != 7 || parts[0] != "" || parts[1] != "scrypt" {
+		return false
+	}
+	logN := strings.atoi(parts[2]).or(0)
+	r := strings.atoi(parts[3]).or(0)
+	p := strings.atoi(parts[4]).or(0)
+	if logN < 1 || logN > 20 || r < 1 || r > 32 || p < 1 || p > 16 {
+		return false
+	}
+	salt := base64.decodeURL(parts[5]).or([]byte{})
+	want := base64.decodeURL(parts[6]).or([]byte{})
+	if salt.len() == 0 || want.len() == 0 {
+		return false
+	}
+	got := sysScrypt([]byte(password), salt, 1 << logN, r, p, want.len())
+	return sysError() == "" && sysEqual(got, want)
+}
+
+// equal compares two byte arrays in constant time (for secrets such as tokens and tags).
+func equal(a, b []byte) bool {
+	return sysEqual(a, b)
+}
+
+private func checkKey(key []byte, what string) Result<bool, string> {
+	if key.len() != KEY_SIZE {
+		return Err("crypto." + what + ": the key must be 32 bytes, not " + strings.itoa(key.len()))
+	}
+	return Ok(true)
+}
+
+private func result(b []byte) Result<[]byte, string> {
+	if e := sysError(); e != "" {
+		return Err(e)
+	}
+	return Ok(b)
+}
+
+private func sysSeal(key []byte, nonce []byte, plain []byte, extra []byte) []byte
+private func sysOpen(key []byte, sealed []byte, extra []byte) []byte
+private func sysPublicKey(seed []byte) []byte
+private func sysSign(seed []byte, msg []byte) []byte
+private func sysVerify(public []byte, msg []byte, sig []byte) bool
+private func sysScrypt(password []byte, salt []byte, n int, r int, p int, size int) []byte
+private func sysEqual(a []byte, b []byte) bool
+private func sysError() string

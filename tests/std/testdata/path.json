@@ -1,0 +1,3362 @@
+[
+ {
+  "f": "clean",
+  "args": [
+   ""
+  ],
+  "want": "."
+ },
+ {
+  "f": "base",
+  "args": [
+   ""
+  ],
+  "want": "."
+ },
+ {
+  "f": "dir",
+  "args": [
+   ""
+  ],
+  "want": "."
+ },
+ {
+  "f": "ext",
+  "args": [
+   ""
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   ""
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "",
+   ""
+  ],
+  "want": ""
+ },
+ {
+  "f": "join",
+  "args": [
+   "",
+   "b"
+  ],
+  "want": "b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "",
+   "/c"
+  ],
+  "want": "/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "",
+   "../d"
+  ],
+  "want": "../d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "",
+   "e/"
+  ],
+  "want": "e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "."
+  ],
+  "want": "."
+ },
+ {
+  "f": "base",
+  "args": [
+   "."
+  ],
+  "want": "."
+ },
+ {
+  "f": "dir",
+  "args": [
+   "."
+  ],
+  "want": "."
+ },
+ {
+  "f": "ext",
+  "args": [
+   "."
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "."
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   ".",
+   ""
+  ],
+  "want": "."
+ },
+ {
+  "f": "join",
+  "args": [
+   ".",
+   "b"
+  ],
+  "want": "b"
+ },
+ {
+  "f": "join",
+  "args": [
+   ".",
+   "/c"
+  ],
+  "want": "c"
+ },
+ {
+  "f": "join",
+  "args": [
+   ".",
+   "../d"
+  ],
+  "want": "../d"
+ },
+ {
+  "f": "join",
+  "args": [
+   ".",
+   "e/"
+  ],
+  "want": "e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   ".."
+  ],
+  "want": ".."
+ },
+ {
+  "f": "base",
+  "args": [
+   ".."
+  ],
+  "want": ".."
+ },
+ {
+  "f": "dir",
+  "args": [
+   ".."
+  ],
+  "want": "."
+ },
+ {
+  "f": "ext",
+  "args": [
+   ".."
+  ],
+  "want": "."
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   ".."
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "..",
+   ""
+  ],
+  "want": ".."
+ },
+ {
+  "f": "join",
+  "args": [
+   "..",
+   "b"
+  ],
+  "want": "../b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "..",
+   "/c"
+  ],
+  "want": "../c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "..",
+   "../d"
+  ],
+  "want": "../../d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "..",
+   "e/"
+  ],
+  "want": "../e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "/"
+  ],
+  "want": "/"
+ },
+ {
+  "f": "base",
+  "args": [
+   "/"
+  ],
+  "want": "/"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "/"
+  ],
+  "want": "/"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "/"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "/"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/",
+   ""
+  ],
+  "want": "/"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/",
+   "b"
+  ],
+  "want": "/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/",
+   "/c"
+  ],
+  "want": "/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/",
+   "../d"
+  ],
+  "want": "/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/",
+   "e/"
+  ],
+  "want": "/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "//"
+  ],
+  "want": "/"
+ },
+ {
+  "f": "base",
+  "args": [
+   "//"
+  ],
+  "want": "/"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "//"
+  ],
+  "want": "/"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "//"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "//"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "join",
+  "args": [
+   "//",
+   ""
+  ],
+  "want": "/"
+ },
+ {
+  "f": "join",
+  "args": [
+   "//",
+   "b"
+  ],
+  "want": "/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "//",
+   "/c"
+  ],
+  "want": "/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "//",
+   "../d"
+  ],
+  "want": "/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "//",
+   "e/"
+  ],
+  "want": "/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "a"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "base",
+  "args": [
+   "a"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "a"
+  ],
+  "want": "."
+ },
+ {
+  "f": "ext",
+  "args": [
+   "a"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a",
+   ""
+  ],
+  "want": "a"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a",
+   "b"
+  ],
+  "want": "a/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a",
+   "/c"
+  ],
+  "want": "a/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a",
+   "../d"
+  ],
+  "want": "d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a",
+   "e/"
+  ],
+  "want": "a/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "a/"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "base",
+  "args": [
+   "a/"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "a/"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "a/"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "a/"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/",
+   ""
+  ],
+  "want": "a"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/",
+   "b"
+  ],
+  "want": "a/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/",
+   "/c"
+  ],
+  "want": "a/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/",
+   "../d"
+  ],
+  "want": "d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/",
+   "e/"
+  ],
+  "want": "a/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "/a"
+  ],
+  "want": "/a"
+ },
+ {
+  "f": "base",
+  "args": [
+   "/a"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "/a"
+  ],
+  "want": "/"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "/a"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "/a"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/a",
+   ""
+  ],
+  "want": "/a"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/a",
+   "b"
+  ],
+  "want": "/a/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/a",
+   "/c"
+  ],
+  "want": "/a/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/a",
+   "../d"
+  ],
+  "want": "/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/a",
+   "e/"
+  ],
+  "want": "/a/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "a/b"
+  ],
+  "want": "a/b"
+ },
+ {
+  "f": "base",
+  "args": [
+   "a/b"
+  ],
+  "want": "b"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "a/b"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "a/b"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b",
+   ""
+  ],
+  "want": "a/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b",
+   "b"
+  ],
+  "want": "a/b/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b",
+   "/c"
+  ],
+  "want": "a/b/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b",
+   "../d"
+  ],
+  "want": "a/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b",
+   "e/"
+  ],
+  "want": "a/b/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "a//b"
+  ],
+  "want": "a/b"
+ },
+ {
+  "f": "base",
+  "args": [
+   "a//b"
+  ],
+  "want": "b"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "a//b"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "a//b"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "a//b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a//b",
+   ""
+  ],
+  "want": "a/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a//b",
+   "b"
+  ],
+  "want": "a/b/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a//b",
+   "/c"
+  ],
+  "want": "a/b/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a//b",
+   "../d"
+  ],
+  "want": "a/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a//b",
+   "e/"
+  ],
+  "want": "a/b/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "a/./b"
+  ],
+  "want": "a/b"
+ },
+ {
+  "f": "base",
+  "args": [
+   "a/./b"
+  ],
+  "want": "b"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "a/./b"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "a/./b"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "a/./b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/./b",
+   ""
+  ],
+  "want": "a/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/./b",
+   "b"
+  ],
+  "want": "a/b/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/./b",
+   "/c"
+  ],
+  "want": "a/b/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/./b",
+   "../d"
+  ],
+  "want": "a/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/./b",
+   "e/"
+  ],
+  "want": "a/b/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "a/../b"
+  ],
+  "want": "b"
+ },
+ {
+  "f": "base",
+  "args": [
+   "a/../b"
+  ],
+  "want": "b"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "a/../b"
+  ],
+  "want": "."
+ },
+ {
+  "f": "ext",
+  "args": [
+   "a/../b"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "a/../b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/../b",
+   ""
+  ],
+  "want": "b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/../b",
+   "b"
+  ],
+  "want": "b/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/../b",
+   "/c"
+  ],
+  "want": "b/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/../b",
+   "../d"
+  ],
+  "want": "d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/../b",
+   "e/"
+  ],
+  "want": "b/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "../a"
+  ],
+  "want": "../a"
+ },
+ {
+  "f": "base",
+  "args": [
+   "../a"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "../a"
+  ],
+  "want": ".."
+ },
+ {
+  "f": "ext",
+  "args": [
+   "../a"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "../a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "../a",
+   ""
+  ],
+  "want": "../a"
+ },
+ {
+  "f": "join",
+  "args": [
+   "../a",
+   "b"
+  ],
+  "want": "../a/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "../a",
+   "/c"
+  ],
+  "want": "../a/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "../a",
+   "../d"
+  ],
+  "want": "../d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "../a",
+   "e/"
+  ],
+  "want": "../a/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "../../a/b/.."
+  ],
+  "want": "../../a"
+ },
+ {
+  "f": "base",
+  "args": [
+   "../../a/b/.."
+  ],
+  "want": ".."
+ },
+ {
+  "f": "dir",
+  "args": [
+   "../../a/b/.."
+  ],
+  "want": "../../a/b"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "../../a/b/.."
+  ],
+  "want": "."
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "../../a/b/.."
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "../../a/b/..",
+   ""
+  ],
+  "want": "../../a"
+ },
+ {
+  "f": "join",
+  "args": [
+   "../../a/b/..",
+   "b"
+  ],
+  "want": "../../a/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "../../a/b/..",
+   "/c"
+  ],
+  "want": "../../a/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "../../a/b/..",
+   "../d"
+  ],
+  "want": "../../d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "../../a/b/..",
+   "e/"
+  ],
+  "want": "../../a/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "/../a"
+  ],
+  "want": "/a"
+ },
+ {
+  "f": "base",
+  "args": [
+   "/../a"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "/../a"
+  ],
+  "want": "/"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "/../a"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "/../a"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/../a",
+   ""
+  ],
+  "want": "/a"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/../a",
+   "b"
+  ],
+  "want": "/a/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/../a",
+   "/c"
+  ],
+  "want": "/a/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/../a",
+   "../d"
+  ],
+  "want": "/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/../a",
+   "e/"
+  ],
+  "want": "/a/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "a/b/c/../../.."
+  ],
+  "want": "."
+ },
+ {
+  "f": "base",
+  "args": [
+   "a/b/c/../../.."
+  ],
+  "want": ".."
+ },
+ {
+  "f": "dir",
+  "args": [
+   "a/b/c/../../.."
+  ],
+  "want": "a"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "a/b/c/../../.."
+  ],
+  "want": "."
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "a/b/c/../../.."
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b/c/../../..",
+   ""
+  ],
+  "want": "."
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b/c/../../..",
+   "b"
+  ],
+  "want": "b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b/c/../../..",
+   "/c"
+  ],
+  "want": "c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b/c/../../..",
+   "../d"
+  ],
+  "want": "../d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b/c/../../..",
+   "e/"
+  ],
+  "want": "e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "a/b.txt"
+  ],
+  "want": "a/b.txt"
+ },
+ {
+  "f": "base",
+  "args": [
+   "a/b.txt"
+  ],
+  "want": "b.txt"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "a/b.txt"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "a/b.txt"
+  ],
+  "want": ".txt"
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "a/b.txt"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b.txt",
+   ""
+  ],
+  "want": "a/b.txt"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b.txt",
+   "b"
+  ],
+  "want": "a/b.txt/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b.txt",
+   "/c"
+  ],
+  "want": "a/b.txt/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b.txt",
+   "../d"
+  ],
+  "want": "a/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b.txt",
+   "e/"
+  ],
+  "want": "a/b.txt/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "a/b.tar.gz"
+  ],
+  "want": "a/b.tar.gz"
+ },
+ {
+  "f": "base",
+  "args": [
+   "a/b.tar.gz"
+  ],
+  "want": "b.tar.gz"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "a/b.tar.gz"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "a/b.tar.gz"
+  ],
+  "want": ".gz"
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "a/b.tar.gz"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b.tar.gz",
+   ""
+  ],
+  "want": "a/b.tar.gz"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b.tar.gz",
+   "b"
+  ],
+  "want": "a/b.tar.gz/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b.tar.gz",
+   "/c"
+  ],
+  "want": "a/b.tar.gz/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b.tar.gz",
+   "../d"
+  ],
+  "want": "a/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/b.tar.gz",
+   "e/"
+  ],
+  "want": "a/b.tar.gz/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   ".hidden"
+  ],
+  "want": ".hidden"
+ },
+ {
+  "f": "base",
+  "args": [
+   ".hidden"
+  ],
+  "want": ".hidden"
+ },
+ {
+  "f": "dir",
+  "args": [
+   ".hidden"
+  ],
+  "want": "."
+ },
+ {
+  "f": "ext",
+  "args": [
+   ".hidden"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   ".hidden"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   ".hidden",
+   ""
+  ],
+  "want": ".hidden"
+ },
+ {
+  "f": "join",
+  "args": [
+   ".hidden",
+   "b"
+  ],
+  "want": ".hidden/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   ".hidden",
+   "/c"
+  ],
+  "want": ".hidden/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   ".hidden",
+   "../d"
+  ],
+  "want": "d"
+ },
+ {
+  "f": "join",
+  "args": [
+   ".hidden",
+   "e/"
+  ],
+  "want": ".hidden/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "a/.hidden"
+  ],
+  "want": "a/.hidden"
+ },
+ {
+  "f": "base",
+  "args": [
+   "a/.hidden"
+  ],
+  "want": ".hidden"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "a/.hidden"
+  ],
+  "want": "a"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "a/.hidden"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "a/.hidden"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/.hidden",
+   ""
+  ],
+  "want": "a/.hidden"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/.hidden",
+   "b"
+  ],
+  "want": "a/.hidden/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/.hidden",
+   "/c"
+  ],
+  "want": "a/.hidden/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/.hidden",
+   "../d"
+  ],
+  "want": "a/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a/.hidden",
+   "e/"
+  ],
+  "want": "a/.hidden/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "a.b/c"
+  ],
+  "want": "a.b/c"
+ },
+ {
+  "f": "base",
+  "args": [
+   "a.b/c"
+  ],
+  "want": "c"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "a.b/c"
+  ],
+  "want": "a.b"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "a.b/c"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "a.b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a.b/c",
+   ""
+  ],
+  "want": "a.b/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a.b/c",
+   "b"
+  ],
+  "want": "a.b/c/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a.b/c",
+   "/c"
+  ],
+  "want": "a.b/c/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a.b/c",
+   "../d"
+  ],
+  "want": "a.b/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "a.b/c",
+   "e/"
+  ],
+  "want": "a.b/c/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "/a/b/"
+  ],
+  "want": "/a/b"
+ },
+ {
+  "f": "base",
+  "args": [
+   "/a/b/"
+  ],
+  "want": "b"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "/a/b/"
+  ],
+  "want": "/a/b"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "/a/b/"
+  ],
+  "want": ""
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "/a/b/"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/a/b/",
+   ""
+  ],
+  "want": "/a/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/a/b/",
+   "b"
+  ],
+  "want": "/a/b/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/a/b/",
+   "/c"
+  ],
+  "want": "/a/b/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/a/b/",
+   "../d"
+  ],
+  "want": "/a/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "/a/b/",
+   "e/"
+  ],
+  "want": "/a/b/e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "x/y/z."
+  ],
+  "want": "x/y/z."
+ },
+ {
+  "f": "base",
+  "args": [
+   "x/y/z."
+  ],
+  "want": "z."
+ },
+ {
+  "f": "dir",
+  "args": [
+   "x/y/z."
+  ],
+  "want": "x/y"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "x/y/z."
+  ],
+  "want": "."
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "x/y/z."
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "x/y/z.",
+   ""
+  ],
+  "want": "x/y/z."
+ },
+ {
+  "f": "join",
+  "args": [
+   "x/y/z.",
+   "b"
+  ],
+  "want": "x/y/z./b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "x/y/z.",
+   "/c"
+  ],
+  "want": "x/y/z./c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "x/y/z.",
+   "../d"
+  ],
+  "want": "x/y/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "x/y/z.",
+   "e/"
+  ],
+  "want": "x/y/z./e"
+ },
+ {
+  "f": "clean",
+  "args": [
+   "é/日本.txt"
+  ],
+  "want": "é/日本.txt"
+ },
+ {
+  "f": "base",
+  "args": [
+   "é/日本.txt"
+  ],
+  "want": "日本.txt"
+ },
+ {
+  "f": "dir",
+  "args": [
+   "é/日本.txt"
+  ],
+  "want": "é"
+ },
+ {
+  "f": "ext",
+  "args": [
+   "é/日本.txt"
+  ],
+  "want": ".txt"
+ },
+ {
+  "f": "isAbs",
+  "args": [
+   "é/日本.txt"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "join",
+  "args": [
+   "é/日本.txt",
+   ""
+  ],
+  "want": "é/日本.txt"
+ },
+ {
+  "f": "join",
+  "args": [
+   "é/日本.txt",
+   "b"
+  ],
+  "want": "é/日本.txt/b"
+ },
+ {
+  "f": "join",
+  "args": [
+   "é/日本.txt",
+   "/c"
+  ],
+  "want": "é/日本.txt/c"
+ },
+ {
+  "f": "join",
+  "args": [
+   "é/日本.txt",
+   "../d"
+  ],
+  "want": "é/d"
+ },
+ {
+  "f": "join",
+  "args": [
+   "é/日本.txt",
+   "e/"
+  ],
+  "want": "é/日本.txt/e"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   ""
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "a"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "abc"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "a.go"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "ab"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "axb"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "bx"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "dx"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "*"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "abbbb"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   "é"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*",
+   ".go"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   ""
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "abc"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "a.go"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "ab"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "axb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "bx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "dx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "*"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "abbbb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   "é"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.go",
+   ".go"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   ""
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "abc"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "a.go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "ab"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "axb"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "bx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "dx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "*"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "abbbb"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   "é"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a*b",
+   ".go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   ""
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "abc"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "a.go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "ab"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "axb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "bx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "dx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "*"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "abbbb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   "é"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a?c",
+   ".go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   ""
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "abc"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "a.go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "ab"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "axb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "bx"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "dx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "*"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "abbbb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   "é"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[abc]x",
+   ".go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   ""
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "a"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "abc"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "a.go"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "ab"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "axb"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "bx"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "dx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "*"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "abbbb"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   "é"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[a-c]*",
+   ".go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   ""
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "abc"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "a.go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "ab"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "axb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "bx"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "dx"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "*"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "abbbb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   "é"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "[^a]?",
+   ".go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   ""
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "abc"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "a.go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "ab"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "axb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "bx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "dx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "*"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "abbbb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "é"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   ".go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   ""
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "abc"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "a.go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "ab"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "axb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "bx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "dx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "*"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "a/b"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "abbbb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   "é"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*/*",
+   ".go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   ""
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "abc"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "a.go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "ab"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "axb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "bx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "dx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "*"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "a/x/c"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "a/b/c"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "abbbb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   "é"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "a/*/c",
+   ".go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   ""
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "abc"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "a.go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "ab"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "axb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "bx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "dx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "*"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "abbbb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   "é"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "",
+   ".go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   ""
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "a"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "abc"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "a.go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "ab"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "axb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "bx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "dx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "*"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "abbbb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   "é"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "?",
+   ".go"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   ""
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "a"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "abc"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "a.go"
+  ],
+  "want": "true"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "ab"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "axb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "bx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "dx"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "*"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "a/b"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "a/x/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "a/b/c"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "abbbb"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   "é"
+  ],
+  "want": "false"
+ },
+ {
+  "f": "match",
+  "args": [
+   "*.*",
+   ".go"
+  ],
+  "want": "true"
+ }
+]

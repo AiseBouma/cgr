@@ -1,0 +1,5 @@
+func testArea(t testing.T) {
+	if (Rect{w: 2.0, h: 2.0}).area() != 4.0 || square(3.0) != 9.0 {
+		t.error("area")
+	}
+}

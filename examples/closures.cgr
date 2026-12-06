@@ -1,0 +1,244 @@
+// Function literals (closures): anonymous functions that use the variables around them. A variable that a closure
+// captures and that changes afterwards is shared (as in Go); a loop variable of `for i := 0; ...` is a new one in
+// every round (as in Go 1.22).
+
+type P struct {
+	name string
+	age  int
+}
+
+func double(x int) int {
+	return x * 2
+}
+
+func apply(xs []int, f func(int) int) []int {
+	out := []int{}
+	for _, x := range xs {
+		out.append(f(x))
+	}
+	return out
+}
+
+func counter() func() int {
+	n := 0
+	return func() int {
+		n++
+		return n
+	}
+}
+
+func adder(k int) func(int) int {
+	return func(x int) int {
+		return x + k
+	}
+}
+
+func main() {
+	xs := []int{1, 2, 3}
+	println(apply(xs, double))
+	m := 10
+	println(apply(xs, func(x int) int { return x * m }))
+	c := counter()
+	c()
+	c()
+	println(c(), counter()())
+	add5 := adder(5)
+	println(add5(1), adder(100)(1))
+	prefix := "Dr. "
+	people := []P{P{name: "Ann", age: 40}, P{name: "Bob", age: 30}, P{name: "Cy", age: 35}}
+	people.sort(func(a, b P) bool { return a.age < b.age })
+	names := []string{}
+	for _, p := range people {
+		names.append(prefix + p.name)
+	}
+	println(names)
+	total := 0
+	each := func(x int) {
+		total += x
+	}
+	for _, x := range xs {
+		each(x)
+	}
+	println(total)
+	fs := []func() int{}
+	for i := 0; i < 3; i++ {
+		fs.append(func() int { return i * i })
+	}
+	for _, f := range fs {
+		print(f(), " ")
+	}
+	println()
+	for _, w := range []string{"a", "b"} {
+		fs.append(func() int { return w.len() })
+	}
+	println(fs.len())
+	more()
+	starts()
+}
+
+type Node struct {
+	value int
+	kids  []Node
+}
+
+type Button struct {
+	label  string
+	action func(string) string
+}
+
+func mapAll<T, U>(xs []T, f func(T) U) []U {
+	out := []U{}
+	for _, x := range xs {
+		out.append(f(x))
+	}
+	return out
+}
+
+func compose(f func(int) int, g func(int) int) func(int) int {
+	return func(x int) int { return g(f(x)) }
+}
+
+func (n Node) sum() int {
+	total := 0
+	var visit func(Node) = func(m Node) {}
+	visit = func(m Node) {
+		total += m.value
+		for _, k := range m.kids {
+			visit(k)
+		}
+	}
+	visit(n)
+	return total
+}
+
+func find(xs []int, pred func(int) bool) Option<int> {
+	for _, x := range xs {
+		if pred(x) {
+			return Some(x)
+		}
+	}
+	return None
+}
+
+func more() {
+	// nested closures that capture through two levels
+	a := 1
+	outer := func() func() int {
+		b := 10
+		return func() int {
+			a++
+			b++
+			return a * 100 + b
+		}
+	}
+	h := outer()
+	println(h(), h(), a)
+	// recursion through a cell
+	tree := Node{value: 1, kids: []Node{Node{value: 2}, Node{value: 3, kids: []Node{Node{value: 4}}}}}
+	println(tree.sum())
+	// generics
+	words := mapAll([]int{1, 2, 3}, func(x int) string { return strings.repeat("*", x) })
+	println(words)
+	inc := func(x int) int { return x + 1 }
+	dbl := func(x int) int { return x * 2 }
+	println(compose(inc, dbl)(5), compose(dbl, inc)(5))
+	// fields, maps, Option
+	greeting := "hello"
+	b := Button{label: "ok", action: func(s string) string { return greeting + " " + s }}
+	greeting = "bye"
+	println(b.action("ann"))
+	ops := map<string, func(int, int) int>{"+": func(x, y int) int { return x + y }, "max": func(x, y int) int {
+		if x > y {
+			return x
+		}
+		return y
+	}}
+	println(ops["+"](2, 3), ops["max"](2, 3))
+	var maybe Option<func(int) int> = None
+	println(maybe.isSome())
+	maybe = Some(dbl)
+	switch maybe {
+	case Some(f):
+		println(f(21))
+	case None:
+	}
+	limit := 2
+	println(find([]int{1, 5, 3}, func(x int) bool { return x > limit }))
+	// a switch-bound and a range variable that are captured and assigned
+	var fs []func() int
+	for _, o := range []Option<int>{Some(1), None, Some(3)} {
+		switch o {
+		case Some(v):
+			v *= 10
+			fs.append(func() int { return v })
+			v++
+		case None:
+		}
+	}
+	for k, s := range []string{"x", "yy"} {
+		k += 100
+		fs.append(func() int { return k + s.len() })
+	}
+	for i := 0; i < 5; i++ {
+		if i % 2 == 0 {
+			continue
+		}
+		fs.append(func() int { return -i })
+	}
+	for _, f := range fs {
+		print(f(), " ")
+	}
+	println()
+}
+
+type Log struct {
+	lines []string
+}
+
+func work(log Log) Result<int, string> {
+	step := "start"
+	defer func() {
+		log.lines.append("done at " + step)
+	}()
+	step = "middle"
+	defer println("deferred println")
+	step = "end"
+	return Ok(1)
+}
+
+func failing() Result<int, string> {
+	return Err("nope")
+}
+
+func starts() {
+	log := Log{}
+	work(log)
+	println(log.lines)
+	done := make(chan string, 3)
+	for i := 0; i < 3; i++ {
+		run func() {
+			done <- "worker " + strings.itoa(i)
+		}()
+	}
+	for i := 0; i < 3; i++ {
+		println(<-done)
+	}
+	f := func(s string) {
+		done <- s + "!"
+	}
+	run f("hi")
+	println(<-done)
+	defer failing()
+	out := make(link int)
+	base := 40
+	worker func(l link int) {
+		l <- base + 2
+	}(out)
+	println(<-out)
+	// a closure over a link and a struct, sent to a worker as a value
+	g := func(x int) int { return x + base }
+	worker func(h func(int) int, l link int) {
+		l <- h(1)
+	}(g, out)
+	println(<-out)
+}

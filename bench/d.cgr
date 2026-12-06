@@ -1,0 +1,30 @@
+// d: build and throw away a chain of 1000 objects (chain reaction), while LIVE objects stay alive
+type Node struct {
+	val  int
+	next Option<Node>
+	link Option<Node>
+}
+
+func valOf(o Option<Node>) int {
+	switch o {
+	case Some(n):
+		return n.val
+	case None:
+		return -1
+	}
+}
+
+func main() {
+	var h Option<Node>
+	for i := 0; i < LIVE; i++ {
+		h = Some(Node{val: i, next: h})
+	}
+
+	for r := 0; r < REPS; r++ {
+		x := Node{}
+		for j := 0; j < 1000; j++ {
+			x = Node{next: Some(x)}
+		}
+	}
+	println("done", valOf(h))
+}

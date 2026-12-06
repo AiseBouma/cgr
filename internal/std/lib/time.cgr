@@ -1,0 +1,659 @@
+// time: moments in time, dates, durations and sleeping.
+//
+// A moment (Time) is a fixed point in time, in nanoseconds since 1970-01-01 00:00:00 UTC. You view it in the local
+// time of the computer (with daylight saving time) or in UTC: t.local() and t.utc() give the same moment in the other
+// view. now(), date(...) and parse(...) give local time; dateUTC(...) and parseUTC(...) UTC. Moments are held in an
+// int of nanoseconds, so they go from 1677 up to 2262: date, dateUTC and unix give the first or last moment for one
+// outside that, and parse an error.
+//
+// A duration is an int in nanoseconds: 2 * time.SECOND, 90 * time.MINUTE, t2.sub(t1).
+//
+// Layouts (format and parse) are written with letters: "dd-MM-yyyy HH:mm:ss".
+//   yyyy year, yy two digits (jjjj/jj work too)   MM month 01-12, M without leading zero, MMM "Mar", MMMM "March"
+//   dd day 01-31, d without leading zero          EEE "Mon", EEEE "Monday"
+//   HH hour 00-23, H                              mm minute, m          ss second, s
+//   S..S: fraction of a second (SSS ms)           Z time zone "+0100", ZZ "+01:00"
+// Other characters appear literally; text between '...' too ('' is a single quote).
+// Month and weekday names, and the error messages of parse, are in the language of the user (see text).
+
+const NANOSECOND = 1
+const MICROSECOND = 1000
+const MILLISECOND = 1000000
+const SECOND = 1000000000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+
+// Time is a moment in time, viewed in local time or in UTC. Compare moments with before, after and equal.
+type Time struct {
+	ns      int  // nanoseconds since 1970-01-01 00:00:00 UTC
+	inLocal bool // viewed in local time (otherwise UTC)
+}
+
+// ---------- creating moments ----------
+
+// now is the current moment (local time).
+func now() Time {
+	return Time{ns: nowNano(), inLocal: true}
+}
+
+// date makes a moment from a date and time in local time. Values out of their range carry over
+// (month 13 is January of the next year, day 0 the last day of the previous month).
+func date(year, month, day, hour, min, sec int) Time {
+	return Time{ns: clampNs(localToUnix(clampYear(year), month, day, hour, min, sec), 0), inLocal: true}
+}
+
+// dateUTC is date in UTC.
+func dateUTC(year, month, day, hour, min, sec int) Time {
+	return Time{ns: clampNs(unixUTC(clampYear(year), month, day, hour, min, sec), 0)}
+}
+
+// unix is the moment sec seconds after 1970-01-01 00:00:00 UTC (local view); unixNano the same in nanoseconds.
+func unix(sec int) Time {
+	return Time{ns: clampNs(sec, 0), inLocal: true}
+}
+
+// A Time holds nanoseconds in an int: from 1677-09-21 up to 2262-04-11. A moment outside that becomes the first or
+// the last moment (parse gives an error for it).
+private func clampNs(sec int, nano int) int {
+	if sec > 9223372035 {
+		return math.MAX_INT
+	}
+	if sec < -9223372035 {
+		return math.MIN_INT
+	}
+	return sec * SECOND + nano
+}
+
+private func clampYear(y int) int {
+	return math.max(1000, math.min(y, 3000)) // (far enough out for clampNs, without overflow in the arithmetic)
+}
+
+// unixNano is the moment ns nanoseconds after 1970-01-01 00:00:00 UTC (local view).
+func unixNano(ns int) Time {
+	return Time{ns: ns, inLocal: true}
+}
+
+// since returns the nanoseconds that have passed since t (negative when t is in the future). Divide by a unit for
+// another one (time.since(t0) / time.MILLISECOND), or make it readable with formatDuration.
+func since(t Time) int {
+	return nowNano() - t.ns
+}
+
+// until returns the nanoseconds from now until t (negative when t has passed).
+func until(t Time) int {
+	return t.ns - nowNano()
+}
+
+// ---------- views and arithmetic ----------
+
+// utc returns the same moment viewed in UTC.
+func (t Time) utc() Time {
+	return Time{ns: t.ns}
+}
+
+// local returns the same moment viewed in local time.
+func (t Time) local() Time {
+	return Time{ns: t.ns, inLocal: true}
+}
+
+// isUTC reports whether t is viewed in UTC.
+func (t Time) isUTC() bool {
+	return !t.inLocal
+}
+
+// unix returns the seconds since 1970-01-01 00:00:00 UTC.
+func (t Time) unix() int {
+	return floorDiv(t.ns, SECOND)
+}
+
+// unixNano returns the nanoseconds since 1970-01-01 00:00:00 UTC.
+func (t Time) unixNano() int {
+	return t.ns
+}
+
+// add is t plus a duration (may be negative).
+func (t Time) add(d int) Time {
+	return Time{ns: t.ns + d, inLocal: t.inLocal}
+}
+
+// addDate adds years, months and days to the date and keeps the clock time (in the view of t, so in local time
+// also across a daylight saving switch). January 31 plus one month is March 3 (or March 2 in a leap year), as in Go.
+func (t Time) addDate(years, months, days int) Time {
+	c := t.civil()
+	nano := floorMod(t.ns, SECOND)
+	if t.inLocal {
+		return Time{ns: localToUnix(c[0] + years, c[1] + months, c[2] + days, c[3], c[4], c[5]) * SECOND + nano, inLocal: true}
+	}
+	return Time{ns: unixUTC(c[0] + years, c[1] + months, c[2] + days, c[3], c[4], c[5]) * SECOND + nano}
+}
+
+// sub is the duration t - u.
+func (t Time) sub(u Time) int {
+	return t.ns - u.ns
+}
+
+// before reports whether t is earlier than u.
+func (t Time) before(u Time) bool {
+	return t.ns < u.ns
+}
+
+// after reports whether t is later than u.
+func (t Time) after(u Time) bool {
+	return t.ns > u.ns
+}
+
+// equal: the same moment (also in another view). (== compares whether it is the same object.)
+func (t Time) equal(u Time) bool {
+	return t.ns == u.ns
+}
+
+// ---------- components ----------
+
+// year returns the year (in the view of t: local time or UTC).
+func (t Time) year() int {
+	return t.civil()[0]
+}
+
+// month returns the month, 1 (January) to 12.
+func (t Time) month() int {
+	return t.civil()[1]
+}
+
+// day returns the day of the month, 1 to 31.
+func (t Time) day() int {
+	return t.civil()[2]
+}
+
+// hour returns the hour, 0 to 23.
+func (t Time) hour() int {
+	return t.civil()[3]
+}
+
+// minute returns the minute, 0 to 59.
+func (t Time) minute() int {
+	return t.civil()[4]
+}
+
+// second returns the second, 0 to 59.
+func (t Time) second() int {
+	return t.civil()[5]
+}
+
+// nanosecond returns the nanoseconds within the second, 0 to 999999999.
+func (t Time) nanosecond() int {
+	return floorMod(t.ns, SECOND)
+}
+
+// weekday: 1 = Monday ... 7 = Sunday (ISO 8601).
+func (t Time) weekday() int {
+	return floorMod(floorDiv(floorDiv(t.ns, SECOND) + t.offset(), 86400) + 3, 7) + 1
+}
+
+// yearDay: the day of the year, 1 ... 365 (366).
+func (t Time) yearDay() int {
+	c := t.civil()
+	return daysFromCivil(c[0], c[1], c[2]) - daysFromCivil(c[0], 1, 1) + 1
+}
+
+// offset: how many seconds the view is ahead of UTC (0 for UTC; +3600 for Central European winter time).
+func (t Time) offset() int {
+	if t.inLocal {
+		return offsetAt(floorDiv(t.ns, SECOND))
+	}
+	return 0
+}
+
+// string returns "yyyy-MM-dd HH:mm:ss Z", for example "2026-11-19 14:03:05 +0100".
+func (t Time) string() string {
+	return t.format("yyyy-MM-dd HH:mm:ss Z")
+}
+
+// civil returns year, month, day, hour, minute and second in the view of t.
+private func (t Time) civil() []int {
+	s := floorDiv(t.ns, SECOND) + t.offset()
+	days := floorDiv(s, 86400)
+	rest := s - days * 86400
+	d := civilFromDays(days)
+	return []int{d[0], d[1], d[2], rest / 3600, rest / 60 % 60, rest % 60}
+}
+
+// ---------- durations ----------
+
+// formatDuration returns a readable duration, as in Go: "1h30m0s", "2.5s", "150ms", "3µs", "-1m0s".
+func formatDuration(d int) string {
+	if d == 0 {
+		return "0s"
+	}
+	sign := ""
+	if d < 0 {
+		sign = "-"
+		d = 0 - d
+	}
+	if d < MICROSECOND {
+		return sign + strings.itoa(d) + "ns"
+	}
+	if d < MILLISECOND {
+		return sign + fraction(d, MICROSECOND) + "µs"
+	}
+	if d < SECOND {
+		return sign + fraction(d, MILLISECOND) + "ms"
+	}
+	s := sign
+	if d >= HOUR {
+		s += strings.itoa(d / HOUR) + "h"
+		d = d % HOUR
+	}
+	if s != sign || d >= MINUTE {
+		s += strings.itoa(d / MINUTE) + "m"
+		d = d % MINUTE
+	}
+	return s + fraction(d, SECOND) + "s"
+}
+
+// fraction returns d / unit with the necessary decimals (without trailing zeros).
+private func fraction(d, unit int) string {
+	s := strings.itoa(d / unit)
+	r := d % unit
+	if r == 0 {
+		return s
+	}
+	digits := ""
+	e := unit / 10
+	for r > 0 {
+		digits += strings.itoa(r / e)
+		r = r % e
+		e = e / 10
+	}
+	return s + "." + digits
+}
+
+// sleep makes this coroutine sleep at least d nanoseconds; other coroutines keep running meanwhile. (Written in C.)
+func sleep(d int)
+
+// ---------- format ----------
+
+// format returns t as text according to layout (see the top of this file), in the view of t.
+func (t Time) format(layout string) string {
+	c := t.civil()
+	s := ""
+	i := 0
+	n := layout.len()
+	for i < n {
+		ch := layout[i]
+		if ch == '\'' { // literal text up to the next ' ('' is a quote)
+			i++
+			if i < n && layout[i] == '\'' {
+				s += "'"
+				i++
+				continue
+			}
+			for i < n {
+				if layout[i] == '\'' {
+					if i + 1 < n && layout[i + 1] == '\'' {
+						s += "'"
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				s += string(layout[i])
+				i++
+			}
+			continue
+		}
+		k := runLength(layout, i)
+		switch ch {
+		case 'y', 'j':
+			if k == 2 {
+				s += pad(floorMod(c[0], 100), 2)
+			} else {
+				s += pad(c[0], k)
+			}
+		case 'M':
+			switch k {
+			case 1:
+				s += strings.itoa(c[1])
+			case 2:
+				s += pad(c[1], 2)
+			case 3:
+				s += text.get("time.monthShort." + strings.itoa(c[1]))
+			default:
+				s += text.get("time.month." + strings.itoa(c[1]))
+			}
+		case 'd':
+			s += pad(c[2], k)
+		case 'E':
+			if k < 4 {
+				s += text.get("time.weekdayShort." + strings.itoa(t.weekday()))
+			} else {
+				s += text.get("time.weekday." + strings.itoa(t.weekday()))
+			}
+		case 'H':
+			s += pad(c[3], k)
+		case 'm':
+			s += pad(c[4], k)
+		case 's':
+			s += pad(c[5], k)
+		case 'S':
+			s += strings.substr(pad(floorMod(t.ns, SECOND), 9), 0, min(k, 9))
+		case 'Z':
+			s += zone(t.offset(), k >= 2)
+		default:
+			s += strings.repeat(string(ch), k)
+		}
+		i += k
+	}
+	return s
+}
+
+// ---------- parse ----------
+
+// parse reads a moment according to layout. Without Z in the layout the times count as local time; with Z the
+// time zone in the text counts. The result is in the local view. Missing parts are 1 (month, day) or 0.
+// With a single letter (d, M, H, ...) one or two digits may follow, with two letters exactly two.
+func parse(layout, input string) Result<Time, string> {
+	return parseIn(layout, input, true)
+}
+
+// parseUTC is parse, with UTC instead of local time (and the result in UTC).
+func parseUTC(layout, input string) Result<Time, string> {
+	return parseIn(layout, input, false)
+}
+
+// reader keeps track of where parse is in the text.
+private type reader struct {
+	input string
+	p     int
+}
+
+// fail: an error message with the position in the text; what is the id of what was expected.
+private func (r reader) fail(what string) string {
+	return r.failText(text.get(what))
+}
+
+private func (r reader) failText(what string) string {
+	return text.format("time.expected", map<string, string>{"what": what, "pos": strings.itoa(r.p), "text": r.input})
+}
+
+// number reads between minW and maxW digits.
+private func (r reader) number(minW, maxW int, what string) Result<int, string> {
+	v := 0
+	w := 0
+	for w < maxW && r.p < r.input.len() && r.input[r.p] >= '0' && r.input[r.p] <= '9' {
+		v = v * 10 + int(r.input[r.p]) - int('0')
+		r.p++
+		w++
+	}
+	if w < minW {
+		r.p -= w
+		return Err(r.fail(what))
+	}
+	return Ok(v)
+}
+
+// char reads exactly the character c.
+private func (r reader) char(c char) Result<int, string> {
+	if r.p >= r.input.len() || r.input[r.p] != c {
+		return Err(r.failText(text.format("time.what.char", map<string, string>{"char": string(c)})))
+	}
+	r.p++
+	return Ok(0)
+}
+
+// name reads one of the texts with ids prefix + "1" ... prefix + n (case-insensitively) and returns its number.
+private func (r reader) name(prefix string, n int, what string) Result<int, string> {
+	for i := 1; i <= n; i++ {
+		nm := text.get(prefix + strings.itoa(i))
+		part := strings.substr(r.input, r.p, math.min(r.p + nm.len(), r.input.len())) // (the text may end sooner)
+		if strings.equalFold(part, nm) {
+			r.p += nm.len()
+			return Ok(i)
+		}
+	}
+	return Err(r.fail(what))
+}
+
+// zone reads +0100, +01:00, -05:00 or Z (UTC) and returns the seconds ahead of UTC.
+private func (r reader) zone() Result<int, string> {
+	if r.p < r.input.len() && r.input[r.p] == 'Z' {
+		r.p++
+		return Ok(0)
+	}
+	if r.p >= r.input.len() || (r.input[r.p] != '+' && r.input[r.p] != '-') {
+		return Err(r.fail("time.what.zone"))
+	}
+	minus := r.input[r.p] == '-'
+	r.p++
+	h := r.number(2, 2, "time.what.zone")?
+	if r.p < r.input.len() && r.input[r.p] == ':' {
+		r.p++
+	}
+	m := r.number(2, 2, "time.what.zoneMin")?
+	off := h * 3600 + m * 60
+	if minus {
+		off = 0 - off
+	}
+	return Ok(off)
+}
+
+private func parseIn(layout, input string, local bool) Result<Time, string> {
+	r := reader{input: input}
+	year := 1970
+	month := 1
+	day := 1
+	hour := 0
+	mi := 0
+	sec := 0
+	nano := 0
+	off := 0
+	hasZone := false
+	ignored := 0 // results of r.char/r.name we do not need (only the error counts)
+	i := 0
+	n := layout.len()
+	for i < n {
+		ch := layout[i]
+		if ch == '\'' { // literal text
+			i++
+			for i < n {
+				if layout[i] == '\'' {
+					if i + 1 < n && layout[i + 1] == '\'' {
+						ignored = r.char('\'')?
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				ignored = r.char(layout[i])?
+				i++
+			}
+			continue
+		}
+		k := runLength(layout, i)
+		switch ch {
+		case 'y', 'j':
+			if k == 2 {
+				year = 2000 + r.number(2, 2, "time.what.year2")?
+			} else {
+				year = r.number(4, 4, "time.what.year4")?
+			}
+		case 'M':
+			switch k {
+			case 1, 2:
+				month = r.number(k, 2, "time.what.month")?
+			case 3:
+				month = r.name("time.monthShort.", 12, "time.what.monthName")?
+			default:
+				month = r.name("time.month.", 12, "time.what.monthName")?
+			}
+		case 'd':
+			day = r.number(min(k, 2), 2, "time.what.day")?
+		case 'E':
+			if k < 4 {
+				ignored = r.name("time.weekdayShort.", 7, "time.what.weekday")?
+			} else {
+				ignored = r.name("time.weekday.", 7, "time.what.weekday")?
+			}
+		case 'H':
+			hour = r.number(min(k, 2), 2, "time.what.hour")?
+		case 'm':
+			mi = r.number(min(k, 2), 2, "time.what.minutes")?
+		case 's':
+			sec = r.number(min(k, 2), 2, "time.what.seconds")?
+		case 'S':
+			if r.p + k > input.len() {
+				return Err(r.failText(text.format("time.what.fraction", map<string, string>{"n": strings.itoa(k)})))
+			}
+			nano = r.number(k, k, "time.what.fraction")?
+			for z := k; z < 9; z++ {
+				nano *= 10
+			}
+		case 'Z':
+			off = r.zone()?
+			hasZone = true
+		default:
+			for j := 0; j < k; j++ {
+				ignored = r.char(ch)?
+			}
+		}
+		i += k
+	}
+	if r.p != input.len() {
+		return Err(text.format("time.tooMuchText", map<string, string>{"pos": strings.itoa(r.p), "text": input}))
+	}
+	if month < 1 || month > 12 {
+		return Err(text.format("time.badMonth", map<string, string>{"month": strings.itoa(month), "text": input}))
+	}
+	if day < 1 || day > daysIn(year, month) {
+		return Err(text.format("time.badDay", map<string, string>{"day": strings.itoa(day), "month": text.get("time.month." + strings.itoa(month)),
+			"year": strings.itoa(year), "text": input}))
+	}
+	if year < 1678 || year > 2262 || (year == 1678 && month < 10) || (year == 2262 && month > 3) {
+		return Err(text.format("time.badYear", map<string, string>{"year": strings.itoa(year), "text": input}))
+	}
+	if hour > 23 || mi > 59 || sec > 59 {
+		return Err(text.format("time.badTime", map<string, string>{"time": pad(hour, 2) + ":" + pad(mi, 2) + ":" + pad(sec, 2), "text": input}))
+	}
+	var s int
+	if hasZone {
+		s = unixUTC(year, month, day, hour, mi, sec) - off
+	} else if local {
+		s = localToUnix(year, month, day, hour, mi, sec)
+	} else {
+		s = unixUTC(year, month, day, hour, mi, sec)
+	}
+	return Ok(Time{ns: s * SECOND + nano, inLocal: local})
+}
+
+// ---------- helpers ----------
+
+private func floorDiv(a, b int) int {
+	q := a / b
+	if (a % b != 0) && ((a < 0) != (b < 0)) {
+		q--
+	}
+	return q
+}
+
+private func floorMod(a, b int) int {
+	return a - floorDiv(a, b) * b
+}
+
+private func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// pad: n with leading zeros up to w digits (a minus sign in front).
+private func pad(n, w int) string {
+	if n < 0 {
+		return "-" + pad(0 - n, w)
+	}
+	s := strings.itoa(n)
+	for s.len() < w {
+		s = "0" + s
+	}
+	return s
+}
+
+// zone: "+0100" or (colon) "+01:00".
+private func zone(off int, colon bool) string {
+	sign := "+"
+	if off < 0 {
+		sign = "-"
+		off = 0 - off
+	}
+	sep := ""
+	if colon {
+		sep = ":"
+	}
+	return sign + pad(off / 3600, 2) + sep + pad(off / 60 % 60, 2)
+}
+
+// runLength: how many times the character at position i occurs in a row.
+private func runLength(s string, i int) int {
+	k := 1
+	for i + k < s.len() && s[i + k] == s[i] {
+		k++
+	}
+	return k
+}
+
+private func daysIn(year, month int) int {
+	return daysFromCivil(year + month / 12, month % 12 + 1, 1) - daysFromCivil(year, month, 1)
+}
+
+// daysFromCivil and civilFromDays convert between a date and the number of days since 1970-01-01 (Howard Hinnant).
+private func daysFromCivil(y, m, d int) int {
+	if m <= 2 {
+		y--
+	}
+	era := floorDiv(y, 400)
+	yoe := y - era * 400
+	mp := m + 9
+	if m > 2 {
+		mp = m - 3
+	}
+	doy := (153 * mp + 2) / 5 + d - 1
+	doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+	return era * 146097 + doe - 719468
+}
+
+private func civilFromDays(z int) []int {
+	z += 719468
+	era := floorDiv(z, 146097)
+	doe := z - era * 146097
+	yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+	y := yoe + era * 400
+	doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+	mp := (5 * doy + 2) / 153
+	d := doy - (153 * mp + 2) / 5 + 1
+	m := mp + 3
+	if mp >= 10 {
+		m = mp - 9
+	}
+	if m <= 2 {
+		y++
+	}
+	return []int{y, m, d}
+}
+
+// unixUTC: the seconds since 1970 for a date and time in UTC (values out of their range carry over).
+private func unixUTC(year, month, day, hour, min, sec int) int {
+	year += floorDiv(month - 1, 12)
+	month = floorMod(month - 1, 12) + 1
+	return (daysFromCivil(year, month, 1) + day - 1) * 86400 + hour * 3600 + min * 60 + sec
+}
+
+// Written in C: the clock, and the local time zone of the computer (with daylight saving time).
+private func nowNano() int
+private func offsetAt(sec int) int
+private func localToUnix(year, month, day, hour, min, sec int) int
+
+// toString gives t as "2026-11-21 14:03:05 +01:00" (also what println and %v show).
+func (t Time) toString() string {
+	return t.format("yyyy-MM-dd HH:mm:ss ZZ")
+}

@@ -1,0 +1,51 @@
+// append, sort and reverse give the array back (the same array, not a copy), so they can be chained and used as a
+// value; m.sort() and m.sortByValue() give the map back.
+type Bag struct {
+	items []string
+}
+
+type Node struct {
+	name string
+}
+
+func names() []string {
+	return []string{"b", "a"}
+}
+
+func main() {
+	counts := map<int, int>{3: 1, 1: 2, 2: 5}
+	keys := counts.keys().reverse()
+	println(keys)
+	println(counts.keys().sort(), counts.sortedKeys().reverse())
+	a := []int{3}
+	b := a.append(1).append(2, 5)
+	b.append(9)
+	println(a, b, a.len())
+	xs := []int{}.append(4, 2, 8).sort()
+	println(xs, []int{1, 2}.append([]int{3, 4}).reverse())
+	bag := Bag{}
+	bag.items.append("x").append("y")
+	println(bag.items, names().append("c").sort().join(","))
+	ns := []Node{}
+	ns.append(Node{name: "q"}).append(Node{name: "p"}).sort(func(p, q Node) bool {
+		return p.name < q.name
+	})
+	println(ns[0].name, ns.len())
+	grid := [][]int{[]int{}}
+	grid[0].append(7).append(8)
+	println(grid)
+	m := map<string, int>{"b": 2, "a": 1}
+	println(m.sort().keys(), m.sortByValue(func(x, y int) bool {
+		return x > y
+	}).keys(), m.sortByValue().values())
+	for _, k := range []int{2, 1}.append(3).sort() {
+		print(k, " ")
+	}
+	println()
+	total := 0
+	for i := 0; i < 10000; i++ {
+		s := []int{}.append(i, 1).sort().reverse()
+		total += s[0]
+	}
+	println(total)
+}

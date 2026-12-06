@@ -1,0 +1,107 @@
+// Switch on strings: a small stack calculator (reverse Polish notation).
+// The case values are literals or constants; every case may have several values.
+
+const plusOp = "+"
+
+type Stack struct {
+	w []int
+}
+
+func (s Stack) push(x int) {
+	s.w.append(x)
+}
+
+func (s Stack) pop() Result<int, string> {
+	n := s.w.len()
+	if n == 0 {
+		return Err("stack is empty")
+	}
+	x := s.w[n - 1]
+	var fresh []int(n)
+	for i := 0; i < n - 1; i++ {
+		fresh.append(s.w[i])
+	}
+	s.w = fresh
+	return Ok(x)
+}
+
+func step(s Stack, word string) Result<int, string> {
+	switch word {
+	case plusOp, "-", "*", "/":
+		b := s.pop()?
+		a := s.pop()?
+		switch word {
+		case plusOp:
+			s.push(a + b)
+		case "-":
+			s.push(a - b)
+		case "*":
+			s.push(a * b)
+		default:
+			if b == 0 {
+				return Err("division by zero")
+			}
+			s.push(a / b)
+		}
+	case "dup":
+		a := s.pop()?
+		s.push(a)
+		s.push(a)
+	case "swap":
+		b := s.pop()?
+		a := s.pop()?
+		s.push(b)
+		s.push(a)
+	case "":
+		// double space: nothing to do
+	default:
+		switch strings.atoi(word) {
+		case Ok(n):
+			s.push(n)
+		case Err(e):
+			return Err("unknown word '" + word + "'")
+		}
+	}
+	return Ok(0)
+}
+
+func evaluate(line string) string {
+	var s Stack
+	for _, w := range strings.split(line, " ") {
+		switch step(s, strings.trim(w)) {
+		case Err(e):
+			return line + " -> error: " + e
+		case Ok(_):
+		}
+	}
+	switch s.pop() {
+	case Ok(x):
+		return line + " -> " + strings.itoa(x)
+	case Err(e):
+		return line + " -> error: " + e
+	}
+}
+
+// The subject may also be a function result (it is kept while the cases are compared).
+func language(code string) string {
+	switch strings.lower(code) + "" {
+	case "nl", "be":
+		return "Dutch"
+	case "de", "at", "ch":
+		return "German"
+	case "fr":
+		return "French"
+	}
+	return "?"
+}
+
+func main() {
+	println(evaluate("3 4 +"))
+	println(evaluate("2 3 4 * +"))
+	println(evaluate("10 2 swap -"))
+	println(evaluate("5 dup *  1 -"))
+	println(evaluate("1 0 /"))
+	println(evaluate("1 +"))
+	println(evaluate("7 seven"))
+	println(language("NL"), language("Ch"), language("fr"), language("es"))
+}

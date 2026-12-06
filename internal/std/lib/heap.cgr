@@ -1,0 +1,107 @@
+// heap: a priority queue. pop always gives the smallest element according to the comparison you give, for example for
+// Dijkstra's shortest paths:
+//
+//	type Step struct { dist int; node int }
+//	func closer(a, b Step) bool { return a.dist < b.dist }
+//
+//	q := heap.of(closer)            // a Heap<Step>; T comes from the comparison
+//	q.push(Step{dist: 0, node: start})
+//	for !q.isEmpty() {
+//		s := q.pop().or(Step{})
+//		...
+//	}
+//
+// For the largest first, compare the other way round (a.dist > b.dist). push and pop take O(log n).
+
+// Heap holds elements of type T in heap order (the smallest at the front). The fields are for the library.
+type Heap<T> struct {
+	items []T // items[0..n] is the heap; beyond n are old elements, reused by push
+	n     int
+	less  func(T, T) bool
+}
+
+// of makes an empty heap that orders with less (less(a, b): must a come out before b?).
+func of<T>(less func(T, T) bool) Heap<T> {
+	return Heap<T>{less: less}
+}
+
+// push adds x.
+func (h Heap<T>) push(x T) {
+	if h.n < h.items.len() {
+		h.items[h.n] = x
+	} else {
+		h.items.append(x)
+	}
+	h.n++
+	i := h.n - 1
+	for i > 0 {
+		parent := (i - 1) / 2
+		if !h.less(h.items[i], h.items[parent]) {
+			break
+		}
+		t := h.items[i]
+		h.items[i] = h.items[parent]
+		h.items[parent] = t
+		i = parent
+	}
+}
+
+// pop takes the smallest element out; None if the heap is empty.
+func (h Heap<T>) pop() Option<T> {
+	if h.n == 0 {
+		return None
+	}
+	top := h.items[0]
+	h.n--
+	if h.n > 0 {
+		h.items[0] = h.items[h.n]
+		h.down(0)
+	}
+	return Some(top)
+}
+
+// peek gives the smallest element without taking it out; None if the heap is empty.
+func (h Heap<T>) peek() Option<T> {
+	if h.n == 0 {
+		return None
+	}
+	return Some(h.items[0])
+}
+
+// len returns the number of items in the heap.
+func (h Heap<T>) len() int {
+	return h.n
+}
+
+// isEmpty reports whether the heap has no items.
+func (h Heap<T>) isEmpty() bool {
+	return h.n == 0
+}
+
+// clear makes the heap empty.
+func (h Heap<T>) clear() {
+	var empty []T
+	h.items = empty
+	h.n = 0
+}
+
+private func (h Heap<T>) down(i int) {
+	n := h.n
+	for {
+		l := 2 * i + 1
+		if l >= n {
+			return
+		}
+		m := l
+		if l + 1 < n && h.less(h.items[l + 1], h.items[l]) {
+			m = l + 1
+		}
+		if !h.less(h.items[m], h.items[i]) {
+			return
+		}
+		t := h.items[i]
+		h.items[i] = h.items[m]
+		h.items[m] = t
+		i = m
+	}
+}

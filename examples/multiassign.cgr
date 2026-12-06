@@ -1,0 +1,58 @@
+// Several assignments and declarations in one statement: a, b = b, a (as in Go: first all values, then the
+// assignments), x, y := 1, 2 and var a, b int.
+
+type P struct {
+	x, y int
+	name string
+}
+
+func pair() Option<int> {
+	return Some(5)
+}
+
+func gcd(a, b int) int {
+	for b != 0 {
+		a, b = b, a % b
+	}
+	return a
+}
+
+func main() {
+	var a, b int
+	var s, t string = "s", "t"
+	var arr, brr []int(4)
+	x, y := 1, 2
+	x, y = y, x
+	println(a, b, s, t, arr, brr, x, y, gcd(84, 36))
+	s, t = t + "!", s
+	println(s, t)
+	xs := []int{1, 2, 3, 4}
+	i, j := 0, 3
+	for i, j = 0, xs.len() - 1; i < j; i, j = i + 1, j - 1 {
+		xs[i], xs[j] = xs[j], xs[i]
+	}
+	println(xs)
+	k := 0
+	k, xs[k] = 2, 99
+	println(k, xs)
+	p := P{x: 1, y: 2}
+	q := P{x: 7}
+	p.x, p.y, p.name = p.y, p.x, "swapped"
+	println(p)
+	p, p.x = q, 42
+	println(p, q)
+	m := map<string, int>{}
+	m["a"], m["b"] = 1, 2
+	o, n := pair(), 0
+	println(m, o)
+	var u, v Option<int> = None, Some(3)
+	println(u, v)
+	ws := []string{"x", "y"}
+	ws[0], ws[1] = ws[1], ws[0]
+	println(ws)
+	{
+		yy, xx := y, x
+		println("inner", yy, xx)
+	}
+	println(n)
+}

@@ -1,0 +1,7 @@
+[1 2 5 8]
+Node(Leaf, x, Leaf)
+just 2.5
+{"name":"d","shapes":[{"Circle":{"r":1.5}},{"Rect":{"w":2,"h":3}},"Empty"],"tree":{"Node":{"left":"Leaf","value":"root","right":{"Node":{"left":"Leaf","value":"kid","right":"Leaf"}}}}}
+Ok({d [Circle(1.5) Rect(2, 3) Empty] Node(Leaf, root, Node(Leaf, kid, Leaf))})
+Ok(Rect(1, 0))
+Err($: expected a variant of Shape (Circle, Rect, Empty): its name, or an object with its name and its fields)

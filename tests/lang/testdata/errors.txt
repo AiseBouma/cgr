@@ -1,0 +1,827 @@
+=== int to string
+--- main.cgr:2:17: cannot use an integer constant as string
+func main() {
+	var s string = 1
+	println(s)
+}
+=== missing return
+--- main.cgr:1:19: function 'f' is missing a return at the end
+func f(x int) int {
+	if x > 0 {
+		return 1
+	}
+}
+func main() { println(f(1)) }
+=== incomplete switch
+--- main.cgr:7:2: the switch on E is not complete: B is missing (or add a default)
+type E enum {
+	A
+	B(x int)
+}
+func main() {
+	var e E
+	switch e {
+	case A:
+	}
+}
+=== undefined
+--- main.cgr:1:23: unknown name 'nope'
+func main() { println(nope) }
+=== wrong args
+--- main.cgr:2:24: f expects 1 argument(s), got 2
+func f(a int) int { return a }
+func main() { println(f(1, 2)) }
+=== string index assign
+--- main.cgr:3:3: a string is immutable: s[i] = c is not possible; make a new string (for example with +)
+func main() {
+	s := "abc"
+	s[0] = 'x'
+}
+=== interface no default
+--- main.cgr:3:6: i has no default value (an interface always points to an object; there is no nil); give it a value: var i I = ..., or use Option<I>
+type I interface { m() }
+func main() {
+	var i I
+	println(i)
+}
+=== struct self
+--- main.cgr:1:1: type N contains itself through field 'n' without an Option: its default value would be infinitely large; make the field an Option<N>
+type N struct {
+	n N
+}
+func main() {}
+=== option option
+--- main.cgr:2:8: Option<Option<T>> is not supported
+func main() {
+	var o Option<Option<int>>
+	println(o)
+}
+=== map float key
+--- main.cgr:2:7: a map key is an int, uint, byte, char, bool, string, or an array, Option, struct or enum of those, not float
+func main() {
+	m := map<float, int>{}
+	println(m.len())
+}
+=== chan to worker
+--- main.cgr:4:11: this argument cannot go to a worker: it is copied, and chan int belongs to one worker; use a link
+func w(c chan int) {}
+func main() {
+	c := make(chan int)
+	worker w(c)
+}
+=== else must leave
+--- main.cgr:2:30: the else block of x := ... else { must leave: end it with return, break or continue
+func main() {
+	x := strings.atoi("1") else {
+		println("no")
+	}
+	println(x)
+}
+=== question in void
+--- main.cgr:2:24: the ? operator on Result<int, string> can only be used in a function that returns a Result with the same error type string (this one returns (no value))
+func main() {
+	x := strings.atoi("1")?
+	println(x)
+}
+=== printf verb
+--- main.cgr:1:34: fmt.printf: %d needs an integer, not string (for string use %s or %q)
+func main() { fmt.printf("%d\n", "s") }
+=== printf count
+--- main.cgr:1:25: fmt.printf: the format has 2 verb(s) but there are 1 argument(s)
+func main() { fmt.printf("%d %d\n", 1) }
+=== duplicate case
+--- main.cgr:4:7: value 1 occurs twice in this switch
+func main() {
+	switch 1 {
+	case 1:
+	case 1:
+	}
+}
+=== duplicate field
+--- main.cgr:3:2: field 'x' occurs twice in P
+type P struct {
+	x int
+	x string
+}
+func main() {}
+=== method field clash
+--- main.cgr:2:1: P already has a field 'x': a method cannot have that name
+type P struct { x int }
+func (p P) x() int { return 1 }
+func main() {}
+=== constraint
+--- main.cgr:3:24: f: P does not satisfy the constraint T: Ordered: Ordered allows the types with < and >: the numbers (int, byte, uint, float), char, string, and types with a method cmp (bigint.Int)
+func f<T: Ordered>(x T) T { return x }
+type P struct {}
+func main() { println(f(P{})) }
+=== const cycle
+--- main.cgr:1:7: constant 'A' refers to itself (through other constants)
+const A = B
+const B = A
+func main() {}
+=== break outside
+--- main.cgr:1:15: 'break' outside a for loop
+func main() { break }
+=== assign constant
+--- main.cgr:2:15: 'C' is a constant and cannot change
+const C = 1
+func main() { C = 2 }
+=== unused import-ish undefined module
+--- main.cgr:1:15: unknown name 'foo'
+func main() { foo.bar() }
+=== mixed int float
+--- main.cgr:4:12: mismatched types: int * float
+func main() {
+	x := 1
+	y := 2.5
+	println(x * y)
+}
+=== wrong return type
+--- main.cgr:1:26: cannot use an integer constant as string
+func f() string { return 1 }
+func main() {}
+=== none no type
+--- main.cgr:2:7: cannot infer the type of None: use it where the Option type is known (for example `var x Option<int> = None` or `return None`)
+func main() {
+	x := None
+	println(x)
+}
+=== char arithmetic
+--- main.cgr:1:27: operator + cannot be applied to char and constant
+func main() { println('a' + 1) }
+=== compare structs order
+--- main.cgr:2:27: operator < cannot be applied to P and P
+type P struct { x int }
+func main() { println(P{} < P{}) }
+=== call non func
+--- main.cgr:3:2: 'x' is a variable, not a function
+func main() {
+	x := 1
+	x()
+}
+=== too large literal
+--- main.cgr:1:27: invalid or too large number 99999999999999999999999
+func main() { var x int = 99999999999999999999999; println(x) }
+=== byte overflow const
+--- main.cgr:1:28: constant 256 does not fit in a byte (0..255)
+func main() { var b byte = 256; println(b) }
+=== missing field
+--- main.cgr:2:25: P has no field 'y'
+type P struct { x int }
+func main() { println(P{y: 1}) }
+=== range over int
+--- main.cgr:1:30: range works on a string, array, map, channel or link, or on a value with a method next() Option<T> or iter() (an iterator), or a func() Option<T>; not on int
+func main() { for x := range 10 { println(x) } }
+=== nil
+--- main.cgr:1:20: cgr has no nil: use Option<T> and None for a value that may be absent
+func main() { x := nil }
+=== shadow builtin type
+--- OK
+func main() {
+	int := 5
+	println(int)
+}
+=== recursive generic explosion
+--- main.cgr:2:11: more than 100 instances of T: does it use itself with an ever larger type?
+type T<A> struct {
+	x Option<T<[]A>>
+}
+func main() {
+	var t T<int>
+	println(t)
+}
+=== variable declared twice
+--- main.cgr:3:2: 'x' is already declared in this block
+func main() {
+	x := 1
+	x := 2
+	println(x)
+}
+=== a variable of an inner block with the name of an outer one
+--- main.cgr:4:3: 'total' is already declared at line 2; use = to change it, or choose another name
+func main() {
+	total := 0
+	for _, x := range []int{1, 2} {
+		total := total + x
+	}
+	println(total)
+}
+=== the variable of a for loop with the name of an outer one
+--- main.cgr:3:9: 'x' is already declared at line 2; use = to change it, or choose another name
+func main() {
+	x := 1
+	for _, x := range []int{1, 2} {
+		println(x)
+	}
+}
+=== a parameter of a function literal with the name of an outer variable
+--- main.cgr:3:12: 'a' is already declared at line 2; use = to change it, or choose another name
+func main() {
+	a := []int{2, 1}
+	f := func(a int) int {
+		return a
+	}
+	println(f(1))
+}
+=== an if binding with the name of a parameter
+--- main.cgr:2:5: 's' is already declared at line 1; use = to change it, or choose another name
+func f(s string) int {
+	if s := strings.atoi(s) {
+		return s
+	}
+	return 0
+}
+func main() {
+	println(f("1"))
+}
+=== a local constant with the name of an outer variable
+--- main.cgr:4:9: 'n' is already declared at line 2; use = to change it, or choose another name
+func main() {
+	n := 1
+	{
+		const n = 2
+		println(n)
+	}
+}
+=== the same name in blocks next to each other, _ again, and the name of a module-level constant
+--- OK
+const count = 3
+func main() {
+	for _, x := range []int{1} {
+		println(x)
+	}
+	for _, x := range []string{"a"} {
+		println(x)
+	}
+	f := func() {
+		_ := 4
+	}
+	f()
+	count := 1
+	println(count)
+}
+=== a set of floats
+--- main.cgr:2:8: the elements of a set are int, uint, byte, char, bool, string, or an array, Option, struct or enum of those, not float
+func main() {
+	var s set<float>
+	println(s)
+}
+=== an element twice in a set literal
+--- main.cgr:2:24: "a" occurs twice in this set literal
+func main() {
+	s := set<string>{"a", "a"}
+	println(s)
+}
+=== a set has no index
+--- main.cgr:3:11: a set has no index: s.has(x) tells whether x is in it, s.values() gives the elements as an array
+func main() {
+	s := set<int>{1}
+	println(s[0])
+}
+=== range over a set with two names
+--- main.cgr:3:6: a set has no positions: for x := range s gives its elements
+func main() {
+	s := set<int>{1}
+	for i, x := range s {
+		println(i, x)
+	}
+}
+=== a set of structs without an order
+--- main.cgr:6:11: the elements of set<P> have no natural order: use s.values().sort(f) with f a func(a, b P) bool, or give P a method less(other P) bool
+type P struct {
+	x int
+}
+func main() {
+	s := set<P>{{x: 1}}
+	println(s.sorted())
+}
+=== a set is not a function
+--- main.cgr:1:1: 'set' is a reserved name
+func set() {
+}
+func main() {
+}
+=== unused variable
+--- OK
+func main() {
+	x := 1
+}
+=== return in main with value
+--- main.cgr:1:15: too many return values: 'main' has no result
+func main() { return 1 }
+=== infinite type alias
+--- main.cgr:2:1: type A contains itself through field 'a' without an Option: its default value would be infinitely large; make the field an Option<A>
+type A struct { b B }
+type B struct { a A }
+func main() {}
+=== enum first variant self
+--- main.cgr:1:1: the first variant of an enum is its default value, so its fields get default values; E.Add cannot contain E (that default would be infinitely large): put a variant that does not contain it first (here Num), or a placeholder without fields such as Dummy
+type E enum {
+	Add(a, b E)
+	Num(n int)
+}
+func main() {}
+=== select on non chan
+--- main.cgr:3:14: a case in select works with a channel or link, not with constant
+func main() {
+	select {
+	case x := <-5:
+	}
+}
+=== interface method missing
+--- main.cgr:4:12: P does not implement interface I: P has no method m() int
+type I interface { m() int }
+type P struct {}
+func main() {
+	var i I = P{}
+	println(i)
+}
+=== negative array size
+--- main.cgr:2:19: index/length must not be negative
+func main() {
+	a := make([]int, -1)
+	println(a)
+}
+=== deep nesting parens
+--- OK
+func main() { println(((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))) }
+=== empty program
+--- main.cgr:1:1: function 'main' is missing
+=== only comment
+--- main.cgr:1:1: function 'main' is missing
+// nothing
+=== main with params
+--- main.cgr:1:1: main must not have parameters or a result
+func main(x int) {}
+=== no main
+--- main.cgr:1:1: function 'main' is missing
+func f() {}
+=== unicode identifier
+--- main.cgr:2:4: unexpected character 'ö': a name consists of ASCII letters, digits and _
+func main() {
+	größe := 1
+	println(größe)
+}
+=== tuple size mismatch
+--- main.cgr:3:14: the tuple (int, int) has 2 elements, but there are 3 names on the left
+func f() (int, int) { return 1, 2 }
+func main() {
+	a, b, c := f()
+	println(a, b, c)
+}
+=== modify tuple
+--- main.cgr:3:3: a tuple cannot change: make a new one, as t = (x, t.1)
+func main() {
+	t := (1, 2)
+	t.0 = 5
+}
+=== generic no inference
+--- main.cgr:2:28: cannot infer type parameter T of empty from the arguments: write empty<...>(...)
+func empty<T>() []T { return []T{} }
+func main() { println(empty()) }
+=== map of option
+--- main.cgr:2:7: map<string, Option<int>> is not possible: m.get(k) returns an Option<V>, and an Option inside an Option does not exist
+func main() {
+	m := map<string, Option<int>>{}
+	println(m.len())
+}
+=== defer non call
+--- main.cgr:1:21: defer must be followed by a call: defer f(...)
+func main() { defer 1 }
+=== goto
+--- main.cgr:1:20: expected ';', got name 'x'
+func main() { goto x }
+=== ok of a Result of an Option
+--- main.cgr:6:13: r.ok() is not possible on a Result<Option<int>, string>: it would be an Option<Option<...>>; use a switch, or r.or(None)
+func f() Result<Option<int>, string> {
+	return Ok(None)
+}
+
+func main() {
+	println(f().ok())
+}
+=== the other methods of a Result of an Option
+--- OK
+func f() Result<Option<int>, string> {
+	return Ok(None)
+}
+
+func main() {
+	println(f().or(None), f().isOk(), f().err())
+}
+=== extern handle literal
+--- main.cgr:7:7: H is a handle: only the C functions of its extern block make one
+extern "m" {
+	type H handle "void *"
+	func f() H = "malloc"
+}
+
+func main() {
+	x := H{}
+}
+=== extern handle copy
+--- main.cgr:8:8: H is a handle of a C object: it cannot be copied (b := a refers to the same one)
+extern {
+	type H handle "void *" free "free"
+	func make2() H = "malloc0"
+}
+
+func main() {
+	a := make2()
+	b := a.copy()
+}
+=== extern handle clone
+--- main.cgr:8:8: H cannot be cloned: H holds a C pointer that belongs to this worker
+extern {
+	type H handle "void *" free "free"
+	func make2() H = "malloc0"
+}
+
+func main() {
+	a := make2()
+	b := a.clone()
+}
+=== extern handle to a worker
+--- main.cgr:14:14: this argument cannot go to a worker: it is copied, and field 'h' of Box: H holds a C pointer that belongs to this worker; use a link
+extern {
+	type H handle "void *" free "free"
+	func make2() H = "malloc0"
+}
+
+type Box struct {
+	h H
+}
+
+func work(b Box) {
+}
+
+func main() {
+	worker work(Box{h: make2()})
+}
+=== extern handle as map key
+--- main.cgr:6:7: H cannot be a map key: a handle of a C object is not a key (a key that is a struct, enum or tuple must consist of values that can be keys, or have the methods hash() int and equals(o T) bool)
+extern {
+	type H handle "void *"
+}
+
+func main() {
+	m := map<H, int>{}
+}
+=== extern handle to JSON
+--- main.cgr:9:18: json.encode: H cannot be converted to JSON: it is a handle of a C object
+import "json"
+
+extern {
+	type H handle "void *"
+	func make2() H = "malloc0"
+}
+
+func main() {
+	s := json.encode(make2())
+}
+=== extern parameter type
+--- main.cgr:2:9: parameter a of C function f: []int cannot be passed to C (allowed: int, uint, byte, float, bool, string, []byte and handle types)
+extern {
+	func f(a []int) int
+}
+
+func main() {
+}
+=== extern result type
+--- main.cgr:2:11: the result of C function f: []byte cannot come from C (allowed: int, uint, byte, float, bool, string, a handle type, and Option of a string or handle)
+extern {
+	func f() []byte
+}
+
+func main() {
+}
+=== extern free without a string
+--- main.cgr:2:2: free "free" releases a string result; f does not return a string (a handle type has its own free)
+extern {
+	func f() int free "free"
+}
+
+func main() {
+}
+=== extern generic function
+--- main.cgr:2:8: a C function has no type parameters
+extern {
+	func f<T>(a T)
+}
+
+func main() {
+}
+=== extern struct
+--- main.cgr:2:9: in an extern block a type is a handle: type S handle "c_type *" free "c_free"
+extern {
+	type S struct {
+	}
+}
+
+func main() {
+}
+=== extern unknown item
+--- main.cgr:2:2: expected header, link, cflags, source, type or func in the extern block, got name 'library'
+extern {
+	library "x"
+}
+
+func main() {
+}
+=== extern missing source
+--- main.cgr:1:1: source "nope.c": there is no such file in the folder of the module
+extern {
+	source "nope.c"
+}
+
+func main() {
+}
+=== extern library name
+--- main.cgr:1:1: extern "a b": the name of a library has only letters, digits and _ - . +
+extern "a b" {
+}
+
+func main() {
+}
+=== extern function without a body outside
+--- main.cgr:1:1: function f has no body: write { ... } after the parameters and the result type
+func f(a int) int
+
+func main() {
+}
+=== extern handle methods and equality
+--- OK
+extern {
+	type H handle "void *" free "free"
+	func make2() H = "malloc0"
+}
+
+func (h H) twice() int {
+	return 2
+}
+
+func main() {
+	a := make2()
+	println(a == a, a.twice(), a)
+}
+=== equals that uses == on its own type
+--- main.cgr:6:11: == inside P.equals would call equals itself (== on P uses it); compare the fields
+type P struct {
+	x int
+}
+
+func (p P) equals(o P) bool {
+	return p == o
+}
+
+func main() {
+	println(P{} == P{})
+}
+=== key with equals but no hash
+--- main.cgr:10:7: N cannot be a map key: N has a method equals but no hash() int (equal keys must have the same hash; hashOf(x) helps to write it)
+type N struct {
+	s string
+}
+
+func (n N) equals(o N) bool {
+	return n.s == o.s
+}
+
+func main() {
+	m := map<N, int>{}
+}
+=== key with hash but no equals
+--- main.cgr:10:7: N cannot be in a set: N has a method hash but no equals(o N) bool
+type N struct {
+	s string
+}
+
+func (n N) hash() int {
+	return 1
+}
+
+func main() {
+	s := set<N>{}
+}
+=== key with a float field
+--- main.cgr:6:7: P cannot be a map key: field 'x' is a float (a key that is a struct, enum or tuple must consist of values that can be keys, or have the methods hash() int and equals(o T) bool)
+type P struct {
+	x float
+}
+
+func main() {
+	m := map<P, int>{}
+}
+=== key with an array of floats
+--- main.cgr:6:7: P cannot be a map key: an element of []float is a float (a key that is a struct, enum or tuple must consist of values that can be keys, or have the methods hash() int and equals(o T) bool)
+type P struct {
+	xs []float
+}
+
+func main() {
+	m := map<P, int>{}
+}
+=== key with a channel and own methods
+--- main.cgr:14:7: P cannot be a map key: the map keeps a copy of a key, and field 'c' of P: chan int belongs to one worker
+type P struct {
+	c chan int
+}
+
+func (p P) hash() int {
+	return 0
+}
+
+func (p P) equals(o P) bool {
+	return true
+}
+
+func main() {
+	m := map<P, int>{}
+}
+=== key that contains itself
+--- main.cgr:6:7: T cannot be a map key: it contains itself (a key that is a struct, enum or tuple must consist of values that can be keys, or have the methods hash() int and equals(o T) bool)
+type T struct {
+	kids []T
+}
+
+func main() {
+	m := map<T, int>{}
+}
+=== hashOf of a map
+--- main.cgr:2:17: hashOf(map<int, int>): a map is not a key
+func main() {
+	println(hashOf(map<int, int>{}))
+}
+=== hashOf of a float
+--- main.cgr:2:17: hashOf(float): it cannot be a map key
+func main() {
+	println(hashOf(1.5))
+}
+=== hashOf is reserved
+--- main.cgr:1:1: 'hashOf' is a reserved name
+func hashOf(x int) int {
+	return x
+}
+
+func main() {
+}
+=== keys of arrays, Options, tuples and enums
+--- OK
+type E enum {
+	A
+	B(xs []int)
+}
+
+func main() {
+	a := map<[]string, int>{}
+	b := set<Option<int>>{}
+	c := map<(int, []byte), bool>{}
+	d := set<E>{}
+	println(a, b, c, d, hashOf(E.B([]int{1})))
+}
+=== operator method: wrong right side
+--- main.cgr:19:12: operator * cannot combine Vec with Vec (Vec.mul takes a float)
+type Vec struct {
+	x, y float
+}
+
+func (a Vec) add(b Vec) Vec {
+	return Vec{x: a.x + b.x, y: a.y + b.y}
+}
+
+func (a Vec) mul(k float) Vec {
+	return Vec{x: a.x * k, y: a.y * k}
+}
+
+func (a Vec) dot(b Vec) float {
+	return a.x * b.x + a.y * b.y
+}
+
+func main() {
+	v := Vec{}
+	println(v * v)
+}
+=== operator method: scalar on the left
+--- main.cgr:19:14: operator * cannot combine float with Vec (the method mul of Vec needs the Vec on the left)
+type Vec struct {
+	x, y float
+}
+
+func (a Vec) add(b Vec) Vec {
+	return Vec{x: a.x + b.x, y: a.y + b.y}
+}
+
+func (a Vec) mul(k float) Vec {
+	return Vec{x: a.x * k, y: a.y * k}
+}
+
+func (a Vec) dot(b Vec) float {
+	return a.x * b.x + a.y * b.y
+}
+
+func main() {
+	v := Vec{}
+	println(2.0 * v)
+}
+=== operator method: missing method
+--- main.cgr:19:12: operator / is not defined on Vec (it needs a method div)
+type Vec struct {
+	x, y float
+}
+
+func (a Vec) add(b Vec) Vec {
+	return Vec{x: a.x + b.x, y: a.y + b.y}
+}
+
+func (a Vec) mul(k float) Vec {
+	return Vec{x: a.x * k, y: a.y * k}
+}
+
+func (a Vec) dot(b Vec) float {
+	return a.x * b.x + a.y * b.y
+}
+
+func main() {
+	v := Vec{}
+	println(v / v)
+}
+=== operator method: no cmp
+--- main.cgr:19:12: operator < is not defined on Vec (it needs a method cmp(o Vec) int)
+type Vec struct {
+	x, y float
+}
+
+func (a Vec) add(b Vec) Vec {
+	return Vec{x: a.x + b.x, y: a.y + b.y}
+}
+
+func (a Vec) mul(k float) Vec {
+	return Vec{x: a.x * k, y: a.y * k}
+}
+
+func (a Vec) dot(b Vec) float {
+	return a.x * b.x + a.y * b.y
+}
+
+func main() {
+	v := Vec{}
+	println(v < v)
+}
+=== operator method: no neg
+--- main.cgr:19:10: operator - is not defined on Vec (it needs a method neg())
+type Vec struct {
+	x, y float
+}
+
+func (a Vec) add(b Vec) Vec {
+	return Vec{x: a.x + b.x, y: a.y + b.y}
+}
+
+func (a Vec) mul(k float) Vec {
+	return Vec{x: a.x * k, y: a.y * k}
+}
+
+func (a Vec) dot(b Vec) float {
+	return a.x * b.x + a.y * b.y
+}
+
+func main() {
+	v := Vec{}
+	println(-v)
+}
+=== operator method: compound with another result
+--- main.cgr:11:2: cannot assign P += P: P.add gives int, not P
+type P struct {
+	n int
+}
+
+func (a P) add(b P) int {
+	return a.n + b.n
+}
+
+func main() {
+	p := P{}
+	p += P{}
+}
+=== operator method: an int without of
+--- main.cgr:19:12: operator + cannot combine Vec with int (Vec.add takes a Vec; an int becomes a Vec when its module has func of(n int) Vec)
+type Vec struct {
+	x, y float
+}
+
+func (a Vec) add(b Vec) Vec {
+	return Vec{x: a.x + b.x, y: a.y + b.y}
+}
+
+func (a Vec) mul(k float) Vec {
+	return Vec{x: a.x * k, y: a.y * k}
+}
+
+func (a Vec) dot(b Vec) float {
+	return a.x * b.x + a.y * b.y
+}
+
+func main() {
+	v := Vec{}
+	println(v + 1)
+}

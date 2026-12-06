@@ -1,0 +1,8 @@
+TLS connection: true
+Some(echo: hello 1)
+Some(echo: hello 2)
+a long line comes back: 100006
+TLS handshake: the certificate is not accepted: self-signed certificate
+TLS handshake: the certificate is not accepted: hostname mismatch
+200 hello over https, /world
+TLS handshake: the certificate is not accepted: self-signed certificate

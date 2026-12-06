@@ -1,0 +1,981 @@
+import "codegen/design"
+
+func login(t testing.T) design.Design {
+	d := design.parse(embed.text("../examples/login.json")) else err {
+		t.fatal(err)
+		return design.Design{}
+	}
+	return d
+}
+
+func generated(t testing.T, d design.Design) Output {
+	o := generate(d) else err {
+		t.fatal(err)
+		return Output{}
+	}
+	return o
+}
+
+// tempDir gives a new empty directory (removed by cleanUp).
+func tempDir(t testing.T) string {
+	base := os.getenv("TMPDIR").or(os.getenv("TEMP").or("/tmp"))
+	dir := path.join(base, "cgr-designer-" + t.name() + "-" + strings.itoa(time.now().unix()) + "-" + strings.itoa(random.below(1000000)))
+	os.mkdirAll(dir) else err {
+		t.fatal(err)
+	}
+	return dir
+}
+
+func cleanUp(dir string) {
+	files := os.walk(dir) else {
+		return
+	}
+	for i := files.len() - 1; i >= 0; i-- {
+		os.remove(files[i]) else {
+		}
+	}
+	os.remove(dir) else {
+	}
+}
+
+func testGenerateLogin(t testing.T) {
+	o := generated(t, login(t))
+	for _, want := range []string{
+		`<div class="wf-gui" data-theme="light" aria-label="Sign in" style="width:100%;height:100vh;overflow:auto;background:var(--wgd-background-primary);--wf-bg:var(--wgd-background-primary)">`,
+		`<div class="wf-ctl wf-label" data-name="LabelUser" style="left:16px;top:24px;width:80px;height:24px;color:var(--wgd-text-primary)">User name</div>`,
+		`<input type="checkbox" checked>`,
+		`["ButtonOK","click","ButtonOKClick"]`,
+		`["EditUser","input","EditUserChange"]`,
+		`["CheckRemember","change","CheckRememberChange"]`,
+		`window.GUI`,
+		`window.cgr.emit(event, args)`,
+		`import './gui.css';`,
+	} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js is missing %s", want)
+		}
+	}
+	for _, want := range []string{"type GUI struct {", "func new(app App) GUI {", "const TITLE = \"Sign in\"", "const WIDTH = 360",
+		"const HEIGHT = 240", "const BACKGROUND = \"#f8fafc\"", "\tapp           App\n", "\tButtonOK      Button\n",
+		"func (i Edit) getText() string {", "case `ButtonCancelClick`:\n\t\t\tg.ButtonCancelClick(values)?"} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr is missing %s", want)
+		}
+	}
+	if o.handlers.len() != 5 {
+		t.errorf("got %d handlers, want 5", o.handlers.len())
+	}
+}
+
+func testEscaping(t testing.T) {
+	d := design.parse(`{"gui":{"width":100,"height":100,"caption":"a \"b\"\n"},"widgets":[{"type":"Label","name":"L","width":10,"height":10,` +
+		`"props":{"caption":"<b>` + "`${x}`" + ` \\ \"q\"</b>"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	if !strings.contains(o.js, "&lt;b&gt;\\`\\${x}\\` \\\\ &#34;q&#34;&lt;/b&gt;") {
+		t.errorf("caption not escaped:\n%s", o.js)
+	}
+	if !strings.contains(o.gui, "const TITLE = \"a \\\"b\\\"\\n\"") {
+		t.errorf("title not quoted:\n%s", o.gui)
+	}
+	if cgrString("x`y", true) != "\"x`y\"" || cgrString("plain", true) != "`plain`" {
+		t.error("cgrString")
+	}
+}
+
+func testValidate(t testing.T) {
+	cases := map<string, string>{
+		"duplicate names":       `{"gui":{},"widgets":[{"type":"Label","name":"A"},{"type":"Button","name":"A"}]}`,
+		"bad item name":         `{"gui":{},"widgets":[{"type":"Label","name":"1st"}]}`,
+		"keyword":               `{"gui":{},"widgets":[{"type":"Label","name":"select"}]}`,
+		"attach":                `{"gui":{},"widgets":[{"type":"Label","name":"attach"}]}`,
+		"app":                   `{"gui":{},"widgets":[{"type":"Label","name":"app"}]}`,
+		"handler named as item": `{"gui":{},"widgets":[{"type":"Button","name":"A","events":{"OnClick":"B"}},{"type":"Label","name":"B"}]}`,
+		"unknown type":          `{"gui":{},"widgets":[{"type":"Grid","name":"A"}]}`,
+		"bad handler":           `{"gui":{},"widgets":[{"type":"Button","name":"A","events":{"OnClick":"do it"}}]}`,
+		"lower-case handler":    `{"gui":{},"widgets":[{"type":"Button","name":"A","events":{"OnClick":"click"}}]}`,
+		"unsupported event":     `{"gui":{},"widgets":[{"type":"Button","name":"A","events":{"OnChange":"X"}}]}`,
+		"bad color":             `{"gui":{"color":"red;x"},"widgets":[]}`,
+		"unknown parent":        `{"gui":{},"widgets":[{"type":"Label","name":"A","parent":"Nope"}]}`,
+		"parent not container":  `{"gui":{},"widgets":[{"type":"Label","name":"A"},{"type":"Label","name":"B","parent":"A"}]}`,
+		"parent loop":           `{"gui":{},"widgets":[{"type":"Panel","name":"A","parent":"B"},{"type":"Panel","name":"B","parent":"A"}]}`,
+		"bad border":            `{"gui":{},"widgets":[{"type":"Label","name":"A","props":{"border":"1px solid red blue"}}]}`,
+		"bad theme":             `{"gui":{},"theme":{"dark":{"brand":{"primary":"text.primary"}}},"widgets":[]}`,
+	}
+	for name, doc := range cases {
+		if d := design.parse(doc) {
+			if validate(d).isOk() {
+				t.errorf("%s: expected an error", name)
+			}
+		}
+	}
+	if design.parse("nope").isOk() {
+		t.error("not JSON: expected an error")
+	}
+	if design.parse(`{"gui":{},"widgets":[{"type":"Label","name":"A","width":"wide"}]}`).isOk() {
+		t.error("a bad length: expected an error")
+	}
+}
+
+func testExportKeepsUserCode(t testing.T) {
+	dir := tempDir(t)
+	defer cleanUp(dir)
+	d := login(t)
+	// a gui.cgr of the first version of the designer goes (it would make import "gui" ambiguous)
+	os.writeFile(path.join(dir, "gui.cgr"), GENERATED + "\n") else err {
+		t.fatal(err)
+	}
+	report0 := export(dir, d) else err {
+		t.fatal(err)
+		return
+	}
+	if os.exists(path.join(dir, "gui.cgr")) || !strings.contains(report0.join("|"), "gui.cgr (removed") {
+		t.errorf("the old gui.cgr is still there: %v", report0)
+	}
+	for _, f := range []string{"frontend/src/gui.js", "frontend/src/gui.css", "gui/gui.cgr", "gui/handlers.cgr"} {
+		if !os.exists(path.join(dir, f)) {
+			t.errorf("missing %s", f)
+		}
+	}
+	// The user fills in a handler, then adds an item and saves again.
+	p := path.join(dir, HANDLERS_FILE)
+	src := os.readFile(p) else err {
+		t.fatal(err)
+		return
+	}
+	stub := "func (g GUI) ButtonOKClick(values map<string, json.Value>) Result<bool, string> {\n\treturn Ok(true)"
+	edited := strings.replace(src, stub, "func (g GUI) ButtonOKClick(values map<string, json.Value>) Result<bool, string> {\n\tprintln(\"mine\")\n\treturn Ok(true)")
+	if edited == src {
+		t.fatalf("handler not found in:\n%s", src)
+	}
+	os.writeFile(p, edited) else err {
+		t.fatal(err)
+	}
+	d.widgets.append(design.Widget{kind: "Button", name: "ButtonHelp", width: "80px", height: "32px", props: json.object(),
+		events: map<string, string>{"OnClick": "ButtonHelpClick"}})
+	report := export(dir, d) else err {
+		t.fatal(err)
+		return
+	}
+	after := os.readFile(p) else err {
+		t.fatal(err)
+		return
+	}
+	if !strings.contains(after, "println(\"mine\")") {
+		t.error("user code was lost")
+	}
+	if strings.count(after, ") ButtonOKClick(") != 1 || strings.count(after, ") ButtonHelpClick(") != 1 {
+		t.errorf("handlers duplicated or missing:\n%s", after)
+	}
+	if !strings.contains(report[report.len() - 1], "1 new handlers") {
+		t.errorf("unexpected report: %s", report[report.len() - 1])
+	}
+	again := export(dir, d) else err {
+		t.fatal(err)
+		return
+	}
+	if !strings.contains(again[again.len() - 1], "unchanged") {
+		t.errorf("unexpected report: %s", again[again.len() - 1])
+	}
+}
+
+func testStartValues(t testing.T) {
+	d := design.parse(`{"gui":{},"widgets":[
+		{"type":"Slider","name":"S","props":{"value":7.6,"min":2,"max":5}},
+		{"type":"Slider","name":"T","props":{"value":-3.5,"min":-10,"max":-20}},
+		{"type":"ProgressBar","name":"P","props":{"value":150,"max":120.5}},
+		{"type":"ComboBox","name":"C","props":{"items":"a\nb"}},
+		{"type":"ListBox","name":"L","props":{"items":"a\nb","itemIndex":5}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	want := []string{
+		`{"enabled":true,"visible":true,"hint":"","value":5,"min":2,"max":5}`,
+		`{"enabled":true,"visible":true,"hint":"","value":-10,"min":-10,"max":-20}`,
+		`{"enabled":true,"visible":true,"hint":"","value":120.5,"max":120.5}`,
+		`{"enabled":true,"visible":true,"hint":"","items":["a","b"],"itemIndex":0}`,
+		`{"enabled":true,"visible":true,"hint":"","items":["a","b"],"itemIndex":-1,"required":false}`,
+	}
+	for i, w := range d.widgets {
+		if got := startValues(w).encode(); got != want[i] {
+			t.errorf("%s: %s, want %s", w.name, got, want[i])
+		}
+	}
+	if clampSlider(2.5, 0.0, 10.0) != 3.0 || clampSlider(-2.5, -10.0, 10.0) != -2.0 {
+		t.error("clampSlider: whole steps from min, halves rounded up (Go's math.Round)")
+	}
+}
+
+func testWindowBackground(t testing.T) {
+	for doc, want := range map<string, string>{
+		`{"gui":{"color":"#abc"}}`:                                                                       "#aabbcc",
+		`{"gui":{"color":"#11223344"}}`:                                                                  "#112233",
+		`{"gui":{}}`:                                                                                     "#f8fafc",
+		`{"gui":{"color":"brand.primary"},"theme":{"mode":"dark"}}`:                                      "#3b82f6",
+		`{"gui":{"color":"surface.elevated"},"theme":{"light":{"surface":{"elevated":"rgb(1, 2, 3)"}}}}`: "#f0f0f0",
+	} {
+		d := design.parse(doc) else err {
+			t.fatal(err)
+			return
+		}
+		o := generated(t, d)
+		if !strings.contains(o.gui, "const BACKGROUND = \"" + want + "\"") {
+			t.errorf("%s: want %s in\n%s", doc, want, o.gui[..400])
+		}
+	}
+}
+
+func testHandlerPattern(t testing.T) {
+	src := "func (g GUI) ButtonOKClick(values map<string, json.Value>) Result<bool, string> {\n}\n  func ( gui GUI )Other ("
+	if !handlerPattern("ButtonOKClick").matches(src) || !handlerPattern("Other").matches(src) || handlerPattern("ButtonOK").matches(src) {
+		t.error("handlerPattern")
+	}
+}
+
+func testSplitter(t testing.T) {
+	src := `{"version":1,"gui":{"caption":"S","width":400,"height":300},"widgets":[
+		{"type":"FlexBox","name":"Row","parent":"","left":0,"top":0,"width":"100%","height":"100%","props":{"direction":"row"}},
+		{"type":"Panel","name":"Left","parent":"Row","width":120,"height":100,"props":{}},
+		{"type":"Splitter","name":"Bar","parent":"Row","width":6,"height":6,"props":{"thickness":8,"min":30,"background":"border.default"}},
+		{"type":"Panel","name":"Right","parent":"Row","width":120,"height":100,"props":{"grow":1}},
+		{"type":"FlexBox","name":"Col","parent":"Right","width":"100%","height":"100%","props":{"direction":"column"}},
+		{"type":"Splitter","name":"Bar2","parent":"Col","props":{"enabled":false}}]}`
+	d := design.parse(src) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{
+		`<div class="wf-ctl wf-splitter wf-flow wf-splitter-v" data-name="Bar" style="width:8px;align-self:stretch;background:var(--wgd-border-default)" data-min="30"></div>`,
+		`<div class="wf-ctl wf-splitter wf-flow wf-splitter-h wf-disabled" data-name="Bar2" style="height:6px;align-self:stretch" data-min="0"></div>`,
+		`querySelectorAll('.wf-splitter')`,
+	} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	for _, want := range []string{"\tBar  ", "Splitter{wgd_s: s, wgd_name: `Bar`}", "func (i Splitter) setVisible(visible bool)"} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %q", want)
+		}
+	}
+	// Only in a FlexBox.
+	for _, bad := range []string{
+		`{"widgets":[{"type":"Splitter","name":"Bar","parent":""}]}`,
+		`{"widgets":[{"type":"Panel","name":"P","parent":""},{"type":"Splitter","name":"Bar","parent":"P"}]}`,
+	} {
+		bd := design.parse(bad) else err {
+			t.fatal(err)
+			return
+		}
+		switch validate(bd) {
+		case Ok(_):
+			t.errorf("a Splitter outside a FlexBox must be refused: %s", bad)
+		case Err(e):
+			if !strings.contains(e, "a Splitter goes between two items in a FlexBox") {
+				t.errorf("error: %s", e)
+			}
+		}
+	}
+}
+
+func testIconOfWindow(t testing.T) {
+	d := login(t)
+	with := generateFor(d, true) else err {
+		t.fatal(err)
+		return
+	}
+	if !strings.contains(with.gui, "\tw.setIcon(embed.file(\"../appicon.png\")) else {") {
+		t.error("attach does not set the icon of the project")
+	}
+	if strings.contains(generated(t, d).gui, "w.setIcon(") {
+		t.error("without appicon.png attach must not set an icon")
+	}
+}
+
+func testLoadingAndIndicator(t testing.T) {
+	src := `{"version":1,"gui":{"caption":"L","width":400,"height":300},"widgets":[
+		{"type":"Loading","name":"Wait","parent":"","left":10,"top":10,"width":32,"height":32,"props":{"kind":"dots","color":"brand.primary"}},
+		{"type":"Loading","name":"Wait2","parent":"","left":50,"top":10,"width":32,"height":32,"props":{"kind":"nonsense"}},
+		{"type":"Indicator","name":"Mail","parent":"","left":10,"top":60,"width":"auto","height":"auto",
+			"props":{"text":"99+","position":"bottom-start","badgeColor":"status.success","badgeTextColor":"#fff"}},
+		{"type":"Button","name":"Inbox","parent":"Mail","width":88,"height":32,"props":{"caption":"Inbox"}},
+		{"type":"Indicator","name":"Dot","parent":"","left":10,"top":120,"width":"auto","height":"auto","props":{"text":"","badge":false}}]}`
+	d := design.parse(src) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{
+		`<div class="wf-ctl wf-loading" data-name="Wait" style="left:10px;top:10px;width:32px;height:32px;color:var(--wgd-brand-primary)" role="status" data-kind="dots"></div>`,
+		`data-name="Wait2" style="left:50px;top:10px;width:32px;height:32px" role="status" data-kind="spinner"></div>`,
+		`<div class="wf-ctl wf-indicator" data-name="Mail" style="left:10px;top:60px;width:auto;height:auto;flex-direction:row;flex-wrap:nowrap;justify-content:flex-start;align-items:stretch;gap:0px;--wf-badge:var(--wgd-status-success);--wf-badge-text:#fff"><span class="wf-indicator-item wf-at-bottom wf-at-start">99+</span>`,
+		`<button type="button" class="wf-ctl wf-button wf-flow" data-name="Inbox"`,
+		`<span class="wf-indicator-item wf-at-top wf-at-end wf-dot" style="display:none"></span>`,
+		`function showLoading(el, kind)`,
+	} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	for _, want := range []string{"func (i Loading) setKind(kind string)", "func (i Loading) getKind() string",
+		"func (i Indicator) setText(text string)", "func (i Indicator) setBadgeVisible(visible bool)",
+		"func (i Indicator) getBadgeVisible() bool"} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %q", want)
+		}
+	}
+	bad := design.parse(`{"widgets":[{"type":"Indicator","name":"I","props":{"badgeColor":"not a colour!"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	if validate(bad).isOk() {
+		t.error("a badge colour that is not a colour must be refused")
+	}
+}
+
+func testDialog(t testing.T) {
+	src := `{"version":1,"gui":{"caption":"D","width":400,"height":300},"widgets":[
+		{"type":"Button","name":"Delete","left":10,"top":10,"width":88,"height":32,"props":{"caption":"Delete"},"events":{"OnClick":"DeleteClick"}},
+		{"type":"Dialog","name":"Confirm","width":300,"height":120,"props":{"caption":"Delete <it>?","background":"surface.default"},"events":{"OnClose":"ConfirmClose"}},
+		{"type":"Button","name":"Yes","parent":"Confirm","left":100,"top":80,"width":88,"height":32,"props":{"caption":"Yes","closes":"yes"}},
+		{"type":"Button","name":"No","parent":"Confirm","left":200,"top":80,"width":88,"height":32,"props":{"caption":"No","closes":"bogus"}},
+		{"type":"Dialog","name":"Busy","width":200,"height":80,"props":{"caption":"Wait","closable":false}}]}`
+	d := design.parse(src) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{
+		`<dialog class="wf-dialog" data-name="Confirm" tabindex="-1" style="width:300px;background:var(--wgd-surface-default)"><div class="wf-dialog-title"><span>Delete &lt;it&gt;?</span><button type="button" class="wf-dialog-x" aria-label="Close">&times;</button></div><div class="wf-dialog-body" style="height:120px">`,
+		`data-name="Yes" style="left:100px;top:80px;width:88px;height:32px" data-closes="yes">Yes</button>`,
+		`data-name="No" style="left:200px;top:80px;width:88px;height:32px">No</button>`,
+		`</div></dialog>`,
+		`<dialog class="wf-dialog" data-name="Busy" tabindex="-1" style="width:200px" data-closable="false"><div class="wf-dialog-title"><span>Wait</span></div>`,
+		`["Confirm","close","ConfirmClose"]`,
+		`el.showModal()`,
+	} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	for _, want := range []string{"func (i Dialog) show()", "func (i Dialog) close(result string)", "func (i Dialog) isOpen() bool",
+		"func (i Dialog) getResult() string", "func (i Dialog) setCaption(caption string)", `"open":false,"result":""`} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	bad := design.parse(`{"widgets":[{"type":"Panel","name":"P"},{"type":"Dialog","name":"D","parent":"P"}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	if validate(bad).isOk() {
+		t.error("a Dialog inside another item must be refused")
+	}
+}
+
+func testFileChooser(t testing.T) {
+	src := `{"version":1,"gui":{"caption":"F","width":400,"height":300},"widgets":[
+		{"type":"FileChooser","name":"Pick","left":10,"top":10,"width":280,"height":32,
+			"props":{"placeholder":"Drop <a> file","button":"Browse…","mode":"openMany","filter":"Images: *.png *.jpg","title":"Pick"},
+			"events":{"OnChange":"PickChange"}},
+		{"type":"FileChooser","name":"Off","left":10,"top":60,"width":280,"height":32,"props":{"mode":"nonsense","enabled":false}}]}`
+	d := design.parse(src) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{
+		`<div class="wf-ctl wf-file" data-name="Pick" style="left:10px;top:10px;width:280px;height:32px" data-mode="openMany" data-placeholder="Drop &lt;a&gt; file"><span class="wf-file-name wf-empty">Drop &lt;a&gt; file</span><button type="button" class="wf-file-button">Browse…</button></div>`,
+		`data-mode="open" data-placeholder=""><span class="wf-file-name wf-empty"></span><button type="button" class="wf-file-button" disabled></button></div>`,
+		`["Pick","change","PickChange"]`,
+		`backend.browse(el.dataset.name)`,
+		`window.cgr.on('gui:drop', dropped)`,
+	} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	for _, want := range []string{"func (i FileChooser) setFiles(files []string)", "func (i FileChooser) getFiles() []string",
+		"func (i FileChooser) getFile() string", "w.bind(\"GUI.browse\"", "w.onFileDrop(func(paths []string)",
+		`"mode":"openMany","filter":"Images: *.png *.jpg","title":"Pick"`} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	// Without a FileChooser nothing is bound for it.
+	if strings.contains(generated(t, login(t)).gui, "GUI.browse") {
+		t.error("a design without a FileChooser must not bind GUI.browse")
+	}
+}
+
+func testFonts(t testing.T) {
+	src := `{"version":1,"gui":{"caption":"F","width":400,"height":300},
+		"fonts":{"heading":{"family":"Georgia, serif","size":24,"weight":700},"body":{"family":"bad;{family}","size":2,"weight":450}},
+		"widgets":[
+		{"type":"Label","name":"Head","left":0,"top":0,"width":200,"height":30,"props":{"caption":"Hi","font":"heading","fontSize":30}},
+		{"type":"FlexBox","name":"Code","left":0,"top":40,"width":200,"height":60,"props":{"font":"mono"}},
+		{"type":"Edit","name":"E","parent":"Code","width":100,"height":24,"props":{}}]}`
+	d := design.parse(src) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{
+		`--wgd-font-heading: 700 24px/1.3 Georgia, serif;`,
+		// a family, size or weight that is not valid gets the default
+		`--wgd-font-body: 500 13px/1.3 "Segoe UI", Tahoma, "Helvetica Neue", Arial, sans-serif;`,
+		`--wgd-font-input: 400 13px/1.3 "Segoe UI", Tahoma`,
+		`--wgd-font-mono: 400 12px/1.3 ui-monospace`,
+		`font: var(--wgd-font-input, inherit);`,
+	} {
+		if !strings.contains(o.css, want) {
+			t.errorf("gui.css has no %s", want)
+		}
+	}
+	for _, want := range []string{
+		`data-name="Head" style="left:0px;top:0px;width:200px;height:30px;font:var(--wgd-font-heading);font-size:30px"`,
+		`font:var(--wgd-font-mono);--wgd-font-input:var(--wgd-font-mono);--wgd-font-button:var(--wgd-font-mono);--wgd-font-title:var(--wgd-font-mono);--wgd-font-note:var(--wgd-font-mono)`,
+	} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	bad := design.parse(`{"widgets":[{"type":"Label","name":"L","props":{"font":"huge"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	if validate(bad).isOk() {
+		t.error("a Font that is not one of the Fonts tab must be refused")
+	}
+}
+
+func testScriptedWidgets(t testing.T) {
+	d := design.parse(`{"version":1,"gui":{"caption":"W","width":400,"height":300},"widgets":[
+		{"type":"Switch","name":"Sw","left":1,"top":2,"width":100,"height":24,"props":{"caption":"On <b>","checked":true,"enabled":false},"events":{"OnChange":"SwChange"}},
+		{"type":"Table","name":"T","left":0,"top":40,"width":300,"height":100,"props":{"columns":"Name\nRole","rows":"Ada | Admin\nLinus | Editor","itemIndex":1}},
+		{"type":"Link","name":"L","left":0,"top":150,"width":80,"height":20,"props":{"caption":"Help","url":"https://example.com"}},
+		{"type":"Collapse","name":"C","left":0,"top":180,"width":200,"height":100,"props":{"caption":"More","open":false}},
+		{"type":"Label","name":"In","parent":"C","left":8,"top":44,"width":80,"height":20,"props":{"caption":"x"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{
+		`<div class="wf-ctl wf-switch wf-disabled" data-name="Sw" style="left:1px;top:2px;width:100px;height:24px" inert data-widget="Switch" data-props="{&#34;caption&#34;:&#34;On &lt;b&gt;&#34;,&#34;checked&#34;:true}"></div>`,
+		`data-widget="Table" data-props="{&#34;columns&#34;:&#34;Name\\nRole&#34;,&#34;rows&#34;:&#34;Ada | Admin\\nLinus | Editor&#34;,&#34;itemIndex&#34;:1}"`,
+		`<div class="wf-ctl wf-collapse wf-closed" data-name="C" style="left:0px;top:180px;width:200px;height:100px"><button type="button" class="wf-collapse-head">More<span class="wf-caret"></span></button>`,
+		`["Sw","change","SwChange"]`,
+		`function buildWidget(el, kind, props)`,
+		`const WIDGETS = {`,
+	} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	if strings.contains(o.js, "export const WIDGETS") || strings.contains(o.js, "export function buildWidget") {
+		t.error("gui.js still has an export of widgets.js")
+	}
+	for _, want := range []string{
+		"func (i Switch) setChecked(checked bool)", "func (i Table) setRows(rows [][]string)", "func (i Table) getRows() [][]string",
+		"func (i Collapse) setOpen(open bool)", "func (i Link) setUrl(url string)", "w.bind(\"GUI.openURL\"",
+		`"T":{"enabled":true,"visible":true,"hint":"","columns":["Name","Role"],"rows":[["Ada","Admin"],["Linus","Editor"]],"itemIndex":1}`,
+		`"C":{"enabled":true,"visible":true,"hint":"","caption":"More","open":false}`,
+	} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+}
+
+func testPages(t testing.T) {
+	d := design.parse(`{"version":1,"gui":{"caption":"P","width":400,"height":300},"widgets":[
+		{"type":"Pages","name":"Book","left":0,"top":0,"width":300,"height":200,"props":{"itemIndex":1,"framed":true},"events":{"OnChange":"BookChange"}},
+		{"type":"Page","name":"General","parent":"Book","width":"100%","height":"100%","props":{"caption":"General"}},
+		{"type":"Page","name":"Advanced","parent":"Book","width":"100%","height":"100%","props":{"caption":"Advanced <x>"}},
+		{"type":"Label","name":"L","parent":"Advanced","left":10,"top":10,"width":80,"height":20,"props":{"caption":"x"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{
+		`<div class="wf-ctl wf-pagebox wf-bordered" data-name="Book" style="left:0px;top:0px;width:300px;height:200px"><div class="wf-tabs wf-pages-tabs" role="tablist"><button type="button" role="tab" class="wf-tab" data-page="General">General</button><button type="button" role="tab" class="wf-tab wf-on" data-page="Advanced">Advanced &lt;x&gt;</button></div>`,
+		`<div class="wf-ctl wf-pagepane wf-off" data-name="General" style="left:0;top:36px;width:100%;height:calc(100% - 36px)">`,
+		`<div class="wf-ctl wf-pagepane" data-name="Advanced" style="left:0;top:36px;width:100%;height:calc(100% - 36px)">`,
+		`["Book","change","BookChange"]`,
+	} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	for _, want := range []string{"func (i Pages) setItemIndex(index int)", "func (i Page) setCaption(caption string)", `"Book":{"enabled":true,"visible":true,"hint":"","itemIndex":1}`} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	for _, bad := range []string{
+		`{"widgets":[{"type":"Page","name":"P"}]}`,
+		`{"widgets":[{"type":"Pages","name":"B"},{"type":"Label","name":"L","parent":"B"}]}`,
+		`{"widgets":[{"type":"Panel","name":"B"},{"type":"Page","name":"P","parent":"B"}]}`,
+	} {
+		bd := design.parse(bad) else err {
+			t.fatal(err)
+			return
+		}
+		if validate(bd).isOk() {
+			t.errorf("must be refused: %s", bad)
+		}
+	}
+}
+
+func testPrint(t testing.T) {
+	src := `{"version":1,"gui":{"caption":"P","width":400,"height":300},"widgets":[
+		{"type":"Button","name":"Bar","left":0,"top":0,"width":80,"height":24,"props":{"print":"never"}},
+		{"type":"Label","name":"Head","left":0,"top":30,"width":200,"height":30,"props":{"print":"only when printing"}},
+		{"type":"Label","name":"Both","left":0,"top":70,"width":200,"height":30,"props":{}}]}`
+	d := design.parse(src) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{
+		"@media print {\n  [data-name=\"Bar\"] { display: none !important; }\n}",
+		"@media screen {\n  [data-name=\"Head\"] { display: none !important; }\n}",
+		"print-color-adjust: exact",
+	} {
+		if !strings.contains(o.css, want) {
+			t.errorf("gui.css has no %s", want)
+		}
+	}
+	if strings.contains(o.css, "\"Both\"") {
+		t.error("an item printed as shown needs no rule")
+	}
+	plain := design.parse(`{"widgets":[{"type":"Label","name":"L","props":{}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	if strings.contains(generated(t, plain).css, "@media screen") {
+		t.error("without Print properties there are no rules")
+	}
+}
+
+func testDateRange(t testing.T) {
+	d := design.parse(`{"version":1,"gui":{"caption":"D","width":400,"height":300},"widgets":[
+		{"type":"DateRange","name":"Stay","left":0,"top":0,"width":230,"height":30,"props":{"from":"2026-12-24","to":"2026-12-31","placeholder":"Dates"},"events":{"OnChange":"StayChange"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{
+		`data-widget="DateRange" data-props="{&#34;from&#34;:&#34;2026-12-24&#34;,&#34;to&#34;:&#34;2026-12-31&#34;,&#34;placeholder&#34;:&#34;Dates&#34;}"`,
+		`["Stay","change","StayChange"]`,
+		`DateRange: {`,
+	} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	for _, want := range []string{
+		"func (i DateRange) setFrom(from string)", "func (i DateRange) getFrom() string", "func (i DateRange) setTo(to string)",
+		"func (i DateRange) getTo() string", "func (i DateRange) setPlaceholder(placeholder string)",
+		`"Stay":{"enabled":true,"visible":true,"hint":"","from":"2026-12-24","to":"2026-12-31","placeholder":"Dates","required":false}`,
+	} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	if !strings.contains(o.css, ".wf-cal-day") {
+		t.error("gui.css has no calendar")
+	}
+	for _, bad := range []string{`"from":"24-12-2026"`, `"to":"2026-13-01"`} {
+		b := design.parse(`{"widgets":[{"type":"DateRange","name":"R","props":{` + bad + `}}]}`) else err {
+			t.fatal(err)
+			return
+		}
+		if validate(b).isOk() {
+			t.errorf("%s must be refused", bad)
+		}
+	}
+}
+
+func testDataGrid(t testing.T) {
+	d := design.parse(`{"version":1,"gui":{"caption":"G","width":500,"height":300},"widgets":[
+		{"type":"DataGrid","name":"People","left":0,"top":0,"width":440,"height":190,"props":{"columns":"Name\nAge | number\nId | number, readonly","rows":"Ada | 36 | 1\nLinus | 28 | 2","itemIndex":-1,"editable":true,"sortable":true,"filterable":true},"events":{"OnChange":"PeopleChange","OnEdit":"PeopleEdit"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{
+		`data-widget="DataGrid"`, `["People","change","PeopleChange"]`, `["People","edit","PeopleEdit"]`, `DataGrid: {`,
+		`function widgetValues(el)`, `const v = widgetValues(el);`,
+	} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	for _, want := range []string{
+		"func (i DataGrid) setRows(rows [][]string)", "func (i DataGrid) getRows() [][]string",
+		"func (i DataGrid) setColumns(columns []string)", "func (i DataGrid) setEditable(editable bool)",
+		"func (i DataGrid) getCell(row, column int) string", "func (i DataGrid) setCell(row, column int, value string)",
+		"func (i DataGrid) getEditedRow() int", "func (i DataGrid) getEditedColumn() int",
+		`"People":{"enabled":true,"visible":true,"hint":"","columns":["Name","Age | number","Id | number, readonly"],"rows":[["Ada","36","1"],["Linus","28","2"]],"itemIndex":-1,"editable":true,"sortable":true,"filterable":true}`,
+	} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	bad := design.parse(`{"widgets":[{"type":"DataGrid","name":"G","props":{"columns":"Age | numbr"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	if validate(bad).isOk() {
+		t.error("a column type that does not exist must be refused")
+	}
+}
+
+func testChart(t testing.T) {
+	d := design.parse(`{"version":1,"gui":{"caption":"C","width":500,"height":300},"widgets":[
+		{"type":"Chart","name":"Sales","left":0,"top":0,"width":380,"height":230,"props":{"kind":"bar","labels":"Jan\nFeb","series":"North | 12, 19\nSouth | 8, 11","legend":true},"events":{"OnSelect":"SalesSelect"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{`data-widget="Chart"`, `["Sales","wfselect","SalesSelect"]`, `Chart: {`, `function chartSvg(p, W, H)`} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	for _, want := range []string{
+		"func (i Chart) setKind(kind string)", "func (i Chart) setSeries(series []string)", "func (i Chart) setLabels(labels []string)",
+		"func (i Chart) setValues(name string, values []float)", "func (i Chart) setPoints(name string, times []string, values []float)",
+		"func (i Chart) getValues(name string) []float", "func (i Chart) removeSeries(name string)",
+		"func (i Chart) setFlow(from, to string, value float)", "func (i Chart) setPointsXY(name string, xs, ys []float)",
+		"func (i Chart) getPickedSeries() string", "func (i Chart) getPickedIndex() int",
+		`"Sales":{"enabled":true,"visible":true,"hint":"","kind":"bar","labels":["Jan","Feb"],"series":["North | 12, 19","South | 8, 11"],"legend":true`,
+	} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	bad := design.parse(`{"widgets":[{"type":"Chart","name":"C","props":{"kind":"radar3d"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	if validate(bad).isOk() {
+		t.error("a kind of chart that does not exist must be refused")
+	}
+}
+
+func testTreeView(t testing.T) {
+	d := design.parse(`{"version":1,"gui":{"caption":"T","width":400,"height":300},"widgets":[
+		{"type":"TreeView","name":"Files","left":0,"top":0,"width":220,"height":220,"props":{"items":"Documents\n  Reports\n    2026.pdf\nMusic","itemIndex":2,"checkboxes":true,"ticked":"Music","expanded":true},"events":{"OnChange":"FilesChange","OnCheck":"FilesCheck"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{`data-widget="TreeView"`, `["Files","change","FilesChange"]`, `["Files","check","FilesCheck"]`, `TreeView: {`} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	for _, want := range []string{
+		"func (i TreeView) setItems(items []string)", "func (i TreeView) getSelectedPath() string", "func (i TreeView) getSelected() string",
+		"func (i TreeView) setTicked(paths []string)", "func (i TreeView) getTicked() []string", "func (i TreeView) isTicked(path string) bool",
+		"func (i TreeView) setExpanded(expanded bool)",
+		// the indentation is kept
+		`"items":["Documents","  Reports","    2026.pdf","Music"],"itemIndex":2,"ticked":["Music"]`,
+	} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+}
+
+func testHints(t testing.T) {
+	d := design.parse(`{"version":1,"gui":{"caption":"H","width":400,"height":300},"widgets":[
+		{"type":"Button","name":"Save","left":0,"top":0,"width":80,"height":30,"props":{"caption":"Save","hint":"Saves <it>"}},
+		{"type":"Button","name":"Open","left":0,"top":40,"width":80,"height":30,"props":{"caption":"Open","hint":"Opens","hintPlace":"right"}},
+		{"type":"Rating","name":"Stars","left":0,"top":80,"width":120,"height":24,"props":{"hint":"Rate it","hintPlace":"nowhere"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{`data-hint="Saves &lt;it&gt;"`, `data-hint="Opens" data-hint-place="right"`, `wireHints(root);`, `function wireHints(root)`} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	if strings.contains(o.js, "title=") || strings.contains(o.js, "nowhere") {
+		t.error("the system tooltip (title) or an unknown place is still in gui.js")
+	}
+	if !strings.contains(o.css, ".wf-hint {") {
+		t.error("gui.css has no tooltip")
+	}
+}
+
+func testNewItems(t testing.T) {
+	d := design.parse(embed.text("../examples/all-items.json")) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{
+		`data-widget="IconButton"`, `data-widget="Autocomplete"`, `data-widget="ChipSet"`, `data-widget="ColorPicker"`, `data-widget="HtmlView"`,
+		`<div class="wf-card-head"><span class="wf-card-avatar">AB</span><div class="wf-card-titles"><div class="wf-card-title">T</div><div class="wf-card-subtitle">S</div></div></div>`,
+		`class="wf-ctl wf-accordion"`, `role="toolbar"`, `<dialog class="wf-dialog wf-drawer wf-right" data-name="Dr2"`,
+		`["Ac1","type","Ac1Type"]`, `["Dr2","close","Dr2Close"]`, `window.cgr.on('gui:toast', toast);`, `function showToast(root, text, variant, seconds)`,
+		`w.bind("GUI.openURL"`,
+	} {
+		if !strings.contains(o.js + o.gui, want) {
+			t.errorf("gui.js or gui.cgr has no %s", want)
+		}
+	}
+	for _, want := range []string{
+		"func (i IconButton) setIcon(icon string)", "func (i IconButton) getChecked() bool", "func (i Autocomplete) getTyped() string",
+		"func (i Autocomplete) setItems(items []string)", "func (i ChipSet) getItems() []string", "func (i ColorPicker) setValue(value string)",
+		"func (i HtmlView) setHtml(html string)", "func (i Card) setSubtitle(subtitle string)", "func (i Drawer) show()",
+		"func (i Drawer) getResult() string", "func (g GUI) toast(text, variant string)", "func (g GUI) toastFor(text, variant string, seconds float)",
+	} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	bad := design.parse(`{"widgets":[{"type":"Panel","name":"P"},{"type":"Drawer","name":"D","parent":"P"}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	if validate(bad).isOk() {
+		t.error("a Drawer inside a Panel must be refused")
+	}
+}
+
+func testTheme(t testing.T) {
+	d := design.parse(`{"version":1,"gui":{"caption":"T","width":300,"height":200},"theme":{"mode":"dark","system":true},"widgets":[]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{`data-theme="system-light" data-follow="system"`, `window.cgr.on('gui:theme', theme);`, `window.GUI.theme()`, `function showTheme(root, t)`} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	for _, want := range []string{".wf-gui[data-theme=\"system-dark-hc\"] {", "--wgd-background-primary: #000000;", "forced-color-adjust: none"} {
+		if !strings.contains(o.css, want) {
+			t.errorf("gui.css has no %s", want)
+		}
+	}
+	for _, want := range []string{"\t\t`system`,\n", "func (g GUI) setTheme(theme string)", "func (g GUI) getHighContrast() bool", "func (g GUI) getTheme() string", "w.bind(`GUI.theme`"} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	light := design.parse(`{"widgets":[]}`) else err {
+		t.fatal(err)
+		return
+	}
+	if !strings.contains(generated(t, light).gui, "\t\t`light`,\n") {
+		t.error("a design without a theme starts light")
+	}
+}
+
+// testChecks: the input checks of the design in the markup (Required, Min length, Max length, Pattern, Message), a
+// Button with Check input, setRequired, and validate of the GUI and of its containers.
+func testChecks(t testing.T) {
+	d := design.parse(`{"gui":{},"widgets":[
+		{"type":"Edit","name":"Mail","props":{"required":true,"minLength":3,"maxLength":40,"pattern":"[^@]+@[^@]+","checkMessage":"An \"e-mail\" address"}},
+		{"type":"Edit","name":"Free","props":{}},
+		{"type":"Memo","name":"Note","props":{"maxLength":200,"pattern":"x"}},
+		{"type":"CheckBox","name":"Terms","props":{"required":true}},
+		{"type":"Switch","name":"On","props":{"required":true}},
+		{"type":"Label","name":"L","props":{"required":true}},
+		{"type":"Dialog","name":"D","props":{}},
+		{"type":"Button","name":"OK","parent":"D","props":{"check":true,"closes":"ok"}},
+		{"type":"Button","name":"Plain","props":{}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generate(d) else err {
+		t.fatal(err)
+		return
+	}
+	for _, want := range []string{
+		` data-required data-min-length="3" data-max-length="40" maxlength="40" data-pattern="[^@]+@[^@]+" data-check-message="An &#34;e-mail&#34; address"`,
+		` data-max-length="200" maxlength="200" placeholder=""></textarea>`, `data-closes="ok" data-check>`, `data-name="Terms" style="left:0px;top:0px;width:0px;height:0px" data-required>`,
+		`data-widget="Switch"`,
+	} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	// a Memo has no Pattern; a Label no checks; a Button without Check input none
+	for _, not := range []string{`data-pattern="x"`, `data-name="L" style="left:0px;top:0px;width:0px;height:0px" data-required`, `data-name="Plain" style="left:0px;top:0px;width:0px;height:0px" data-check`} {
+		if strings.contains(o.js, not) {
+			t.errorf("gui.js has %s", not)
+		}
+	}
+	if !strings.contains(o.js, "data-name=\"On\"") || !strings.contains(o.js, "data-required data-widget=\"Switch\"") {
+		t.error("the Switch is not required")
+	}
+	for _, want := range []string{"func (g GUI) validate() bool", "func (g GUI) clearChecks()", "func (i Dialog) validate() bool",
+		"func (i Panel) validate() bool", "func (i Edit) setRequired(required bool)", "func (i Switch) getRequired() bool",
+		`"Mail":{"enabled":true,"visible":true,"hint":"","text":"","placeholder":"","password":false,"required":true}`} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	if strings.contains(o.gui, "func (i Edit) validate()") {
+		t.error("an Edit has validate")
+	}
+	if checkItemName("validate").isOk() || checkItemName("clearChecks").isOk() {
+		t.error("an item can be called validate or clearChecks")
+	}
+}
+
+// testMenu: the menu bar of a design in gui.cgr (MenuCommand fields, wgd_menu, the handlers), and what validate refuses.
+func testMenu(t testing.T) {
+	text := `{"gui":{},"widgets":[{"type":"Button","name":"Send","props":{},"events":{"OnClick":"SendClick"}}],"menu":[
+		{"kind":"menu","caption":"&File","items":[
+			{"kind":"command","caption":"&Open \"x\"","name":"MenuOpen","shortcut":"Ctrl+O","handler":"MenuOpenClick","enabled":true},
+			{"kind":"separator"},
+			{"kind":"menu","caption":"Recent","items":[{"kind":"command","caption":"None","name":"MenuNone","enabled":false}]},
+			{"kind":"command","caption":"Send","name":"MenuSend","shortcut":"F5","handler":"SendClick"}]}]}`
+	d := design.parse(text) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{" MenuCommand\n", "MenuCommand{wgd_s: s, wgd_name: `MenuNone`},",
+		"wgd_submenu(\"&File\", []wgd_Entry{", "wgd_command(\"&Open \\\"x\\\"\", `Ctrl+O`, `MenuOpen`, `MenuOpenClick`),", "wgd_separator(),",
+		"wgd_command(\"None\", ``, `MenuNone`, ``),", "case `MenuOpenClick`:\n\t\t\treturn g.MenuOpenClick(values)",
+		"case `SendClick`:\n\t\t\treturn g.SendClick(values)", "g.wgd_state.setMenu(wgd_menu())", "`MenuNone`: `MenuCommand`",
+		`"MenuNone":{"enabled":false,"caption":"None"}`} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	h := handlersSource("", d)
+	if h.added != 2 || !strings.contains(h.text, "func (g GUI) MenuOpenClick(values map<string, json.Value>) Result<bool, string> {") {
+		t.errorf("handlers.cgr: %d added\n%s", h.added, h.text)
+	}
+	// without a menu bar the program's own setMenu stays
+	plain := design.parse(`{"gui":{},"widgets":[]}`) else err {
+		t.fatal(err)
+		return
+	}
+	if strings.contains(generated(t, plain).gui, "g.wgd_state.setMenu(wgd_menu())") {
+		t.error("a design without a menu bar sets one")
+	}
+	for _, c := range [][]string{
+		{`[{"kind":"command","caption":"Quit","name":"MenuQuit"}]`, "the menu bar holds menus"},
+		{`[{"kind":"menu","caption":"F","items":[{"kind":"command","caption":"Q","name":"Send"}]}]`, "used more than once"},
+		{`[{"kind":"menu","caption":"F","items":[{"kind":"command","caption":"Q","name":"MenuQ","handler":"Send"}]}]`, "has the name of an item"},
+		{`[{"kind":"menu","caption":"F","items":[{"kind":"command","caption":"Q","name":"MenuQ","shortcut":"Ctrl+Shift"}]}]`, "is not a shortcut"},
+		{`[{"kind":"menu","caption":"F","items":[{"kind":"command","caption":"Q","name":"MenuQ","shortcut":"Ctrl+q"},{"kind":"command","caption":"R","name":"MenuR","shortcut":"control+Q"}]}]`, "is also that of MenuQ"},
+		{`[{"kind":"menu","caption":"F","items":[{"kind":"command","caption":"Q","name":"MenuQ","handler":"quit"}]}]`, "must start with a capital letter"},
+		{`[{"kind":"menu","caption":"F","items":[{"kind":"command","caption":"Q","name":"setLanguage"}]}]`, "setLanguage"},
+	} {
+		bad := design.parse(`{"gui":{},"widgets":[{"type":"Button","name":"Send","props":{}}],"menu":` + c[0] + `}`) else err {
+			t.fatal(err)
+			return
+		}
+		switch validate(bad) {
+		case Ok(_):
+			t.errorf("validate accepts %s", c[0])
+		case Err(e):
+			if !strings.contains(e, c[1]) {
+				t.errorf("%s: %s, want %s", c[0], e, c[1])
+			}
+		}
+	}
+	for _, c := range [][]string{{"Ctrl+O", "ctrl+o"}, {"ctrl+shift+s", "ctrl+shift+s"}, {"Alt+Enter", "alt+enter"}, {"Ctrl++", "ctrl++"},
+		{"Ctrl+Plus", "ctrl++"}, {"F12", "f12"}, {"Shift+Ctrl+Del", "ctrl+shift+delete"}, {"Ctrl+/", "ctrl+/"}} {
+		if shortcutKey(c[0]).or("-") != c[1] {
+			t.errorf("shortcutKey(%s) = %s, want %s", c[0], shortcutKey(c[0]).or("-"), c[1])
+		}
+	}
+	for _, s := range []string{"", "Ctrl", "Ctrl+Shift", "F25", "Ctrl+AB", "Ctrl+O+P", "Ctrl+é"} {
+		if shortcutKey(s).isSome() {
+			t.errorf("%s is a shortcut", s)
+		}
+	}
+}
+
+// testTexts: the texts of the design for translation (wgd_texts): text for the user between double quotes, the rest
+// (names, properties) between backquotes, so that cgrc -strings lists only what is to translate.
+func testTexts(t testing.T) {
+	d := design.parse(`{"gui":{"caption":"Shop"},"widgets":[
+		{"type":"Button","name":"Buy","props":{"caption":"Buy it","hint":"Buy \"this\""}},
+		{"type":"Edit","name":"Mail","props":{"text":"a@b","placeholder":"Your e-mail","required":true,"checkMessage":"An address"}},
+		{"type":"ComboBox","name":"Size","props":{"items":"Small\n Large \n\n"}},
+		{"type":"DataGrid","name":"G","props":{"columns":"Name\nAge | number, readonly"}},
+		{"type":"Kbd","name":"K","props":{"caption":"Ctrl+P"}},
+		{"type":"Label","name":"N","props":{"caption":"42"}},
+		{"type":"RadioButton","name":"R","props":{"caption":"One","group":"g1"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	for _, want := range []string{"t.add(`gui`, `caption`, \"Shop\")", "t.add(`Buy`, `caption`, \"Buy it\")", "t.add(`Buy`, `hint`, \"Buy \\\"this\\\"\")",
+		"t.add(`Mail`, `placeholder`, \"Your e-mail\")", "t.add(`Mail`, `checkMessage`, \"An address\")",
+		"t.addEntry(`Size`, `items`, \"Small\", ``)", "t.addEntry(`Size`, `items`, \"Large\", ``)",
+		"t.addEntry(`G`, `columns`, \"Name\", ``)", "t.addEntry(`G`, `columns`, \"Age\", ` | number, readonly`)", "wgd_checkTexts(t)",
+		"g.wgd_state.useTexts(wgd_texts())", "`R`: `g1`"} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	// not text for the user: the value of an Edit, a Kbd, a number, names
+	texts := o.gui[strings.index(o.gui, "private func wgd_texts()")..]
+	texts = texts[..strings.index(texts, "\n}\n")]
+	for _, not := range []string{"\"a@b\"", "\"Ctrl+P\"", "\"42\"", "\"Buy\"", "\"Mail\"", "\"caption\""} {
+		if strings.contains(texts, not) {
+			t.errorf("gui.cgr has %s to translate", not)
+		}
+	}
+	if !strings.contains(o.js, "window.GUI.texts(page)") || !strings.contains(o.js, "setCheckTexts(") {
+		t.error("gui.js does not ask for the texts")
+	}
+}
+
+// testWindows: a Window of the design has a page of its own in gui.js, and gui.cgr opens it (show) with the size of
+// the design; its items are wired in that window, its OnClose runs when the user closes it.
+func testWindows(t testing.T) {
+	d := design.parse(`{"gui":{"caption":"Main"},"widgets":[
+		{"type":"Button","name":"Open","props":{"caption":"Open"},"events":{"OnClick":"OpenClick"}},
+		{"type":"Window","name":"Tools","width":320,"height":"200px","props":{"caption":"Tools","fixedSize":true,"background":"#102030"},"events":{"OnClose":"ToolsClose"}},
+		{"type":"Panel","name":"P","parent":"Tools","props":{}},
+		{"type":"Edit","name":"E","parent":"P","props":{}},
+		{"type":"Window","name":"Other","props":{"caption":"Other"}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	o := generated(t, d)
+	main := o.js[strings.index(o.js, "const markups = {")..strings.index(o.js, "  Tools: `")]
+	if strings.contains(main, "data-name=\"E\"") || strings.contains(main, "Tools") || !strings.contains(main, "data-name=\"Open\"") {
+		t.errorf("the page of the GUI:\n%s", main)
+	}
+	for _, want := range []string{"  Tools: `<div class=\"wf-gui wf-window\" data-window=\"Tools\"", "background:#102030", "data-name=\"E\"",
+		"  Other: `<div class=\"wf-gui wf-window\" data-window=\"Other\"", "/[#&]wgd-window=(\\w+)/"} {
+		if !strings.contains(o.js, want) {
+			t.errorf("gui.js has no %s", want)
+		}
+	}
+	for _, want := range []string{"map<string, string>{`Tools`: `Tools`, `P`: `Tools`, `E`: `Tools`, `Other`: `Other`})",
+		`"Tools":{"enabled":true,"visible":true,"hint":"","caption":"Tools","width":320,"height":200,"fixedSize":true,"background":"#102030"}`,
+		"case `Tools`:\n\t\t\treturn g.ToolsClose(values)", "func (i Window) show() Result<bool, string>", "func (i Window) validate() bool",
+		"func (g GUI) wgd_wire(w webview.Window) Result<bool, string> {", "t.add(`Tools`, `caption`, \"Tools\")"} {
+		if !strings.contains(o.gui, want) {
+			t.errorf("gui.cgr has no %s", want)
+		}
+	}
+	bad := design.parse(`{"gui":{},"widgets":[{"type":"Panel","name":"P","props":{}},{"type":"Window","name":"W","parent":"P","props":{}}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	if validate(bad).isOk() {
+		t.error("a Window in a Panel")
+	}
+}

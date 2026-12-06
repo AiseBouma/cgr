@@ -1,0 +1,274 @@
+// url: web addresses, as scheme://user@host:port/path?query#fragment.
+//
+//	u := url.parse("https://example.com:8443/search?q=cgr+lang&page=2#top")?
+//	println(u.scheme, u.host, u.port, u.path)          // https example.com 8443 /search
+//	println(u.param("q"))                              // Some(cgr lang)
+//	q := url.encodeQuery(map<string, string>{"q": "a b", "n": "1"})   // "n=1&q=a+b"
+
+// URL is a parsed web address. Every part is "" (port: 0) when it is not there; query and fragment are as written
+// (still escaped), path is unescaped.
+type URL struct {
+	scheme   string // "https", in lower case
+	user     string // "ann" in ann@host (also "ann:secret")
+	host     string // "example.com" or "::1" (without [ ])
+	port     int
+	path     string // "/search"
+	query    string // "q=cgr+lang&page=2", without "?"
+	fragment string // "top", without "#"
+}
+
+// parse reads a URL. It may also be relative (without scheme and host): "/a/b?x=1". Err for an invalid port or host.
+func parse(s string) Result<URL, string> {
+	u := URL{}
+	rest := s
+	if c := strings.cut(rest, "#") {
+		rest, u.fragment = c[0], c[1]
+	}
+	if c := strings.cut(rest, "?") {
+		rest, u.query = c[0], c[1]
+	}
+	if i := strings.index(rest, ":"); i > 0 && isScheme(strings.substr(rest, 0, i)) {
+		u.scheme = strings.lower(strings.substr(rest, 0, i))
+		rest = strings.substr(rest, i + 1, rest.len())
+	}
+	if strings.hasPrefix(rest, "//") {
+		rest = strings.substr(rest, 2, rest.len())
+		end := rest.len()
+		if i := strings.index(rest, "/"); i >= 0 {
+			end = i
+		}
+		authority := strings.substr(rest, 0, end)
+		rest = strings.substr(rest, end, rest.len())
+		if i := strings.lastIndex(authority, "@"); i >= 0 {
+			u.user = unescapePath(strings.substr(authority, 0, i)) // (a + stays a +: only a query has + for a space)
+			authority = strings.substr(authority, i + 1, authority.len())
+		}
+		hostPort(authority, u)?
+	}
+	u.path = unescapePath(rest)
+	return Ok(u)
+}
+
+private func isScheme(s string) bool {
+	for i, c := range s {
+		if !(c.isLetter() || (i > 0 && (c.isDigit() || c == '+' || c == '-' || c == '.'))) {
+			return false
+		}
+	}
+	return true
+}
+
+private func hostPort(a string, u URL) Result<bool, string> {
+	host := a
+	port := ""
+	if strings.hasPrefix(a, "[") { // [::1]:8080
+		end := strings.index(a, "]")
+		if end < 0 {
+			return Err("url: no ] after an IPv6 address in \"" + a + "\"")
+		}
+		host = strings.substr(a, 1, end)
+		rest := strings.substr(a, end + 1, a.len())
+		if rest != "" {
+			if !strings.hasPrefix(rest, ":") {
+				return Err("url: unexpected text after ] in \"" + a + "\"")
+			}
+			port = strings.substr(rest, 1, rest.len())
+		}
+	} else if i := strings.lastIndex(a, ":"); i >= 0 {
+		host = strings.substr(a, 0, i)
+		port = strings.substr(a, i + 1, a.len())
+	}
+	for _, c := range host {
+		if int(c) <= 32 || int(c) == 127 || strings.contains("<>\"{}|\\^`", string(c)) {
+			return Err("url: invalid character " + fmt.sprintf("%q", c) + " in host \"" + host + "\"")
+		}
+	}
+	u.host = strings.lower(host)
+	for _, c := range port {
+		if !c.isDigit() {
+			return Err("url: invalid port \"" + port + "\"")
+		}
+	}
+	if port != "" {
+		p := strings.atoi(port) else {
+			return Err("url: invalid port \"" + port + "\"")
+		}
+		if p < 0 || p > 65535 {
+			return Err("url: invalid port \"" + port + "\"")
+		}
+		u.port = p
+	}
+	return Ok(true)
+}
+
+// param returns the first value of a parameter in the query: for ?q=a+b&n=1, param("q") is Some("a b").
+func (u URL) param(name string) Option<string> {
+	vs := u.values(name)
+	if vs.len() == 0 {
+		return None
+	}
+	return Some(vs[0])
+}
+
+// values returns every value of a parameter in the query, in order (?tag=a&tag=b gives ["a" "b"]).
+func (u URL) values(name string) []string {
+	var out []string
+	for _, kv := range strings.split(u.query, "&") {
+		if kv == "" {
+			continue
+		}
+		parts := strings.splitN(kv, "=", 2)
+		if unescape(parts[0]) == name {
+			if parts.len() == 2 {
+				out.append(unescape(parts[1]))
+			} else {
+				out.append("")
+			}
+		}
+	}
+	return out
+}
+
+// params returns the parameters of the query as a map (for a name that occurs more than once: the first value).
+func (u URL) params() map<string, string> {
+	return parseQuery(u.query)
+}
+
+// hostPort returns "host:port" (an IPv6 host between [ ]), or the host alone when there is no port.
+func (u URL) hostPort() string {
+	h := u.host
+	if strings.contains(h, ":") {
+		h = "[" + h + "]"
+	}
+	if u.port == 0 {
+		return h
+	}
+	return h + ":" + strings.itoa(u.port)
+}
+
+// toString writes the URL back as text (the path escaped where needed); println(u) uses it.
+func (u URL) toString() string {
+	s := ""
+	if u.scheme != "" {
+		s += u.scheme + ":"
+	}
+	if u.host != "" || u.scheme != "" && u.scheme != "mailto" {
+		s += "//"
+		if u.user != "" {
+			s += escapeKeep(u.user, ":") + "@"
+		}
+		s += u.hostPort()
+	}
+	s += escapePath(u.path)
+	if u.query != "" {
+		s += "?" + u.query
+	}
+	if u.fragment != "" {
+		s += "#" + u.fragment
+	}
+	return s
+}
+
+// parseQuery reads a query ("q=a+b&n=1", without "?") into a map; for a name that occurs more than once, the first
+// value counts.
+func parseQuery(q string) map<string, string> {
+	m := map<string, string>{}
+	for _, kv := range strings.split(q, "&") {
+		if kv == "" {
+			continue
+		}
+		parts := strings.splitN(kv, "=", 2)
+		k := unescape(parts[0])
+		if !m.has(k) {
+			if parts.len() == 2 {
+				m[k] = unescape(parts[1])
+			} else {
+				m[k] = ""
+			}
+		}
+	}
+	return m
+}
+
+// encodeQuery writes a map as a query, with the names sorted: {"q": "a b", "n": "1"} gives "n=1&q=a+b".
+func encodeQuery(params map<string, string>) string {
+	var parts []string
+	for _, k := range params.sortedKeys() {
+		parts.append(escapeQuery(k) + "=" + escapeQuery(params[k]))
+	}
+	return parts.join("&")
+}
+
+private func escapeQuery(s string) string {
+	return strings.replace(escape(s), "%20", "+")
+}
+
+// escape encodes s for a part of a URL: everything except letters, digits and - _ . ~ becomes %XX (UTF-8 bytes).
+func escape(s string) string {
+	return escapeKeep(s, "")
+}
+
+// escapePath is escape for a path: / and the other characters a path may contain (: @ ! $ & ' ( ) * + , ; =) stay
+// as they are.
+func escapePath(s string) string {
+	return escapeKeep(s, "/:@!$&'()*+,;=")
+}
+
+private func escapeKeep(s, keep string) string {
+	var out []byte
+	for _, b := range []byte(s) {
+		if (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 45 || b == 95 || b == 46 || b == 126 ||
+			(b < 128 && strings.contains(keep, string(char(b)))) {
+			out.append(b)
+		} else {
+			out.append(37, hexDigit(int(b) >> 4), hexDigit(int(b) & 15))
+		}
+	}
+	return string(out)
+}
+
+// unescape decodes %XX and + (a space), as in a query or a form; an invalid % stays as it is.
+func unescape(s string) string {
+	return decode(s, true)
+}
+
+// unescapePath decodes %XX; + stays a +.
+func unescapePath(s string) string {
+	return decode(s, false)
+}
+
+private func decode(s string, plus bool) string {
+	b := []byte(s)
+	var out []byte
+	for i := 0; i < b.len(); i++ {
+		if b[i] == 43 && plus {
+			out.append(32)
+		} else if b[i] == 37 && i + 2 < b.len() && hexValue(b[i + 1]) >= 0 && hexValue(b[i + 2]) >= 0 {
+			out.append(byte(hexValue(b[i + 1]) * 16 + hexValue(b[i + 2])))
+			i += 2
+		} else {
+			out.append(b[i])
+		}
+	}
+	return string(out)
+}
+
+private func hexDigit(n int) byte {
+	if n < 10 {
+		return byte(48 + n)
+	}
+	return byte(55 + n)
+}
+
+private func hexValue(b byte) int {
+	if b >= 48 && b <= 57 {
+		return int(b) - 48
+	}
+	if b >= 65 && b <= 70 {
+		return int(b) - 55
+	}
+	if b >= 97 && b <= 102 {
+		return int(b) - 87
+	}
+	return -1
+}

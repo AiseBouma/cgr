@@ -1,0 +1,26 @@
+// login: a desktop app made with cgr and cgr GUI Designer.
+//
+// The GUI is designed in login.gui. On Save the designer writes gui/gui.cgr and frontend/src/gui.js from it; write
+// the event handlers in gui/handlers.cgr (methods of GUI), and what the program keeps between events in its App.
+//
+//	cgrc app dev      runs it: starts Vite, rebuilds and restarts the app on a change in a .cgr file
+//	cgrc app build    builds the frontend (npm run build) and the app, in build/
+
+import "gui"
+
+func main() {
+	webview.setAssets(embed.dir("frontend/dist"))
+	w := webview.openWith(webview.Options{title: gui.TITLE, width: gui.WIDTH, height: gui.HEIGHT, background: gui.BACKGROUND}) else err {
+		println(`cannot open the window:`, err)
+		return
+	}
+	g := gui.new(gui.App{w: w})
+	g.attach(w) else err {
+		println(err)
+		return
+	}
+	w.loadAsset("index.html") else err {
+		println(err)
+	}
+	w.wait()
+}

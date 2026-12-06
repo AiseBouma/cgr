@@ -1,0 +1,37 @@
+// A menu and shortcuts (TestWebview presses the keys with xdotool): Ctrl+O and F5 while the page has the focus, and
+// the menu itself with Alt+F; Ctrl+D of a disabled item does nothing.
+
+func main() {
+	w := webview.open("keys", 500, 400) else err {
+		println(err)
+		return
+	}
+	got := make(chan string, 20)
+	disabled := webview.item("&Disabled", "Ctrl+D", func() {
+		got <- "disabled"
+	})
+	disabled.disabled = true
+	w.setMenu([]webview.MenuItem{
+		webview.submenu("&File", []webview.MenuItem{
+			webview.item("&Open…", "Ctrl+O", func() {
+				got <- "open"
+			}),
+			disabled,
+			webview.separator(),
+			webview.item("&Quit", "Ctrl+Q", func() {
+				got <- "quit"
+			}),
+		}),
+	}) else err {
+		println(err)
+	}
+	w.shortcut("F5", func() {
+		got <- "F5"
+	})
+	w.setHtml("<title>keys</title><input id=i autofocus>")
+	println("ready")
+	for i := 0; i < 4; i++ {
+		println(<-got)
+	}
+	w.close()
+}

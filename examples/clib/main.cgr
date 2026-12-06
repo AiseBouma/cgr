@@ -1,0 +1,51 @@
+// Calling C: functions of the C math library, and a small C library of our own (tally.c next to this file) with
+// a handle type. cgrc compiles tally.c with the program and links the math library.
+
+extern "m" {
+	header "math.h"
+	func pow(x, y float) float
+	func hypot(x, y float) float
+}
+
+extern {
+	header "tally.h"
+	source "tally.c"
+	type Tally handle "tally *" free "tally_free"
+	func newTally(name string) Option<Tally> = "tally_new"
+	func add(t Tally, x float) = "tally_add"
+	func count(t Tally) int = "tally_count"
+	func mean(t Tally) float = "tally_mean"
+	func name(t Tally) string = "tally_name"
+	func report(t Tally) string = "tally_report" free "free"
+	func checksum(data []byte) int
+}
+
+// Methods can be added to a handle type like to any other type of the module.
+func (t Tally) addAll(xs []float) {
+	for _, x := range xs {
+		add(t, x)
+	}
+}
+
+func main() {
+	println(pow(2, 10), hypot(3, 4))
+
+	t := newTally("temperatures") else {
+		println("no tally")
+		return
+	}
+	t.addAll([]float{12.5, 14, 9.5, 16})
+	println(name(t), count(t), mean(t))
+	println(report(t))
+	println(t)
+
+	switch newTally("") { // tally_new returns NULL for an empty name: None
+	case Some(_):
+		println("a tally")
+	case None:
+		println("no tally without a name")
+	}
+
+	println(checksum([]byte("hello, C")))
+	// t is released with tally_free when it is no longer used, like any other object.
+}

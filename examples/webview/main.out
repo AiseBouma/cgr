@@ -1,0 +1,8 @@
+page: cgr webview
+second page: Grüße, €5
+second window open: false
+answer: Hello, Ann! (3 characters, from cgr)
+answer: error: please type a name
+answer: Hello, Zoë! (3 characters, from cgr)
+greeted: [Ann Zoë]
+the window is closed

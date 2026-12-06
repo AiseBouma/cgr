@@ -1,0 +1,138 @@
+// Constraints on type parameters: which type arguments a generic accepts.
+
+// a named constraint: a list of types
+type Real interface {
+	int | float
+}
+
+type Shape interface {
+	area() float
+	name() string
+}
+
+type Square struct {
+	side float
+}
+
+func (s Square) area() float {
+	return s.side * s.side
+}
+
+func (s Square) name() string {
+	return "square"
+}
+
+type Circle struct {
+	r float
+}
+
+func (c Circle) area() float {
+	return 3.14159 * c.r * c.r
+}
+
+func (c Circle) name() string {
+	return "circle"
+}
+
+// built-in constraints: Ordered, Number, Integer, Comparable and Key
+func largest<T: Ordered>(xs []T) Option<T> {
+	if xs.len() == 0 {
+		return None
+	}
+	best := xs[0]
+	for _, x := range xs {
+		if x > best {
+			best = x
+		}
+	}
+	return Some(best)
+}
+
+func sum<T: Number>(xs []T) T {
+	var s T
+	for _, x := range xs {
+		s += x
+	}
+	return s
+}
+
+func gcd<T: Integer>(a, b T) T {
+	for b != 0 {
+		r := a % b
+		a = b
+		b = r
+	}
+	return a
+}
+
+func indexOf<T: Comparable>(xs []T, x T) int {
+	for i, y := range xs {
+		if y == x {
+			return i
+		}
+	}
+	return -1
+}
+
+func mean<T: Real>(xs []T) float {
+	return float(sum(xs)) / float(xs.len())
+}
+
+// an interface as a constraint: T has the methods of Shape (without becoming an interface value)
+func report<S: Shape>(shapes []S) {
+	for _, s := range shapes {
+		fmt.printf("%-7s %6.2f\n", s.name(), s.area())
+	}
+}
+
+// a union of types
+func describe<T: int | string | bool>(x T) string {
+	return fmt.sprintf("%T %v", x, x)
+}
+
+// a generic struct with a constraint
+type Counter<K: Key> struct {
+	counts map<K, int>
+}
+
+func (c Counter<K>) add(k K) {
+	c.counts[k] = c.counts.get(k).or(0) + 1
+}
+
+func (c Counter<K>) top() Option<K> {
+	var best Option<K>
+	most := 0
+	for k, n := range c.counts {
+		if n > most {
+			best = Some(k)
+			most = n
+		}
+	}
+	return best
+}
+
+type Cell struct {
+	row, col int
+}
+
+func main() {
+	println(largest([]int{3, 9, 2}), largest([]string{"pear", "apple"}), largest([]float{}))
+	println(sum([]int{1, 2, 3}), sum([]float{0.5, 0.25}), sum([]byte{100, 100}))
+	println(gcd(84, 36), gcd(uint(48), uint(18)), gcd(bigint.of(1071), bigint.of(462)))
+	println(indexOf([]string{"a", "b", "c"}, "c"), indexOf([]char{'x'}, 'y'))
+	println(mean([]int{1, 2, 4}), mean([]float{1.5, 2.5}))
+	report([]Square{Square{side: 2}, Square{side: 1.5}})
+	report([]Circle{Circle{r: 1}})
+	println(describe(42), describe("hi"), describe(true))
+
+	words := Counter<string>{}
+	for _, w := range strings.fields("the cat and the dog and the bird") {
+		words.add(w)
+	}
+	println(words.top())
+	cells := Counter<Cell>{}
+	cells.add(Cell{row: 1, col: 2})
+	cells.add(Cell{row: 3, col: 4})
+	cells.add(Cell{row: 1, col: 2})
+	println(cells.top())
+}

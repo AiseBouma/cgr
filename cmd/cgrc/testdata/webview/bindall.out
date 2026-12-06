@@ -1,0 +1,13 @@
+Hello, Ann
+{"id":1,"title":"first","tags":["a","b"],"done":null}
+[{"id":1,"title":"first","tags":["a","b"],"done":null},{"id":2,"title":"second","tags":[],"done":null}]
+{"id":2,"title":"second","tags":[],"done":null}
+error: no note 9
+error: App.greet: argument name: expected a string, found a number
+error: App.add: argument tags[0]: expected a string, found a number
+error: App.greet expects 1 argument(s), got 0
+secret: undefined
+null
+same object: 0
+end
+calls: 1 notes: 0

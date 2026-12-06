@@ -1,0 +1,24 @@
+
+// show opens the dialog over the GUI. It is modal: the rest of the window cannot be used until it is closed, by a
+// Button with Close dialog set, the close button, Esc, or close. Then its OnClose handler runs, and getResult gives
+// how it was closed.
+func (i Dialog) show() {
+	i.wgd_s.set(i.wgd_name, `open`, json.boolean(true))
+}
+
+// close closes the dialog with result, which getResult gives (and its OnClose handler runs).
+func (i Dialog) close(result string) {
+	i.wgd_s.set(i.wgd_name, `result`, json.str(result))
+	i.wgd_s.set(i.wgd_name, `open`, json.boolean(false))
+}
+
+// isOpen reports whether the dialog is shown.
+func (i Dialog) isOpen() bool {
+	return wgd_bool(i.wgd_s.get(i.wgd_name, `open`))
+}
+
+// getResult gives how the dialog was closed the last time: the Close dialog of the Button that closed it ("ok",
+// "cancel", ...), the result given to close, or "" for the close button and Esc.
+func (i Dialog) getResult() string {
+	return wgd_string(i.wgd_s.get(i.wgd_name, `result`))
+}

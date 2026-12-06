@@ -1,0 +1,10 @@
+again: apple
+again: fig
+set[apple pear fig kiwi] 4 true
+[apple fig kiwi] set[apple fig kiwi]
+set[1 2 3 4 5] set[3 4] set[1 2]
+true true
+true false 2
+0 0
+1 0
+[1,2,3,4]

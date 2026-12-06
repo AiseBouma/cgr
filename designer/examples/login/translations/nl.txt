@@ -1,0 +1,88 @@
+# Translations into "nl". Each line is "source" = "translation"; an empty translation is not used.
+
+# gui/gui.cgr:66:26
+"Sign in" = "Aanmelden"
+
+# gui/gui.cgr:67:32
+"Account" = "Account"
+
+# gui/gui.cgr:68:32
+"User name" = "Gebruikersnaam"
+
+# gui/gui.cgr:69:35
+"name@example.com" = "naam@voorbeeld.nl"
+
+# gui/gui.cgr:70:36
+"Please enter your user name" = "Vul je gebruikersnaam in"
+
+# gui/gui.cgr:71:36
+"Password" = "Wachtwoord"
+
+# gui/gui.cgr:72:40
+"Please enter your password" = "Vul je wachtwoord in"
+
+# gui/gui.cgr:73:36
+"Remember me" = "Onthoud mij"
+
+# gui/gui.cgr:75:28
+"Sign in with these details" = "Aanmelden met deze gegevens"
+
+# gui/gui.cgr:76:35
+"Cancel" = "Annuleren"
+
+# gui/gui.cgr:84:15
+"&File" = "&Bestand"
+
+# gui/gui.cgr:85:16
+"&Sign in" = "&Aanmelden"
+
+# gui/gui.cgr:87:16
+"&Quit" = "&Afsluiten"
+
+# gui/gui.cgr:462:12
+"Choose a folder" = "Kies een map"
+
+# gui/gui.cgr:669:29
+"Please fill this in" = "Vul dit in"
+
+# gui/gui.cgr:670:28
+"Please use at least {min} characters (now {n})" = "Gebruik minstens {min} tekens (nu {n})"
+
+# gui/gui.cgr:671:28
+"Please use at most {max} characters (now {n})" = "Gebruik hoogstens {max} tekens (nu {n})"
+
+# gui/gui.cgr:672:32
+"This is not in the right form" = "Dit heeft niet de goede vorm"
+
+# gui/gui.cgr:673:29
+"Please tick this" = "Vink dit aan"
+
+# gui/gui.cgr:674:31
+"Please choose one" = "Kies er een"
+
+# gui/gui.cgr:675:29
+"Please choose a file" = "Kies een bestand"
+
+# gui/gui.cgr:676:31
+"Please choose a folder" = "Kies een map"
+
+# gui/gui.cgr:677:27
+"Please switch this on" = "Zet dit aan"
+
+# gui/gui.cgr:678:30
+"Please choose the first and the last day" = "Kies de eerste en de laatste dag"
+
+# gui/gui.cgr:679:30
+"Please fill in every box" = "Vul elk vakje in"
+
+# gui/handlers.cgr:49:27
+"Wrong password. (It is \"{password}\".)" = "Verkeerd wachtwoord. (Het is \"{password}\".)"
+
+# gui/handlers.cgr:52:24
+"Welcome, {user}!" = "Welkom, {user}!"
+
+# gui/handlers.cgr:54:24
+"Welcome, {user}! You will stay signed in." = "Welkom, {user}! Je blijft aangemeld."
+
+# gui/handlers.cgr:61:29
+"Close" = "Sluiten"

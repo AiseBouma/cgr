@@ -1,0 +1,12 @@
+// Circle is a circle with radius r.
+type Circle struct {
+	r float
+}
+
+func (c Circle) area() float {
+	return 3.0 * square(c.r) // square: private, in shape.cgr
+}
+
+func (c Circle) name() string {
+	return "circle"
+}

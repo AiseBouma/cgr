@@ -1,0 +1,40 @@
+// The methods of arrays from the module slices: contains, index, count, sum, min, max, unique, reverse, equals; sortedKeys,
+// sort and sortByValue of a map.
+type P struct {
+	x, y int
+}
+
+func main() {
+	a := []int{3, 1, 2, 3}
+	println(a.contains(2), a.index(3), a.count(3), a.sum(), a.max().or(-1), a.min().or(-1), a.unique())
+	a.reverse()
+	println(a, a.equals([]int{3, 2, 1, 3}), []float{1.5, 2.25}.sum())
+	words := []string{"pear", "apple", "pear"}
+	println(words.min().or(""), words.unique(), words.contains("fig"))
+	ps := []P{{x: 1}, {x: 1}, {x: 2}}
+	println(ps.unique().len())
+	m := map<string, int>{"b": 1, "a": 2, "c": 0}
+	println(m.sortedKeys(), m.keys())
+	// the map itself in another order: by its keys, by a comparison of keys, by its values
+	m.sort()
+	println(m.keys())
+	m.sortByValue()
+	println(m.keys(), m.values())
+	m.sortByValue(func(v, w int) bool {
+		return v > w
+	})
+	println(m.keys(), m.values())
+	m["d"] = 5 // (a new key at the end, as always)
+	m.sort(func(k, l string) bool {
+		return k > l
+	})
+	println(m.keys())
+	var e []int
+	println(e.max().isNone(), e.sum())
+	extra()
+}
+
+// also as functions of the module slices
+func extra() {
+	println(slices.contains([]char{'a', 'b'}, 'b'), slices.max([]string{"x", "y"}).or(""))
+}

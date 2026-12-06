@@ -1,0 +1,18 @@
+circle(1) 3
+rectangle 6 true
+all[5] 38
+largest: rectangle
+circle, radius 2
+rectangle, now 20 by 30
+rectangle, now 40 by 40
+circle, radius 1
+something else: inner[1]
+20
+a circle with radius 5
+not a circle: rectangle
+<rectangle> <all[5]> <circle(3)> 
+look all[5]
+a 3 [the and mouse] mouse
+b 3 [cat dog the] the
+old -> new
+last: circle(2)

@@ -1,0 +1,61 @@
+// More servers and ways to sign in, named in CGR_TEST_SQL_MORE: addresses separated by spaces, such as a PostgreSQL
+// user with md5 or a clear-text password, MySQL 8 with caching_sha2_password (over TLS, and then without), a user with
+// mysql_native_password. Each must connect, answer queries with values, and keep its connection in order.
+import "srv"
+
+func addresses() []string {
+	out := []string{}
+	for _, a := range strings.fields(os.getenv("CGR_TEST_SQL_MORE").or("")) {
+		out.append(a)
+	}
+	return out
+}
+
+func testMoreServers(t testing.T) {
+	all := addresses()
+	if all.len() == 0 {
+		t.skip("set CGR_TEST_SQL_MORE to addresses separated by spaces to run this test")
+	}
+	for _, a := range all {
+		shown := a
+		if o := sql.parseAddress(a) {
+			shown = o.driver + "://" + o.user + "@" + o.host + "/" + o.database + " (tls " + o.tls + ")"
+		}
+		db := sql.open(a) else err {
+			t.errorf("%s: %s", shown, err)
+			continue
+		}
+		t.logf("%s: %s", shown, db.serverVersion())
+		check(t, shown, db) else err {
+			t.errorf("%s: %s", shown, err)
+		}
+		db.close()
+		// a wrong password is refused
+		if o := sql.parseAddress(a) {
+			o.password += "-wrong"
+			if sql.openWith(o).isOk() {
+				t.errorf("%s: a wrong password was accepted", shown)
+			}
+		}
+	}
+}
+
+func check(t testing.T, shown string, db sql.DB) Result<bool, string> {
+	r := db.queryRow("SELECT ? AS a, ? AS b, ? AS c", 41, "x", []byte{0, 255})?.or(sql.Row{})
+	if r.getInt("a") != 41 || r.getString("b") != "x" || r.getBytes("b").len() != 1 {
+		t.errorf("%s: %v", shown, r)
+	}
+	db.script("DROP TABLE IF EXISTS cgrt_more; CREATE TABLE cgrt_more (n INTEGER)")?
+	defer db.script("DROP TABLE IF EXISTS cgrt_more")
+	db.exec("INSERT INTO cgrt_more (n) VALUES (?)", 1)?
+	db.transaction(func() Result<bool, string> {
+		db.exec("INSERT INTO cgrt_more (n) VALUES (?)", 2)?
+		return Err("no")
+	})
+	n := db.queryRow("SELECT count(*) AS n FROM cgrt_more")?.or(sql.Row{}).getInt("n")
+	if n != 1 {
+		t.errorf("%s: %d rows after a rollback", shown, n)
+	}
+	db.ping()?
+	return Ok(true)
+}

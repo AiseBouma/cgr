@@ -1,0 +1,30 @@
+{
+  "host": "example.org",
+  "port": 8443,
+  "tls": true,
+  "users": [
+    "ann",
+    "bob"
+  ],
+  "limits": {
+    "requests": 100
+  },
+  "backup": {
+    "host": "backup.example.org",
+    "port": 8443,
+    "tls": false,
+    "users": [],
+    "limits": {},
+    "backup": null,
+    "comment": ""
+  },
+  "comment": "tabs\tand \"quotes\" and é are escaped as needed"
+}
+example.org 8443 true [ann bob] 100 true
+localhost 0 0
+keys: [host port tls users limits backup comment] backup host: backup.example.org
+sha256: 2b78b717884a338b13e3410437d76183381204a824f8652d2dfbdb6bce4f408a
+signature: V0bHSZ/EiOaYQVv+X90rDPBeAUZZ4Z5Q02pryGSRSDU=
+checksum ok: false signature ok: false
+invalid JSON at line 1, column 26: expected a field name in quotes, found '}'
+$.port: expected a whole number, found a string

@@ -1,0 +1,26 @@
+added 1 The C Programming Language
+added 2 Structure and Interpretation of Computer Programs
+added 3 The Go Programming Language
+changed: 2
+
+before 1990:
+  1978 The C Programming Language
+  1985 Structure and Interpretation of Computer Programs
+
+as structs:
+  1 The C Programming Language | true 1978 2026-11-22 10:00:00 +00:00 None [c]
+  2 Structure and Interpretation of Computer Programs | false 1985 2026-11-22 10:00:00 +00:00 Some(the wizard book) [lisp classic]
+  3 The Go Programming Language | true 2015 2026-11-22 10:00:00 +00:00 None [go]
+
+{n: 3, first: 1978}
+None
+
+transaction: Err(sqlite: FOREIGN KEY constraint failed)
+loans: 1
+
+errors:
+Err(sqlite: NOT NULL constraint failed: book.author)
+Err(sqlite: no such table: books)
+Err(sqlite: the statement has 1 parameter(s), but 2 value(s) were given)
+Err(sqlite: the SQL has more than one statement: use db.script for several (without parameters))
+books: Some({n: 4})

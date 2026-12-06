@@ -1,0 +1,143 @@
+// csv: comma-separated values (RFC 4180), as spreadsheets export them. A field may be quoted ("a, b"), with "" for a
+// quote inside it and line breaks inside the quotes; lines may end with \n or \r\n.
+//
+//	rows := csv.parse("name,age\nAnn,42\n\"Bo, Jr.\",7\n")?   // [[name age] [Ann 42] [Bo, Jr. 7]]
+//	for _, r := range csv.records(text)? {                   // with the first line as the names
+//		println(r["name"], r["age"])
+//	}
+//	text := csv.format([][]string{{"a", "b,c"}})              // "a,\"b,c\"\n"
+
+// parse reads the rows of CSV text, separated by commas. Empty lines are skipped. An error names the line: line 3:
+// a quote is not closed.
+func parse(text string) Result<[][]string, string> {
+	return parseWith(text, ',')
+}
+
+// parseWith is parse with another separator, such as ';' or '\t'.
+func parseWith(text string, sep char) Result<[][]string, string> {
+	var rows [][]string
+	var row []string
+	var field []char
+	line := 1
+	start := 1 // the line where the row began
+	quoted := false
+	inQuotes := false
+	afterQuote := false
+	n := text.len()
+	i := 0
+	for i < n {
+		c := text[i]
+		if inQuotes {
+			if c == '"' {
+				if i + 1 < n && text[i + 1] == '"' {
+					field.append('"')
+					i += 2
+					continue
+				}
+				inQuotes = false
+				afterQuote = true
+			} else {
+				if c == '\n' {
+					line++
+				}
+				field.append(c)
+			}
+			i++
+			continue
+		}
+		if c == sep {
+			row.append(string(field))
+			field = []char{}
+			quoted, afterQuote = false, false
+		} else if c == '\r' && i + 1 < n && text[i + 1] == '\n' {
+		} else if c == '\n' {
+			if row.len() > 0 || field.len() > 0 || quoted {
+				row.append(string(field))
+				rows.append(row)
+			}
+			row = []string{}
+			field = []char{}
+			quoted, afterQuote = false, false
+			line++
+			start = line
+		} else if afterQuote {
+			return Err("line " + strings.itoa(line) + ": unexpected " + quote(c) + " after a closing quote (a quote inside a quoted field is written \"\")")
+		} else if c == '"' && field.len() == 0 && !quoted {
+			quoted, inQuotes = true, true
+		} else {
+			field.append(c)
+		}
+		i++
+	}
+	if inQuotes {
+		return Err("line " + strings.itoa(start) + ": a quote is not closed")
+	}
+	if row.len() > 0 || field.len() > 0 || quoted {
+		row.append(string(field))
+		rows.append(row)
+	}
+	return Ok(rows)
+}
+
+private func quote(c char) string {
+	return "'" + string(c) + "'"
+}
+
+// records reads CSV text whose first row holds the names of the columns: one map per further row, from name to
+// value. A row with fewer fields gets "" for the missing ones; an extra field is an error.
+func records(text string) Result<[]map<string, string>, string> {
+	rows := parse(text)?
+	var out []map<string, string>
+	if rows.len() == 0 {
+		return Ok(out)
+	}
+	names := rows[0]
+	for r := 1; r < rows.len(); r++ {
+		row := rows[r]
+		if row.len() > names.len() {
+			return Err("row " + strings.itoa(r + 1) + " has " + strings.itoa(row.len()) + " fields, the header " + strings.itoa(names.len()))
+		}
+		m := map<string, string>{}
+		for i, name := range names {
+			if i < row.len() {
+				m[name] = row[i]
+			} else {
+				m[name] = ""
+			}
+		}
+		out.append(m)
+	}
+	return Ok(out)
+}
+
+// format writes rows as CSV text: a field with a comma, quote or line break (or spaces at the ends) is quoted. Every
+// row ends with \n.
+func format(rows [][]string) string {
+	return formatWith(rows, ',')
+}
+
+// formatWith is format with another separator.
+func formatWith(rows [][]string, sep char) string {
+	var out []string
+	for _, row := range rows {
+		var fs []string
+		for _, f := range row {
+			fs.append(field(f, sep))
+		}
+		out.append(fs.join(string(sep)) + "\n")
+	}
+	return out.join("")
+}
+
+private func field(f string, sep char) string {
+	needs := f.len() > 0 && (f[0] == ' ' || f[f.len() - 1] == ' ')
+	for _, c := range f {
+		if c == sep || c == '"' || c == '\n' || c == '\r' {
+			needs = true
+		}
+	}
+	if !needs {
+		return f
+	}
+	return "\"" + strings.replace(f, "\"", "\"\"") + "\""
+}

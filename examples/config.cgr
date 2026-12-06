@@ -1,0 +1,61 @@
+// JSON (the module json), hashes (hash) and base64: a configuration is written as JSON, read back, checked with a
+// checksum, and signed with an HMAC so that changes by someone without the key are noticed.
+
+type Server struct {
+	host    string
+	port    int
+	tls     bool
+	users   []string
+	limits  map<string, int>
+	backup  Option<Server>
+	comment string
+}
+
+const key = "a secret key" // in a real program: from a file or the environment, not in the source
+
+func work() Result<bool, string> {
+	s := Server{host: "example.org", port: 8443, tls: true, users: []string{"ann", "bob"},
+		backup:  Some(Server{host: "backup.example.org", port: 8443}),
+		comment: "tabs\tand \"quotes\" and é are escaped as needed"}
+	s.limits["requests"] = 100
+
+	// the compiler writes the conversion for Server (and for everything in it)
+	content := json.pretty(s)
+	println(content)
+
+	// read it back: a struct again; a field that is missing keeps its default value
+	back := json.decode<Server>(content)?
+	println(back.host, back.port, back.tls, back.users, back.limits["requests"], json.encode(back) == json.encode(s))
+	partial := json.decode<Server>("{\"host\": \"localhost\"}")?
+	println(partial.host, partial.port, partial.users.len())
+
+	// a json.Value for when the shape is not fixed
+	v := json.parse(content)?
+	println("keys:", v.keys(), "backup host:", v.get("backup").get("host").stringOr("none"))
+
+	// a checksum finds accidental changes; a signature (HMAC) also deliberate ones
+	sum := hash.sha256(content)
+	signature := base64.encode(hash.hmacSha256Bytes([]byte(key), []byte(content)))
+	println("sha256:", sum)
+	println("signature:", signature)
+	changed := strings.replace(content, "8443", "8444")
+	println("checksum ok:", hash.sha256(changed) == sum,
+		"signature ok:", hash.equal(signature, base64.encode(hash.hmacSha256Bytes([]byte(key), []byte(changed)))))
+	return Ok(true)
+}
+
+func main() {
+	switch work() {
+	case Ok(_):
+	case Err(e):
+		println("error:", e)
+	}
+	// errors say where the text is wrong, or which field does not fit
+	for s := range []string{"{\"host\": \"x\", \"port\": 80,}", "{\"host\": \"x\", \"port\": \"eighty\"}"} {
+		switch json.decode<Server>(s) {
+		case Ok(_):
+		case Err(e):
+			println(e)
+		}
+	}
+}

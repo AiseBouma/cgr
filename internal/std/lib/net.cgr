@@ -1,0 +1,494 @@
+// net: TCP connections, UDP packets and looking up host names.
+//
+// Waiting for the network does not stop the worker: a coroutine that waits for data, a connection or a name lets the
+// other coroutines run meanwhile. A server therefore handles every connection in a coroutine of its own:
+//
+//	l := net.listen(":8080")?
+//	for {
+//		c := l.accept()?
+//		run handle(c)
+//	}
+//
+// Addresses are "host:port": "example.com:80", "127.0.0.1:8080", "[::1]:8080", or ":8080" (every interface when
+// listening, this machine when connecting). Errors are returned as a Result with a message in the language of the user.
+// A connection belongs to the worker that uses it: one coroutine may read while another writes, but two coroutines
+// cannot read (or write) at the same time.
+
+// ---------- TCP ----------
+
+// Conn is a TCP connection. It reads through a buffer, so readLine, read and readFull can be mixed. Close it when you
+// are done (defer c.close()). The fields are for the library: use the methods.
+type Conn struct {
+	handle int    // 0: closed
+	remote string // the address of the other side
+	err    int    // the error of the last readLine, or 0
+}
+
+// Listener waits for incoming TCP connections (see listen).
+type Listener struct {
+	handle  int
+	address string
+}
+
+// dial connects to addr ("host:port").
+func dial(addr string) Result<Conn, string> {
+	return dialTimeout(addr, 0)
+}
+
+// dialTimeout is dial with a time limit in milliseconds for looking up the name and connecting together (0: none).
+func dialTimeout(addr string, ms int) Result<Conn, string> {
+	h := sysDial(addr, ms)
+	if e := lastError(); e != 0 {
+		return Err(failure("net.dial", addr, e))
+	}
+	c := Conn{handle: h}
+	c.remote = sysRemoteAddr(h)
+	return Ok(c)
+}
+
+// ---- TLS (encrypted connections, as for https) ----
+
+// TLSConfig sets up a TLS connection of dialTLSConfig. The zero value checks the certificate of the server against the
+// trusted certificates of the system and the host name in addr.
+type TLSConfig struct {
+	serverName string // the name the certificate must have (default: the host of addr)
+	caFile     string // trust only the certificates in this PEM file (for example of your own test server)
+	insecure   bool   // do not check the certificate at all (only for tests: anyone can pretend to be the server)
+	timeout    int    // time limit in milliseconds for connecting and the handshake together (0: none)
+}
+
+// dialTLS connects to addr ("host:port") over TLS, and checks the certificate of the server. Reading and writing then
+// work as on any Conn.
+func dialTLS(addr string) Result<Conn, string> {
+	return dialTLSConfig(addr, TLSConfig{})
+}
+
+// dialTLSConfig is dialTLS with settings.
+func dialTLSConfig(addr string, cfg TLSConfig) Result<Conn, string> {
+	c := dialTimeout(addr, cfg.timeout)?
+	name := cfg.serverName
+	if name == "" {
+		hp := splitHostPort(addr)?
+		name = hp.host
+	}
+	if e := sysTLSClient(c.handle, name, cfg.caFile, cfg.insecure, cfg.timeout); e != 0 {
+		c.close()
+		return Err(failure("net.tls", addr, e))
+	}
+	return Ok(c)
+}
+
+// startTLS turns c, an open connection to host, into a TLS connection (as protocols do that start without it and
+// switch, such as those of PostgreSQL, MariaDB and SMTP): the handshake happens now, and later reads and writes are
+// encrypted. The certificate is checked as for dialTLSConfig (cfg.serverName, else host).
+func (c Conn) startTLS(host string, cfg TLSConfig) Result<bool, string> {
+	name := cfg.serverName
+	if name == "" {
+		name = host
+	}
+	if e := sysTLSClient(c.handle, name, cfg.caFile, cfg.insecure, cfg.timeout); e != 0 {
+		return Err(failure("net.tls", host, e))
+	}
+	return Ok(true)
+}
+
+// listenTLS waits for TLS connections on addr, with the certificate (a chain, PEM) and private key in these files.
+// The handshake of a connection happens with its first read or write.
+func listenTLS(addr string, certFile string, keyFile string) Result<Listener, string> {
+	l := listen(addr)?
+	if e := sysTLSServer(l.handle, certFile, keyFile); e != 0 {
+		l.close()
+		return Err(failure("net.tls", addr, e))
+	}
+	return Ok(l)
+}
+
+// isTLS: is c a TLS connection?
+func (c Conn) isTLS() bool {
+	return sysIsTLS(c.handle)
+}
+
+// listen waits for connections on addr: ":8080" (every interface), "127.0.0.1:8080" (only this machine), or with port 0
+// a free port, which l.port() tells.
+func listen(addr string) Result<Listener, string> {
+	return listenKind(addr, 0)
+}
+
+// listenShared is listen, but several listeners (in several workers) may use the same address; the system divides the
+// connections among them. That spreads a server over the cores: every worker listens and accepts for itself.
+func listenShared(addr string) Result<Listener, string> {
+	return listenKind(addr, 1)
+}
+
+// accept waits for the next connection.
+func (l Listener) accept() Result<Conn, string> {
+	if l.handle == 0 {
+		return Err(text.get("net.notOpen"))
+	}
+	h := sysAccept(l.handle)
+	if e := lastError(); e != 0 {
+		return Err(failure("net.accept", l.address, e))
+	}
+	c := Conn{handle: h}
+	c.remote = sysRemoteAddr(h)
+	return Ok(c)
+}
+
+// addr is the address the listener really uses ("0.0.0.0:41234" after listen(":0")).
+func (l Listener) addr() string {
+	return l.address
+}
+
+// port is the port number the listener uses.
+func (l Listener) port() int {
+	return portOf(l.address)
+}
+
+// setTimeout sets the time limit of accept in milliseconds (0: none).
+func (l Listener) setTimeout(ms int) {
+	if l.handle != 0 {
+		sysSetTimeout(l.handle, ms)
+	}
+}
+
+// isOpen says whether the listener has not been closed.
+func (l Listener) isOpen() bool {
+	return l.handle != 0
+}
+
+// close stops listening; a coroutine that waits in accept gets an error.
+func (l Listener) close() Result<bool, string> {
+	if l.handle == 0 {
+		return Err(text.get("net.notOpen"))
+	}
+	e := sysClose(l.handle)
+	l.handle = 0
+	if e != 0 {
+		return Err(failure("net.close", l.address, e))
+	}
+	return Ok(true)
+}
+
+// read reads at most n bytes: what has arrived (it waits only if nothing has). An empty array when the other side has
+// closed the connection.
+func (c Conn) read(n int) Result<[]byte, string> {
+	if c.handle == 0 {
+		return Err(text.get("net.notOpen"))
+	}
+	b := sysRead(c.handle, n)
+	if e := lastError(); e != 0 {
+		return Err(failure("net.read", c.remote, e))
+	}
+	return Ok(b)
+}
+
+// readFull reads exactly n bytes; an error if the connection ends before that.
+func (c Conn) readFull(n int) Result<[]byte, string> {
+	if c.handle == 0 {
+		return Err(text.get("net.notOpen"))
+	}
+	b := sysReadFull(c.handle, n)
+	if e := lastError(); e != 0 {
+		return Err(failure("net.read", c.remote, e))
+	}
+	return Ok(b)
+}
+
+// readLine reads the next line, without "\n" or "\r\n". None at the end of the connection, or on an error: then
+// c.error() says what went wrong. With this method a Conn is an os.Reader.
+func (c Conn) readLine() Option<string> {
+	c.err = 0
+	if c.handle == 0 {
+		c.err = -1
+		return None
+	}
+	s := sysReadLine(c.handle)
+	switch e := lastError(); e {
+	case 0:
+		return Some(s)
+	case -2:
+		return None
+	default:
+		c.err = e
+		return None
+	}
+}
+
+// error returns the error of the last readLine, or None if the connection simply ended.
+func (c Conn) error() Option<string> {
+	switch c.err {
+	case 0:
+		return None
+	case -1:
+		return Some(text.get("net.notOpen"))
+	}
+	return Some(failure("net.read", c.remote, c.err))
+}
+
+// readAll reads until the other side closes the connection, as text.
+func (c Conn) readAll() Result<string, string> {
+	if c.handle == 0 {
+		return Err(text.get("net.notOpen"))
+	}
+	s := sysReadAll(c.handle)
+	if e := lastError(); e != 0 {
+		return Err(failure("net.read", c.remote, e))
+	}
+	return Ok(s)
+}
+
+// write sends s; the result is the number of bytes. With this method a Conn is an os.Writer.
+func (c Conn) write(s string) Result<int, string> {
+	return c.writeBytes([]byte(s))
+}
+
+// writeLine sends s and "\n".
+func (c Conn) writeLine(s string) Result<int, string> {
+	return c.write(s + "\n")
+}
+
+// writeBytes sends b; it waits until everything has been handed to the system.
+func (c Conn) writeBytes(b []byte) Result<int, string> {
+	if c.handle == 0 {
+		return Err(text.get("net.notOpen"))
+	}
+	if e := sysWrite(c.handle, b); e != 0 {
+		return Err(failure("net.write", c.remote, e))
+	}
+	return Ok(b.len())
+}
+
+// closeWrite tells the other side that nothing more will be sent (it reads the end), while reading can go on.
+func (c Conn) closeWrite() Result<bool, string> {
+	if c.handle == 0 {
+		return Err(text.get("net.notOpen"))
+	}
+	if e := sysCloseWrite(c.handle); e != 0 {
+		return Err(failure("net.write", c.remote, e))
+	}
+	return Ok(true)
+}
+
+// setTimeout sets a time limit in milliseconds for every following read or write (0: none). When it passes, the
+// operation returns an error.
+func (c Conn) setTimeout(ms int) {
+	if c.handle != 0 {
+		sysSetTimeout(c.handle, ms)
+	}
+}
+
+// remoteAddr is the address of the other side; localAddr the address of this side.
+func (c Conn) remoteAddr() string {
+	return c.remote
+}
+
+// localAddr returns the address of this side of the connection ("host:port").
+func (c Conn) localAddr() string {
+	if c.handle == 0 {
+		return ""
+	}
+	return sysLocalAddr(c.handle)
+}
+
+// isOpen says whether the connection has not been closed.
+func (c Conn) isOpen() bool {
+	return c.handle != 0
+}
+
+// close closes the connection (also for other variables that refer to this Conn). A coroutine that waits for it gets an
+// error.
+func (c Conn) close() Result<bool, string> {
+	if c.handle == 0 {
+		return Err(text.get("net.notOpen"))
+	}
+	e := sysClose(c.handle)
+	c.handle = 0
+	if e != 0 {
+		return Err(failure("net.close", c.remote, e))
+	}
+	return Ok(true)
+}
+
+// ---------- UDP ----------
+
+// UDPConn sends and receives UDP packets (see udp).
+type UDPConn struct {
+	handle  int
+	address string
+}
+
+// Packet is a received UDP packet with the address of the sender.
+type Packet struct {
+	data []byte
+	from string
+}
+
+// udp opens a UDP socket on addr: ":0" for any free port (to send), ":5000" to receive on port 5000. Without a host it
+// uses IPv4; for IPv6 write "[::]:5000".
+func udp(addr string) Result<UDPConn, string> {
+	h := sysListen(addr, 2)
+	if e := lastError(); e != 0 {
+		return Err(failure("net.udp", addr, e))
+	}
+	return Ok(UDPConn{handle: h, address: sysLocalAddr(h)})
+}
+
+// sendTo sends one packet with data to addr ("host:port").
+func (u UDPConn) sendTo(data []byte, addr string) Result<int, string> {
+	if u.handle == 0 {
+		return Err(text.get("net.notOpen"))
+	}
+	if e := sysSendTo(u.handle, data, addr); e != 0 {
+		return Err(failure("net.send", addr, e))
+	}
+	return Ok(data.len())
+}
+
+// receive waits for the next packet (of at most 65536 bytes).
+func (u UDPConn) receive() Result<Packet, string> {
+	if u.handle == 0 {
+		return Err(text.get("net.notOpen"))
+	}
+	b := sysReceive(u.handle, 65536)
+	if e := lastError(); e != 0 {
+		return Err(failure("net.receive", u.address, e))
+	}
+	return Ok(Packet{data: b, from: lastFrom()})
+}
+
+// addr returns the address the socket is bound to ("host:port").
+func (u UDPConn) addr() string {
+	return u.address
+}
+
+// port returns the port the socket is bound to (useful after udp(":0")).
+func (u UDPConn) port() int {
+	return portOf(u.address)
+}
+
+// setTimeout sets the time limit of receive and sendTo in milliseconds (0: none).
+func (u UDPConn) setTimeout(ms int) {
+	if u.handle != 0 {
+		sysSetTimeout(u.handle, ms)
+	}
+}
+
+// close closes the socket; a coroutine that waits in receive wakes up with an error.
+func (u UDPConn) close() Result<bool, string> {
+	if u.handle == 0 {
+		return Err(text.get("net.notOpen"))
+	}
+	e := sysClose(u.handle)
+	u.handle = 0
+	if e != 0 {
+		return Err(failure("net.close", u.address, e))
+	}
+	return Ok(true)
+}
+
+// ---------- names and addresses ----------
+
+// lookup returns the IP addresses of a host name ("example.com"), IPv4 and IPv6, as the system gives them.
+func lookup(host string) Result<[]string, string> {
+	s := sysLookup(host, 0)
+	if e := lastError(); e != 0 {
+		return Err(failure("net.lookup", host, e))
+	}
+	return Ok(strings.split(s, "\0"))
+}
+
+// joinHostPort makes "host:port" (with [ ] around an IPv6 address).
+func joinHostPort(host string, port int) string {
+	if strings.contains(host, ":") {
+		return "[" + host + "]:" + strings.itoa(port)
+	}
+	return host + ":" + strings.itoa(port)
+}
+
+// splitHostPort splits "host:port" into the host (without [ ]) and the port.
+func splitHostPort(addr string) Result<HostPort, string> {
+	i := addr.len() - 1
+	for i >= 0 && addr[i] != ':' {
+		i--
+	}
+	if i < 0 {
+		return Err(failure("net.address", addr, 100002))
+	}
+	host := strings.substr(addr, 0, i)
+	if strings.hasPrefix(host, "[") && strings.hasSuffix(host, "]") {
+		host = strings.substr(host, 1, host.len() - 1)
+	}
+	switch strings.atoi(strings.substr(addr, i + 1, addr.len())) {
+	case Ok(p):
+		if p < 0 || p > 65535 {
+			return Err(failure("net.address", addr, 100002))
+		}
+		return Ok(HostPort{host: host, port: p})
+	case Err(_):
+		return Err(failure("net.address", addr, 100002))
+	}
+}
+
+// HostPort is an address split by splitHostPort.
+type HostPort struct {
+	host string
+	port int
+}
+
+// ---------- helpers ----------
+
+private func listenKind(addr string, kind int) Result<Listener, string> {
+	h := sysListen(addr, kind)
+	if e := lastError(); e != 0 {
+		return Err(failure("net.listen", addr, e))
+	}
+	return Ok(Listener{handle: h, address: sysLocalAddr(h)})
+}
+
+private func portOf(addr string) int {
+	switch splitHostPort(addr) {
+	case Ok(hp):
+		return hp.port
+	case Err(_):
+		return 0
+	}
+}
+
+// failure: the message with this id for addr, with the reason of error e.
+private func failure(id, addr string, e int) string {
+	return text.format(id, map<string, string>{"addr": addr, "reason": reason(e)})
+}
+
+private func reason(e int) string {
+	name := errorName(e)
+	if name == "" {
+		return errorText(e)
+	}
+	return text.get("net.error." + name)
+}
+
+// Written in C (see runtime.h). The functions that can fail store the error for lastError; the ones that wait let the
+// other coroutines run.
+private func lastError() int
+private func errorName(e int) string
+private func errorText(e int) string
+private func sysDial(addr string, ms int) int
+private func sysListen(addr string, kind int) int
+private func sysAccept(h int) int
+private func sysRead(h int, n int) []byte
+private func sysReadFull(h int, n int) []byte
+private func sysReadLine(h int) string
+private func sysReadAll(h int) string
+private func sysWrite(h int, b []byte) int
+private func sysCloseWrite(h int) int
+private func sysClose(h int) int
+private func sysSetTimeout(h int, ms int)
+private func sysLocalAddr(h int) string
+private func sysRemoteAddr(h int) string
+private func sysSendTo(h int, b []byte, addr string) int
+private func sysReceive(h int, n int) []byte
+private func lastFrom() string
+private func sysLookup(host string, ms int) string
+private func sysTLSClient(h int, serverName string, caFile string, insecure bool, ms int) int
+private func sysTLSServer(h int, certFile string, keyFile string) int
+private func sysIsTLS(h int) bool

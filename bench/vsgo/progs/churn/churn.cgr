@@ -1,0 +1,16 @@
+type Node struct {
+	val int
+}
+
+func newNode(v int) Node {
+	return Node{val: v}
+}
+
+func main() {
+	total := 0
+	for i := 0; i < 20000000; i++ {
+		n := newNode(i)
+		total += n.val
+	}
+	println(total)
+}

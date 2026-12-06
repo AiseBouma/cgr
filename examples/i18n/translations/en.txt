@@ -1,0 +1,3 @@
+# English is the language of the program: this table only has strings that must differ from the source.
+"order(verb)" = "order"
+"order(noun)" = "order"

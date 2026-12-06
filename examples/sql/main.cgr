@@ -1,0 +1,107 @@
+// The library of examples/database.cgr, but on a server: PostgreSQL or MariaDB (or MySQL) with the module sql.
+// Give the address as the argument or in DATABASE_URL:
+//
+//	cgrc -run main.cgr postgres://user:password@localhost/test
+//	cgrc -run main.cgr mariadb://user:password@localhost/test
+//
+// It makes the tables example_book and example_loan (dropped first) and drops them again at the end.
+
+type Book struct {
+	id       int
+	title    string
+	author   string
+	year     int
+	lent     bool
+	added    time.Time
+	note     Option<string>
+	keywords []string // stored as JSON text
+}
+
+func main() {
+	args := os.args()
+	address := os.getenv("DATABASE_URL").or("")
+	if args.len() > 1 {
+		address = args[1]
+	}
+	if address == "" {
+		println("usage: main <address>, e.g. postgres://user:password@localhost/test (or set DATABASE_URL)")
+		os.exit(2)
+	}
+	library(address) else err {
+		println("error:", err)
+		os.exit(1)
+	}
+}
+
+func library(address string) Result<bool, string> {
+	db := sql.open(address)?
+	defer db.close()
+	println("connected to", db.driver(), db.serverVersion())
+
+	// the schema differs a little: an identity column, and the id that INSERT gives back
+	pg := db.driver() == "postgres"
+	idColumn := "id INTEGER AUTO_INCREMENT PRIMARY KEY"
+	returning := ""
+	if pg {
+		idColumn = "id SERIAL PRIMARY KEY"
+		returning = " RETURNING id"
+	}
+	db.script("DROP TABLE IF EXISTS example_loan; DROP TABLE IF EXISTS example_book")?
+	db.script(strings.replace("""
+		CREATE TABLE example_book (
+			ID,
+			title    VARCHAR(200) NOT NULL,
+			author   VARCHAR(200) NOT NULL,
+			year     INTEGER,
+			lent     BOOLEAN NOT NULL DEFAULT FALSE,
+			added    TIMESTAMP NULL,
+			note     TEXT,
+			keywords TEXT
+		);
+		CREATE TABLE example_loan (book INTEGER NOT NULL REFERENCES example_book(id), who VARCHAR(100) NOT NULL)
+		""", "ID", idColumn))?
+	defer db.script("DROP TABLE IF EXISTS example_loan; DROP TABLE IF EXISTS example_book")
+
+	added := time.dateUTC(2026, 11, 22, 10, 0, 0)
+	books := []Book{
+		Book{title: "The C Programming Language", author: "Kernighan, Ritchie", year: 1978, added: added, keywords: []string{"c"}},
+		Book{title: "Structure and Interpretation of Computer Programs", author: "Abelson, Sussman", year: 1985, added: added,
+			note: Some("the wizard book"), keywords: []string{"lisp", "classic"}},
+		Book{title: "The Go Programming Language", author: "Donovan, Kernighan", year: 2015, added: added, keywords: []string{"go"}},
+	}
+	for _, b := range books { // ? in the SQL on both servers: the compiler checks the types of the values
+		b.id = db.insert("INSERT INTO example_book (title, author, year, added, note, keywords) VALUES (?, ?, ?, ?, ?, ?)" + returning,
+			b.title, b.author, b.year, b.added, b.note, json.encode(b.keywords))?
+		println("added", b.id, b.title)
+	}
+	println("changed:", db.exec("UPDATE example_book SET lent = ? WHERE author LIKE ?", true, "%Kernighan%")?)
+	db.exec("INSERT INTO example_loan (book, who) VALUES (?, ?)", 1, "Ann")?
+
+	println("\nbefore 1990:")
+	for _, r := range db.query("SELECT title, year FROM example_book WHERE year < ? ORDER BY year", 1990)? {
+		println(" ", r.getInt("year"), r.getString("title"))
+	}
+	println("\nas structs:")
+	for _, b := range sql.scan<Book>(db.query("SELECT * FROM example_book ORDER BY id")?)? {
+		println(" ", b.id, b.title, "|", b.lent, b.year, b.added, b.note, b.keywords)
+	}
+	switch db.queryRow("SELECT count(*) AS n, min(year) AS first FROM example_book")? {
+	case Some(r):
+		println("\nbooks:", r.getInt("n"), "first:", r.getInt("first"))
+	case None:
+	}
+
+	// all or nothing: the loan goes, but the book cannot (the loan refers to it), so nothing changes
+	r := db.transaction(func() Result<bool, string> {
+		db.exec("DELETE FROM example_loan WHERE book = ?", 2)?
+		db.exec("DELETE FROM example_book WHERE id = ?", 1)?
+		return Ok(true)
+	})
+	println("\ntransaction failed:", r.isErr())
+	println("loans:", db.query("SELECT who FROM example_loan")?.len())
+
+	text := "x'); DROP TABLE example_book; --" // a value never becomes part of the SQL
+	db.exec("INSERT INTO example_book (title, author) VALUES (?, ?)", text, "nobody")?
+	println("books now:", db.query("SELECT id FROM example_book")?.len())
+	return Ok(true)
+}

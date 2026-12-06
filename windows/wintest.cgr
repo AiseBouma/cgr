@@ -1,0 +1,850 @@
+// wintest: checks the parts of the cgr runtime that differ per operating system (written for the Windows port,
+// but it runs on Linux and macOS too): files and directories with non-ASCII names, the working directory, the
+// command line, environment variables, running programs (quoting of arguments, input, exit codes), time, many
+// coroutines, workers, panics, TCP with hundreds of connections at once, UDP, name lookup, http, TLS (OpenSSL) and
+// gzip (zlib).
+//
+//	cgrc wintest.cgr
+//	wintest "with space" ünïcode
+//
+// Every check prints ok or FAIL; the exit code is the number of failures (0: everything works).
+
+type Tally struct {
+	passed int
+	failed int
+}
+
+func (t Tally) check(name string, good bool, detail string) {
+	if good {
+		t.passed++
+		println("  ok   " + name)
+	} else {
+		t.failed++
+		println("  FAIL " + name + ": " + detail)
+	}
+}
+
+// expect checks a Result: Ok is good, Err is a failure with its message.
+func (t Tally) expect(name string, r Result<bool, string>) {
+	switch r {
+	case Ok(good):
+		t.check(name, good, "wrong result")
+	case Err(e):
+		t.check(name, false, e)
+	}
+}
+
+const TMP = "wintest-tmp"
+
+func isOk<T>(r Result<T, string>) bool {
+	switch r {
+	case Ok(_):
+		return true
+	case Err(_):
+		return false
+	}
+}
+
+// content is the string in r, or "" for an error.
+func content(r Result<string, string>) string {
+	switch r {
+	case Ok(s):
+		return s
+	case Err(_):
+		return ""
+	}
+}
+
+func windows() bool {
+	return os.platform() == "windows"
+}
+
+func main() {
+	args := os.args()
+	if args.len() >= 2 && args[1] == "--child" { // started by the test of running programs: show what arrived
+		child(args)
+		return
+	}
+	t := Tally{}
+	println("cgr runtime test on " + os.platform())
+	println("unicode output (should look right): ünïcödé ✓ € 日本 🙂")
+
+	section("files and directories")
+	files(t)
+	section("working directory, command line and environment")
+	environment(t, args)
+	section("running programs")
+	programs(t, args[0])
+	section("time")
+	clock(t)
+	section("coroutines, workers and panics")
+	concurrency(t)
+	section("network")
+	network(t)
+	section("TLS and gzip (OpenSSL and zlib)")
+	libraries(t)
+	section("temporary folders, watching files, WebSockets and crypto")
+	extras(t)
+	section("random numbers")
+	numbers(t)
+
+	println()
+	println(strings.itoa(t.passed) + " passed, " + strings.itoa(t.failed) + " failed")
+	removeAll(TMP)
+	os.exit(t.failed)
+}
+
+func section(name string) {
+	println()
+	println("== " + name)
+}
+
+// ---------- files ----------
+
+func removeAll(p string) {
+	if os.isDir(p) {
+		switch os.listDir(p) {
+		case Ok(names):
+			for _, n := range names {
+				removeAll(p + "/" + n)
+			}
+		case Err(_):
+		}
+	}
+	os.remove(p)
+}
+
+func files(t Tally) {
+	removeAll(TMP)
+	t.expect("mkdir", os.mkdir(TMP))
+	t.check("isDir", os.isDir(TMP), "not a directory")
+	t.check("mkdir again fails", !isOk(os.mkdir(TMP)), "no error")
+
+	name := TMP + "/héllo wörld €.txt"
+	t.check("write a file with a non-ASCII name", isOk(os.writeFile(name, "line one\nline two\n")), "write failed")
+	t.check("exists", os.exists(name), "does not exist")
+	switch os.readFile(name) {
+	case Ok(s):
+		t.check("read it back", s == "line one\nline two\n", "got " + s)
+	case Err(e):
+		t.check("read it back", false, e)
+	}
+	os.appendFile(name, "line three\n")
+	switch os.stat(name) {
+	case Ok(fi):
+		t.check("stat size", fi.size == 29, "size " + strings.itoa(fi.size))
+		t.check("stat name", fi.name == "héllo wörld €.txt", fi.name)
+		t.check("not a directory", !fi.isDir, "isDir")
+		d := time.now().unix() - fi.modified.unix()
+		t.check("modification time is now", d > -600 && d < 600, strings.itoa(d) + " seconds off")
+	case Err(e):
+		t.check("stat", false, e)
+	}
+	switch os.listDir(TMP) {
+	case Ok(names):
+		t.check("listDir has the name", names.len() == 1 && names[0] == "héllo wörld €.txt", strings.join(names, ","))
+	case Err(e):
+		t.check("listDir", false, e)
+	}
+
+	// lines that end in \r\n (as Windows editors write them) read like lines with \n
+	os.writeFile(TMP + "/crlf.txt", "first\r\nsecond\r\n")
+	switch os.open(TMP + "/crlf.txt") {
+	case Ok(f):
+		a := f.readLine().or("?")
+		b := f.readLine().or("?")
+		c := f.readLine()
+		f.close()
+		t.check("readLine without \\r", a == "first" && b == "second" && c.isNone(), a + "|" + b)
+	case Err(e):
+		t.check("open", false, e)
+	}
+	switch os.readBytes(TMP + "/crlf.txt") {
+	case Ok(b):
+		t.check("files are binary (no \\r\\n translation)", b.len() == 15, strings.itoa(b.len()) + " bytes")
+	case Err(e):
+		t.check("readBytes", false, e)
+	}
+
+	// rename replaces an existing file (as on Linux)
+	os.writeFile(TMP + "/a.txt", "A")
+	os.writeFile(TMP + "/b.txt", "B")
+	t.expect("rename over an existing file", os.rename(TMP + "/a.txt", TMP + "/b.txt"))
+	t.check("the new content is there", content(os.readFile(TMP + "/b.txt")) == "A" && !os.exists(TMP + "/a.txt"), "wrong content")
+
+	t.expect("mkdirAll", os.mkdirAll(TMP + "/x/ÿ/z"))
+	os.writeFile(TMP + "/x/ÿ/z/deep.txt", "deep")
+	switch os.walk(TMP) {
+	case Ok(all):
+		found := false
+		for _, p := range all {
+			if strings.hasSuffix(p, "x/ÿ/z/deep.txt") {
+				found = true
+			}
+		}
+		t.check("walk finds a deep file", found, strings.join(all, ", "))
+	case Err(e):
+		t.check("walk", false, e)
+	}
+	g := os.glob(TMP + "/*.txt")
+	t.check("glob", g.len() == 3, strings.join(g, ", "))
+	switch os.workingDir() {
+	case Ok(wd):
+		ga := os.glob(wd + "/" + TMP + "/*.txt")
+		t.check("glob with an absolute path", ga.len() == 3, wd + ": " + strings.join(ga, ", "))
+	case Err(e):
+		t.check("workingDir", false, e)
+	}
+	t.check("remove a non-empty directory fails", !isOk(os.remove(TMP + "/x")), "no error")
+	t.expect("remove a file", os.remove(TMP + "/b.txt"))
+	t.check("it is gone", !os.exists(TMP + "/b.txt"), "still there")
+	os.remove(TMP + "/x/ÿ/z/deep.txt")
+	t.expect("remove an empty directory", os.remove(TMP + "/x/ÿ/z"))
+	r := os.readFile(TMP + "/no such file.txt")
+	switch r {
+	case Ok(_):
+		t.check("a missing file is an error", false, "it was read")
+	case Err(e):
+		t.check("a missing file is an error", strings.contains(e, "no such file"), e)
+	}
+
+	// a large file
+	big := strings.repeat("0123456789", 300000)
+	os.writeFile(TMP + "/big.txt", big)
+	t.check("3 MB file", content(os.readFile(TMP + "/big.txt")) == big, "differs")
+}
+
+// ---------- environment ----------
+
+func environment(t Tally, args []string) {
+	switch os.workingDir() {
+	case Ok(wd):
+		t.check("working directory is absolute", path.isAbs(wd), wd)
+		t.check("working directory uses /", !strings.contains(wd, "\\"), wd)
+		println("       (" + wd + ")")
+	case Err(e):
+		t.check("workingDir", false, e)
+	}
+	t.check("program name in args", args.len() >= 1 && args[0] != "", "no args")
+	if args.len() >= 3 {
+		t.check("argument with a space", args[1] == "with space", args[1])
+		t.check("non-ASCII argument", args[2] == "ünïcode", args[2])
+	} else {
+		println("       (start with: wintest \"with space\" ünïcode   to check arguments too)")
+	}
+	t.check("PATH is set", os.getenv("PATH").isSome(), "no PATH")
+	t.check("an unknown variable is None", os.getenv("CGR_NO_SUCH_VARIABLE").isNone(), "it has a value")
+	if windows() {
+		t.check("names ignore case on Windows", os.getenv("Path").isSome(), "Path not found")
+	}
+}
+
+// ---------- programs ----------
+
+// child shows the arguments it got, separated by |, reads its input and ends with exit code 7.
+func child(args []string) {
+	print("args")
+	for i := 2; i < args.len(); i++ {
+		print("|" + args[i])
+	}
+	println()
+	if args.len() >= 3 && args[2] == "stdin" {
+		in := os.stdin()
+		for {
+			line := in.readLine() else {
+				break
+			}
+			println("in:" + line)
+		}
+	}
+	os.exit(7)
+}
+
+func programs(t Tally, self string) {
+	// the program itself, with arguments that need quoting
+	tricky := []string{"plain", "with space", "", "quote\"inside", "back\\slash", "trailing\\", "\\\"both\\\"", "ünï €", "a  b\tc"}
+	all := []string{"--child"}
+	for _, a := range tricky {
+		all.append(a)
+	}
+	switch os.exec(self, all) {
+	case Ok(o):
+		want := "args|" + strings.join(tricky, "|") + "\n"
+		t.check("arguments arrive unchanged", o.stdout == want, "got " + o.stdout)
+		t.check("exit code", o.code == 7, strings.itoa(o.code))
+	case Err(e):
+		t.check("run itself", false, e)
+	}
+	switch (os.Command{name: self, args: []string{"--child", "stdin"}, input: "one\r\ntwo\nthree"}).output() {
+	case Ok(o):
+		t.check("input", o.stdout == "args|stdin\nin:one\nin:two\nin:three\n", o.stdout)
+	case Err(e):
+		t.check("input", false, e)
+	}
+	r := os.exec("no-such-program-cgr", []string{})
+	t.check("a missing program is an error", !isOk(r), "it ran")
+
+	if windows() {
+		switch os.exec("cmd", []string{"/c", "echo hello"}) {
+		case Ok(o):
+			t.check("cmd /c echo", strings.trim(o.stdout) == "hello", o.stdout)
+		case Err(e):
+			t.check("cmd /c echo", false, e)
+		}
+		switch os.shell("echo out & echo err 1>&2 & exit 3") {
+		case Ok(o):
+			t.check("shell: output, errors, exit code", strings.trim(o.stdout) == "out" && strings.trim(o.stderr) == "err" && o.code == 3,
+				o.stdout + "|" + o.stderr + "|" + strings.itoa(o.code))
+		case Err(e):
+			t.check("shell", false, e)
+		}
+		switch (os.Command{name: "sort", input: "pear\r\napple\r\nfig\r\n"}).output() {
+		case Ok(o):
+			t.check("input for sort", strings.fields(o.stdout).join(",") == "apple,fig,pear", o.stdout)
+		case Err(e):
+			t.check("sort", false, e)
+		}
+		switch (os.Command{name: "cmd", args: []string{"/c", "echo %CGR_GREETING%"}, env: map<string, string>{"CGR_GREETING": "hi there"}}).output() {
+		case Ok(o):
+			t.check("extra environment variable", strings.trim(o.stdout) == "hi there", o.stdout)
+		case Err(e):
+			t.check("environment", false, e)
+		}
+		switch (os.Command{name: "cmd", args: []string{"/c", "cd"}, dir: TMP}).output() {
+		case Ok(o):
+			t.check("working directory", strings.hasSuffix(strings.trim(o.stdout), TMP), o.stdout)
+		case Err(e):
+			t.check("working directory", false, e)
+		}
+	} else {
+		switch os.shell("echo out; echo err >&2; exit 3") {
+		case Ok(o):
+			t.check("shell: output, errors, exit code", o.stdout == "out\n" && o.stderr == "err\n" && o.code == 3, o.stdout)
+		case Err(e):
+			t.check("shell", false, e)
+		}
+	}
+	big := strings.repeat("y", 1000000)
+	switch (os.Command{name: self, args: []string{"--child", "stdin"}, input: big}).output() {
+	case Ok(o):
+		t.check("1 MB through a program", o.stdout.len() == 1000000 + 15, strings.itoa(o.stdout.len()))
+	case Err(e):
+		t.check("1 MB through a program", false, e)
+	}
+
+	// coroutines go on while a program runs
+	done := make(chan bool)
+	run func() {
+		os.exec(self, []string{"--child"})
+		done <- true
+	}()
+	ticks := 0
+	waiting := true
+	for waiting {
+		select {
+		case <-done:
+			waiting = false
+		default:
+			ticks++
+			time.sleep(time.MILLISECOND)
+		}
+	}
+	t.check("coroutines run meanwhile", ticks > 0, "no ticks")
+
+	// os.Command.start: lines as they come, the exit code, kill of a program and what it started
+	t.check("lookPath finds cmd", os.lookPath("cmd").isSome() || !windows(), "")
+	if windows() {
+		switch (os.Command{name: "cmd", args: []string{"/c", "echo one& echo two 1>&2& exit 3"}}).start() {
+		case Ok(p):
+			var lines []string
+			for line := range p {
+				lines.append(strings.trim(line))
+			}
+			code := p.wait()
+			t.check("start: lines of output and errors, exit code", lines.join(",") == "one,two" && code == 3,
+				lines.join(",") + " " + strings.itoa(code))
+		case Err(e):
+			t.check("start", false, e)
+		}
+		switch (os.Command{name: "cmd", args: []string{"/c", "ping -n 30 127.0.0.1 > nul"}}).start() {
+		case Ok(p):
+			time.sleep(500 * time.MILLISECOND)
+			k := p.kill()
+			from := time.now()
+			code := p.wait()
+			t.check("kill stops the program and what it started", isOk(k) && code != 0 && time.since(from) < 10 * time.SECOND,
+				strings.itoa(code))
+		case Err(e):
+			t.check("start ping", false, e)
+		}
+	}
+}
+
+// ---------- time ----------
+
+func clock(t Tally) {
+	t0 := time.now()
+	time.sleep(50 * time.MILLISECOND)
+	ms := time.since(t0) / time.MILLISECOND
+	t.check("sleep 50 ms", ms >= 49 && ms < 500, strings.itoa(ms) + " ms")
+	t1 := time.now()
+	for i := 0; i < 20; i++ {
+		time.sleep(time.MILLISECOND)
+	}
+	ms = time.since(t1) / time.MILLISECOND
+	t.check("20 sleeps of 1 ms (not 20 x 15.6)", ms >= 19 && ms < 150, strings.itoa(ms) + " ms")
+	now := time.now()
+	t.check("the year", now.year() >= 2025, strings.itoa(now.year()))
+	off := now.local().offset()
+	t.check("local offset", off > -15 * 3600 && off < 15 * 3600, strings.itoa(off))
+	println("       (local time " + now.local().string() + ", offset " + strings.itoa(off / 60) + " minutes)")
+	u := time.date(2024, 7, 1, 12, 0, 0)
+	t.check("local date round trip", u.local().hour() == 12 && u.local().day() == 1, u.string())
+}
+
+// ---------- concurrency ----------
+
+func deep(n int) int {
+	if n == 0 {
+		return 0
+	}
+	return 1 + deep(n - 1)
+}
+
+func compute(id int, out link int) {
+	s := 0
+	for i := 0; i < 3000000; i++ {
+		s += i % (id + 2)
+	}
+	out <- s
+}
+
+func expected(id int) int {
+	s := 0
+	for i := 0; i < 3000000; i++ {
+		s += i % (id + 2)
+	}
+	return s
+}
+
+func failing(n int) int {
+	a := []int{1, 2, 3}
+	return a[n]
+}
+
+func concurrency(t Tally) {
+	c := make(chan int, 100)
+	for i := 0; i < 10000; i++ {
+		run func() {
+			c <- i
+		}()
+	}
+	sum := 0
+	for i := 0; i < 10000; i++ {
+		sum += <-c
+	}
+	t.check("10000 coroutines", sum == 49995000, strings.itoa(sum))
+
+	r := make(chan int)
+	run func() {
+		r <- deep(1000)
+	}()
+	t.check("recursion in a coroutine", <-r == 1000, "wrong")
+	t.check("deep recursion in main (8 MB stack)", deep(50000) == 50000, "wrong")
+
+	out := make(link int)
+	n := 8
+	for w := 0; w < n; w++ {
+		worker compute(w, out)
+	}
+	total := 0
+	for w := 0; w < n; w++ {
+		total += <-out
+	}
+	want := 0
+	for w := 0; w < n; w++ {
+		want += expected(w)
+	}
+	t.check("8 workers in parallel", total == want, strings.itoa(total))
+
+	switch testing.catch(func() { println(failing(5)) }) {
+	case Some(msg):
+		t.check("a panic is caught", strings.contains(msg, "index out of range"), msg)
+	case None:
+		t.check("a panic is caught", false, "no panic")
+	}
+	t.check("no panic, no message", testing.catch(func() { failing(1) }).isNone(), "a panic")
+	t.check("the program goes on after a panic", failing(2) == 3, "wrong")
+}
+
+// ---------- network ----------
+
+func echoServer(l net.Listener) {
+	for {
+		c := l.accept() else {
+			return
+		}
+		run func() {
+			defer c.close()
+			for {
+				line := c.readLine() else {
+					return
+				}
+				c.writeLine(line)
+			}
+		}()
+	}
+}
+
+func client(addr string, id int, results chan bool) {
+	c := net.dial(addr) else {
+		results <- false
+		return
+	}
+	defer c.close()
+	good := true
+	for i := 0; i < 5; i++ {
+		msg := "client " + strings.itoa(id) + " line " + strings.itoa(i)
+		c.writeLine(msg)
+		if c.readLine().or("") != msg {
+			good = false
+		}
+	}
+	results <- good
+}
+
+func hello(r http.Request) http.Response {
+	if r.method == "POST" {
+		return http.reply(200, "got " + r.body)
+	}
+	return http.reply(200, "hello " + r.path)
+}
+
+func network(t Tally) {
+	l := net.listen("127.0.0.1:0") else err {
+		t.check("listen", false, err)
+		return
+	}
+	t.check("listen on a free port", l.port() > 0, l.addr())
+	run echoServer(l)
+	addr := "127.0.0.1:" + strings.itoa(l.port())
+	switch net.listen(addr) {
+	case Ok(l2):
+		l2.close()
+		t.check("a port in use cannot be taken", false, "listening twice")
+	case Err(e):
+		t.check("a port in use cannot be taken", strings.contains(e, "in use"), e)
+	}
+	if windows() {
+		t.check("listenShared is not available", !isOk(net.listenShared("127.0.0.1:0")), "it worked")
+	}
+
+	// many connections at once: more than 64 sockets in one poll
+	results := make(chan bool)
+	n := 300
+	for i := 0; i < n; i++ {
+		run client(addr, i, results)
+	}
+	good := 0
+	for i := 0; i < n; i++ {
+		if <-results {
+			good++
+		}
+	}
+	t.check("300 connections at the same time", good == n, strings.itoa(good) + " of " + strings.itoa(n))
+
+	// a large amount of data
+	switch net.dial(addr) {
+	case Ok(c):
+		line := strings.repeat("z", 500000)
+		c.writeLine(line)
+		t.check("500 KB line", c.readLine().or("").len() == 500000, "short")
+		c.close()
+	case Err(e):
+		t.check("dial", false, e)
+	}
+
+	// a read with a timeout
+	switch net.dial(addr) {
+	case Ok(c):
+		c.setTimeout(100)
+		t0 := time.now()
+		r := c.read(10)
+		ms := time.since(t0) / time.MILLISECOND
+		t.check("read timeout", !isOk(r) && ms >= 90 && ms < 1000, strings.itoa(ms) + " ms")
+		c.close()
+	case Err(e):
+		t.check("dial", false, e)
+	}
+	l.close()
+
+	// a port nobody listens on
+	// (Windows tries a refused connection twice more: that takes about 2 seconds)
+	t2 := time.now()
+	switch net.dialTimeout(addr, 10000) {
+	case Ok(c):
+		c.close()
+		t.check("connection refused", false, "connected")
+	case Err(e):
+		ms := time.since(t2) / time.MILLISECOND
+		t.check("connection refused", strings.contains(e, "refused"), e + " (after " + strings.itoa(ms) + " ms)")
+	}
+
+	switch net.lookup("localhost") {
+	case Ok(ips):
+		t.check("lookup localhost", ips.len() > 0, "no addresses")
+	case Err(e):
+		t.check("lookup localhost", false, e)
+	}
+
+	// UDP
+	a := net.udp("127.0.0.1:0") else err {
+		t.check("udp", false, err)
+		return
+	}
+	b := net.udp("127.0.0.1:0") else err {
+		t.check("udp", false, err)
+		return
+	}
+	a.sendTo([]byte("ping"), "127.0.0.1:" + strings.itoa(b.port()))
+	switch b.receive() {
+	case Ok(p):
+		t.check("udp packet", string(p.data) == "ping", string(p.data))
+	case Err(e):
+		t.check("udp packet", false, e)
+	}
+	// a packet to a port nobody listens on must not break the next receive (a Windows peculiarity)
+	closed := net.udp("127.0.0.1:0") else err {
+		t.check("udp", false, err)
+		return
+	}
+	closedAddr := "127.0.0.1:" + strings.itoa(closed.port())
+	closed.close()
+	a.sendTo([]byte("lost"), closedAddr)
+	time.sleep(20 * time.MILLISECOND)
+	b.sendTo([]byte("pong"), "127.0.0.1:" + strings.itoa(a.port()))
+	switch a.receive() {
+	case Ok(p):
+		t.check("udp after a packet to a closed port", string(p.data) == "pong", string(p.data))
+	case Err(e):
+		t.check("udp after a packet to a closed port", false, e)
+	}
+
+	// http
+	hl := net.listen("127.0.0.1:0") else err {
+		t.check("listen", false, err)
+		return
+	}
+	run func() {
+		http.serveOn(hl, http.handlerOf(hello))
+	}()
+	base := "http://127.0.0.1:" + strings.itoa(hl.port())
+	switch http.get(base + "/world") {
+	case Ok(resp):
+		t.check("http get", resp.status == 200 && resp.body == "hello /world", resp.body)
+	case Err(e):
+		t.check("http get", false, e)
+	}
+	switch http.post(base + "/", "text/plain", "data") {
+	case Ok(resp):
+		t.check("http post", resp.body == "got data", resp.body)
+	case Err(e):
+		t.check("http post", false, e)
+	}
+	hl.close()
+}
+
+// ---------- random ----------
+
+func numbers(t Tally) {
+	b := random.secureBytes(32)
+	nonzero := 0
+	for _, x := range b {
+		if x != 0 {
+			nonzero++
+		}
+	}
+	t.check("random bytes from the system", b.len() == 32 && nonzero > 20, strings.itoa(nonzero))
+	seen := make([]bool, 6)
+	for i := 0; i < 1000; i++ {
+		seen[random.below(6)] = true
+	}
+	t.check("random numbers", !seen.contains(false), "a number never came")
+}
+
+// ---------- TLS and gzip ----------
+
+// a self-signed test certificate for localhost (the one of examples/tls)
+const CERT = `-----BEGIN CERTIFICATE-----
+MIIDJzCCAg+gAwIBAgIUcl2i1LQENaA1lGdDWlLCDlHI6KwwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTEyMTE4MzMyNloYDzIxMjYx
+MDI4MTgzMzI2WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwggEiMA0GCSqGSIb3DQEB
+AQUAA4IBDwAwggEKAoIBAQC+Kcdo7M2rnTCkqPV/zef0Ml61AhVBH5Ro6NUPF9lY
+0OxWy2l2QAgYHoSDEJvM3y5kh0U56JKNQEeDqcvzTE5y7kEdbujNiWJuI2bz6CH8
+nl6Xdk8GtwrEJsyVZ5sMZQXe5WL+KDMc9a7/2lCcPQ6nFWmg7tqIrGgtZ+aiHvda
+DnpXk4hptbW/NhqoBLMRiY9qtO/zU79MJzZkl/6s61zIFXLVvldddVHVXkyQh7Xe
+IrB1JVi71Fobdg4IUy/D4l4+2KBEMy2Kykh8i4x+WfunLazZOjEDCS8j+1ZVyoDX
+7t5pQiIkmmqt8VGhAYBe/YJwACfz/GeUvIiVCLuwlyxxAgMBAAGjbzBtMB0GA1Ud
+DgQWBBTgEfbIG1Yqm9NzsJMR9PbpQ37nGjAfBgNVHSMEGDAWgBTgEfbIG1Yqm9Nz
+sJMR9PbpQ37nGjAPBgNVHRMBAf8EBTADAQH/MBoGA1UdEQQTMBGCCWxvY2FsaG9z
+dIcEfwAAATANBgkqhkiG9w0BAQsFAAOCAQEAvCXgBCncPdxbDdl7F2tbgxLDud7j
+PmYi9/xVE/0wLiJeWfmbV1e069FTAgKv5T/CXP46cLAJXSFscrSrr1M6OqXqOHmb
+cK3NIaRGLssG529UClyExWWb7LHWlHi4Neg8ER8hbABfWO9eq9SJyPJky8R+RwyU
+FfpUl0sXMb2M9oloEK+mwe1/mxFrxSZm0i3IjCJzW7S+6n5DI27kjqE8/9q/slpJ
+a8RZs5wdh3dahPcyyLLFvN0vdRDs+dtA9osxEr/KPwjGnPI8kgQ7Ac+nqv085m17
+gVxoUL44hYdjXHSCQSgL/G3oKioasIu1c+7YaTBOgU5PxkNFntHyQnLkkg==
+-----END CERTIFICATE-----
+`
+
+const KEY = `-----BEGIN PRIVATE KEY-----
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC+Kcdo7M2rnTCk
+qPV/zef0Ml61AhVBH5Ro6NUPF9lY0OxWy2l2QAgYHoSDEJvM3y5kh0U56JKNQEeD
+qcvzTE5y7kEdbujNiWJuI2bz6CH8nl6Xdk8GtwrEJsyVZ5sMZQXe5WL+KDMc9a7/
+2lCcPQ6nFWmg7tqIrGgtZ+aiHvdaDnpXk4hptbW/NhqoBLMRiY9qtO/zU79MJzZk
+l/6s61zIFXLVvldddVHVXkyQh7XeIrB1JVi71Fobdg4IUy/D4l4+2KBEMy2Kykh8
+i4x+WfunLazZOjEDCS8j+1ZVyoDX7t5pQiIkmmqt8VGhAYBe/YJwACfz/GeUvIiV
+CLuwlyxxAgMBAAECggEAQZpGKeNvvKGY02VadEHDoJHz7DwQuwu69kpEnlVa7PH+
+Zp77/ghvAmscyd5j8VSZO6MS9bxPOp2PTlO4gXG0qp+ZJR9K/wVDSL272a8ecnjs
+JxJwht+EvlCoSW6ZpbgAQ3odIZMatwXm3mshXhUORgP0Ecn06CuaMPfkL8/BA3bb
+4eyg5o7M1mEObm2WANjw5wQLeeV1GpMiSR6J/J6KPsamBy9ZX0F2Gj3D7hN7Pde4
+Fz8l+Oh9XEUeRzsZc6czULT8hIoi247rFyEd+8dAwhXe9rjTeome1OtEQpiY5qhs
+z0OuSr+2kTUrsRq8bX4GozRsFNo5MvoUDh+SYxSkJQKBgQD4LWGtcxb05ccA0W8k
+4XnjiwUFQWM5e/VmxrUUsVQuaHhgexm8uHJqxejtCihC1zKAYjg+S8+VqP8BaNaS
+IYCSCPJccodv3XTQ1a4OfCvkmdFNFl6enGG6cZGXQSz68lpSLHCLwAAWZ/GvwaFK
+fg8qhiGBQs3CgwovM05Y1RowvwKBgQDEKEOZr0FP48uwzSEd7Wdeya0Ozfbrj4m5
+SPpOUyIpBoanjuH30GcVcUR0x6Iu3ANy5vfHP1YNNgGrbzOZCj1lFRfyhpqSJNaq
+etnEBPOUE3q68wQ4CjlWEtlsIV3WV+GptvQa0i+hM8hvJ3D/D9BqWyHcXBNeBt5q
+6EhY4sS+zwKBgBwFw8m5/RWZ/GZzP4GClCjFQcPeJj4PaR45waicfUzgLvd17uoI
+SaMUxcA+LV2evu0QKhmepcnYUzLti4zki4fxyqv1oqVW9CHAfu7TxoEBfUifBgAS
+2FYdDLtveIy9YMV2jx64h0oAYqHd00B+C2hZzN6zlFgqQ7QgrvAI3/QxAoGAQR7Q
+2muJNjl8vNRMwz+2SoyPjFOqPqenZECrAGeu9om5GFViBUBFiKPSwyYnXIEkD/hH
+l/kZ20brpPtE2PDCUxV+nsA6/nuGXJBuTRoLt0QEQZ4971DNmhql3bTyDx+bxhj7
+zw+qSk0DpIsmgza/zR82DY7vyw5itoEoy4F1KZcCgYEAuNiUBb4Fi5b9LLo7+aA5
+wG1l5v7rTlVfZKq1CosfBrOOxN3ACwep3t0mVuvt47MxbKnf3d1idAN8yTDAzCjI
+FrUGnnwRYdsHzNsdj0zusHhhwlgQAitaXezeO4a+VpKRMH7tKUkj1Fdc9LpUP1q8
+Y9WjieanAqTCqlxvXdhkuvg=
+-----END PRIVATE KEY-----
+`
+
+func tlsEcho(l net.Listener) {
+	for {
+		c := l.accept() else {
+			return
+		}
+		run func() {
+			defer c.close()
+			line := c.readLine() else {
+				return
+			}
+			c.writeLine("secure " + line)
+		}()
+	}
+}
+
+func libraries(t Tally) {
+	os.writeFile(TMP + "/cert.pem", CERT)
+	os.writeFile(TMP + "/key.pem", KEY)
+	l := net.listenTLS("127.0.0.1:0", TMP + "/cert.pem", TMP + "/key.pem") else err {
+		t.check("listenTLS", false, err)
+		return
+	}
+	run tlsEcho(l)
+	addr := "localhost:" + strings.itoa(l.port())
+	switch net.dialTLSConfig(addr, net.TLSConfig{caFile: TMP + "/cert.pem"}) {
+	case Ok(c):
+		c.writeLine("hello")
+		t.check("TLS connection", c.isTLS() && c.readLine().or("") == "secure hello", "wrong answer")
+		c.close()
+	case Err(e):
+		t.check("TLS connection", false, e)
+	}
+	switch net.dialTLS(addr) {
+	case Ok(c):
+		c.close()
+		t.check("an unknown certificate is refused", false, "accepted")
+	case Err(e):
+		t.check("an unknown certificate is refused", strings.contains(e, "certificate"), e)
+	}
+	l.close()
+	println("       (https to a real server: " + realHttps() + ")")
+
+	data := strings.repeat("compress me, ", 10000)
+	packed := gzip.compressText(data)
+	switch gzip.decompressText(packed) {
+	case Ok(s):
+		t.check("gzip round trip", s == data && packed.len() < data.len() / 20, strings.itoa(packed.len()) + " bytes")
+	case Err(e):
+		t.check("gzip", false, e)
+	}
+}
+
+func extras(t Tally) {
+	tmp := os.tempDir()
+	t.check("os.tempDir", tmp != "" && os.isDir(tmp) && !strings.contains(tmp, "\\") && !strings.hasSuffix(tmp, "/"), tmp)
+	d := os.makeTempDir("cgrwin-") else e {
+		t.check("os.makeTempDir", false, e)
+		return
+	}
+	t.check("os.makeTempDir", os.isDir(d) && strings.hasPrefix(d, tmp), d)
+	os.mkdirAll(d + "/a/b")
+	os.writeFile(d + "/a/b/x.txt", "ünï")
+	t.expect("os.copy", os.copy(d + "/a/b/x.txt", d + "/y.txt"))
+	t.check("os.copy keeps the content", os.readFile(d + "/y.txt").or("") == "ünï", "")
+
+	w := watch.paths([]string{d}, 20)
+	time.sleep(60 * time.MILLISECOND)
+	os.writeFile(d + "/new.txt", "x")
+	ev := w.next().or(watch.Event{})
+	t.check("watch sees a new file", ev.kind == "created" && ev.path == d + "/new.txt", ev.kind + " " + ev.path)
+	w.stop()
+	t.expect("os.removeAll", os.removeAll(d))
+	t.check("os.removeAll removed everything", !os.exists(d), d)
+
+	l := net.listen("127.0.0.1:0") else e {
+		t.check("listen", false, e)
+		return
+	}
+	run http.serveOn(l, http.handlerOf(wsEcho))
+	ws := http.websocket("ws://127.0.0.1:" + strings.itoa(l.port()) + "/") else e {
+		t.check("WebSocket", false, e)
+		l.close()
+		return
+	}
+	ws.send("hi")
+	t.check("WebSocket echo", ws.receive().or(http.Message{}).text() == "echo hi", "")
+	ws.close()
+	l.close()
+
+	key := crypto.newKey()
+	sealed := crypto.seal(key, []byte("secret")).or([]byte{})
+	t.check("crypto seal and open", string(crypto.open(key, sealed).or([]byte{})) == "secret", "")
+	keys := crypto.generateKey()
+	sig := crypto.sign(keys.secret, []byte("m")).or([]byte{})
+	t.check("crypto sign and verify", crypto.verify(keys.public, []byte("m"), sig), "")
+	stored := crypto.hashPassword("pw").or("")
+	t.check("crypto passwords", crypto.checkPassword("pw", stored) && !crypto.checkPassword("px", stored), stored)
+}
+
+func wsEcho(r http.Request) http.Response {
+	ws := http.upgrade(r) else e {
+		return http.reply(400, e)
+	}
+	for {
+		m := ws.receive() else {
+			break
+		}
+		ws.send("echo " + m.text())
+	}
+	return http.reply(200, "")
+}
+
+// realHttps fetches a page over https with the trusted certificates of the system (needs the internet, so it is
+// only shown, not checked).
+func realHttps() string {
+	switch http.get("https://www.example.com/") {
+	case Ok(r):
+		return "status " + strings.itoa(r.status)
+	case Err(e):
+		return e
+	}
+}

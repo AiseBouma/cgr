@@ -1,0 +1,59 @@
+// Reachability through several parents. Run with CGR_TRACE=2 to see every object being freed.
+type Node struct {
+	val   int
+	left  Option<Node>
+	right Option<Node>
+}
+
+func valOf(o Option<Node>) int {
+	switch o {
+	case Some(n):
+		return n.val
+	case None:
+		return -1
+	}
+}
+
+func leftOf(o Option<Node>) Option<Node> {
+	switch o {
+	case Some(n):
+		return n.left
+	case None:
+		return None
+	}
+}
+
+func rightOf(o Option<Node>) Option<Node> {
+	switch o {
+	case Some(n):
+		return n.right
+	case None:
+		return None
+	}
+}
+
+func main() {
+	// diamond: top -> l and r, both -> shared
+	top := Node{val: 1}
+	{
+		shared := Node{val: 99}
+		top.left = Some(Node{val: 2, left: Some(shared)})
+		top.right = Some(Node{val: 3, right: Some(shared)})
+	}
+	println("shared via left:", valOf(leftOf(top.left)), "via right:", valOf(rightOf(top.right)))
+
+	top.left = None // shared stays alive through right
+	println("after left is gone:", valOf(rightOf(top.right)))
+
+	top.right = None // now shared goes too (chain reaction)
+	println("all gone")
+
+	{
+		// cycle: a <-> b
+		a := Node{val: 10}
+		b := Node{val: 20, left: Some(a)}
+		a.left = Some(b)
+		println("cycle via a:", valOf(leftOf(a.left)))
+	} // both variables disappear: the cycle is cleaned up
+	println("end")
+}

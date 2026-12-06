@@ -1,0 +1,202 @@
+// Methods on structs, as in Go: func (p P) name(...). A struct is a reference, so a method can change the
+// fields of its receiver (there is no difference between P and *P).
+
+type Point struct {
+	x, y float
+}
+
+func (p Point) plus(q Point) Point {
+	return Point{x: p.x + q.x, y: p.y + q.y}
+}
+
+func (p Point) scale(f float) {
+	p.x *= f
+	p.y *= f
+}
+
+func (p Point) length2() float {
+	return p.x * p.x + p.y * p.y
+}
+
+// A stack with an array
+type Stack struct {
+	items []int
+}
+
+func (s Stack) push(v int) {
+	s.items.append(v)
+}
+
+func (s Stack) size() int {
+	return s.items.len()
+}
+
+func (s Stack) pop() Option<int> {
+	if s.size() == 0 {
+		return None
+	}
+	v := s.items[s.items.len() - 1]
+	// no pop: rebuild the array without the last element
+	var rest []int(s.items.len())
+	for i := 0; i < s.items.len() - 1; i++ {
+		rest.append(s.items[i])
+	}
+	s.items = rest
+	return Some(v)
+}
+
+// A linked list: recursive method
+type Node struct {
+	value int
+	next  Option<Node>
+}
+
+func (k Node) sum() int {
+	switch k.next {
+	case Some(n):
+		return k.value + n.sum()
+	case None:
+		return k.value
+	}
+}
+
+func (k Node) last() Node {
+	switch k.next {
+	case Some(n):
+		return n.last()
+	case None:
+		return k
+	}
+}
+
+func (k Node) add(v int) {
+	k.last().next = Some(Node{value: v})
+}
+
+// The same method name on another type, and also as an ordinary function
+type Counter struct {
+	n int
+}
+
+func (t Counter) size() int {
+	return t.n
+}
+
+func size() int {
+	return -1
+}
+
+// Assigning the receiver again only changes the local name
+func (t Counter) replace() int {
+	t.n++
+	t = Counter{n: 100}
+	return t.n
+}
+
+// A method with Result and the ? operator
+type Account struct {
+	balance int
+}
+
+func (r Account) withdraw(amount int) Result<int, string> {
+	if amount > r.balance {
+		return Err("insufficient balance")
+	}
+	r.balance -= amount
+	return Ok(r.balance)
+}
+
+func (r Account) twice(amount int) Result<int, string> {
+	between := r.withdraw(amount)?
+	println("in between:", between)
+	return r.withdraw(amount)
+}
+
+// A method that overwrites the element it was called on: the receiver must stay alive
+type Person struct {
+	name string
+	age  int
+}
+
+func (p Person) replaceIn(list []Person) string {
+	list[0] = Person{name: "new"}
+	p.age++
+	return p.name
+}
+
+func (p Person) olderThan(other Person) bool {
+	return p.age > other.age
+}
+
+type Family struct {
+	head    Person
+	members []Person
+}
+
+func (f Family) oldest() Person {
+	o := f.head
+	for i := 0; i < f.members.len(); i++ {
+		if f.members[i].olderThan(o) {
+			o = f.members[i]
+		}
+	}
+	return o
+}
+
+func main() {
+	a := Point{x: 1, y: 2}
+	b := Point{x: 3, y: 4}
+	c := a.plus(b)
+	println(c.x, c.y, a.plus(b).plus(c).x, b.length2())
+	c.scale(0.5)
+	println(c.x, c.y)
+	println((Point{x: 3, y: 4}).length2())
+
+	var s Stack
+	s.push(1)
+	s.push(2)
+	s.push(3)
+	println(s.size(), s.items)
+	for i := 0; i < 4; i++ {
+		switch s.pop() {
+		case Some(v):
+			println("popped", v)
+		case None:
+			println("empty")
+		}
+	}
+
+	list := Node{value: 1}
+	for i := 2; i <= 5; i++ {
+		list.add(i)
+	}
+	println(list.sum(), list.last().value)
+
+	t := Counter{n: 7}
+	println(t.size(), s.size(), size())
+	println(t.replace(), t.n)
+
+	r := Account{balance: 100}
+	switch r.twice(30) {
+	case Ok(v):
+		println("left:", v)
+	case Err(e):
+		println(e)
+	}
+	switch r.twice(30) {
+	case Ok(v):
+		println("left:", v)
+	case Err(e):
+		println(e, r.balance)
+	}
+
+	// methods on an array element, a field and a function result
+	var people []Person
+	people.append(Person{name: "an", age: 30}, Person{name: "bob", age: 50})
+	println(people[0].replaceIn(people), people[0].name)
+	f := Family{head: Person{name: "cor", age: 40}, members: people}
+	println(f.oldest().name, f.head.olderThan(people[1]), people[1].olderThan(f.head))
+	var families []Family
+	families[1].members[0].age = 3 // extends through the path
+	println(families.len(), families[1].oldest().age)
+}

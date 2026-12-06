@@ -1,0 +1,34 @@
+func testDivide(t testing.T) {
+	if got := divide(10, 3); got != 3 {
+		t.errorf("divide(10, 3) = %d, want 3", got)
+	}
+}
+
+func testDivisionByZero(t testing.T) {
+	t.panicsWith(func() { println(divide(1, 0)) }, "division by zero")
+}
+
+func testIndex(t testing.T) {
+	t.panics(func() { pick([]string{"a"}, 5) })
+	if pick([]string{"a", "b"}, 0) != "a" {
+		t.error("pick")
+	}
+}
+
+func testCatchKeepsGoing(t testing.T) {
+	count := 0
+	for i := 0; i < 50; i++ {
+		switch testing.catch(func() { pick([]string{}, i) }) {
+		case Some(_):
+			count++
+		case None:
+		}
+	}
+	if count != 50 {
+		t.errorf("%d panics caught, want 50", count)
+	}
+}
+
+func testSkipped(t testing.T) {
+	t.skip("skipped on purpose")
+}

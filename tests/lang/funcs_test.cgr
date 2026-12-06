@@ -1,0 +1,428 @@
+// Functions: values, closures (shared variables, loop variables, recursion, cells), method values, defer (order,
+// arguments, in loops, with panics), iterators, generics with constraints, interfaces and type switches.
+
+type Counter struct {
+	n int
+}
+
+func (c Counter) add(k int) int {
+	c.n += k
+	return c.n
+}
+
+func (c Counter) next() Option<int> {
+	if c.n <= 0 {
+		return None
+	}
+	c.n--
+	return Some(c.n + 1)
+}
+
+func makeCounter() func() int {
+	n := 0
+	return func() int {
+		n++
+		return n
+	}
+}
+
+func testClosures(t testing.T) {
+	c := makeCounter()
+	c()
+	if c() != 2 || makeCounter()() != 1 {
+		t.error("counters")
+	}
+	// loop variables are new in every round
+	var fs []func() int
+	for i := 0; i < 3; i++ {
+		fs.append(func() int {
+			return i
+		})
+	}
+	for _, x := range []int{10, 20} {
+		fs.append(func() int {
+			return x
+		})
+	}
+	got := []int{}
+	for _, f := range fs {
+		got.append(f())
+	}
+	if fmt.sprintf("%v", got) != "[0 1 2 10 20]" {
+		t.errorf("loop variables: %v", got)
+	}
+	// shared, also after the function returns
+	shared := 1
+	inc := func() {
+		shared *= 2
+	}
+	inc()
+	inc()
+	shared++
+	inc()
+	if shared != 10 {
+		t.errorf("shared: %d", shared)
+	}
+	// a recursive literal
+	var fib func(int) int = func(n int) int {
+		return n
+	}
+	fib = func(n int) int {
+		if n < 2 {
+			return n
+		}
+		return fib(n - 1) + fib(n - 2)
+	}
+	if fib(20) != 6765 {
+		t.error("recursive literal")
+	}
+	// closures that capture structs and arrays: the same objects
+	p := Counter{}
+	arr := []int{}
+	f := func() {
+		p.n++
+		arr.append(p.n)
+	}
+	f()
+	f()
+	if p.n != 2 || arr.len() != 2 {
+		t.error("captured references")
+	}
+	// many closures, nested three deep
+	adders := []func(int) int{}
+	for i := 0; i < 100; i++ {
+		mk := func(a int) func(int) int {
+			return func(b int) int {
+				return a + b + i
+			}
+		}
+		adders.append(mk(i))
+	}
+	total := 0
+	for _, a := range adders {
+		total += a(1)
+	}
+	if total != 100 + 2 * 4950 {
+		t.errorf("nested: %d", total)
+	}
+}
+
+func testMethodValues(t testing.T) {
+	c := Counter{n: 5}
+	add := c.add
+	add(1)
+	other := c
+	c = Counter{n: 100} // add keeps the old receiver
+	if add(1) != 7 || other.n != 7 || c.n != 100 {
+		t.error("method value")
+	}
+	var f func(string) string = strings.upper
+	m := map<string, func(int, int) int>{"max": math.max, "min": math.min}
+	if f("x") != "X" || m["max"](3, 4) != 4 || m["min"](3, 4) != 3 {
+		t.error("function values")
+	}
+	// a function value prints as its type
+	if fmt.sprintf("%v", add) != "<func(int) int>" {
+		t.errorf("print: %v", add)
+	}
+}
+
+func logDefer(log []string, s string) {
+	log.append(s)
+}
+
+func deferOrder(log []string) int {
+	x := 1
+	defer logDefer(log, "first " + strings.itoa(x)) // arguments now
+	x = 2
+	defer logDefer(log, "second " + strings.itoa(x))
+	for i := 0; i < 3; i++ {
+		defer logDefer(log, "loop " + strings.itoa(i))
+	}
+	defer func() {
+		log.append("closure " + strings.itoa(x)) // the variable at the end
+	}()
+	x = 3
+	return x
+}
+
+func testDefer(t testing.T) {
+	log := []string{}
+	r := deferOrder(log)
+	if r != 3 || log.join(",") != "closure 3,loop 2,loop 1,loop 0,second 2,first 1" {
+		t.errorf("defer: %d %s", r, log.join(","))
+	}
+	// defers run in a coroutine that panics, in order, and the panic comes back as Err
+	log2 := []string{}
+	done := run func() int {
+		defer logDefer(log2, "a")
+		defer logDefer(log2, "b")
+		zero := 0
+		return 1 / zero
+	}()
+	res := <-done
+	if !res.isErr() || log2.join("") != "ba" {
+		t.errorf("defer and panic: %v %v", res, log2)
+	}
+	// many defers
+	log3 := []string{}
+	func() {
+		for i := 0; i < 10000; i++ {
+			defer logDefer(log3, "")
+		}
+	}()
+	if log3.len() != 10000 {
+		t.errorf("10000 defers: %d", log3.len())
+	}
+}
+
+type Tree struct {
+	value int
+	kids  []Tree
+}
+
+type TreeIter struct {
+	stack []Tree
+}
+
+func (t Tree) iter() TreeIter {
+	return TreeIter{stack: []Tree{t}}
+}
+
+func (it TreeIter) next() Option<int> {
+	n := it.stack.pop()?
+	for i := n.kids.len() - 1; i >= 0; i-- {
+		it.stack.append(n.kids[i])
+	}
+	return Some(n.value)
+}
+
+func testIterators(t testing.T) {
+	got := []int{}
+	for x := range (Counter{n: 3}) {
+		got.append(x)
+	}
+	tr := Tree{value: 1, kids: {{value: 2, kids: {{value: 3}}}, {value: 4}}}
+	for i, x := range tr {
+		got.append(i * 100 + x)
+	}
+	for x := range tr { // a new walk every time
+		got.append(x)
+	}
+	k := 0
+	gen := func() Option<int> {
+		k++
+		if k > 2 {
+			return None
+		}
+		return Some(k * 7)
+	}
+	for x := range gen {
+		got.append(x)
+	}
+	if fmt.sprintf("%v", got) != "[3 2 1 1 102 203 304 1 2 3 4 7 14]" {
+		t.errorf("iterators: %v", got)
+	}
+	// break and return in a range over an iterator
+	n := 0
+	for x := range (Counter{n: 1000000}) {
+		n++
+		if x < 999990 {
+			break
+		}
+	}
+	if n != 12 {
+		t.errorf("break: %d", n)
+	}
+}
+
+type Stack<T> struct {
+	items []T
+}
+
+func (s Stack<T>) push(x T) {
+	s.items.append(x)
+}
+
+func (s Stack<T>) pop() Option<T> {
+	return s.items.pop()
+}
+
+type Real interface {
+	int | float
+}
+
+func mean<T: Real>(xs []T) float {
+	total := 0.0
+	for _, x := range xs {
+		total += float(x)
+	}
+	return total / float(xs.len())
+}
+
+func largest<T: Ordered>(xs []T) Option<T> {
+	if xs.len() == 0 {
+		return None
+	}
+	best := xs[0]
+	for _, x := range xs {
+		if best < x {
+			best = x
+		}
+	}
+	return Some(best)
+}
+
+type Box<T> struct {
+	v T
+}
+
+func mapAll<A, B>(xs []A, f func(A) B) []B {
+	out := []B{}
+	for _, x := range xs {
+		out.append(f(x))
+	}
+	return out
+}
+
+type GTree<T> struct {
+	value T
+	kids  []GTree<T>
+}
+
+func count<T>(t GTree<T>) int {
+	n := 1
+	for _, k := range t.kids {
+		n += count(k)
+	}
+	return n
+}
+
+func testGenerics(t testing.T) {
+	s := Stack<string>{}
+	s.push("a")
+	s.push("b")
+	ps := Stack<(int, Box<string>)>{}
+	ps.push((1, Box<string>{v: "x"}))
+	if s.pop() != Some("b") || ps.pop().or((0, Box<string>{})).1.v != "x" {
+		t.error("Stack")
+	}
+	if mean([]int{1, 2, 4}) != 7.0 / 3.0 || mean([]float{0.5}) != 0.5 {
+		t.error("mean")
+	}
+	if largest([]string{"b", "c", "a"}) != Some("c") || largest([]char{'x', 'é'}) != Some('é') || largest([]int{}) != None {
+		t.error("largest")
+	}
+	lens := mapAll([]string{"a", "bcd"}, func(w string) int {
+		return w.len()
+	})
+	if fmt.sprintf("%v", lens) != "[1 3]" {
+		t.error("mapAll")
+	}
+	tr := GTree<int>{value: 1, kids: {{value: 2}, {value: 3, kids: {{value: 4}}}}}
+	if count(tr) != 4 {
+		t.error("recursive generic")
+	}
+	// generics in maps, JSON, workers
+	m := map<string, Box<[]int>>{"a": Box<[]int>{v: []int{1}}}
+	if json.encode(m) != `{"a":{"v":[1]}}` {
+		t.errorf("json: %s", json.encode(m))
+	}
+	var mx func(int, int) int = math.max
+	if mx(1, 2) != 2 {
+		t.error("generic as value")
+	}
+}
+
+type Shape interface {
+	area() float
+	name() string
+}
+
+type Circle struct {
+	r float
+}
+
+func (c Circle) area() float {
+	return 3.0 * c.r * c.r
+}
+
+func (c Circle) name() string {
+	return "circle"
+}
+
+type Rect struct {
+	w, h float
+}
+
+func (r Rect) area() float {
+	return r.w * r.h
+}
+
+func (r Rect) name() string {
+	return "rect"
+}
+
+func (r Rect) grow() {
+	r.w *= 2
+}
+
+type Named interface {
+	name() string
+}
+
+func testInterfaces(t testing.T) {
+	r := Rect{w: 1, h: 2}
+	shapes := []Shape{Circle{r: 1}, r}
+	total := 0.0
+	names := ""
+	for _, s := range shapes {
+		total += s.area()
+		names += s.name()
+	}
+	if total != 5.0 || names != "circlerect" {
+		t.error("dispatch")
+	}
+	var n Named = shapes[1] // fewer methods
+	if n.name() != "rect" {
+		t.error("smaller interface")
+	}
+	// a reference: changing the struct shows through the interface
+	r.grow()
+	if shapes[1].area() != 4.0 || !sameObject(shapes[1], shapes[1]) {
+		t.error("interface is a reference")
+	}
+	kinds := ""
+	for _, s := range shapes {
+		switch x := s.(type) {
+		case Circle:
+			kinds += "C" + fmt.sprintf("%v", x.r)
+		case Rect:
+			kinds += "R" + fmt.sprintf("%v", x.w)
+		default:
+			kinds += "?"
+		}
+		if c := s.(Circle) {
+			kinds += "!" + c.name()
+		}
+	}
+	if kinds != "C1!circleR2" {
+		t.errorf("type switch: %s", kinds)
+	}
+	var o Option<Shape> = None
+	if o.isSome() || fmt.sprintf("%v", shapes) != "[{1} {2 2}]" {
+		t.errorf("print: %v", shapes)
+	}
+	// many shapes in a map by name
+	m := map<string, Shape>{}
+	for i := 0; i < 1000; i++ {
+		if i % 2 == 0 {
+			m[strings.itoa(i)] = Circle{r: float(i)}
+		} else {
+			m[strings.itoa(i)] = Rect{w: 1, h: float(i)}
+		}
+	}
+	if m["999"].area() != 999.0 || m["2"].area() != 12.0 {
+		t.error("interfaces in a map")
+	}
+}

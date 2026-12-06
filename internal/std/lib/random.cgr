@@ -1,0 +1,210 @@
+// random: random numbers.
+//
+// The generator is xoshiro256** (Blackman and Vigna): fast, 256 bits of state, a period of 2^256 - 1 and good
+// statistical quality, but not suitable for secrets (see secureBytes and secureBelow for that).
+//
+// The functions of the module use a generator per worker that starts from a seed of the system, so every run of the
+// program is different; random.seed(n) makes the numbers of the current worker repeatable. random.new(seed) gives a
+// generator of your own (an Rng) with the same methods: independent streams that are repeatable, also across workers.
+// Arrays have the method a.shuffle(), which uses the generator of the worker.
+
+// below returns a number in 0 .. n-1, each equally likely (n must be at least 1).
+func below(n int) int {
+	if n <= 0 {
+		fail("random.below(n) needs n >= 1")
+	}
+	for {
+		r := shr(next(), 1) // 63 random bits
+		m := r % n
+		if r - m + (n - 1) >= 0 { // otherwise r is in the incomplete last block: that would favour small numbers
+			return m
+		}
+	}
+}
+
+// between returns a number in lo .. hi (both included), each equally likely: between(1, 6) is a die.
+func between(lo, hi int) int {
+	if hi < lo {
+		fail("random.between(lo, hi) needs lo <= hi")
+	}
+	span := hi - lo + 1
+	if span <= 0 { // the whole range of int
+		return next()
+	}
+	return lo + below(span)
+}
+
+// fraction returns a float in [0, 1): 0 is possible, 1 is not.
+func fraction() float {
+	return float(shr(next(), 11)) / 9007199254740992.0 // 53 random bits / 2^53
+}
+
+// chance returns true with probability p: chance(0.25) is true about one time in four.
+func chance(p float) bool {
+	return fraction() < p
+}
+
+// normal returns a number from the normal (Gaussian) distribution with this mean and standard deviation.
+func normal(mean, stddev float) float {
+	return mean + stddev * gauss(fraction(), fraction())
+}
+
+// perm returns the numbers 0 .. n-1 in a random order.
+func perm(n int) []int {
+	var p []int(n)
+	for i := 0; i < n; i++ {
+		j := below(i + 1) // inside-out Fisher-Yates: i goes to place j, what was there moves to the end
+		if j == i {
+			p.append(i)
+		} else {
+			p.append(p[j])
+			p[j] = i
+		}
+	}
+	return p
+}
+
+// seed restarts the generator of the current worker from n: after random.seed(42) the numbers are the same in every
+// run. The generator of an Rng with random.new(42) gives the same numbers.
+func seed(n int)
+
+// ---------- secure random numbers ----------
+
+// secureBytes returns n random bytes from the operating system (getrandom): unpredictable, for keys, tokens and
+// passwords. Slower than the other functions.
+func secureBytes(n int) []byte
+
+// secureBelow returns a number in 0 .. n-1 from the random numbers of the operating system.
+func secureBelow(n int) int {
+	if n <= 0 {
+		fail("random.secureBelow(n) needs n >= 1")
+	}
+	for {
+		r := shr(secureNext(), 1)
+		m := r % n
+		if r - m + (n - 1) >= 0 {
+			return m
+		}
+	}
+}
+
+// ---------- a generator of your own ----------
+
+// Rng is a generator with its own state (xoshiro256**). Use random.new(seed) to make one.
+type Rng struct {
+	s0, s1, s2, s3 int
+}
+
+// new returns a generator that starts from seed (expanded with splitmix64, as recommended by the authors).
+func new(seed int) Rng {
+	x := seed
+	x += GOLDEN
+	s0 := splitmix(x)
+	x += GOLDEN
+	s1 := splitmix(x)
+	x += GOLDEN
+	s2 := splitmix(x)
+	x += GOLDEN
+	s3 := splitmix(x)
+	return Rng{s0: s0, s1: s1, s2: s2, s3: s3}
+}
+
+// next returns 64 random bits (any int, negative ones included).
+func (r Rng) next() int {
+	result := rotl(r.s1 * 5, 7) * 9
+	t := r.s1 << 17
+	r.s2 ^= r.s0
+	r.s3 ^= r.s1
+	r.s1 ^= r.s2
+	r.s0 ^= r.s3
+	r.s2 ^= t
+	r.s3 = rotl(r.s3, 45)
+	return result
+}
+
+// below returns a number in 0 .. n-1 (see random.below).
+func (r Rng) below(n int) int {
+	if n <= 0 {
+		fail("Rng.below(n) needs n >= 1")
+	}
+	for {
+		x := shr(r.next(), 1)
+		m := x % n
+		if x - m + (n - 1) >= 0 {
+			return m
+		}
+	}
+}
+
+// between returns a number in lo .. hi, both included (see random.between).
+func (r Rng) between(lo, hi int) int {
+	if hi < lo {
+		fail("Rng.between(lo, hi) needs lo <= hi")
+	}
+	span := hi - lo + 1
+	if span <= 0 {
+		return r.next()
+	}
+	return lo + r.below(span)
+}
+
+// fraction returns a float in [0, 1).
+func (r Rng) fraction() float {
+	return float(shr(r.next(), 11)) / 9007199254740992.0
+}
+
+// chance returns true with probability p.
+func (r Rng) chance(p float) bool {
+	return r.fraction() < p
+}
+
+// normal returns a number from the normal distribution with this mean and standard deviation.
+func (r Rng) normal(mean, stddev float) float {
+	u := r.fraction()
+	return mean + stddev * gauss(u, r.fraction())
+}
+
+// perm returns the numbers 0 .. n-1 in a random order.
+func (r Rng) perm(n int) []int {
+	var p []int(n)
+	for i := 0; i < n; i++ {
+		j := r.below(i + 1)
+		if j == i {
+			p.append(i)
+		} else {
+			p.append(p[j])
+			p[j] = i
+		}
+	}
+	return p
+}
+
+// ---------- helpers ----------
+
+private const GOLDEN = -7046029254386353131 // 0x9e3779b97f4a7c15 as an int
+
+private func splitmix(x int) int {
+	z := x
+	z = (z ^ shr(z, 30)) * -4658895280553007687 // 0xbf58476d1ce4e5b9
+	z = (z ^ shr(z, 27)) * -7723592293110705685 // 0x94d049bb133111eb
+	return z ^ shr(z, 31)
+}
+
+// shr shifts right without the sign (>> keeps the sign of an int).
+private func shr(x, k int) int {
+	return (x >> k) & ((1 << (64 - k)) - 1)
+}
+
+private func rotl(x, k int) int {
+	return (x << k) | shr(x, 64 - k)
+}
+
+// gauss: a standard normal number from two uniform numbers in [0, 1) (Box-Muller).
+private func gauss(u1, u2 float) float {
+	return math.sqrt(-2.0 * math.log(1.0 - u1)) * math.cos(2.0 * math.PI * u2)
+}
+
+// Written in C: the generator of the worker, the random numbers of the operating system, and a panic.
+private func next() int
+private func secureNext() int
+private func fail(msg string)

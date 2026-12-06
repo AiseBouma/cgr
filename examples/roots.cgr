@@ -1,0 +1,45 @@
+// Only variables on the stack are roots. An object lives as long as it is reachable from a root.
+// Run with CGR_TRACE=2 to see every object being freed.
+type Node struct {
+	val  int
+	next Option<Node>
+}
+
+func valOr(o Option<Node>) int {
+	switch o {
+	case Some(n):
+		return n.val
+	case None:
+		return -1
+	}
+}
+
+func nextOf(o Option<Node>) Option<Node> {
+	switch o {
+	case Some(n):
+		return n.next
+	case None:
+		return None
+	}
+}
+
+func main() {
+	a := Node{val: 1}
+	{
+		b := Node{val: 2}
+		a.next = Some(b) // b goes out of scope, but stays reachable through a
+	}
+	println("via a:", valOr(a.next))
+
+	a.next = None // now the object of b is no longer reachable from anywhere
+	println("done with b")
+
+	{
+		// cycle: x -> y -> x
+		x := Node{val: 10}
+		y := Node{val: 20, next: Some(x)}
+		x.next = Some(y)
+		println("cycle:", valOr(nextOf(x.next)))
+	} // no roots any more: the whole cycle is cleaned up
+	println("end")
+}

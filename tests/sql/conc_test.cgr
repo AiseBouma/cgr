@@ -1,0 +1,139 @@
+// Several connections at the same time: coroutines with a connection each, workers with a connection each, and
+// coroutines that share one connection.
+import "srv"
+
+func same<T>(t testing.T, s srv.Server, what string, got T, want string) {
+	g := fmt.sprintf("%v", got)
+	if g != want {
+		t.errorf("%s: %s = %s, want %s", s.name, what, g, want)
+	}
+}
+
+// client runs n queries on a connection of its own and sends the number that gave the right answer.
+func client(s srv.Server, id int, n int, out chan int) {
+	db := sql.open(s.address) else {
+		out <- -1
+		return
+	}
+	defer db.close()
+	good := 0
+	for i := 0; i < n; i++ {
+		r := db.queryRow("SELECT ? * 1000 + ? AS x", id, i) else {
+			continue
+		}
+		if r.or(sql.Row{}).getInt("x") == id * 1000 + i {
+			good++
+		}
+	}
+	out <- good
+}
+
+func testCoroutines(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		out := make(chan int, 20)
+		start := time.now()
+		for c := 0; c < 20; c++ {
+			run client(s, c, 200, out)
+		}
+		total := 0
+		for c := 0; c < 20; c++ {
+			total += <-out
+		}
+		t.logf("%s: 20 coroutines x 200 queries in %s", s.name, time.formatDuration(time.since(start)))
+		same(t, s, "right answers", total, "4000")
+		return Ok(true)
+	})
+}
+
+// slow: while one coroutine waits for a slow query, the others of the worker go on.
+func testWaitingDoesNotBlock(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		slow := srv.connect(t, s)
+		defer slow.close()
+		done := make(chan bool, 1)
+		sleep := "SELECT pg_sleep(1)"
+		if s.name == "mariadb" {
+			sleep = "SELECT SLEEP(1) AS s"
+		}
+		run func() {
+			slow.query(sleep)
+			done <- true
+		}()
+		start := time.now()
+		n := 0
+		for done.len() == 0 && n < 100000 {
+			db.ping()?
+			n++
+		}
+		<-done
+		t.logf("%s: %d pings while the other waited %s", s.name, n, time.formatDuration(time.since(start)))
+		if n < 50 {
+			t.errorf("%s: only %d pings during a query of a second", s.name, n)
+		}
+		return Ok(true)
+	})
+}
+
+// inserter is a worker: a connection of its own, n rows.
+func inserter(address string, id int, n int, out link int) {
+	db := sql.open(address) else {
+		out <- -1
+		return
+	}
+	defer db.close()
+	done := 0
+	for i := 0; i < n; i++ {
+		db.exec("INSERT INTO cgrt_conc (worker, n) VALUES (?, ?)", id, i) else {
+			continue
+		}
+		done++
+	}
+	out <- done
+}
+
+func testWorkers(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_conc", "worker INTEGER, n INTEGER")
+		defer srv.drop(db, "cgrt_conc")
+		out := make(link int)
+		for w := 0; w < 6; w++ {
+			worker inserter(s.address, w, 300, out)
+		}
+		total := 0
+		for w := 0; w < 6; w++ {
+			total += <-out
+		}
+		same(t, s, "inserted", total, "1800")
+		same(t, s, "in the table", db.queryRow("SELECT count(*) AS c, count(DISTINCT worker) AS w FROM cgrt_conc")?.or(sql.Row{}).getInt("c"), "1800")
+		return Ok(true)
+	})
+}
+
+// Coroutines that share one connection: their calls take turns, and every one gets its own answer.
+func testSharedConnection(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		out := make(chan int, 10)
+		for c := 0; c < 10; c++ {
+			run func(id int) {
+				good := 0
+				for i := 0; i < 100; i++ {
+					r := db.queryRow("SELECT ? AS id, ? AS i", id, i) else {
+						continue
+					}
+					row := r.or(sql.Row{})
+					if row.getInt("id") == id && row.getInt("i") == i {
+						good++
+					}
+				}
+				out <- good
+			}(c)
+		}
+		total := 0
+		for c := 0; c < 10; c++ {
+			total += <-out
+		}
+		same(t, s, "right answers", total, "1000")
+		same(t, s, "ping", db.ping(), "Ok(true)")
+		return Ok(true)
+	})
+}

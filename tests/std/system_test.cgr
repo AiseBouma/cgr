@@ -1,0 +1,509 @@
+// template and url against Go (testdata), and os, flag, random, heap, grid, slices, text and logging by their rules.
+
+func load<T>(t testing.T, file string) Option<T> {
+	text := os.readFile("testdata/" + file) else err {
+		t.fatal(err)
+		return None
+	}
+	v := json.decode<T>(text) else err {
+		t.fatal(file + ": " + err)
+		return None
+	}
+	return Some(v)
+}
+
+// must stops the test when r is an Err.
+func must<T>(t testing.T, r Result<T, string>) {
+	if e := r.err() {
+		t.fatal(e)
+	}
+}
+
+type TplCase struct {
+	tpl  string
+	data string
+	want string
+	err  bool
+}
+
+func testTemplate(t testing.T) {
+	for _, c := range load<[]TplCase>(t, "template.json").or([]TplCase{}) {
+		data := json.parse(c.data).or(json.null())
+		switch template.render(c.tpl, data) {
+		case Ok(s):
+			if c.err {
+				t.errorf("%q: gives %q, Go: an error", c.tpl, s)
+			} else if s != c.want {
+				t.errorf("%q on %s: %q, want %q", c.tpl, c.data[..30], s, c.want)
+			}
+		case Err(e):
+			if !c.err {
+				t.errorf("%q: %s, want %q", c.tpl, e, c.want)
+			}
+		}
+	}
+	// HTML: what actions write is escaped, except with raw
+	h := template.parseHTML("<p title=\"{{.t}}\">{{.t}}</p>{{raw .t}}").or(template.parse("").or(template.Template{}))
+	got := h.render(json.parse(`{"t": "<a href='x'>&\"</a>"}`).or(json.null())).or("")
+	if got != "<p title=\"&lt;a href=&#39;x&#39;&gt;&amp;&#34;&lt;/a&gt;\">&lt;a href=&#39;x&#39;&gt;&amp;&#34;&lt;/a&gt;</p><a href='x'>&\"</a>" {
+		t.errorf("html: %s", got)
+	}
+}
+
+type UrlCase struct {
+	in       string
+	ok       bool
+	scheme   string
+	user     string
+	host     string
+	port     int
+	path     string
+	query    string
+	fragment string
+}
+
+func testUrl(t testing.T) {
+	for _, c := range load<[]UrlCase>(t, "url.json").or([]UrlCase{}) {
+		switch url.parse(c.in) {
+		case Ok(u):
+			got := fmt.sprintf("%s|%s|%s|%d|%s|%s|%s", u.scheme, u.user, u.host, u.port, u.path, u.query, u.fragment)
+			want := fmt.sprintf("%s|%s|%s|%d|%s|%s|%s", c.scheme, c.user, c.host, c.port, c.path, c.query, c.fragment)
+			if !c.ok {
+				t.errorf("parse %q: %s, Go: an error", c.in, got)
+			} else if got != want {
+				t.errorf("parse %q: %s, want %s", c.in, got, want)
+			}
+		case Err(e):
+			if c.ok {
+				t.errorf("parse %q: %s", c.in, e)
+			}
+		}
+	}
+	// escape and unescape, with the rules of their documentation
+	all := ""
+	for i := 0; i < 256; i++ {
+		all += string(char(i))
+	}
+	all += "😀 €"
+	if url.unescape(url.escape(all)) != all || url.unescapePath(url.escapePath(all)) != all {
+		t.error("escape round trip")
+	}
+	if url.escape("a b/c?d&e=é~_.-") != "a%20b%2Fc%3Fd%26e%3D%C3%A9~_.-" || url.escapePath("/a b/c+d@") != "/a%20b/c+d@" {
+		t.errorf("escape: %s %s", url.escape("a b/c?d&e=é~_.-"), url.escapePath("/a b/c+d@"))
+	}
+	if url.unescape("a+b%2B%zz%4") != "a b+%zz%4" || url.unescapePath("a+b") != "a+b" {
+		t.errorf("unescape: %s", url.unescape("a+b%2B%zz%4"))
+	}
+	q := url.parseQuery("a=1&b=x+y&a=2&c&=v&d=%C3%A9")
+	if q["a"] != "1" || q["b"] != "x y" || q["c"] != "" || q["d"] != "é" {
+		t.errorf("parseQuery: %v", q.keys())
+	}
+	if url.encodeQuery(map<string, string>{"q": "a b&c", "n": "1"}) != "n=1&q=a+b%26c" {
+		t.errorf("encodeQuery: %s", url.encodeQuery(map<string, string>{"q": "a b&c", "n": "1"}))
+	}
+	u := url.parse("https://ann@example.com:8443/a%20b?x=1&x=2&y=%C3%A9#f").or(url.URL{})
+	if u.values("x").join(",") != "1,2" || u.param("y") != Some("é") || u.hostPort() != "example.com:8443" ||
+		url.parse(u.toString()).or(url.URL{}).toString() != u.toString() {
+		t.errorf("URL: %s %v %s", u.toString(), u.values("x"), u.hostPort())
+	}
+}
+
+func testOsFiles(t testing.T) {
+	dir := t.tempDir()
+	f := dir + "/ü 日本 file.txt"
+	os.writeFile(f, "line 1\r\nline 2\n\nlast without newline") else err {
+		t.fatal(err)
+		return
+	}
+	file := os.open(f) else err {
+		t.fatal(err)
+		return
+	}
+	lines := []string{}
+	for l := file.readLine() {
+		lines.append(l)
+	}
+	file.close()
+	if fmt.sprintf("%q", lines) != `["line 1" "line 2" "" "last without newline"]` {
+		t.errorf("readLine: %q", lines)
+	}
+	// a long line, binary data, append
+	long := strings.repeat("x", 1000000)
+	must(t, os.writeFile(f, long + "\nend"))
+	file = os.open(f).or(os.stdin())
+	if file.readLine().or("").len() != 1000000 || file.readLine() != Some("end") || file.readLine() != None {
+		t.error("long line")
+	}
+	file.close()
+	bin := []byte{}
+	for i := 0; i < 256; i++ {
+		bin.append(byte(i))
+	}
+	must(t, os.writeBytes(f, bin))
+	if !os.readBytes(f).or([]byte{}).equals(bin) {
+		t.error("bytes")
+	}
+	must(t, os.appendFile(f, "+"))
+	if os.readBytes(f).or([]byte{}).len() != 257 {
+		t.error("append")
+	}
+	// read in pieces up to the end
+	file = os.open(f).or(os.stdin())
+	total := 0
+	for {
+		b := file.read(100) else {
+			break
+		}
+		if b.len() == 0 {
+			break
+		}
+		total += b.len()
+	}
+	file.close()
+	if total != 257 {
+		t.errorf("read in pieces: %d", total)
+	}
+	// directories: mkdirAll, walk, glob, listDir, copy, rename, removeAll
+	must(t, os.mkdirAll(dir + "/a/b/c"))
+	must(t, os.writeFile(dir + "/a/b/c/x.cgr", "x"))
+	must(t, os.writeFile(dir + "/a/y.cgr", "y"))
+	must(t, os.copy(dir + "/a/y.cgr", dir + "/a/b/z.cgr"))
+	must(t, os.rename(dir + "/a/b/z.cgr", dir + "/a/b/w.cgr"))
+	walked := os.walk(dir + "/a").or([]string{})
+	globbed := os.glob(dir + "/a/*.cgr")
+	listed := os.listDir(dir + "/a/b").or([]string{})
+	if walked.len() < 3 || globbed.len() != 1 || listed.len() != 2 || !os.exists(dir + "/a/b/w.cgr") || os.exists(dir + "/a/b/z.cgr") {
+		t.errorf("dirs: %v %v %v", walked, globbed, listed)
+	}
+	info := os.stat(dir + "/a/y.cgr").or(os.FileInfo{})
+	if info.size != 1 || os.isDir(dir + "/a/y.cgr") || !os.isDir(dir + "/a") {
+		t.errorf("stat: %v", info)
+	}
+	must(t, os.removeAll(dir + "/a"))
+	if os.exists(dir + "/a") {
+		t.error("removeAll")
+	}
+	// errors are Err, not panics
+	if os.readFile(dir + "/nope").isOk() || os.mkdir(dir).isOk() || os.remove(dir + "/nope").isOk() ||
+		os.listDir(dir + "/nope").isOk() || os.rename(dir + "/nope", dir + "/x").isOk() || os.copy(dir + "/nope", dir + "/x").isOk() ||
+		os.writeFile(dir + "/no/such/dir/file", "x").isOk() || os.exists("") {
+		t.error("errors")
+	}
+	// a closed file
+	cf := os.create(dir + "/c.txt").or(os.stdin())
+	cf.close()
+	if cf.write("x").isOk() || cf.readLine().isSome() {
+		t.error("closed file")
+	}
+	cf.close() // twice is fine
+}
+
+func testOsExec(t testing.T) {
+	if os.platform() == "windows" {
+		t.skip("Linux commands")
+	}
+	out := os.exec("printf", []string{"%s|%s|%s", "a b", "\"q\" 'x'", "é 😀"}).or(os.Output{})
+	if out.stdout != "a b|\"q\" 'x'|é 😀" || !out.ok() {
+		t.errorf("arguments: %q", out.stdout)
+	}
+	if os.exec("sh", []string{"-c", "exit 7"}).or(os.Output{}).code != 7 {
+		t.error("exit code")
+	}
+	big := os.shell("head -c 3000000 /dev/zero | tr '\\0' x").or(os.Output{})
+	if big.stdout.len() != 3000000 {
+		t.errorf("large output: %d", big.stdout.len())
+	}
+	both := os.shell("echo out; echo err >&2").or(os.Output{})
+	if both.stdout != "out\n" || both.stderr != "err\n" {
+		t.errorf("stdout and stderr: %q %q", both.stdout, both.stderr)
+	}
+	if os.exec("cgr-no-such-program", []string{}).isOk() {
+		t.error("a program that does not exist")
+	}
+	if os.lookPath("sh").isNone() || os.lookPath("cgr-no-such-program").isSome() {
+		t.error("lookPath")
+	}
+}
+
+func testFlag(t testing.T) {
+	decl := func() []flag.Flag {
+		return []flag.Flag{flag.integer("n", 3, "count"), flag.number("x", 1.5, "x"), flag.str("name", "w", "name"),
+			flag.boolean("v", false, "verbose")}
+	}
+	f := flag.parse([]string{"-n", "-5", "--x=2.25", "-name=a=b", "-v", "file1", "-n", "9"}, decl()).or(flag.Flags{})
+	if f.integer("n") != -5 || f.number("x") != 2.25 || f.str("name") != "a=b" || !f.boolean("v") || f.args().join(",") != "file1,-n,9" {
+		t.errorf("parse: %d %v %s %v %v", f.integer("n"), f.number("x"), f.str("name"), f.boolean("v"), f.args())
+	}
+	g := flag.parse([]string{"-v=false", "--", "-n"}, decl()).or(flag.Flags{})
+	if g.boolean("v") || g.integer("n") != 3 || g.args().join(",") != "-n" || g.isSet("n") || !g.isSet("v") {
+		t.error("defaults, --, isSet")
+	}
+	for _, bad := range [][]string{{"-nope"}, {"-n"}, {"-n", "x"}, {"-x", "1,5"}, {"-v=maybe"}, {"-h"}, {"--help"}} {
+		if flag.parse(bad, decl()).isOk() {
+			t.errorf("accepted %v", bad)
+		}
+	}
+	h := flag.parse([]string{"-h"}, decl()).err().or("")
+	if !strings.contains(h, "-name") || !strings.contains(h, "count") {
+		t.errorf("usage: %s", h)
+	}
+	if flag.parse([]string{"-", "x"}, decl()).or(flag.Flags{}).args().join(",") != "-,x" {
+		t.error("- is an argument")
+	}
+}
+
+func testRandom(t testing.T) {
+	a := random.new(42)
+	b := random.new(42)
+	for i := 0; i < 100; i++ {
+		if a.next() != b.next() {
+			t.fatal("same seed, other numbers")
+		}
+	}
+	r := random.new(7)
+	counts := make([]int, 10)
+	for i := 0; i < 100000; i++ {
+		x := r.below(10)
+		counts[x]++
+		y := r.between(-3, 3)
+		if y < -3 || y > 3 {
+			t.fatalf("between: %d", y)
+		}
+		f := r.fraction()
+		if f < 0.0 || f >= 1.0 {
+			t.fatalf("fraction: %v", f)
+		}
+	}
+	for _, c := range counts {
+		if c < 9500 || c > 10500 {
+			t.errorf("below is not uniform: %v", counts)
+			break
+		}
+	}
+	big := r.below(math.MAX_INT)
+	if big < 0 || r.below(1) != 0 {
+		t.error("below of large and 1")
+	}
+	t.panics(func() {
+		random.below(0)
+	})
+	p := r.perm(1000)
+	sorted := p.copy()
+	sorted.sort()
+	for i, x := range sorted {
+		if x != i {
+			t.fatal("perm")
+		}
+	}
+	sum := 0.0
+	sq := 0.0
+	for i := 0; i < 100000; i++ {
+		x := r.normal(5.0, 2.0)
+		sum += x
+		sq += x * x
+	}
+	mean := sum / 100000.0
+	sd := math.sqrt(sq / 100000.0 - mean * mean)
+	if mean < 4.95 || mean > 5.05 || sd < 1.95 || sd > 2.05 {
+		t.errorf("normal: mean %v sd %v", mean, sd)
+	}
+	if r.chance(0.0) || !r.chance(1.0) || random.secureBytes(32).len() != 32 || random.secureBytes(32).equals(random.secureBytes(32)) {
+		t.error("chance, secureBytes")
+	}
+}
+
+func testHeap(t testing.T) {
+	h := heap.of<int>(func(a, b int) bool {
+		return a < b
+	})
+	model := []int{}
+	r := random.new(3)
+	for step := 0; step < 20000; step++ {
+		if r.below(3) > 0 {
+			x := r.below(1000)
+			h.push(x)
+			model.append(x)
+		} else {
+			model.sort()
+			got := h.pop()
+			if model.len() == 0 {
+				if got.isSome() {
+					t.fatal("pop of an empty heap")
+				}
+				continue
+			}
+			if got != Some(model[0]) {
+				t.fatalf("pop: %v, want %d", got, model[0])
+			}
+			model = model[1..]
+		}
+		if h.len() != model.len() {
+			t.fatal("len")
+		}
+	}
+	h.clear()
+	if !h.isEmpty() || h.peek().isSome() {
+		t.error("clear")
+	}
+}
+
+func testGrid(t testing.T) {
+	g := grid.parse("#..\n.#\n...#")
+	if g.width() != 4 || g.height() != 3 {
+		t.errorf("ragged lines: %d x %d", g.width(), g.height())
+	}
+	if g.at(grid.pt(-1, 0)).isSome() || g.at(grid.pt(4, 0)).isSome() || g.at(grid.pt(0, 3)).isSome() {
+		t.error("outside")
+	}
+	if g.count('#') != 3 || !g.find('#').or(grid.pt(9, 9)).equals(grid.pt(0, 0)) || g.findAll('#').len() != 3 {
+		t.errorf("find: %d", g.count('#'))
+	}
+	if g.neighbors4(grid.pt(0, 0)).len() != 2 || g.neighbors8(grid.pt(1, 1)).len() != 8 || g.neighbors8(grid.pt(3, 2)).len() != 3 {
+		t.error("neighbors at the border")
+	}
+	c := g.copy()
+	c.set(grid.pt(0, 0), 'x')
+	if g.get(grid.pt(0, 0)) != '#' {
+		t.error("copy")
+	}
+	t.panics(func() {
+		g.set(grid.pt(9, 9), 'x')
+	})
+	p := grid.up()
+	for i := 0; i < 4; i++ {
+		p = p.turnRight()
+	}
+	if !p.equals(grid.up()) || grid.pt(1, 2).manhattan(grid.pt(-2, 5)) != 6 || !grid.dir('>').or(grid.up()).equals(grid.right()) {
+		t.error("points")
+	}
+	if grid.show(g) != "#.. \n.#  \n...#\n" { // (ragged lines are filled with spaces)
+		t.errorf("show: %q", grid.show(g))
+	}
+	n := grid.new(3, 2, 0)
+	n.set(grid.pt(2, 1), 5)
+	if n.row(1).sum() != 5 || n.col(2).sum() != 5 || n.points().len() != 6 {
+		t.error("new")
+	}
+}
+
+func testText(t testing.T) {
+	was := text.language()
+	if !text.setLanguage("nl") || text.language() != "nl" {
+		t.fatal("setLanguage nl")
+	}
+	nl := strings.atoi("x").err().or("")
+	text.setLanguage("en")
+	en := strings.atoi("x").err().or("")
+	if nl == en || !strings.contains(en, "x") {
+		t.errorf("messages: %s / %s", nl, en)
+	}
+	if text.setLanguage("xx") {
+		t.error("an unknown language")
+	}
+	if text.fill("a {x} b {y}{x}", map<string, string>{"x": "1"}) != "a 1 b {y}1" {
+		t.errorf("fill: %s", text.fill("a {x} b {y}{x}", map<string, string>{"x": "1"}))
+	}
+	if !text.languages().contains("en") || !text.languages().contains("nl") {
+		t.error("languages")
+	}
+	text.setLanguage(was)
+}
+
+func testSlices(t testing.T) {
+	a := []string{"b", "a", "b"}
+	if !slices.contains(a, "a") || slices.index(a, "b") != 0 || slices.count(a, "b") != 2 || slices.unique(a).len() != 2 {
+		t.error("slices on strings")
+	}
+	f := []float{1.5, -2.0}
+	if slices.sum(f) != -0.5 || slices.min(f) != Some(-2.0) || slices.max([]char{'a', 'z'}) != Some('z') {
+		t.error("sum min max")
+	}
+	m := map<string, int>{"b": 1, "a": 2, "C": 3}
+	if slices.sortedKeys(m).join("") != "abC" { // (strings sort without case by default)
+		t.errorf("sortedKeys: %v", slices.sortedKeys(m))
+	}
+	type1 := []int{}
+	if slices.sum(type1) != 0 || slices.min(type1).isSome() {
+		t.error("empty")
+	}
+}
+
+func testLogging(t testing.T) {
+	dir := t.tempDir()
+	must(t, logging.toFile(dir + "/log.txt"))
+	must(t, logging.setLevel("info"))
+	logging.debug("not shown")
+	logging.info("shown é")
+	logging.warn("warning")
+	logging.error("error")
+	logging.toStderr()
+	text := os.readFile(dir + "/log.txt").or("")
+	if strings.contains(text, "not shown") || !strings.contains(text, "shown é") || strings.lines(text).len() != 3 {
+		t.errorf("log: %q", text)
+	}
+	if logging.setLevel("loud").isOk() || logging.level() != "info" || logging.enabled("debug") || !logging.enabled("error") {
+		t.error("levels")
+	}
+	t.panics(func() {
+		logging.fatal("stop")
+	})
+}
+
+// watch: created, changed (also a change of size only, or of the time only), removed; dot files left out; stop.
+func testWatch(t testing.T) {
+	dir := t.tempDir()
+	must(t, os.mkdirAll(dir + "/sub/deeper"))
+	must(t, os.writeFile(dir + "/old.txt", "x"))
+	w := watch.paths([]string{dir}, 20)
+	time.sleep(100 * time.MILLISECOND)
+	must(t, os.writeFile(dir + "/sub/deeper/new.txt", "1"))
+	must(t, os.writeFile(dir + "/.hidden", "1"))
+	time.sleep(100 * time.MILLISECOND)
+	must(t, os.writeFile(dir + "/old.txt", "xyz"))
+	time.sleep(100 * time.MILLISECOND)
+	must(t, os.remove(dir + "/old.txt"))
+	time.sleep(100 * time.MILLISECOND)
+	w.stop()
+	seen := []string{}
+	for ev := w.next() {
+		seen.append(ev.kind + " " + strings.trimPrefix(ev.path, dir))
+	}
+	got := seen.join(", ")
+	for _, want := range []string{"created /sub/deeper/new.txt", "changed /old.txt", "removed /old.txt"} {
+		if !seen.contains(want) {
+			t.errorf("watch: %s missing in %s", want, got)
+		}
+	}
+	if strings.contains(got, ".hidden") {
+		t.errorf("a dot file: %s", got)
+	}
+}
+
+// After a window opened under a Dutch locale, numbers still read and write with a point (progs/locale.cgr). Needs
+// cgrc on the PATH, xvfb-run (or a display) and the locale nl_NL.UTF-8.
+func testLocaleAfterWindow(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	if os.platform() != "linux" || !os.shell("locale -a | grep -qi nl_NL").or(os.Output{code: 1}).ok() {
+		t.skip("needs Linux with the locale nl_NL.UTF-8")
+	}
+	prefix := "LANG=nl_NL.UTF-8 "
+	if os.getenv("DISPLAY").isNone() {
+		if os.lookPath("xvfb-run").isNone() {
+			t.skip("needs a display or xvfb-run")
+		}
+		prefix += "xvfb-run -a "
+	}
+	exe := t.tempDir() + "/locale"
+	b := os.exec(cgrc, []string{"-o", exe, "progs/locale.cgr"}).or(os.Output{code: 1})
+	os.remove("progs/locale.c").or(false) // (cgrc writes the C file next to the program)
+	if !b.ok() {
+		t.fatal(b.stderr)
+	}
+	out := os.shell(prefix + exe).or(os.Output{})
+	if !strings.contains(out.stdout, "after: Ok(1.5) 1.50 1.5 2.5 0.25") {
+		t.errorf("%s\n%s", out.stdout, out.stderr)
+	}
+}

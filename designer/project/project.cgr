@@ -1,0 +1,425 @@
+// project: the IDE side of the designer. A design always belongs to a cgr app project (a folder with app.json): it is
+// stored there as <title>.gui, and its code is generated there. This module creates, opens and saves projects, finds
+// handlers, opens VS Code and cleans up the output of commands. runner.cgr runs cgrc app dev and build.
+
+import "codegen/design"
+import "codegen/generate"
+
+// GUI_EXT is the extension of the file in the project that stores the design. The file is named after the project.
+const GUI_EXT = ".gui"
+
+// GUI_ENTRY is the name of the JSON document inside the .gui file, which is a zip archive.
+const GUI_ENTRY = "gui.json"
+
+// MAX_GUI_SIZE guards against a damaged or hostile archive when unpacking.
+const MAX_GUI_SIZE = 64 << 20
+
+// AppConfig is what the designer reads of a project's app.json.
+type AppConfig struct {
+	name  string // the name of the program
+	title string // the name people see
+}
+
+// name checks that dir is a cgr app project and gives its name: the title in app.json, else its name, else the name of
+// the folder.
+func name(dir string) Result<string, string> {
+	text := os.readFile(path.join(dir, "app.json")) else {
+		return Err("\"" + dir + "\" is not a cgr app project: it has no app.json")
+	}
+	cfg := json.decode<AppConfig>(text) else err {
+		return Err("app.json in \"" + dir + "\" is not valid: " + err)
+	}
+	if cfg.title != "" {
+		return Ok(cfg.title)
+	}
+	if cfg.name != "" {
+		return Ok(cfg.name)
+	}
+	return Ok(path.base(dir))
+}
+
+const NOT_FILE_NAME = regexp.mustCompile(`[<>:"/\\|?*\x00-\x1f]+`)
+
+// guiPath is the .gui file of the project at dir: <project name>.gui. If that does not exist but the project has
+// exactly one other .gui file (its name in app.json was changed, say), that file is used instead.
+func guiPath(dir string) Result<string, string> {
+	p := path.join(dir, guiFileName(name(dir)?))
+	if os.exists(p) {
+		return Ok(p)
+	}
+	others := os.glob(path.join(dir, "*" + GUI_EXT))
+	if others.len() == 1 {
+		return Ok(others[0])
+	}
+	return Ok(p)
+}
+
+// loadGUI gives the design (as JSON) stored in the project at dir, or "" if the project has none yet.
+func loadGUI(dir string) Result<string, string> {
+	p := guiPath(dir)?
+	if !os.exists(p) {
+		return Ok("")
+	}
+	data := os.readBytes(p)?
+	content := unpackGUI(data) else err {
+		return Err(path.base(p) + " cannot be read: " + err)
+	}
+	return Ok(content)
+}
+
+// save stores the design (as JSON) in the project at dir and generates its code. It gives a description of each file
+// written. The design is written first, so it is kept even if the code cannot be generated.
+func save(dir, content string) Result<[]string, string> {
+	p := guiPath(dir)?
+	os.writeBytes(p, packGUI(content))?
+	d := design.parse(content) else err {
+		return Err("the design is saved, but its code was not generated: " + err)
+	}
+	files := generate.export(dir, d) else err {
+		return Err("the design is saved, but its code was not generated: " + err)
+	}
+	var out []string
+	out.append(path.base(p))
+	out.append(files)
+	return Ok(out)
+}
+
+// packGUI zips the design's JSON into the content of a .gui file.
+func packGUI(content string) []byte {
+	return zip.write([]zip.File{zip.File{name: GUI_ENTRY, data: []byte(content)}})
+}
+
+// unpackGUI gives the design's JSON from the content of a .gui file.
+func unpackGUI(data []byte) Result<string, string> {
+	files := zip.readLimit(data, MAX_GUI_SIZE) else err {
+		if strings.contains(err, "not a zip archive") {
+			return Err("it is not a zip archive")
+		}
+		if strings.contains(err, "too large") {
+			return Err("the design in it is too large")
+		}
+		return Err(err)
+	}
+	f := zip.find(files, GUI_ENTRY) else {
+		return Err("it has no " + GUI_ENTRY + " inside")
+	}
+	return Ok(string(f.data))
+}
+
+// Location is a place in a file: a 1-based line.
+type Location struct {
+	file string
+	line int
+}
+
+// findHandler finds the method of App that handles an event of the GUI.
+func findHandler(dir, method string) Result<Location, string> {
+	file := path.join(dir, generate.HANDLERS_FILE)
+	text := os.readFile(file) else {
+		return Err(generate.HANDLERS_FILE + " does not exist yet. Save the GUI first")
+	}
+	at := generate.handlerPattern(method).findIndex(text) else {
+		return Err(generate.HANDLERS_FILE + " has no method " + method + ". Save the GUI to create it")
+	}
+	return Ok(Location{file: file, line: 1 + strings.count(text[..at[0]], "\n")})
+}
+
+// codeArgs are the arguments for the code command that show dir in VS Code and, if file is set, open it at line. An
+// open window is used again.
+func codeArgs(dir, file string, line int) []string {
+	args := []string{dir}
+	if file != "" {
+		if line < 1 {
+			line = 1
+		}
+		args.append("--goto", file + ":" + strings.itoa(line) + ":1")
+	}
+	return args
+}
+
+// openInCode shows the project in VS Code, at file and line if given. None when the code command is not on the PATH
+// (codeURL is the fallback); otherwise whether it could be started.
+func openInCode(dir, file string, line int) Option<Result<bool, string>> {
+	code := os.lookPath("code")?
+	switch (os.Command{name: code, args: codeArgs(dir, file, line)}).start() {
+	case Ok(p):
+		run reap(p)
+		return Some(Ok(true))
+	case Err(e):
+		return Some(Err(e))
+	}
+}
+
+// reap waits for the launcher of VS Code, which ends at once.
+private func reap(p os.Process) {
+	p.wait()
+}
+
+// codeURL is a vscode:// link that opens a file or folder in VS Code, at line when it is 1 or more. It works without
+// the code command.
+func codeURL(p string, line int) string {
+	s := strings.replace(p, "\\", "/")
+	if !strings.hasPrefix(s, "/") {
+		s = "/" + s // C:/dir/file.cgr becomes /C:/dir/file.cgr
+	}
+	u := "vscode://file" + url.escapePath(s)
+	if line >= 1 {
+		u += ":" + strings.itoa(line) + ":1"
+	}
+	return u
+}
+
+const ANSI = regexp.mustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07`)
+
+// stripANSI removes terminal colour and cursor codes from the output of a command.
+func stripANSI(s string) string {
+	return ANSI.replace(s, "")
+}
+
+// ---------- new projects ----------
+
+const NAME = regexp.mustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]*$`)
+const NOT_PROGRAM = regexp.mustCompile(`[^a-z0-9_-]+`)
+
+// TEMPLATE: the files of a new project. {{NAME}} is the name of the program, {{TITLE}} the name of the project, and
+// {{GUIFILE}} its design file.
+const TEMPLATE = embed.dir("templates")
+
+// create makes a new cgr app project in dir, which must not exist yet or be empty, and gives the name of the project
+// (the name of the folder).
+func create(dir string) Result<string, string> {
+	title := newTitle(dir)?
+	program := programName(title)
+	for rel, data := range TEMPLATE {
+		target := rel
+		if rel == "main.cgr.txt" {
+			target = "main.cgr"
+		} else if rel == "gitignore" {
+			target = ".gitignore"
+		}
+		p := path.join(dir, target)
+		os.mkdirAll(path.dir(p))?
+		if strings.hasSuffix(rel, ".png") {
+			os.writeBytes(p, data)?
+			continue
+		}
+		text := strings.replace(string(data), "{{NAME}}", program)
+		text = strings.replace(text, "{{TITLE}}", title)
+		os.writeFile(p, strings.replace(text, "{{GUIFILE}}", title + GUI_EXT))?
+	}
+	ensureDist(dir)?
+	return Ok(title)
+}
+
+// ensureDist gives the project at dir a placeholder frontend/dist when it has none (a project fresh from git or a
+// zip): main.cgr embeds frontend/dist, so it must have a file before the frontend is built (as cgrc app does).
+func ensureDist(dir string) Result<bool, string> {
+	if files := os.listDir(path.join(dir, "frontend/dist")) {
+		if files.len() > 0 {
+			return Ok(true)
+		}
+	}
+	os.mkdirAll(path.join(dir, "frontend/dist"))?
+	os.writeFile(path.join(dir, "frontend/dist/index.html"), "<!DOCTYPE html>\n<title>not built</title>\n" +
+		"<p>The frontend has not been built yet: <code>cgrc app build</code> builds it, <code>cgrc app dev</code> serves it.</p>\n" +
+			"<!-- This directory is made by the build of the frontend: edit the files of the frontend itself, not these. -->\n")?
+	return Ok(true)
+}
+
+// newTitle checks that a new project can be made in dir (a folder that does not exist yet or is empty) and gives its
+// name: the name of the folder.
+private func newTitle(dir string) Result<string, string> {
+	title := path.base(dir)
+	if !NAME.matches(title) {
+		return Err("\"" + title + "\" cannot be a project name. Use letters, digits, spaces, dots, dashes and underscores, starting with a letter or digit")
+	}
+	if os.isDir(dir) && os.listDir(dir)?.len() > 0 {
+		return Err("the folder \"" + dir + "\" already has files in it. Choose a new name, or use Open for an existing project")
+	}
+	return Ok(title)
+}
+
+// programName is the name of the program of a project called title: lower case, without spaces.
+private func programName(title string) string {
+	program := strings.trimChars(NOT_PROGRAM.replace(strings.lower(title), "-"), "-")
+	if program == "" {
+		return "app"
+	}
+	return program
+}
+
+// ---------- save as ----------
+
+// SKIP are folders that are not copied by Save As: they are made again by npm install and cgrc app build.
+const SKIP = []string{".git", "node_modules", "build"}
+
+// copyAs copies the project at from to dir, which must not exist yet or be empty, and gives the name of the copy (the
+// name of the folder). Everything is copied (the handlers and other code too) except what is made again (SKIP, and the
+// program built by cgrc app dev). The copy gets its own name: in app.json, its .gui file, the window of the frontend,
+// .gitignore, README.md and the comment at the top of main.cgr. Save then writes the design into it.
+func copyAs(from, dir string) Result<string, string> {
+	from = slashes(from)
+	dir = slashes(dir)
+	if dir == from || strings.hasPrefix(strings.lower(dir) + "/", strings.lower(from) + "/") {
+		return Err("the copy cannot go inside the project itself. Choose a folder outside \"" + from + "\"")
+	}
+	title := newTitle(dir)?
+	program := programName(title)
+	oldTitle := name(from)?
+	oldGUI := path.base(guiPath(from)?)
+	text := os.readFile(path.join(from, "app.json"))?
+	cfg := json.decode<AppConfig>(text) else err {
+		return Err("app.json in \"" + from + "\" is not valid: " + err)
+	}
+	oldProgram := cfg.name
+
+	os.mkdirAll(dir)?
+	files := os.walk(from)?
+	for _, p := range files {
+		rel := strings.trimPrefix(p, from + "/")
+		if skipped(rel, oldProgram) {
+			continue
+		}
+		target := path.join(dir, rel)
+		if os.isDir(p) {
+			os.mkdirAll(target)?
+		} else if !os.isLink(p) {
+			os.copy(p, target)?
+		}
+	}
+
+	// app.json: the new name and title, and the description if it is still the one of a new project.
+	cfgv := json.parse(text)?
+	cfgv.set("name", json.str(program)).set("title", json.str(title))
+	if cfgv.get("description").stringOr("") == oldTitle + ", made with cgr and cgr GUI Designer" {
+		cfgv.set("description", json.str(title + ", made with cgr and cgr GUI Designer"))
+	}
+	os.writeFile(path.join(dir, "app.json"), cfgv.pretty() + "\n")?
+
+	// The design file is named after the project.
+	newGUI := guiFileName(title)
+	if oldGUI != newGUI && os.exists(path.join(dir, oldGUI)) {
+		os.rename(path.join(dir, oldGUI), path.join(dir, newGUI))?
+	}
+
+	rewrite(path.join(dir, "frontend/package.json"), func(s string) string {
+		return strings.replace(s, "\"" + oldProgram + "-frontend\"", "\"" + program + "-frontend\"")
+	})?
+	rewrite(path.join(dir, "frontend/index.html"), func(s string) string {
+		return strings.replace(s, "<title>" + oldTitle + "</title>", "<title>" + title + "</title>")
+	})?
+	rewrite(path.join(dir, ".gitignore"), func(s string) string {
+		var out []string
+		for _, line := range strings.split(s, "\n") {
+			if line == "/" + oldProgram {
+				line = "/" + program
+			} else if line == "/" + oldProgram + ".exe" {
+				line = "/" + program + ".exe"
+			}
+			out.append(line)
+		}
+		return strings.join(out, "\n")
+	})?
+	rewrite(path.join(dir, "README.md"), func(s string) string {
+		if strings.hasPrefix(s, "# " + oldTitle + "\n") {
+			s = "# " + title + s[(2 + oldTitle.len())..]
+		}
+		return strings.replace(s, "`" + oldGUI + "`", "`" + newGUI + "`")
+	})?
+	rewrite(path.join(dir, "main.cgr"), func(s string) string {
+		if strings.hasPrefix(s, "// " + oldTitle + ":") {
+			s = "// " + title + s[(3 + oldTitle.len())..]
+		}
+		return strings.replace(s, "designed in " + oldGUI + ".", "designed in " + newGUI + ".")
+	})?
+	return Ok(title)
+}
+
+// skipped reports whether the file or folder rel (relative to the project) is left out of a copy.
+private func skipped(rel, program string) bool {
+	for _, part := range strings.split(rel, "/") {
+		for _, s := range SKIP {
+			if part == s {
+				return true
+			}
+		}
+	}
+	return program != "" && (rel == program || rel == program + ".exe")
+}
+
+// slashes gives p cleaned and with / for \, as the paths of the module path (a native dialog on Windows gives \).
+private func slashes(p string) string {
+	return path.clean(strings.replace(p, "\\", "/"))
+}
+
+// guiFileName is the name of the design file of a project called title.
+private func guiFileName(title string) string {
+	base := strings.trimChars(NOT_FILE_NAME.replace(title, "-"), " .")
+	if base == "" {
+		base = "app"
+	}
+	return base + GUI_EXT
+}
+
+// rewrite changes the text file p with change, if it exists.
+private func rewrite(p string, change func(string) string) Result<bool, string> {
+	if !os.exists(p) {
+		return Ok(false)
+	}
+	text := os.readFile(p)?
+	changed := change(text)
+	if changed != text {
+		os.writeFile(p, changed)?
+	}
+	return Ok(true)
+}
+
+// ---------- the icon ----------
+
+// ICON is the icon of a project: of its window (gui/gui.cgr sets it when the GUI is attached) and of the program that
+// cgrc app build makes.
+const ICON = "appicon.png"
+
+// PNG_SIGNATURE starts every PNG file.
+const PNG_SIGNATURE = []byte{137, 80, 78, 71, 13, 10, 26, 10}
+
+// isPNG reports whether data starts as a PNG file.
+func isPNG(data []byte) bool {
+	if data.len() < PNG_SIGNATURE.len() {
+		return false
+	}
+	for i, b := range PNG_SIGNATURE {
+		if data[i] != b {
+			return false
+		}
+	}
+	return true
+}
+
+// iconURL gives the icon of the project at dir as a data: URL, for an <img>; "" if it has none.
+func iconURL(dir string) string {
+	data := os.readBytes(path.join(dir, ICON)) else {
+		return ""
+	}
+	return "data:image/png;base64," + base64.encode(data)
+}
+
+// setIcon makes the PNG image in file the icon of the project at dir. An appicon.ico of the project (which cgrc app
+// build would use instead) is renamed to appicon.ico.old. It gives a note for the user, "" if there is nothing to say.
+func setIcon(dir, file string) Result<string, string> {
+	data := os.readBytes(file)?
+	if !isPNG(data) {
+		return Err("\"" + path.base(file) + "\" is not a PNG image. The icon must be a PNG, at best square and 256 by 256 pixels")
+	}
+	os.writeBytes(path.join(dir, ICON), data)?
+	ico := path.join(dir, "appicon.ico")
+	if !os.exists(ico) {
+		return Ok("")
+	}
+	old := ico + ".old"
+	if os.exists(old) {
+		os.remove(old)?
+	}
+	os.rename(ico, old)?
+	return Ok("appicon.ico was renamed to appicon.ico.old, so the new icon is also the icon of the built program")
+}

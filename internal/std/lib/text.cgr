@@ -1,0 +1,155 @@
+// text: messages in the language of the user of the program.
+//
+// The standard library takes the messages it returns (errors in a Result, month and day names) from tables per
+// language: internal/std/lang/<language>.txt, built into the compiler. English is the default; the language is taken
+// from the environment (CGR_LANG, which only cgr programs read, else LC_ALL, LC_MESSAGES or LANG, e.g. nl_NL.UTF-8) and
+// can be changed with text.setLanguage("nl").
+// A language without a table, or an id that is missing from a table, falls back to English.
+//
+// Messages written by the compiler and the runtime for the programmer (compile errors, panics) are always English.
+//
+// A program can have translation tables of its own: translations/<language>.txt next to the main file, with lines
+// "source" = "translation". The compiler replaces every string literal of the program that has a translation in some
+// table with a call of literal(i, s), which gives the translation in the current language, otherwise the English one,
+// otherwise s itself. Strings used
+// as data (compared, case values, map keys, arguments of the standard library, ...) and strings between backquotes
+// are never translated.
+
+// get returns the message with this id in the current language.
+func get(id string) string {
+	var none map<string, string>
+	return format(id, none)
+}
+
+// format returns the message with this id in the current language, with every {name} replaced by args[name].
+func format(id string, args map<string, string>) string {
+	switch lookup(current(), id) {
+	case Some(t):
+		return fill(t, args)
+	case None:
+	}
+	switch lookup(0, id) {
+	case Some(t):
+		return fill(t, args)
+	case None:
+	}
+	return id
+}
+
+// language returns the code of the current language, e.g. "en" or "nl".
+func language() string {
+	return codes()[current()]
+}
+
+// languages returns the codes of all languages that have a table.
+func languages() []string {
+	return codes()
+}
+
+// setLanguage makes code ("en", "nl", or a locale like "nl_BE.UTF-8") the current language; false if there is no
+// table for it (then nothing changes).
+func setLanguage(code string) bool {
+	i := find(code)
+	if i < 0 {
+		return false
+	}
+	storeLanguage(i)
+	return true
+}
+
+// translate returns the translation of s in the current language if the program has one, otherwise s itself. String
+// literals are translated automatically; translate is for strings from elsewhere, such as a constant or a variable.
+func translate(s string) string {
+	i := progIndex(s)
+	if i < 0 {
+		return s
+	}
+	return literal(i, s)
+}
+
+// literal: the compiler replaces a string literal of the program that has a translation (number i) with literal(i, s).
+// Without a translation in the current language, the English table is tried (the program is written in English, and
+// that table holds the strings that must differ from the source, like "string(rope)" = "string"), then s itself.
+private func literal(i int, s string) string {
+	lang := current()
+	switch progLookup(lang, i) {
+	case Some(t):
+		return t
+	case None:
+	}
+	if lang != 0 {
+		switch progLookup(0, i) {
+		case Some(t):
+			return t
+		case None:
+		}
+	}
+	return s
+}
+
+private func current() int {
+	i := storedLanguage()
+	if i < 0 {
+		i = find(envLanguage())
+		if i < 0 {
+			i = 0
+		}
+		storeLanguage(i)
+	}
+	return i
+}
+
+// find returns the index of the language of a code or locale ("nl", "nl_NL.UTF-8", "NL"), or -1.
+private func find(code string) int {
+	c := ""
+	for ch := range code {
+		if ch == '_' || ch == '.' || ch == '-' || ch == '@' {
+			break
+		}
+		c += string(ch)
+	}
+	c = strings.lower(c)
+	for i, k := range codes() {
+		if k == c {
+			return i
+		}
+	}
+	return -1
+}
+
+// fill replaces every {name} in t by args[name]; an unknown name stays as it is. The first argument of fill is
+// translated like an ordinary string: text.fill("{n} files found", map<string, string>{"n": strings.itoa(n)}).
+func fill(t string, args map<string, string>) string {
+	if args.len() == 0 {
+		return t
+	}
+	s := ""
+	i := 0
+	n := t.len()
+	for i < n {
+		c := t[i]
+		if c == '{' {
+			j := i + 1
+			name := ""
+			for j < n && t[j] != '}' {
+				name += string(t[j])
+				j++
+			}
+			if j < n && args.has(name) {
+				s += args[name]
+				i = j + 1
+				continue
+			}
+		}
+		s += string(c)
+		i++
+	}
+	return s
+}
+
+// Written in C: the current language (shared by all workers) and the language of the environment.
+private func storedLanguage() int
+private func storeLanguage(i int)
+private func envLanguage() string
+
+// TABLES

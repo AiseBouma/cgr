@@ -1,0 +1,12 @@
+// embed: files that become part of the program when it is compiled, so the executable needs nothing next to it.
+//
+//	logo := embed.file("logo.png")          // []byte
+//	help := embed.text("help.txt")          // string (the file must be UTF-8)
+//	site := embed.dir("frontend")           // map<string, []byte>: "index.html", "css/app.css", ...
+//
+// The path is a string constant, relative to the directory of the source file that contains the call. embed.dir takes
+// every file below the directory (names with /, sorted), except names that start with a dot. The compiler reads the
+// files: a missing one is a compile error, and a change needs a new build. Every call gives a new copy of the data.
+
+// sysBlob gives embedded file number k (the compiler writes the calls; do not use it yourself).
+func sysBlob(k int) []byte

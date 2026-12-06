@@ -1,0 +1,41 @@
+// Structs are heap objects. Run with CGR_TRACE=1 to see that nothing is alive any more at the end.
+// Every variable gets a default value right away: `var alias Point` is a Point with x = 0 and y = 0.
+type Point struct {
+	x int
+	y int
+}
+
+type Line struct {
+	from Point
+	to   Point
+}
+
+func newLine(x1, y1, x2, y2 int) Line {
+	return Line{from: Point{x: x1, y: y1}, to: Point{x: x2, y: y2}}
+}
+
+func shift(p Point, dx int) {
+	p.x = p.x + dx // p refers to the same object as the caller
+}
+
+func main() {
+	l := Some(newLine(0, 0, 3, 4)) // Option<Line>
+	var alias Point                // a new Point with default values...
+	switch l {
+	case Some(line):
+		alias = line.to // ...that is replaced here: the first one disappears right away
+	case None:
+	}
+	shift(alias, 10)
+	switch l {
+	case Some(line):
+		println("to:", line.to.x, line.to.y)
+	case None:
+	}
+
+	l = None // the Line is freed; from too, but to stays alive through alias
+	println("alias still alive:", alias.x, alias.y)
+
+	var empty Point
+	println("empty:", empty.x, empty.y)
+}

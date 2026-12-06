@@ -1,0 +1,14 @@
+ 3 crates 1 -> 2
+12 crates 9 -> 4
+bad line: expected "from" at column 8, found "form 1 to 2"
+bad line: expected a number at column 6, found "x from 1 to 2"
+[{ann 2 -18} {bob -4 7}]
+6 true Z 2500 200 18446744073709551615 255
+[hello world]
+skipped: expected a word at column 4, found the end of the text
+Err(unexpected text at column 5, found "3")
+Err(the number does not fit in a byte (0..255) at column 3, found "300") 200
+Err(the number does not fit at column 1, found "99999999999999999999")
+Err(expected a number at column 1, found the end of the text)
+Ok(1) 50
+stdin: Err(end of input)

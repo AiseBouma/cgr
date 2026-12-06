@@ -1,0 +1,100 @@
+// logging: messages about what a program does, with a level and the time, on stderr or in a file. (The module is
+// called logging because log is the logarithm of math.)
+//
+//	logging.info("listening on port " + strings.itoa(port))
+//	logging.warn(fmt.sprintf("slow request: %d ms", ms))
+//	logging.setLevel("debug")?       // or the environment variable CGR_LOG=debug
+//	logging.toFile("app.log")?
+//
+// A line is "2026-11-23 17:40:01.123 INFO  listening on port 8080" (local time). Only messages of the level and
+// above are written: debug < info < warn < error; "off" writes nothing. The level starts as CGR_LOG, else "info".
+// The level and the output are one setting for the whole program, also for its workers; lines of several workers do
+// not mix.
+
+// debug writes msg at level debug (details for finding a problem; not written by default).
+func debug(msg string) {
+	write(0, msg)
+}
+
+// info writes msg at level info.
+func info(msg string) {
+	write(1, msg)
+}
+
+// warn writes msg at level warn.
+func warn(msg string) {
+	write(2, msg)
+}
+
+// error writes msg at level error.
+func error(msg string) {
+	write(3, msg)
+}
+
+// fatal writes msg at level error and stops the program with exit code 1.
+func fatal(msg string) {
+	sysWrite(3, msg)
+	os.exit(1)
+}
+
+// enabled reports whether messages of level are written now: to skip building a message that costs much.
+func enabled(level string) bool {
+	return levelOf(level) >= sysLevel()
+}
+
+// setLevel sets the lowest level that is written: "debug", "info", "warn", "error" or "off".
+func setLevel(level string) Result<bool, string> {
+	l := levelOf(level)
+	if l < 0 {
+		return Err("logging: the level is debug, info, warn, error or off, not \"" + level + "\"")
+	}
+	sysSetLevel(l)
+	return Ok(true)
+}
+
+// level gives the lowest level that is written.
+func level() string {
+	return []string{"debug", "info", "warn", "error", "off"} [sysLevel()]
+}
+
+// toFile writes the messages from now on to the end of the file at path (made when it is not there).
+func toFile(path string) Result<bool, string> {
+	os.appendFile(path, "")? // (the error says why, in the language of the user)
+	if e := sysOutput(path); e != 0 {
+		return Err("logging: cannot write to \"" + path + "\"")
+	}
+	return Ok(true)
+}
+
+// toStderr writes the messages from now on to stderr again.
+func toStderr() {
+	sysOutput("")
+}
+
+private func write(level int, msg string) {
+	if level >= sysLevel() {
+		sysWrite(level, msg)
+	}
+}
+
+private func levelOf(name string) int {
+	switch name {
+	case "debug":
+		return 0
+	case "info":
+		return 1
+	case "warn":
+		return 2
+	case "error":
+		return 3
+	case "off":
+		return 4
+	}
+	return -1
+}
+
+// Written in C (in the runtime).
+private func sysLevel() int
+private func sysSetLevel(level int)
+private func sysWrite(level int, msg string)
+private func sysOutput(path string) int

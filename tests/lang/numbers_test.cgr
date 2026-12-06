@@ -1,0 +1,390 @@
+// Arithmetic on int, uint, byte and float against the vectors in testdata (made by Go with the rules of cgr: go run
+// ./gen), and the corners: overflow, division by zero, MIN / -1, shifts, conversions, constants.
+
+// cases reads a vector file: op a b want.
+func cases(t testing.T, file string) [][]string {
+	text := os.readFile("testdata/" + file) else err {
+		t.fatal(err)
+		return [][]string{}
+	}
+	out := [][]string{}
+	for _, l := range strings.lines(text) {
+		if l != "" {
+			out.append(strings.fields(l))
+		}
+	}
+	if out.len() < 1000 {
+		t.fatalf("%s: only %d cases", file, out.len())
+	}
+	return out
+}
+
+func toInt(s string) int {
+	return strings.atoi(s).or(424242)
+}
+
+func toUint(s string) uint {
+	return strings.atou(s).or(uint(424242))
+}
+
+func toFloat(s string) float {
+	zero := 0.0
+	switch s {
+	case "nan":
+		return zero / zero
+	case "inf":
+		return 1.0 / zero
+	case "-inf":
+		return -1.0 / zero
+	case "-0":
+		return -zero
+	}
+	return strings.atof(s).or(424242.0)
+}
+
+// intOp computes an operation; panics stay panics (checked in a copy of the process).
+func intOp(op string, a, b int) string {
+	switch op {
+	case "+":
+		return strings.itoa(a + b)
+	case "-":
+		return strings.itoa(a - b)
+	case "*":
+		return strings.itoa(a * b)
+	case "/":
+		return strings.itoa(a / b)
+	case "%":
+		return strings.itoa(a % b)
+	case "&":
+		return strings.itoa(a & b)
+	case "|":
+		return strings.itoa(a | b)
+	case "^":
+		return strings.itoa(a ^ b)
+	case "&^":
+		return strings.itoa(a &^ b)
+	case "<<":
+		return strings.itoa(a << b)
+	case ">>":
+		return strings.itoa(a >> b)
+	case "<":
+		return fmt.sprintf("%v", a < b)
+	case "==":
+		return fmt.sprintf("%v", a == b)
+	case "neg":
+		return strings.itoa(-a)
+	case "not":
+		return strings.itoa(^a)
+	}
+	return "?" + op
+}
+
+func testIntVectors(t testing.T) {
+	bad := 0
+	for _, c := range cases(t, "ints.txt") {
+		a, b := toInt(c[1]), toInt(c[2])
+		if c[3] == "panic" {
+			if bad < 20 && testing.catch(func() {
+				println(intOp(c[0], a, b))
+			}).isNone() {
+				t.errorf("%d %s %d: no panic", a, c[0], b)
+				bad++
+			}
+			continue
+		}
+		if got := intOp(c[0], a, b); got != c[3] {
+			t.errorf("%d %s %d = %s, want %s", a, c[0], b, got, c[3])
+			bad++
+			if bad > 20 {
+				t.fatal("too many")
+			}
+		}
+	}
+}
+
+func uintOp(op string, a, b uint) string {
+	switch op {
+	case "+":
+		return strings.utoa(a + b)
+	case "-":
+		return strings.utoa(a - b)
+	case "*":
+		return strings.utoa(a * b)
+	case "/":
+		return strings.utoa(a / b)
+	case "%":
+		return strings.utoa(a % b)
+	case "&":
+		return strings.utoa(a & b)
+	case "|":
+		return strings.utoa(a | b)
+	case "^":
+		return strings.utoa(a ^ b)
+	case "<<":
+		return strings.utoa(a << b)
+	case ">>":
+		return strings.utoa(a >> b)
+	case "<":
+		return fmt.sprintf("%v", a < b)
+	case "not":
+		return strings.utoa(^a)
+	}
+	return "?" + op
+}
+
+func testUintVectors(t testing.T) {
+	bad := 0
+	for _, c := range cases(t, "uints.txt") {
+		a, b := toUint(c[1]), toUint(c[2])
+		if c[3] == "panic" {
+			if testing.catch(func() {
+				println(uintOp(c[0], a, b))
+			}).isNone() {
+				t.errorf("%v %s %v: no panic", a, c[0], b)
+			}
+			continue
+		}
+		if got := uintOp(c[0], a, b); got != c[3] {
+			t.errorf("%v %s %v = %s, want %s", a, c[0], b, got, c[3])
+			bad++
+			if bad > 20 {
+				t.fatal("too many")
+			}
+		}
+	}
+}
+
+func byteOp(op string, a, b byte) string {
+	switch op {
+	case "+":
+		return fmt.sprintf("%v", int(a + b))
+	case "-":
+		return fmt.sprintf("%v", int(a - b))
+	case "*":
+		return fmt.sprintf("%v", int(a * b))
+	case "/":
+		return fmt.sprintf("%v", int(a / b))
+	case "%":
+		return fmt.sprintf("%v", int(a % b))
+	case "&":
+		return fmt.sprintf("%v", int(a & b))
+	case "|":
+		return fmt.sprintf("%v", int(a | b))
+	case "^":
+		return fmt.sprintf("%v", int(a ^ b))
+	case "<<":
+		return fmt.sprintf("%v", int(a << b))
+	case ">>":
+		return fmt.sprintf("%v", int(a >> b))
+	case "<":
+		return fmt.sprintf("%v", a < b)
+	case "not":
+		return fmt.sprintf("%v", int(^a))
+	}
+	return "?" + op
+}
+
+func testByteVectors(t testing.T) {
+	bad := 0
+	for _, c := range cases(t, "bytes.txt") {
+		a, b := byte(toInt(c[1])), byte(toInt(c[2]))
+		if c[3] == "panic" {
+			if testing.catch(func() {
+				println(byteOp(c[0], a, b))
+			}).isNone() {
+				t.errorf("%v %s %v: no panic", a, c[0], b)
+			}
+			continue
+		}
+		if got := byteOp(c[0], a, b); got != c[3] {
+			t.errorf("byte %v %s %v = %s, want %s", int(a), c[0], int(b), got, c[3])
+			bad++
+			if bad > 20 {
+				t.fatal("too many")
+			}
+		}
+	}
+}
+
+func floatOp(op string, a, b float, sa string) string {
+	switch op {
+	case "+":
+		return fmt.sprintf("%v", a + b)
+	case "-":
+		return fmt.sprintf("%v", a - b)
+	case "*":
+		return fmt.sprintf("%v", a * b)
+	case "/":
+		return fmt.sprintf("%v", a / b)
+	case "<":
+		return fmt.sprintf("%v", a < b)
+	case "==":
+		return fmt.sprintf("%v", a == b)
+	case "show":
+		return fmt.sprintf("%v", a)
+	case "int":
+		return strings.itoa(int(a))
+	case "neg":
+		return fmt.sprintf("%v", -a)
+	case "float":
+		return fmt.sprintf("%v", float(toInt(sa)))
+	}
+	return "?" + op
+}
+
+func testFloatVectors(t testing.T) {
+	bad := 0
+	for _, c := range cases(t, "floats.txt") {
+		a, b := toFloat(c[1]), toFloat(c[2])
+		if got := floatOp(c[0], a, b, c[1]); got != c[3] {
+			t.errorf("%s %s %s = %s, want %s", c[1], c[0], c[2], got, c[3])
+			bad++
+			if bad > 30 {
+				t.fatal("too many")
+			}
+		}
+		// println shows the same as %v
+		if c[0] == "show" && fmt.sprintf("%v", a) != c[3] {
+			t.errorf("%%v of %s", c[1])
+		}
+	}
+}
+
+// A float read back from its shortest text is the same float.
+func testFloatRoundTrip(t testing.T) {
+	bad := 0
+	for _, c := range cases(t, "floats.txt") {
+		a := toFloat(c[1])
+		if a != a || a - a != 0.0 {
+			continue // NaN, infinities
+		}
+		for _, text := range []string{fmt.sprintf("%v", a), strings.ftoa(a)} {
+			back := strings.atof(text) else err {
+				t.errorf("%s: %s", text, err)
+				bad++
+				continue
+			}
+			if back != a {
+				t.errorf("%s (%s) reads back as %v", c[1], text, back)
+				bad++
+			}
+		}
+		if bad > 20 {
+			t.fatal("too many")
+		}
+	}
+}
+
+func testIntLimits(t testing.T) {
+	max := math.MAX_INT
+	min := math.MIN_INT
+	if max + 1 != min || min - 1 != max || -min != min || max * 2 != -2 {
+		t.error("wrap around")
+	}
+	// MIN / -1 and MIN % -1: no crash (C would trap)
+	m1 := -1
+	if min / m1 != min {
+		t.errorf("MIN / -1 = %d", min / m1)
+	}
+	if min % m1 != 0 {
+		t.errorf("MIN %% -1 = %d", min % m1)
+	}
+	t.panicsWith(func() {
+		zero := 0
+		println(1 / zero)
+	}, "division by zero")
+	t.panicsWith(func() {
+		zero := 0
+		println(1 % zero)
+	}, "division by zero")
+	t.panicsWith(func() {
+		zero := uint(0)
+		println(uint(1) / zero)
+	}, "division by zero")
+	t.panics(func() {
+		n := -1
+		println(1 << n)
+	})
+	// truncation toward zero
+	got := []int{7 / 2, -7 / 2, 7 / -2, -7 / -2, 7 % 3, -7 % 3, 7 % -3, -7 % -3}
+	if fmt.sprintf("%v", got) != "[3 -3 -3 3 1 -1 1 -1]" {
+		t.errorf("truncation: %v", got)
+	}
+	// shifts of 64 and more
+	s := 64
+	if 1 << s != 0 || -1 >> s != -1 || 5 >> s != 0 || (1 << 63) >> 63 != -1 {
+		t.error("shifts of 64")
+	}
+	big := 1000
+	if 1 << big != 0 || uint(1) << big != uint(0) || byte(1) << 8 != byte(0) {
+		t.error("shifts of 1000")
+	}
+	if ^uint(0) != uint(18446744073709551615) || ^uint(0) >> 63 != uint(1) {
+		t.error("uint max")
+	}
+}
+
+func testConversions(t testing.T) {
+	zero := 0.0
+	nan := zero / zero
+	inf := 1.0 / zero
+	got := []int{int(2.5), int(-2.5), int(2.4999), int(0.5), int(-0.5), int(1e30), int(-1e30), int(inf), int(-inf), int(nan)}
+	want := "[3 -3 2 1 -1 9223372036854775807 -9223372036854775808 9223372036854775807 -9223372036854775808 0]"
+	if fmt.sprintf("%v", got) != want {
+		t.errorf("int(float): %v", got)
+	}
+	us := []uint{uint(-1.0), uint(2.5), uint(1e30), uint(-5)}
+	if fmt.sprintf("%v", us) != "[0 3 18446744073709551615 18446744073709551611]" {
+		t.errorf("uint(...): %v", us)
+	}
+	n256 := 256
+	m1 := -1
+	bs := []int{int(byte(n256)), int(byte(m1)), int(byte(300.0)), int(byte('é'))}
+	if fmt.sprintf("%v", bs) != "[0 255 44 233]" {
+		t.errorf("byte(...): %v", bs)
+	}
+	if int(uint(18446744073709551615)) != -1 || uint(-1) != ^uint(0) {
+		t.error("int <-> uint")
+	}
+	if float(math.MAX_INT) != 9223372036854775807.0 || float(uint(18446744073709551615)) != 18446744073709551615.0 {
+		t.error("float of large integers")
+	}
+	cs := []int{int(char(65)), int(char(-1)), int(char(0x110000)), int(char(0xD800)), int('€')}
+	if fmt.sprintf("%v", cs) != "[65 65533 65533 65533 8364]" {
+		t.errorf("char(...): %v", cs)
+	}
+	if string(char(0x1F600)) != "😀" || string([]char{'a', 'é', '😀'}) != "aé😀" || string([]byte{0xff, 0x41}) != "\u{FFFD}A" {
+		t.error("string(...)")
+	}
+	// negative zero, NaN
+	nz := -zero
+	if fmt.sprintf("%v %v %v %v", nz, nan, inf, -inf) != "-0 NaN +Inf -Inf" {
+		t.errorf("specials: %v %v %v %v", nz, nan, inf, -inf)
+	}
+	if nan == nan || !(nan != nan) || nan < 1.0 || nan > 1.0 {
+		t.error("NaN compares")
+	}
+}
+
+func testConstants(t testing.T) {
+	// constants follow the rules of int (they wrap), so 1 << 63 is MIN_INT: for a uint write the number itself
+	const A = 1 << 62
+	const B = A * 2
+	if B != math.MIN_INT {
+		t.errorf("1 << 63 as a constant: %d", B)
+	}
+	var f float = 1
+	var b byte = 200
+	var u uint = 9223372036854775808
+	if f != 1.0 || int(b) != 200 || u != uint(9223372036854775808) {
+		t.error("untyped constants")
+	}
+	const C = 7 / 2
+	const D = -7 % 3
+	if C != 3 || D != -1 {
+		t.errorf("constant division: %d %d", C, D)
+	}
+	if 0x7fff_ffff_ffff_ffff != math.MAX_INT || 0b1010 != 10 || 1_000_000 != 1000000 {
+		t.error("literals")
+	}
+}

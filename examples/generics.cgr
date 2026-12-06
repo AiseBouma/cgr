@@ -1,0 +1,103 @@
+// Generic types and functions: written once, used with any type. The compiler makes a copy per combination of type
+// arguments and checks it with those types filled in.
+
+// A queue for any element type.
+type Queue<T> struct {
+	items []T
+	head  int
+}
+
+func (q Queue<T>) put(x T) {
+	q.items.append(x)
+}
+
+func (q Queue<T>) take() Option<T> {
+	if q.head == q.items.len() {
+		return None
+	}
+	x := q.items[q.head]
+	q.head++
+	return Some(x)
+}
+
+func (q Queue<T>) len() int { return q.items.len() - q.head }
+
+// A key with a value, for any two types.
+type Entry<K, V> struct {
+	key   K
+	value V
+}
+
+// The largest element: works for every type with <.
+func largest<T>(xs []T) Option<T> {
+	if xs.len() == 0 {
+		return None
+	}
+	best := xs[0]
+	for _, x := range xs {
+		if best < x {
+			best = x
+		}
+	}
+	return Some(best)
+}
+
+// Apply f to every element.
+func transform<T, U>(xs []T, f func(T) U) []U {
+	out := []U{}
+	for _, x := range xs {
+		out.append(f(x))
+	}
+	return out
+}
+
+func filter<T>(xs []T, keep func(T) bool) []T {
+	out := []T{}
+	for _, x := range xs {
+		if keep(x) {
+			out.append(x)
+		}
+	}
+	return out
+}
+
+func show<T>(o Option<T>) string {
+	switch o {
+	case Some(x):
+		return json.encode(x)
+	case None:
+		return "none"
+	}
+}
+
+// A type argument that cannot be inferred from the arguments must be given: empty<int>().
+func empty<T>() Option<T> { return None }
+
+func square(x int) int                     { return x * x }
+func isEven(x int) bool                    { return x % 2 == 0 }
+func describe(e Entry<string, int>) string { return e.key + "=" + strings.itoa(e.value) }
+
+func main() {
+	q := Queue<string>{}
+	q.put("first")
+	q.put("second")
+	println(q.len(), show(q.take()), show(q.take()), show(q.take()))
+
+	jobs := Queue<Entry<string, int>>{}
+	jobs.put(Entry<string, int>{key: "a", value: 1})
+	jobs.put(Entry<string, int>{key: "b", value: 2})
+	for jobs.len() > 0 {
+		switch jobs.take() {
+		case Some(e):
+			println(describe(e))
+		case None:
+		}
+	}
+
+	println(show(largest([]int{3, 9, 2})), show(largest([]string{"pear", "apple"})), show(largest([]float{})))
+	nums := []int{1, 2, 3, 4, 5, 6}
+	println(transform(filter(nums, isEven), square))
+	println(transform([]Entry<string, int>{{key: "x", value: 7}}, describe))
+	// written out: nothing to infer T from
+	println(show(empty<Entry<string, int>>()))
+}

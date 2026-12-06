@@ -1,0 +1,31 @@
+// fmt.printf and fmt.sprintf: Go-style formatting, checked at compile time.
+import "fmt"
+
+const WIDTH = "%-6s|%5d|\n"
+
+func main() {
+	fmt.printf("stack: %d\n", 17493)
+	fmt.printf("%s has %d items (%v) %t\n", "ann", 3, 2.5, true)
+	fmt.printf(WIDTH, "ab", 42)
+	fmt.printf("[%5d] [%-5d] [%05d] [%+d] [% d] [%x] [%X] [%#x] [%o] [%#o] [%O] [%b] [%#b]\n", 42, 42, -42, 42, 42, 255, 255, 255, 8, 8, 8, 5, 5)
+	fmt.printf("[%.3d] [%8.3d] [%x] [%d]\n", 7, -7, -255, -9223372036854775807 - 1)
+	fmt.printf("[%f] [%.2f] [%8.3f] [%-8.1f|] [%e] [%E] [%g] [%.3g] [%v] [%+.1f] [%08.2f]\n", 3.14159, 3.14159, 3.14159, 2.5, 123456.789, 0.000123, 1e21, 3.14159, 0.1, 2.0, -3.5)
+	inf := 1.0 / 0.0
+	fmt.printf("[%v] [%f] [%5.1f]\n", inf, -inf, 0.0 / 0.0)
+	fmt.printf("[%s] [%10s] [%-10s|] [%.2s] [%q] [%x] [% x] [%#x] [%X]\n", "héllo", "héllo", "hé", "héllo", "a\"b\n\tc", "hé", "abc", "ab", "z")
+	fmt.printf("[%c] [%q] [%U] [%#U] [%d] [%v] [%5c|] [%q]\n", 'A', 'é', 'é', 'A', 'A', 'x', 'z', '\'')
+	fmt.printf("[%c] [%q] [%U]\n", 65, 66, 0x1F600)
+	var u uint = 18446744073709551615
+	var b byte = 200
+	fmt.printf("[%d] [%x] [%v] [%d] [%08b]\n", u, u, u, b, b)
+	fmt.printf("[%v] [%3v] [%v] [%.1f] [%q] [%v] [%v] [%x]\n", []int{1, 2, 3}, []int{4, 5}, []string{"a", "b"}, []float{1.25, 2.5}, []string{"x"}, []bool{true}, []char{'a', 'b'}, []int{255, 16})
+	bs := []byte("hi")
+	fmt.printf("[%s] [%q] [%x] [%v]\n", bs, bs, bs, bs)
+	fmt.printf("[%T] [%T] [%T] [%T] [%T]\n", 1, "s", []int{}, 2.0, bs)
+	fmt.printf("100%%\n")
+	s := fmt.sprintf("%s=%d", "x", 5)
+	println(s, s.len())
+	println(fmt.sprintf("") == "", fmt.sprintf("plain"))
+	fmt.printf("%#q %#q %+q\n", "raw`no", "raw ok", "héllo")
+	fmt.printf("%t %v %6t|\n", false, true, true)
+}

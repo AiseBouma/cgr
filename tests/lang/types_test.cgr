@@ -1,0 +1,320 @@
+// Structs (references, copy and clone with sharing and cycles), enums (recursive, switch), Option and Result (helpers,
+// short forms, ?), tuples, and printing of all of them.
+
+type Node struct {
+	value int
+	name  string
+	next  Option<Node>
+	kids  []Node
+	tags  map<string, int>
+}
+
+type Pair struct {
+	a Node
+	b Node
+}
+
+func testStructs(t testing.T) {
+	a := Node{value: 1}
+	b := a
+	b.value = 2
+	c := Node{value: 2}
+	if a.value != 2 || !sameObject(a, b) || sameObject(a, c) || a != c {
+		t.error("reference and identity")
+	}
+	var d Node
+	if d.value != 0 || d.name != "" || d.next.isSome() || d.kids.len() != 0 || d.tags.len() != 0 {
+		t.error("default value")
+	}
+	// defaults are new objects each time
+	var e1 Node
+	var e2 Node
+	e1.kids.append(Node{})
+	if e2.kids.len() != 0 {
+		t.error("defaults are shared")
+	}
+	// copy: shallow
+	a.kids.append(Node{value: 10})
+	a.tags["x"] = 1
+	s := a.copy()
+	s.value = 99
+	s.kids[0].value = 11
+	s.tags["y"] = 2
+	if a.value != 2 || a.kids[0].value != 11 || a.tags.len() != 2 {
+		t.errorf("copy: %v", a)
+	}
+	// clone: deep
+	k := a.clone()
+	k.kids[0].value = 12
+	k.tags["z"] = 3
+	k.kids.append(Node{})
+	if a.kids[0].value != 11 || a.tags.len() != 2 || a.kids.len() != 1 {
+		t.errorf("clone: %v", a)
+	}
+}
+
+func testCloneShape(t testing.T) {
+	// sharing is kept
+	shared := Node{value: 5}
+	p := Pair{a: shared, b: shared}
+	q := p.clone()
+	if !sameObject(q.a, q.b) || sameObject(q.a, shared) {
+		t.error("a shared object stays shared in the clone")
+	}
+	q.a.value = 6
+	if q.b.value != 6 || shared.value != 5 {
+		t.error("clone sharing")
+	}
+	// a cycle becomes a cycle of new objects
+	x := Node{value: 1}
+	y := Node{value: 2, next: Some(x)}
+	x.next = Some(y)
+	cx := x.clone()
+	cy := cx.next.or(Node{})
+	back := cy.next.or(Node{})
+	if !sameObject(back, cx) || sameObject(cy, y) || sameObject(cx, x) || cy.value != 2 || cx != x {
+		t.error("clone of a cycle")
+	}
+	// a long list (clone must not recurse too deeply)
+	head := Node{value: 0}
+	cur := head
+	for i := 1; i < 200000; i++ {
+		n := Node{value: i}
+		cur.next = Some(n)
+		cur = n
+	}
+	c := head.clone()
+	n := 0
+	sum := 0
+	var at Option<Node> = Some(c)
+	for node := at {
+		n++
+		sum += node.value
+		at = node.next
+	}
+	if n != 200000 || sum != 199999 * 100000 {
+		t.errorf("clone of a long list: %d", n)
+	}
+	// printing a cycle is cut off
+	text := fmt.sprintf("%v", x)
+	if !strings.contains(text, "...") {
+		t.errorf("print of a cycle: %s", text[..math.min(200, text.len())])
+	}
+}
+
+type Expr enum {
+	Num(n int)
+	Add(a, b Expr)
+	Mul(a, b Expr)
+	Neg(e Expr)
+	Var(name string)
+}
+
+func eval(e Expr, env map<string, int>) int {
+	switch e {
+	case Num(n):
+		return n
+	case Add(a, b):
+		return eval(a, env) + eval(b, env)
+	case Mul(a, b):
+		return eval(a, env) * eval(b, env)
+	case Neg(x):
+		return -eval(x, env)
+	case Var(name):
+		return env.get(name).or(0)
+	}
+}
+
+type Dir enum {
+	North
+	East
+	South
+	West
+}
+
+func testEnums(t testing.T) {
+	e := Expr.Add(Expr.Num(2), Expr.Mul(Expr.Num(3), Expr.Neg(Expr.Var("x"))))
+	if eval(e, map<string, int>{"x": 4}) != -10 || fmt.sprintf("%v", e) != "Add(Num(2), Mul(Num(3), Neg(Var(x))))" {
+		t.errorf("expr: %v", e)
+	}
+	var def Expr
+	if fmt.sprintf("%v", def) != "Num(0)" {
+		t.errorf("default: %v", def)
+	}
+	var d Dir
+	if d != Dir.North || Dir.East == Dir.West || fmt.sprintf("%v", Dir.South) != "South" {
+		t.error("plain enum")
+	}
+	// a deep expression (built in a loop, evaluated recursively)
+	deep := Expr.Num(0)
+	for i := 1; i <= 2000; i++ { // (eval recurses: deep, but within a stack also under AddressSanitizer)
+		deep = Expr.Add(deep, Expr.Num(1))
+	}
+	if eval(deep, map<string, int>{}) != 2000 {
+		t.error("deep")
+	}
+	// several variants in one case, default
+	n := 0
+	for _, x := range []Expr{Expr.Num(1), Expr.Var("a"), Expr.Neg(Expr.Num(1))} {
+		switch x {
+		case Num(_), Var(_):
+			n += 1
+		default:
+			n += 10
+		}
+	}
+	if n != 12 {
+		t.errorf("cases: %d", n)
+	}
+	// enums in maps, arrays, JSON
+	m := map<string, Dir>{"a": Dir.West}
+	ds := []Dir{Dir.North, Dir.West}
+	if m["a"] != Dir.West || ds[1] != Dir.West {
+		t.error("in containers")
+	}
+}
+
+func half(n int) Option<int> {
+	if n % 2 != 0 {
+		return None
+	}
+	return Some(n / 2)
+}
+
+func quarter(n int) Option<int> {
+	h := half(n)?
+	return half(h)
+}
+
+func parse(s string) Result<int, string> {
+	n := strings.atoi(s)?
+	if n < 0 {
+		return Err("negative")
+	}
+	return Ok(n)
+}
+
+func sum(xs []string) Result<int, string> {
+	total := 0
+	for _, x := range xs {
+		total += parse(x)?
+	}
+	return Ok(total)
+}
+
+func testOptionResult(t testing.T) {
+	if quarter(8) != Some(2) || quarter(6) != None || quarter(3) != None {
+		t.error("? on Option")
+	}
+	if sum([]string{"1", "2"}) != Ok(3) || sum([]string{"1", "-2"}) != Err("negative") || !sum([]string{"x"}).isErr() {
+		t.error("? on Result")
+	}
+	r := parse("5")
+	if r.ok() != Some(5) || r.err() != None || !r.isOk() || r.or(0) != 5 || parse("-1").err() != Some("negative") {
+		t.error("Result helpers")
+	}
+	var o Option<int>
+	var res Result<int, string>
+	if o != None || res != Ok(0) {
+		t.error("defaults of Option and Result")
+	}
+	// short forms
+	got := ""
+	if x := half(4) {
+		got += strings.itoa(x)
+	} else {
+		got += "none"
+	}
+	if x := half(3) {
+		got += strings.itoa(x)
+	} else {
+		got += "-none"
+	}
+	if x := parse("x") {
+		got += strings.itoa(x)
+	} else err {
+		got += "-" + err[..3]
+	}
+	n := 0
+	n = parse("z") else {
+		n = -1
+	}
+	cnt := 48
+	for v := half(cnt) {
+		cnt = v
+	}
+	if got != "2-none-not" || n != -1 || cnt != 3 {
+		t.errorf("short forms: %s %d", got, n)
+	}
+	// Option of a struct, of an array, nested Results
+	var on Option<Node> = Some(Node{value: 3})
+	var oa Option<[]int> = Some([]int{1})
+	var rr Result<Option<int>, string> = Ok(None)
+	if on.or(Node{}).value != 3 || oa.or([]int{}).len() != 1 || rr != Ok(None) {
+		t.error("Option of references")
+	}
+	// or() always evaluates its argument
+	calls := 0
+	f := func() int {
+		calls++
+		return 0
+	}
+	Some(1).or(f())
+	if calls != 1 {
+		t.error("or evaluates its argument")
+	}
+	if fmt.sprintf("%v %v %v %v", Some("a"), on, rr, parse("x")) != `Some(a) Some({3  None [] map[]}) Ok(None) Err(not an integer: "x")` {
+		t.errorf("print: %v %v %v %v", Some("a"), on, rr, parse("x"))
+	}
+}
+
+func divmod(a, b int) (int, int) {
+	return a / b, a % b
+}
+
+func swap<A, B>(t (A, B)) (B, A) {
+	return t.1, t.0
+}
+
+func testTuples(t testing.T) {
+	q, r := divmod(17, 5)
+	tp := divmod(9, 4)
+	if q != 3 || r != 2 || tp.0 != 2 || tp.1 != 1 || fmt.sprintf("%v", tp) != "(2, 1)" {
+		t.error("tuples")
+	}
+	m := map<(int, int), string>{(0, 0): "origin"}
+	m[(1, 2)] = "a"
+	if m[(1, 2)] != "a" || !m.has((0, 0)) || m.has((2, 1)) {
+		t.error("tuple keys")
+	}
+	nested := (1, ("a", true))
+	if nested.1.0 != "a" || !nested.1.1 || (1, 2) != (1, 2) || (1, 2) == (2, 1) {
+		t.error("nested")
+	}
+	sw := swap((1, "x"))
+	if sw.0 != "x" || sw.1 != 1 {
+		t.error("swap")
+	}
+	arr := [](string, int){("a", 1), ("b", 2)}
+	arr.append(("c", 3))
+	total := 0
+	for _, p := range arr {
+		total += p.1
+	}
+	if total != 6 || json.encode(arr) != `[["a",1],["b",2],["c",3]]` {
+		t.errorf("tuples in arrays: %s", json.encode(arr))
+	}
+	back := json.decode<[](string, int)>(json.encode(arr)) else err {
+		t.fatal(err)
+		return
+	}
+	if back.len() != 3 || back[2].0 != "c" {
+		t.error("JSON of tuples")
+	}
+	var x, y int
+	x, y = divmod(10, 3)
+	x, y = y, x // swap through a tuple
+	if x != 1 || y != 3 {
+		t.errorf("swap: %d %d", x, y)
+	}
+}

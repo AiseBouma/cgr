@@ -1,0 +1,10 @@
+value: 42, -9223372036854775808, 0.30000000000000004
+-246
+not an integer: "12a"
+2500
+not a number: "abc"
+[a b  c] x+y+z
+true 2 -1
+true true hi
+HELLO É hello ababab a::b::c
+1.4142135623730951 5 7 1024 2 3.141592653589793

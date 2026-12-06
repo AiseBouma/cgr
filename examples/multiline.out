@@ -1,0 +1,7 @@
+usage: grid [-v] file
+  -v   show every step
+5 3 17
+"quoted" and 	 a tab
+one line
+|
+nested in a call!

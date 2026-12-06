@@ -1,0 +1,45 @@
+type Node struct {
+	val  int
+	next Option<Node>
+	link Option<Node>
+}
+
+func nextOf(o Option<Node>) Option<Node> {
+	switch o {
+	case Some(n):
+		return n.next
+	case None:
+		return None
+	}
+}
+
+func main() {
+	first := Node{val: 0}
+	h := first
+	for i := 1; i < 1000; i++ {
+		h = Node{val: i, next: Some(h)}
+	}
+	first.next = Some(h) // ring of 1000 objects
+	p := h
+	total := 0
+	// Every round of 1000 steps changes the target of every link field (next <-> next.next),
+	// so every assignment really changes a reference.
+	for i := 0; i < 20000000; i++ {
+		if (i/1000)%2 == 0 {
+			p.link = p.next
+		} else {
+			p.link = nextOf(p.next)
+		}
+		switch p.link {
+		case Some(l):
+			total += l.val
+		case None:
+		}
+		switch p.next {
+		case Some(q):
+			p = q
+		case None:
+		}
+	}
+	println(total)
+}

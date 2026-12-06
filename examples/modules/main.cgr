@@ -1,0 +1,27 @@
+// A program with modules of its own (in subdirectories) and the standard library. An import is a path from this
+// directory, without .cgr; the module name is the last part of the path (or a name of your own in front). The standard
+// library (strings, math) needs no import; with import m "math", math gets an extra, shorter name here.
+import "geometry/shape"
+import "geometry/report"
+import "lang/words"
+import m "math"
+
+func main() {
+	c := shape.Circle{r: 1.5}
+	r := shape.square(2)
+	var empty shape.Rectangle
+	println(strings.ftoa(c.area()), r.area(), empty.area())
+	r.scale(1.5)
+	println(report.line("circle", c.area()), "/", report.line("rectangle", r.area()))
+
+	var cs []shape.Circle
+	cs.append(c, shape.Circle{r: 1})
+	rs := make([]shape.Rectangle, 0)
+	rs.append(r, shape.Rectangle{b: 1, h: 3})
+	println("total:", strings.ftoa(shape.sumAreas(cs, rs)), "=", report.rectangles(rs), "+ circles")
+
+	for _, t := range words.countWords("The cat and the dog and THE mouse") {
+		println(t.word, t.count)
+	}
+	println(m.max(3, 9), m.sqrt(16.0))
+}

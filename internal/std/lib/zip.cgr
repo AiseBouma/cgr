@@ -1,0 +1,219 @@
+// zip: zip archives, as .zip, .docx and .jar files are (with zlib). An archive is a list of files with a name, data
+// and a modification time; read and write work on the whole archive in memory.
+//
+//	packed := zip.write([]zip.File{zip.File{name: "a.txt", data: []byte("hello")}})
+//	os.writeBytes("out.zip", packed)?
+//	for _, f := range zip.read(os.readBytes("out.zip")?)? {
+//		println(f.name, string(f.data))
+//	}
+//
+// Files are compressed with deflate (stored as they are when that does not make them smaller). Reading accepts stored
+// and deflated files and checks every CRC-32. Not supported: encryption, archives of 4 GB or more (zip64), and
+// archives that span several files.
+
+// File is one file in an archive.
+type File struct {
+	name     string    // the path in the archive, with / between directories ("docs/readme.txt")
+	data     []byte    // the content
+	modified time.Time // the modification time (to two seconds); the zero time when writing: the current time
+}
+
+// write gives the bytes of an archive with these files, in this order.
+func write(files []File) []byte {
+	var out []byte
+	var central []byte
+	now := time.now()
+	for _, f := range files {
+		name := []byte(f.name)
+		packed := sysDeflate(f.data)
+		method := 8
+		if packed.len() >= f.data.len() {
+			packed = f.data
+			method = 0
+		}
+		when := f.modified
+		if when.unix() == 0 {
+			when = now
+		}
+		t := dosClock(when)
+		d := dosDate(when)
+		crc := hash.crc32Bytes(f.data)
+		offset := out.len()
+		// local file header
+		put32(out, 0x04034b50)
+		put16(out, 20)     // version needed: 2.0
+		put16(out, 0x0800) // flags: the name is UTF-8
+		put16(out, method)
+		put16(out, t)
+		put16(out, d)
+		put32(out, crc)
+		put32(out, packed.len())
+		put32(out, f.data.len())
+		put16(out, name.len())
+		put16(out, 0) // extra field
+		out.append(name)
+		out.append(packed)
+		// its entry in the central directory
+		put32(central, 0x02014b50)
+		put16(central, 20) // made by: 2.0 (MS-DOS attributes)
+		put16(central, 20)
+		put16(central, 0x0800)
+		put16(central, method)
+		put16(central, t)
+		put16(central, d)
+		put32(central, crc)
+		put32(central, packed.len())
+		put32(central, f.data.len())
+		put16(central, name.len())
+		put16(central, 0) // extra field
+		put16(central, 0) // comment
+		put16(central, 0) // disk
+		put16(central, 0) // internal attributes
+		put32(central, 0) // external attributes
+		put32(central, offset)
+		central.append(name)
+	}
+	start := out.len()
+	out.append(central)
+	// end of central directory
+	put32(out, 0x06054b50)
+	put16(out, 0)
+	put16(out, 0)
+	put16(out, files.len())
+	put16(out, files.len())
+	put32(out, central.len())
+	put32(out, start)
+	put16(out, 0) // comment
+	return out
+}
+
+// read gives the files of an archive. Err when it is not a zip archive or is damaged, with what is wrong.
+func read(b []byte) Result<[]File, string> {
+	return readLimit(b, 1 << 40)
+}
+
+// readLimit is read with a limit on the unpacked size of each file (against damaged or hostile archives).
+func readLimit(b []byte, maxSize int) Result<[]File, string> {
+	// the end of central directory record: at the end, before a comment of at most 65535 bytes
+	end := -1
+	for i := b.len() - 22; i >= 0 && i >= b.len() - 22 - 65535; i-- {
+		if get32(b, i) == 0x06054b50 {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return Err("zip: it is not a zip archive")
+	}
+	count := get16(b, end + 10)
+	size := get32(b, end + 12)
+	at := get32(b, end + 16)
+	if count == 0xffff || at == 0xffffffff {
+		return Err("zip: archives of 4 GB or more (zip64) are not supported")
+	}
+	if at + size > end {
+		return Err("zip: the central directory is damaged")
+	}
+	var files []File
+	for k := 0; k < count; k++ {
+		if at + 46 > end || get32(b, at) != 0x02014b50 {
+			return Err("zip: the central directory is damaged")
+		}
+		flags := get16(b, at + 8)
+		method := get16(b, at + 10)
+		t := get16(b, at + 12)
+		d := get16(b, at + 14)
+		crc := get32(b, at + 16)
+		packedSize := get32(b, at + 20)
+		fullSize := get32(b, at + 24)
+		nameLen := get16(b, at + 28)
+		extraLen := get16(b, at + 30)
+		commentLen := get16(b, at + 32)
+		offset := get32(b, at + 42)
+		if at + 46 + nameLen > end {
+			return Err("zip: the central directory is damaged")
+		}
+		name := string(b[at + 46..at + 46 + nameLen])
+		at += 46 + nameLen + extraLen + commentLen
+		if flags & 1 != 0 {
+			return Err("zip: " + name + " is encrypted")
+		}
+		if fullSize > maxSize {
+			return Err("zip: " + name + " is too large")
+		}
+		if offset + 30 > b.len() || get32(b, offset) != 0x04034b50 {
+			return Err("zip: " + name + ": the file header is damaged")
+		}
+		from := offset + 30 + get16(b, offset + 26) + get16(b, offset + 28)
+		if from + packedSize > b.len() {
+			return Err("zip: " + name + ": the data ends too early")
+		}
+		packed := b[from..from + packedSize]
+		var data []byte
+		if method == 0 {
+			if packedSize != fullSize {
+				return Err("zip: " + name + ": the size does not match")
+			}
+			data = packed
+		} else if method == 8 {
+			data = sysInflate(packed, fullSize)
+			if e := sysError(); e != "" {
+				return Err("zip: " + name + ": " + e)
+			}
+		} else {
+			return Err("zip: " + name + ": compression method " + strings.itoa(method) + " is not supported")
+		}
+		if hash.crc32Bytes(data) != crc {
+			return Err("zip: " + name + ": the checksum does not match")
+		}
+		files.append(File{name: name, data: data, modified: time.date(1980 + (d >> 9), (d >> 5) & 15, d & 31, t >> 11, (t >> 5) & 63, (t & 31) * 2)})
+	}
+	return Ok(files)
+}
+
+// find gives the file with this name.
+func find(files []File, name string) Option<File> {
+	for _, f := range files {
+		if f.name == name {
+			return Some(f)
+		}
+	}
+	return None
+}
+
+// dosClock and dosDate: the time and date fields of a zip header (local time, two seconds precision; 1980-01-01 for
+// earlier times).
+private func dosClock(t time.Time) int {
+	if t.year() < 1980 {
+		return 0
+	}
+	return t.hour() << 11 | t.minute() << 5 | t.second() / 2
+}
+
+private func dosDate(t time.Time) int {
+	if t.year() < 1980 {
+		return 33
+	}
+	return (t.year() - 1980) << 9 | t.month() << 5 | t.day()
+}
+
+private func put16(b []byte, v int) {
+	b.append(byte(v & 255), byte((v >> 8) & 255))
+}
+
+private func put32(b []byte, v int) {
+	b.append(byte(v & 255), byte((v >> 8) & 255), byte((v >> 16) & 255), byte((v >> 24) & 255))
+}
+
+private func get16(b []byte, i int) int {
+	return int(b[i]) | int(b[i + 1]) << 8
+}
+
+private func get32(b []byte, i int) int {
+	return int(b[i]) | int(b[i + 1]) << 8 | int(b[i + 2]) << 16 | int(b[i + 3]) << 24
+}
+
+// Written in C (with zlib).
+private func sysDeflate(b []byte) []byte
+private func sysInflate(b []byte, size int) []byte
+private func sysError() string

@@ -1,0 +1,26 @@
+2024-02-29 13:05:09 +0000
+2024 2 29 13 5 9 weekday 4 day 60
+1709211909 1970-01-01 00:00:00 +0000
+Thursday 29 February 2024 at 13:05
+29-02-24 Thu 29 Feb 2024-02-29T13:05:09+00:00
+13:05:10.234
+en [en nl]
+donderdag 29 februari 2024 om 13:05
+fout: dag 31 bestaat niet in februari 2026 (in "vrijdag 31 februari 2026")
+2024-03-02 01:05:09 +0000
+2024-03-29 13:05:09 +0000 | 2025-03-01 13:05:09 +0000 | 2023-12-31 13:05:09 +0000
+until new year: 7354h54m51s = 306 days true false
+1h30m0s 1.5ms 2.005s -1m1s 42ns
+2027-01-01 00:00:00 +0000 2026-02-28 00:00:00 +0000
+ok: 2026-11-05 08:30:00 +0000 Thursday
+ok: 2026-11-05 08:30:00 +0000 Thursday
+error: day 31 does not exist in February 2026 (in "31-02-2026 10:00")
+error: month 13 does not exist (in "05-13-2026 10:00")
+error: expected a day at position 0 in "yesterday"
+2026-07-01 10:00:00 +0000 true
+2026-03-13 00:00:00 +0000
+first second third
+true true
+overwritten | read: old | new
+sum: 5050
+true true

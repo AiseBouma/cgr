@@ -1,0 +1,119 @@
+// watch: notices when files are created, changed or removed, for example to rebuild or reload while you work.
+//
+//	w := watch.paths([]string{"src", "config.json"}, 300)    // look every 300 ms
+//	for ev := range w {
+//		println(ev.kind, ev.path)    // "created", "changed" or "removed", and the path of the file
+//	}
+//
+// It looks at the files every interval (polling: the same on every system, with no limit on the number of folders),
+// below every folder given, so it suits projects, not file systems of millions of files. A change is a new size or a
+// new modification time. Names starting with a dot, node_modules and build folders are left out of folders.
+// The looking runs in a coroutine of its own: the program goes on; the events wait in a channel until they are read.
+
+// Event is one change: kind is "created", "changed" or "removed".
+type Event struct {
+	kind string
+	path string
+}
+
+// Watcher watches files; read its events with next (or for ev := range w), end it with stop.
+type Watcher struct {
+	c       chan Event
+	stopped bool
+}
+
+// paths starts watching the files below the folders of roots (and the files of roots themselves), every intervalMs
+// milliseconds (at least 10).
+func paths(roots []string, intervalMs int) Watcher {
+	w := Watcher{c: make(chan Event, 1000)}
+	run look(w, roots, math.max(intervalMs, 10))
+	return w
+}
+
+// next waits for the next change; None after stop.
+func (w Watcher) next() Option<Event> {
+	select {
+	case ev, ok := <-w.c:
+		if ok {
+			return Some(ev)
+		}
+	}
+	return None
+}
+
+// events gives the channel of the changes, for a select.
+func (w Watcher) events() chan Event {
+	return w.c
+}
+
+// stop ends the watching; next then gives None (after the changes that were already found).
+func (w Watcher) stop() {
+	w.stopped = true
+}
+
+private func look(w Watcher, roots []string, ms int) {
+	seen := snapshot(roots)
+	for !w.stopped {
+		time.sleep(ms * time.MILLISECOND)
+		if w.stopped {
+			break
+		}
+		now := snapshot(roots)
+		for p, state := range now {
+			if !seen.has(p) {
+				w.c <- Event{kind: "created", path: p}
+			} else if seen[p] != state {
+				w.c <- Event{kind: "changed", path: p}
+			}
+		}
+		for p, _ := range seen {
+			if !now.has(p) {
+				w.c <- Event{kind: "removed", path: p}
+			}
+		}
+		seen = now
+	}
+	w.c.close()
+}
+
+// snapshot: every file below roots, with its size and modification time.
+private func snapshot(roots []string) map<string, string> {
+	out := map<string, string>{}
+	for _, root := range roots {
+		info := os.stat(root) else {
+			continue
+		}
+		if !info.isDir {
+			out[root] = state(info)
+			continue
+		}
+		all := os.walk(root) else {
+			continue
+		}
+		for _, p := range all {
+			if skipped(root, p) {
+				continue
+			}
+			if i := os.stat(p) {
+				if !i.isDir {
+					out[p] = state(i)
+				}
+			}
+		}
+	}
+	return out
+}
+
+private func state(i os.FileInfo) string {
+	return strings.itoa(i.size) + " " + strings.itoa(i.modified.unixNano())
+}
+
+// skipped: a path below root with a part that starts with a dot, or a node_modules or build folder.
+private func skipped(root, p string) bool {
+	for _, part := range strings.split(strings.trimPrefix(p, root), "/") {
+		if strings.hasPrefix(part, ".") || part == "node_modules" || part == "build" {
+			return true
+		}
+	}
+	return false
+}

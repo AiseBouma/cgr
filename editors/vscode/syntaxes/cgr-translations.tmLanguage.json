@@ -1,0 +1,16 @@
+{
+  "name": "cgr translations",
+  "scopeName": "source.cgr-translations",
+  "patterns": [
+    { "name": "comment.line.number-sign.cgr-translations", "match": "^\\s*#.*$" },
+    {
+      "match": "^\\s*(\"(?:[^\"\\\\]|\\\\.)*\")\\s*(=)\\s*(\"(?:[^\"\\\\]|\\\\.)*\")",
+      "captures": {
+        "1": { "name": "string.quoted.double.source.cgr-translations" },
+        "2": { "name": "keyword.operator.assignment.cgr-translations" },
+        "3": { "name": "string.quoted.double.translation.cgr-translations" }
+      }
+    },
+    { "name": "invalid.illegal.cgr-translations", "match": "^\\s*[^\\s#].*$" }
+  ]
+}

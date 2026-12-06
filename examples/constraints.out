@@ -1,0 +1,11 @@
+Some(9) Some(pear) None
+6 0.75 200
+12 6 21
+2 -1
+2.3333333333333335 2
+square    4.00
+square    2.25
+circle    3.14
+int 42 string hi bool true
+Some(the)
+Some({1 2})

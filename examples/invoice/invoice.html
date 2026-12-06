@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Invoice {{.number}}</title>
+<style>
+	@page { size: A4; margin: 18mm 16mm }
+	body { font-family: "Segoe UI", "DejaVu Sans", sans-serif; font-size: 10.5pt; color: #222; margin: 0 }
+	header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #BC0FD1; padding-bottom: 8mm }
+	h1 { margin: 0; font-size: 22pt; color: #BC0FD1 }
+	.muted { color: #666 }
+	.to { margin: 10mm 0 8mm }
+	table { width: 100%; border-collapse: collapse }
+	th { text-align: left; border-bottom: 1px solid #999; padding: 2mm 1mm }
+	td { padding: 1.6mm 1mm; border-bottom: 1px solid #e4e4e4 }
+	.num { text-align: right; white-space: nowrap }
+	tr { break-inside: avoid }
+	thead { display: table-header-group }  /* the column heads again on every page */
+	tfoot td { border: 0; font-weight: 600 }
+	.total td { font-size: 13pt; border-top: 2px solid #222 }
+	@media screen { body { padding: 14mm 12mm } }  /* on paper the margins come from @page */
+	footer { margin-top: 12mm; font-size: 9pt }
+</style>
+</head>
+<body>
+<header>
+	<div>
+		<h1>Invoice</h1>
+		<div class="muted">No. {{.number}} · {{.date}}</div>
+	</div>
+	<div class="num">
+		<b>{{.seller.name}}</b><br>{{range .seller.address}}{{.}}<br>{{end}}VAT {{.seller.vat}}
+	</div>
+</header>
+
+<div class="to">
+	<div class="muted">To</div>
+	<b>{{.customer.name}}</b><br>{{range .customer.address}}{{.}}<br>{{end}}
+</div>
+
+<table>
+	<thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th></tr></thead>
+	<tbody>
+	{{range .lines}}<tr><td>{{.what}}</td><td class="num">{{.qty}}</td><td class="num">{{.price}}</td><td class="num">{{.amount}}</td></tr>
+	{{end}}
+	</tbody>
+	<tfoot>
+		<tr><td colspan="3" class="num">Subtotal</td><td class="num">{{.subtotal}}</td></tr>
+		<tr><td colspan="3" class="num">VAT {{.vatRate}}</td><td class="num">{{.vat}}</td></tr>
+		<tr class="total"><td colspan="3" class="num">Total</td><td class="num">{{.total}}</td></tr>
+	</tfoot>
+</table>
+
+<footer class="muted">Please pay within {{.days}} days to {{.seller.iban}}, mentioning {{.number}}.</footer>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "{{NAME}}",
+  "title": "{{TITLE}}",
+  "version": "1.0.0",
+  "description": "{{TITLE}}, made with cgr and cgr GUI Designer",
+  "company": "",
+  "copyright": "",
+  "frontend": {
+    "dir": "frontend",
+    "install": "npm install",
+    "dev": "npm run dev",
+    "devServer": "auto",
+    "build": "npm run build",
+    "dist": "frontend/dist"
+  }
+}

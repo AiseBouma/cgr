@@ -1,0 +1,1176 @@
+{
+  "version": 1,
+  "gui": {
+    "caption": "All <items> & \"quotes\" `tick` ${x}",
+    "width": 640.4,
+    "height": 480.6,
+    "color": "brand.secondary"
+  },
+  "fonts": {
+    "heading": {
+      "family": "Georgia, serif",
+      "size": 22,
+      "weight": 700
+    },
+    "input": {
+      "family": "",
+      "size": 14,
+      "weight": 400
+    }
+  },
+  "theme": {
+    "mode": "dark",
+    "dark": {
+      "brand": {
+        "primary": "#123456"
+      },
+      "text": {
+        "primary": "rgb(1, 2, 3)"
+      }
+    },
+    "light": {
+      "userdefined": {
+        "extra3": "hsl(10, 20%, 30%)"
+      }
+    }
+  },
+  "widgets": [
+    {
+      "type": "Label",
+      "name": "L1",
+      "left": 1,
+      "top": "2",
+      "width": "50%",
+      "height": "calc(100% - 16px)",
+      "props": {
+        "caption": "<b>`${x}` \\ \"q\"</b>",
+        "textAlign": "center",
+        "fontSize": "1.2em",
+        "fontWeight": "bold",
+        "color": "status.error",
+        "hint": "tip & 'quote'"
+      },
+      "events": {
+        "OnClick": "L1Click"
+      }
+    },
+    {
+      "type": "Button",
+      "name": "B1",
+      "left": 10,
+      "top": 10,
+      "width": 80,
+      "height": 30,
+      "props": {
+        "caption": "Go",
+        "enabled": false,
+        "visible": false,
+        "margin": "4px 8px",
+        "padding": "0 auto",
+        "background": "#fde68a",
+        "radius": "6"
+      },
+      "events": {
+        "OnClick": "B1Click"
+      }
+    },
+    {
+      "type": "Edit",
+      "name": "E1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 24,
+      "props": {
+        "text": "a&b",
+        "placeholder": "<p>",
+        "password": true,
+        "textAlign": "right"
+      },
+      "events": {
+        "OnChange": "E1Change"
+      }
+    },
+    {
+      "type": "Memo",
+      "name": "M1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 60,
+      "props": {
+        "text": "line1\nline2 </textarea>",
+        "enabled": false
+      },
+      "events": {
+        "OnChange": "M1Change"
+      }
+    },
+    {
+      "type": "CheckBox",
+      "name": "C1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 24,
+      "props": {
+        "caption": "Check",
+        "checked": true,
+        "enabled": false
+      },
+      "events": {
+        "OnChange": "C1Change"
+      }
+    },
+    {
+      "type": "RadioButton",
+      "name": "R1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 24,
+      "props": {
+        "caption": "One",
+        "group": "g\"1",
+        "checked": true
+      },
+      "events": {
+        "OnChange": "RChange"
+      }
+    },
+    {
+      "type": "RadioButton",
+      "name": "R2",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 24,
+      "props": {
+        "caption": "Two",
+        "group": "g\"1"
+      },
+      "events": {
+        "OnChange": "RChange"
+      }
+    },
+    {
+      "type": "ComboBox",
+      "name": "Co1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 24,
+      "props": {
+        "items": "a\r\nb\n\nc<"
+      },
+      "events": {
+        "OnChange": "Co1Change"
+      }
+    },
+    {
+      "type": "ListBox",
+      "name": "Li1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 80,
+      "props": {
+        "items": "x\ny",
+        "itemIndex": 1
+      },
+      "events": {
+        "OnChange": "Li1Change"
+      }
+    },
+    {
+      "type": "ListBox",
+      "name": "Li2",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 80,
+      "props": {
+        "items": "x\ny",
+        "itemIndex": 5
+      }
+    },
+    {
+      "type": "ProgressBar",
+      "name": "P1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 20,
+      "props": {
+        "value": 150,
+        "max": 120.5
+      }
+    },
+    {
+      "type": "Slider",
+      "name": "S1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 20,
+      "props": {
+        "value": 7.6,
+        "min": 2,
+        "max": 5
+      },
+      "events": {
+        "OnChange": "S1Change"
+      }
+    },
+    {
+      "type": "Slider",
+      "name": "S2",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 20,
+      "props": {
+        "value": -3.5,
+        "min": -10,
+        "max": -20
+      }
+    },
+    {
+      "type": "Image",
+      "name": "I1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 100,
+      "props": {
+        "src": "assets/a b.png?x=1&y=2",
+        "alt": "pic \"1\""
+      },
+      "events": {
+        "OnClick": "I1Click"
+      }
+    },
+    {
+      "type": "Image",
+      "name": "I2",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 100,
+      "props": {}
+    },
+    {
+      "type": "GroupBox",
+      "name": "G1",
+      "left": 5,
+      "top": 5,
+      "width": 300,
+      "height": 200,
+      "props": {
+        "caption": "Group",
+        "enabled": false,
+        "framed": true
+      }
+    },
+    {
+      "type": "Label",
+      "name": "InG",
+      "parent": "G1",
+      "left": 3,
+      "top": 4,
+      "width": 50,
+      "height": 20,
+      "props": {
+        "caption": "in group"
+      }
+    },
+    {
+      "type": "Panel",
+      "name": "Pa1",
+      "parent": "G1",
+      "left": 3,
+      "top": 30,
+      "width": 200,
+      "height": 100,
+      "props": {
+        "border": true,
+        "enabled": false
+      }
+    },
+    {
+      "type": "Button",
+      "name": "InP",
+      "parent": "Pa1",
+      "left": 1,
+      "top": 1,
+      "width": 20,
+      "height": 20,
+      "props": {
+        "caption": "x"
+      }
+    },
+    {
+      "type": "FlexBox",
+      "name": "F1",
+      "left": 0,
+      "top": 0,
+      "width": 300,
+      "height": 100,
+      "props": {
+        "direction": "column-reverse",
+        "wrap": true,
+        "justify": "space-between",
+        "align": "end",
+        "alignContent": "stretch",
+        "gap": "4 8",
+        "padding": "2 4 6 8",
+        "framed": true
+      }
+    },
+    {
+      "type": "Button",
+      "name": "FB1",
+      "parent": "F1",
+      "width": 80,
+      "height": 30,
+      "props": {
+        "grow": 2,
+        "shrink": 1.5,
+        "basis": "30%",
+        "alignSelf": "center",
+        "order": -1.6
+      }
+    },
+    {
+      "type": "Edit",
+      "name": "FB2",
+      "parent": "F1",
+      "width": 80,
+      "height": 30,
+      "props": {
+        "basis": 40,
+        "alignSelf": "stretch"
+      }
+    },
+    {
+      "type": "FlexBox",
+      "name": "F2",
+      "left": 0,
+      "top": 0,
+      "width": 300,
+      "height": 100,
+      "props": {
+        "wrap": false,
+        "align": "stretch",
+        "justify": "bogus;x",
+        "alignContent": ""
+      }
+    },
+    {
+      "type": "Label",
+      "name": "FB3",
+      "parent": "F2",
+      "width": 80,
+      "height": "auto",
+      "props": {
+        "caption": "stretched"
+      }
+    },
+    {
+      "type": "FlexBox",
+      "name": "F3",
+      "left": 0,
+      "top": 0,
+      "width": 300,
+      "height": 100,
+      "props": {
+        "direction": "column",
+        "wrap": "wrap-reverse"
+      }
+    },
+    {
+      "type": "Label",
+      "name": "FB4",
+      "parent": "F3",
+      "width": 80,
+      "height": 20,
+      "props": {
+        "caption": "col"
+      }
+    },
+    {
+      "type": "Splitter",
+      "name": "Sp1",
+      "parent": "F3",
+      "props": {
+        "thickness": 4,
+        "min": 10
+      }
+    },
+    {
+      "type": "Label",
+      "name": "FB5",
+      "parent": "F3",
+      "width": 80,
+      "height": 20,
+      "props": {
+        "caption": "below"
+      }
+    },
+    {
+      "type": "Loading",
+      "name": "Lo1",
+      "left": 0,
+      "top": 0,
+      "width": 24,
+      "height": 24,
+      "props": {
+        "kind": "bars"
+      }
+    },
+    {
+      "type": "Indicator",
+      "name": "In1",
+      "left": 0,
+      "top": 0,
+      "width": "auto",
+      "height": "auto",
+      "props": {
+        "text": "<9>",
+        "position": "middle-center"
+      }
+    },
+    {
+      "type": "Button",
+      "name": "InB",
+      "parent": "In1",
+      "width": 80,
+      "height": 30,
+      "props": {
+        "caption": "b"
+      }
+    },
+    {
+      "type": "Dialog",
+      "name": "Dlg1",
+      "width": 240,
+      "height": 100,
+      "props": {
+        "caption": "Sure?",
+        "closable": false
+      },
+      "events": {
+        "OnClose": "Dlg1Close"
+      }
+    },
+    {
+      "type": "Button",
+      "name": "DlgOK",
+      "parent": "Dlg1",
+      "left": 140,
+      "top": 60,
+      "width": 80,
+      "height": 30,
+      "props": {
+        "caption": "OK",
+        "closes": "ok"
+      }
+    },
+    {
+      "type": "FileChooser",
+      "name": "Fc1",
+      "left": 0,
+      "top": 0,
+      "width": 200,
+      "height": 32,
+      "props": {
+        "mode": "save",
+        "filter": "Text: *.txt\n*.md"
+      },
+      "events": {
+        "OnChange": "Fc1Change"
+      }
+    },
+    {
+      "type": "Switch",
+      "name": "Sw1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 24,
+      "props": {
+        "caption": "s",
+        "checked": true
+      },
+      "events": {
+        "OnChange": "Sw1Change"
+      }
+    },
+    {
+      "type": "NumberEdit",
+      "name": "Ne1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 30,
+      "props": {
+        "value": 2,
+        "min": 0,
+        "max": 9,
+        "step": 0.5
+      }
+    },
+    {
+      "type": "DateEdit",
+      "name": "De1",
+      "left": 0,
+      "top": 0,
+      "width": 140,
+      "height": 30,
+      "props": {
+        "mode": "time",
+        "value": "14:30"
+      }
+    },
+    {
+      "type": "DateRange",
+      "name": "Dr1",
+      "left": 0,
+      "top": 0,
+      "width": 230,
+      "height": 30,
+      "props": {
+        "from": "2026-12-24",
+        "to": "2026-12-31",
+        "placeholder": "Holiday",
+        "weekStart": "sunday"
+      },
+      "events": {
+        "OnChange": "Dr1Change"
+      }
+    },
+    {
+      "type": "DataGrid",
+      "name": "Dg1",
+      "left": 0,
+      "top": 0,
+      "width": 400,
+      "height": 160,
+      "props": {
+        "columns": "Name\nAge | number\nId | number, readonly\nPaid | check",
+        "rows": "Ada | 36 | 1 | true\nLinus | 28 | 2 | no",
+        "itemIndex": 0,
+        "editable": true,
+        "sortable": true,
+        "filterable": false
+      },
+      "events": {
+        "OnChange": "Dg1Change",
+        "OnEdit": "Dg1Edit"
+      }
+    },
+    {
+      "type": "Chart",
+      "name": "Ch1",
+      "left": 0,
+      "top": 0,
+      "width": 300,
+      "height": 200,
+      "props": {
+        "kind": "bar",
+        "labels": "a\nb",
+        "series": "S | 1, 2\nT | 3, 4",
+        "legend": true,
+        "smooth": false
+      },
+      "events": {
+        "OnSelect": "Ch1Select"
+      }
+    },
+    {
+      "type": "TreeView",
+      "name": "Tv1",
+      "left": 0,
+      "top": 0,
+      "width": 200,
+      "height": 200,
+      "props": {
+        "items": "A\n  B\n  C\nD",
+        "itemIndex": 1,
+        "checkboxes": true,
+        "ticked": "A/B",
+        "expanded": true,
+        "icons": true
+      },
+      "events": {
+        "OnChange": "Tv1Change",
+        "OnCheck": "Tv1Check"
+      }
+    },
+    {
+      "type": "IconButton",
+      "name": "Ib1",
+      "left": 0,
+      "top": 0,
+      "width": 32,
+      "height": 32,
+      "props": {
+        "icon": "print",
+        "toggle": true,
+        "checked": true
+      },
+      "events": {
+        "OnClick": "Ib1Click"
+      }
+    },
+    {
+      "type": "Autocomplete",
+      "name": "Ac1",
+      "left": 0,
+      "top": 0,
+      "width": 200,
+      "height": 30,
+      "props": {
+        "items": "a\nb",
+        "text": "a",
+        "placeholder": "x",
+        "maxShown": 5
+      },
+      "events": {
+        "OnChange": "Ac1Change",
+        "OnType": "Ac1Type"
+      }
+    },
+    {
+      "type": "ChipSet",
+      "name": "Cs1",
+      "left": 0,
+      "top": 0,
+      "width": 200,
+      "height": 36,
+      "props": {
+        "items": "x\ny",
+        "editable": true
+      },
+      "events": {
+        "OnChange": "Cs1Change"
+      }
+    },
+    {
+      "type": "ColorPicker",
+      "name": "Cp1",
+      "left": 0,
+      "top": 0,
+      "width": 130,
+      "height": 30,
+      "props": {
+        "value": "#ff0000"
+      },
+      "events": {
+        "OnChange": "Cp1Change"
+      }
+    },
+    {
+      "type": "HtmlView",
+      "name": "Hv1",
+      "left": 0,
+      "top": 0,
+      "width": 200,
+      "height": 100,
+      "props": {
+        "html": "<b>hi</b>"
+      }
+    },
+    {
+      "type": "Card",
+      "name": "Cd1",
+      "left": 0,
+      "top": 0,
+      "width": 200,
+      "height": 150,
+      "props": {
+        "caption": "T",
+        "subtitle": "S",
+        "avatar": "AB"
+      }
+    },
+    {
+      "type": "Label",
+      "name": "InCard",
+      "parent": "Cd1",
+      "left": 10,
+      "top": 60,
+      "width": 100,
+      "height": 20,
+      "props": {
+        "caption": "x"
+      }
+    },
+    {
+      "type": "Accordion",
+      "name": "Acc1",
+      "left": 0,
+      "top": 0,
+      "width": 200,
+      "height": "auto",
+      "props": {
+        "multiple": false,
+        "direction": "column",
+        "align": "stretch",
+        "gap": 0
+      }
+    },
+    {
+      "type": "Collapse",
+      "name": "AccA",
+      "parent": "Acc1",
+      "left": 0,
+      "top": 0,
+      "width": "100%",
+      "height": 100,
+      "props": {
+        "caption": "A",
+        "open": true
+      }
+    },
+    {
+      "type": "Collapse",
+      "name": "AccB",
+      "parent": "Acc1",
+      "left": 0,
+      "top": 0,
+      "width": "100%",
+      "height": 100,
+      "props": {
+        "caption": "B",
+        "open": false
+      }
+    },
+    {
+      "type": "Toolbar",
+      "name": "Tbar1",
+      "left": 0,
+      "top": 0,
+      "width": "100%",
+      "height": 40,
+      "props": {
+        "direction": "row",
+        "align": "center",
+        "gap": 2
+      }
+    },
+    {
+      "type": "IconButton",
+      "name": "TbSave",
+      "parent": "Tbar1",
+      "left": 0,
+      "top": 0,
+      "width": 32,
+      "height": 32,
+      "props": {
+        "icon": "save"
+      }
+    },
+    {
+      "type": "Drawer",
+      "name": "Dr2",
+      "left": 0,
+      "top": 0,
+      "width": 260,
+      "height": 300,
+      "props": {
+        "caption": "Menu",
+        "side": "right"
+      },
+      "events": {
+        "OnClose": "Dr2Close"
+      }
+    },
+    {
+      "type": "Label",
+      "name": "InDrawer",
+      "parent": "Dr2",
+      "left": 10,
+      "top": 10,
+      "width": 100,
+      "height": 20,
+      "props": {
+        "caption": "x"
+      }
+    },
+    {
+      "type": "Rating",
+      "name": "Ra1",
+      "left": 0,
+      "top": 0,
+      "width": 120,
+      "height": 24,
+      "props": {
+        "value": 2,
+        "max": 5
+      }
+    },
+    {
+      "type": "PinInput",
+      "name": "Pi1",
+      "left": 0,
+      "top": 0,
+      "width": 160,
+      "height": 40,
+      "props": {
+        "length": 6,
+        "password": true
+      }
+    },
+    {
+      "type": "Tabs",
+      "name": "Ta1",
+      "left": 0,
+      "top": 0,
+      "width": 200,
+      "height": 34,
+      "props": {
+        "items": "a\nb",
+        "itemIndex": 1
+      }
+    },
+    {
+      "type": "Pagination",
+      "name": "Pg1",
+      "left": 0,
+      "top": 0,
+      "width": 200,
+      "height": 32,
+      "props": {
+        "pages": 3,
+        "page": 2
+      }
+    },
+    {
+      "type": "MenuButton",
+      "name": "Mb1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 32,
+      "props": {
+        "caption": "m",
+        "items": "x\ny"
+      },
+      "events": {
+        "OnChange": "Mb1Change"
+      }
+    },
+    {
+      "type": "Link",
+      "name": "Ln1",
+      "left": 0,
+      "top": 0,
+      "width": 80,
+      "height": 24,
+      "props": {
+        "caption": "l",
+        "url": "https://example.com"
+      }
+    },
+    {
+      "type": "Badge",
+      "name": "Bd1",
+      "left": 0,
+      "top": 0,
+      "width": 60,
+      "height": 24,
+      "props": {
+        "caption": "b",
+        "variant": "error",
+        "look": "soft"
+      }
+    },
+    {
+      "type": "Alert",
+      "name": "Al1",
+      "left": 0,
+      "top": 0,
+      "width": 200,
+      "height": 48,
+      "props": {
+        "caption": "a",
+        "variant": "warning",
+        "closable": true
+      },
+      "events": {
+        "OnClose": "Al1Close"
+      }
+    },
+    {
+      "type": "Avatar",
+      "name": "Av1",
+      "left": 0,
+      "top": 0,
+      "width": 40,
+      "height": 40,
+      "props": {
+        "text": "AB",
+        "shape": "rounded"
+      }
+    },
+    {
+      "type": "Kbd",
+      "name": "Kb1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 24,
+      "props": {
+        "caption": "Ctrl+K"
+      }
+    },
+    {
+      "type": "Divider",
+      "name": "Dv1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 18,
+      "props": {
+        "caption": "or",
+        "orientation": "vertical"
+      }
+    },
+    {
+      "type": "Stat",
+      "name": "Sa1",
+      "left": 0,
+      "top": 0,
+      "width": 150,
+      "height": 80,
+      "props": {
+        "caption": "t",
+        "text": "1",
+        "description": "d"
+      }
+    },
+    {
+      "type": "Status",
+      "name": "Su1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 20,
+      "props": {
+        "caption": "ok",
+        "variant": "info",
+        "pulse": true
+      }
+    },
+    {
+      "type": "Skeleton",
+      "name": "Sk1",
+      "left": 0,
+      "top": 0,
+      "width": 100,
+      "height": 60,
+      "props": {
+        "shape": "circle"
+      }
+    },
+    {
+      "type": "RadialProgress",
+      "name": "Rp1",
+      "left": 0,
+      "top": 0,
+      "width": 56,
+      "height": 56,
+      "props": {
+        "value": 30,
+        "max": 60
+      }
+    },
+    {
+      "type": "Steps",
+      "name": "Stp1",
+      "left": 0,
+      "top": 0,
+      "width": 300,
+      "height": 58,
+      "props": {
+        "items": "a\nb\nc",
+        "current": 2,
+        "vertical": true
+      }
+    },
+    {
+      "type": "Table",
+      "name": "Tb1",
+      "left": 0,
+      "top": 0,
+      "width": 300,
+      "height": 120,
+      "props": {
+        "columns": "A\nB",
+        "rows": "1 | 2",
+        "itemIndex": 0
+      },
+      "events": {
+        "OnChange": "Tb1Change"
+      }
+    },
+    {
+      "type": "Collapse",
+      "name": "Cl1",
+      "left": 0,
+      "top": 0,
+      "width": 200,
+      "height": 100,
+      "props": {
+        "caption": "c",
+        "open": false
+      },
+      "events": {
+        "OnChange": "Cl1Change"
+      }
+    },
+    {
+      "type": "Button",
+      "name": "InCo",
+      "parent": "Cl1",
+      "left": 8,
+      "top": 44,
+      "width": 80,
+      "height": 30,
+      "props": {
+        "caption": "i"
+      }
+    },
+    {
+      "type": "Pages",
+      "name": "Pg9",
+      "left": 0,
+      "top": 0,
+      "width": 300,
+      "height": 200,
+      "props": {
+        "itemIndex": 0
+      },
+      "events": {
+        "OnChange": "Pg9Change"
+      }
+    },
+    {
+      "type": "Page",
+      "name": "PageA",
+      "parent": "Pg9",
+      "width": "100%",
+      "height": "100%",
+      "props": {
+        "caption": "A"
+      }
+    },
+    {
+      "type": "Page",
+      "name": "PageB",
+      "parent": "Pg9",
+      "width": "100%",
+      "height": "100%",
+      "props": {
+        "caption": "B",
+        "visible": false
+      }
+    },
+    {
+      "type": "Button",
+      "name": "OnB",
+      "parent": "PageB",
+      "left": 8,
+      "top": 8,
+      "width": 80,
+      "height": 30,
+      "props": {
+        "caption": "b"
+      }
+    },
+    {
+      "type": "GridBox",
+      "name": "Gr1",
+      "left": 0,
+      "top": 0,
+      "width": 300,
+      "height": 100,
+      "props": {
+        "columns": 30,
+        "gap": 6
+      }
+    },
+    {
+      "type": "Label",
+      "name": "GB1",
+      "parent": "Gr1",
+      "width": 80,
+      "height": 20,
+      "props": {
+        "caption": "g"
+      }
+    },
+    {
+      "type": "GridBox",
+      "name": "Gr2",
+      "left": 0,
+      "top": 0,
+      "width": 300,
+      "height": 100,
+      "props": {
+        "columns": 0.4
+      }
+    },
+    {
+      "type": "Label",
+      "name": "GB2",
+      "parent": "Gr2",
+      "width": 80,
+      "height": 20,
+      "props": {
+        "caption": "g2"
+      }
+    },
+    {
+      "type": "Window",
+      "name": "Window1",
+      "left": 0,
+      "top": 0,
+      "width": 320,
+      "height": 200,
+      "props": {
+        "caption": "Window1",
+        "fixedSize": false,
+        "enabled": true,
+        "visible": true,
+        "hint": "",
+        "color": "text.primary",
+        "background": "background.primary"
+      },
+      "events": {
+        "OnClose": "Window1Close"
+      },
+      "parent": ""
+    },
+    {
+      "type": "Edit",
+      "name": "WindowEdit",
+      "left": 10,
+      "top": 10,
+      "width": 136,
+      "height": 24,
+      "props": {
+        "text": "",
+        "placeholder": "In a window",
+        "enabled": true,
+        "visible": true,
+        "hint": ""
+      },
+      "events": {
+        "OnChange": "WindowEditChange"
+      },
+      "parent": "Window1"
+    }
+  ]
+}

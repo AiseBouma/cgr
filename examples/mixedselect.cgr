@@ -1,0 +1,82 @@
+// select over channels (within this worker) and links (between workers) together.
+
+func producer(n int, out link int) {
+	for i := 0; i < n; i++ {
+		out <- i
+	}
+	out.close()
+}
+
+func ticker(n int, c chan string) {
+	for i := 0; i < n; i++ {
+		c <- "tick " + strings.itoa(i)
+		yield()
+	}
+	c.close()
+}
+
+func echo(in link string, out link string) {
+	for {
+		select {
+		case s, ok := <-in:
+			if !ok {
+				out.close()
+				return
+			}
+			out <- s + "!"
+		}
+	}
+}
+
+func main() {
+	nums := make(link int, 4)
+	ticks := make(chan string)
+	worker producer(2000, nums)
+	run ticker(500, ticks)
+	sum, nticks := 0, 0
+	numsOpen, ticksOpen := true, true
+	for numsOpen || ticksOpen {
+		select {
+		case v, ok := <-nums:
+			if !ok {
+				numsOpen = false
+				nums = make(link int) // a link nobody sends on
+			} else {
+				sum += v
+			}
+		case s, ok := <-ticks:
+			if !ok {
+				ticksOpen = false
+				ticks = make(chan string)
+			} else if s.len() > 0 {
+				nticks++
+			}
+		}
+	}
+	println(sum, nticks)
+	// send cases: to a worker over a link, or to a local buffered channel
+	in := make(link string)
+	out := make(link string, 100)
+	local := make(chan string, 3)
+	worker echo(in, out)
+	sentLink, sentLocal := 0, 0
+	for i := 0; i < 50; i++ {
+		select {
+		case in <- "m" + strings.itoa(i):
+			sentLink++
+		case local <- "x":
+			sentLocal++
+			if local.len() == 3 {
+				local = make(chan string, 3)
+			}
+		}
+	}
+	in.close()
+	got := 0
+	for s := range out {
+		if s.len() > 0 {
+			got++
+		}
+	}
+	println(sentLink + sentLocal, sentLink == got)
+}

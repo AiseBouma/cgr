@@ -1,0 +1,403 @@
+// Maps: insertion order through deletes and re-inserts, struct keys, keys of every type, changes during range, a
+// large map against a simple model, panics.
+
+import "strings"
+
+type Key struct {
+	a int
+	b string
+	c Inner
+}
+
+type Inner struct {
+	x char
+	y bool
+}
+
+func testOrder(t testing.T) {
+	m := map<string, int>{}
+	for _, k := range []string{"c", "a", "b", "d"} {
+		m[k] = k.len()
+	}
+	m.delete("a")
+	m["a"] = 5 // goes to the end
+	m["c"] = 9 // stays in place
+	if m.keys().join("") != "cbda" || fmt.sprintf("%v", m.values()) != "[9 1 1 5]" {
+		t.errorf("order: %v %v", m.keys(), m.values())
+	}
+	if !m.delete("b") || m.delete("b") || m.len() != 3 || m.has("b") {
+		t.error("delete")
+	}
+	if m.sortedKeys().join("") != "acd" {
+		t.error("sortedKeys")
+	}
+	m.clear()
+	if m.len() != 0 || m.keys().len() != 0 {
+		t.error("clear")
+	}
+	m["x"] = 1
+	m["x"]++
+	m["x"] += 10
+	if m["x"] != 12 {
+		t.error("++ and +=")
+	}
+	t.panicsWith(func() {
+		e := map<string, int>{}
+		println(e["missing"])
+	}, "key not found")
+	t.panics(func() {
+		e := map<string, int>{}
+		e["missing"]++
+	})
+}
+
+// A map against a model (an array of pairs), with many inserts and deletes.
+func testModel(t testing.T) {
+	m := map<int, int>{}
+	keys := []int{}
+	vals := []int{}
+	rng := random.new(5)
+	for step := 0; step < 30000; step++ {
+		k := rng.below(2000)
+		pos := keys.index(k)
+		switch rng.below(3) {
+		case 0, 1:
+			m[k] = step
+			if pos >= 0 {
+				vals[pos] = step
+			} else {
+				keys.append(k)
+				vals.append(step)
+			}
+		case 2:
+			was := m.delete(k)
+			if was != (pos >= 0) {
+				t.fatalf("delete %d at %d", k, step)
+			}
+			if pos >= 0 {
+				nk := keys[..pos]
+				nk.append(keys[pos + 1..])
+				keys = nk
+				nv := vals[..pos]
+				nv.append(vals[pos + 1..])
+				vals = nv
+			}
+		}
+		if step % 1000 == 0 || step == 29999 {
+			if !m.keys().equals(keys) || !m.values().equals(vals) {
+				t.fatalf("differs from the model at step %d", step)
+			}
+		}
+	}
+	for i, k := range keys {
+		if m[k] != vals[i] || m.get(k) != Some(vals[i]) {
+			t.fatalf("value of %d", k)
+		}
+	}
+	if m.get(-1) != None || m.has(5000) {
+		t.error("missing keys")
+	}
+}
+
+func testStructKeys(t testing.T) {
+	m := map<Key, int>{}
+	k := Key{a: 1, b: "x", c: Inner{x: 'é', y: true}}
+	m[k] = 1
+	if !m.has(Key{a: 1, b: "x", c: Inner{x: 'é', y: true}}) || m.has(Key{a: 1, b: "x", c: Inner{x: 'é'}}) {
+		t.error("by content")
+	}
+	k.a = 2 // the map has its own copy
+	if !m.has(Key{a: 1, b: "x", c: Inner{x: 'é', y: true}}) || m.has(k) {
+		t.error("copy of the key")
+	}
+	m.keys()[0].a = 99 // nor do the keys given out change it
+	if !m.has(Key{a: 1, b: "x", c: Inner{x: 'é', y: true}}) {
+		t.error("keys() gives copies")
+	}
+	lit := map<Inner, string>{{x: 'a'}: "A", {x: 'b', y: true}: "B"}
+	if lit[Inner{x: 'b', y: true}] != "B" || lit.len() != 2 {
+		t.error("literal with struct keys")
+	}
+	// many struct keys that differ in one field
+	g := map<Key, int>{}
+	for i := 0; i < 5000; i++ {
+		g[Key{a: i % 50, b: strings.itoa(i / 50), c: Inner{x: char(65 + i % 3)}}] = i
+	}
+	if g.len() != 5000 || g[Key{a: 7, b: "3", c: Inner{x: char(65 + 157 % 3)}}] != 157 {
+		t.errorf("many struct keys: %d", g.len())
+	}
+}
+
+func testKeyTypes(t testing.T) {
+	a := map<uint, int>{^uint(0): 1, uint(0): 2}
+	b := map<byte, int>{byte(255): 1}
+	c := map<char, int>{'😀': 1, 'a': 2}
+	d := map<bool, string>{true: "t", false: "f"}
+	e := map<string, []int>{"": []int{1}}
+	f := map<int, map<string, int>>{1: {"x": 1}}
+	f[1]["y"] = 2
+	if a[^uint(0)] != 1 || b[byte(255)] != 1 || c['😀'] != 1 || d[false] != "f" || e[""][0] != 1 || f[1].len() != 2 {
+		t.error("key types")
+	}
+	// float keys? (not in the list: the compiler refuses them)
+	m := map<int, int>{}
+	m[math.MIN_INT] = 1
+	m[math.MAX_INT] = 2
+	m[0] = 3
+	m[-1] = 4
+	if m.len() != 4 || m[math.MIN_INT] != 1 || m[-1] != 4 {
+		t.error("extreme ints")
+	}
+	// strings that differ only late, and many similar keys (hash quality)
+	s := map<string, int>{}
+	for i := 0; i < 20000; i++ {
+		s[strings.repeat("k", 50) + strings.itoa(i)] = i
+	}
+	if s.len() != 20000 || s[strings.repeat("k", 50) + "12345"] != 12345 {
+		t.error("similar strings")
+	}
+}
+
+func testChangeDuringRange(t testing.T) {
+	m := map<int, int>{}
+	for i := 0; i < 10; i++ {
+		m[i] = i
+	}
+	seen := []int{}
+	for k, _ := range m {
+		seen.append(k)
+		if k == 2 {
+			m.delete(3) // deleted keys are skipped
+			m.delete(1) // (already visited)
+			m[100] = 1  // new keys are not visited
+		}
+	}
+	if fmt.sprintf("%v", seen) != "[0 1 2 4 5 6 7 8 9]" {
+		t.errorf("range while changing: %v", seen)
+	}
+	// deleting everything during range
+	n := 0
+	for k, _ := range m {
+		m.delete(k)
+		n++
+	}
+	if m.len() != 0 || n != 9 {
+		t.errorf("delete all: %d %d", m.len(), n)
+	}
+	// clear during range
+	for i := 0; i < 5; i++ {
+		m[i] = i
+	}
+	n = 0
+	for _, _ := range m {
+		n++
+		m.clear()
+	}
+	if n != 1 {
+		t.errorf("clear during range: %d rounds", n)
+	}
+}
+
+func testCopyClone(t testing.T) {
+	type1 := map<string, []int>{"a": []int{1}}
+	c := type1.copy()
+	cl := type1.clone()
+	c["b"] = []int{2}
+	c["a"].append(5)
+	cl["a"].append(7)
+	if type1.len() != 1 || type1["a"].len() != 2 || cl["a"].len() != 2 || cl["a"][1] != 7 {
+		t.errorf("copy/clone: %v %v", type1["a"], cl["a"])
+	}
+	r := type1
+	r["z"] = []int{}
+	if !type1.has("z") {
+		t.error("a map is a reference")
+	}
+}
+
+// sort, sort(less) and sortByValue put the entries of the map itself in another order; lookups, deletes and later
+// inserts work as before, and a map shared by two variables is sorted for both.
+func testSort(t testing.T) {
+	m := map<string, int>{}
+	for i := 0; i < 500; i++ {
+		m[fmt.sprintf("k%03d", (i * 7919) % 500)] = (i * 31) % 17
+	}
+	alias := m
+	m.sort()
+	keys := alias.keys()
+	for i := 1; i < keys.len(); i++ {
+		if keys[i - 1] >= keys[i] {
+			t.fatalf("sort: %s before %s", keys[i - 1], keys[i])
+		}
+	}
+	// stable by value: equal values in key order
+	m.sortByValue(func(a, b int) bool {
+		return a < b
+	})
+	keys = m.keys()
+	for i := 1; i < keys.len(); i++ {
+		a := m[keys[i - 1]]
+		b := m[keys[i]]
+		if a > b || a == b && keys[i - 1] > keys[i] {
+			t.fatalf("sortByValue: %s=%d before %s=%d", keys[i - 1], a, keys[i], b)
+		}
+	}
+	if m.len() != 500 || m["k123"] != (alias.values()[alias.keys().index("k123")]) {
+		t.error("len or lookup after sorting")
+	}
+	for i := 0; i < 500; i += 2 {
+		m.delete(fmt.sprintf("k%03d", i))
+	}
+	m["new"] = 99
+	keys = m.keys()
+	if m.len() != 251 || keys[keys.len() - 1] != "new" || m.has("k000") || !m.has("k001") {
+		t.errorf("after deletes: %d %s", m.len(), keys[keys.len() - 1])
+	}
+	m.sort(func(a, b string) bool {
+		return a > b
+	})
+	if m.keys()[0] != "new" || m.keys()[1] != "k499" || m["new"] != 99 {
+		t.errorf("sort(less): %v", m.keys()[..3])
+	}
+	// int keys and float values
+	type2 := map<int, float>{3: 0.5, 1: 2.5, 2: -1.0}
+	type2.sortByValue(func(a, b float) bool {
+		return a > b
+	})
+	if fmt.sprintf("%v", type2.keys()) != "[1 3 2]" {
+		t.errorf("floats: %v", type2.keys())
+	}
+	// the natural order of the values: numbers, text (without regard to case), a struct with less; stable
+	n := map<string, int>{"d": 2, "a": 3, "c": 1, "b": 2}
+	n.sortByValue()
+	if n.keys().join("") != "cdba" {
+		t.errorf("sortByValue(): %v", n.keys())
+	}
+	words := map<int, string>{1: "pear", 2: "Apple", 3: "fig", 4: "apple"}
+	words.sortByValue()
+	if fmt.sprintf("%v", words.values()) != "[Apple apple fig pear]" {
+		t.errorf("sortByValue() of text: %v", words.values())
+	}
+	ws := map<string, Weight>{"x": Weight{kg: 3}, "y": Weight{kg: 1}, "z": Weight{kg: 2}}
+	ws.sortByValue()
+	if ws.keys().join("") != "yzx" {
+		t.errorf("sortByValue() with less: %v", ws.keys())
+	}
+	var empty map<string, string>
+	empty.sort()
+	empty.sortByValue(strings.less)
+	empty.sortByValue()
+	if empty.len() != 0 {
+		t.error("empty")
+	}
+}
+
+// Weight has an order of its own (for testSort).
+type Weight struct {
+	kg int
+}
+
+func (w Weight) less(other Weight) bool {
+	return w.kg < other.kg
+}
+
+// Keys beyond the simple ones: arrays, Options, tuples, enums with data and structs that contain those (hash and ==
+// derived from the contents), and types with their own hash and equals.
+
+type Route struct {
+	stops []string
+	via   Option<string>
+}
+
+type Move enum {
+	Stay
+	Step(dx, dy int)
+	Jump(to []int)
+}
+
+// Name compares without regard to case; hash must agree with that.
+type Name struct {
+	text  string
+	seen  []int // (not part of the key)
+}
+
+func (n Name) equals(o Name) bool {
+	return strings.lower(n.text) == strings.lower(o.text)
+}
+
+func (n Name) hash() int {
+	return hashOf(strings.lower(n.text))
+}
+
+func testDerivedKeys(t testing.T) {
+	byStops := map<[]int, string>{}
+	k := []int{1, 2, 3}
+	byStops[k] = "a"
+	k.append(4) // (the map keeps a copy of the key)
+	if byStops.get([]int{1, 2, 3}).or("") != "a" || byStops.has([]int{1, 2, 3, 4}) || byStops.len() != 1 {
+		t.error("array keys")
+	}
+	for key, _ := range byStops {
+		key.append(9) // (a copy as well)
+	}
+	if !byStops.has([]int{1, 2, 3}) {
+		t.error("a key from range changed the map")
+	}
+	routes := map<Route, int>{}
+	routes[Route{stops: {"a", "b"}, via: Some("x")}] = 1
+	routes[Route{stops: {"a", "b"}}] = 2
+	routes[Route{stops: {"a", "b"}, via: Some("x")}] += 10
+	if routes.len() != 2 || routes[Route{stops: {"a", "b"}, via: Some("x")}] != 11 {
+		t.errorf("struct keys with an array and an Option: %v", routes)
+	}
+	moves := set<Move>{}
+	moves.add(Move.Stay)
+	moves.add(Move.Step(1, 0))
+	moves.add(Move.Step(1, 0))
+	moves.add(Move.Jump([]int{3, 4}))
+	if moves.len() != 3 || !moves.has(Move.Jump([]int{3, 4})) || moves.has(Move.Step(0, 1)) {
+		t.errorf("enum elements with data: %v", moves)
+	}
+	pairs := map<(string, []int), bool>{}
+	pairs[("a", []int{1})] = true
+	if !pairs.has(("a", []int{1})) || pairs.has(("a", []int{2})) {
+		t.error("tuple keys")
+	}
+	opts := set<Option<int>>{}
+	opts.add(None)
+	opts.add(Some(0))
+	opts.add(None)
+	if opts.len() != 2 {
+		t.error("Option elements")
+	}
+	many := map<[]int, int>{}
+	for i := 0; i < 2000; i++ {
+		many[[]int{i, i * 7}] = i
+	}
+	for i := 0; i < 2000; i++ {
+		if many[[]int{i, i * 7}] != i {
+			t.fatalf("lookup %d", i)
+		}
+	}
+}
+
+func testOwnHash(t testing.T) {
+	names := map<Name, int>{}
+	names[Name{text: "Ann", seen: {1}}] = 1
+	names[Name{text: "ANN"}] += 5
+	names[Name{text: "bob"}] = 2
+	if names.len() != 2 || names[Name{text: "ann"}] != 6 {
+		t.errorf("own hash and equals: %v", names)
+	}
+	s := set<Name>{}
+	s.add(Name{text: "X"})
+	if !s.has(Name{text: "x"}) || s.add(Name{text: "x"}) {
+		t.error("own hash and equals in a set")
+	}
+	if hashOf("abc") != hashOf("abc") || hashOf([]int{1, 2}) != hashOf([]int{1, 2}) || hashOf(Name{text: "A"}) != hashOf(Name{text: "a"}) {
+		t.error("hashOf")
+	}
+	if hashOf([]int{1, 2}) == hashOf([]int{2, 1}) {
+		t.error("hashOf of an array depends on the order")
+	}
+}

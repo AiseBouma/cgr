@@ -1,0 +1,8 @@
+sum: 9
+error at id -50 negative with zero
+tag: abc 3
+no tag
+length: 1000
+nested: 7 nested
+error: no item
+done

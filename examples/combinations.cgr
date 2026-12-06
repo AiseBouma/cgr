@@ -1,0 +1,148 @@
+// Tricky combinations of Option, Result, ?, switch, loops and memory management. This example exists mainly to run the
+// edge cases under AddressSanitizer and the stress modes.
+type Item struct {
+	id   int
+	tag  string
+	next Option<Item>
+}
+
+type Pair struct {
+	left  Item
+	right Option<Item>
+}
+
+func mkItem(id int, tag string) Item {
+	return Item{id: id, tag: tag}
+}
+
+// Result with a heap value on both sides.
+func lookup(id int) Result<Item, Pair> {
+	if id < 0 {
+		return Err(Pair{left: mkItem(id, "negative"), right: Some(mkItem(0, "zero"))})
+	}
+	return Ok(mkItem(id, "found"))
+}
+
+// ? in the middle of a loop, with live heap variables (acc, tmp) that must be cleaned up on the early return.
+func sumIds(ids []byte) Result<int, Pair> {
+	acc := mkItem(0, "sum")
+	i := 0
+	for i < ids.len() {
+		tmp := mkItem(i, "tmp")
+		it := lookup(int(ids[i]) - 100)?
+		acc.id = acc.id + it.id + tmp.id
+		i++
+	}
+	return Ok(acc.id)
+}
+
+func tagOf(o Option<Item>) Option<string> {
+	switch o {
+	case Some(it):
+		return Some(it.tag)
+	case None:
+		return None
+	}
+}
+
+func chain(n int) Option<Item> {
+	var head Option<Item>
+	for i := 0; i < n; i++ {
+		it := mkItem(i, "chain")
+		it.next = head
+		head = Some(it)
+	}
+	return head
+}
+
+func length(o Option<Item>) int {
+	n := 0
+	cur := o
+	for {
+		switch cur {
+		case Some(it):
+			n++
+			cur = it.next
+		case None:
+			return n
+		}
+	}
+}
+
+// nesting: a Result containing an Option containing a heap object
+func nested(flag bool) Result<Option<Item>, string> {
+	if flag {
+		return Ok(Some(mkItem(7, "nested")))
+	}
+	return Err("no item")
+}
+
+func main() {
+	// ? in a loop: the sum of 1 + 3 + ...  (id = byte - 100)
+	good := make([]byte, 3)
+	good[0] = 101
+	good[1] = 102
+	good[2] = 103
+	switch sumIds(good) {
+	case Ok(v):
+		println("sum:", v)
+	case Err(p):
+		println("unexpected", p.left.id)
+	}
+
+	bad := make([]byte, 3)
+	bad[0] = 101
+	bad[1] = 50 // 50 - 100 = -50: negative, so Err in the middle of the loop
+	bad[2] = 103
+	switch sumIds(bad) {
+	case Ok(v):
+		println("unexpected", v)
+	case Err(p):
+		switch p.right {
+		case Some(r):
+			println("error at id", p.left.id, p.left.tag, "with", r.tag)
+		case None:
+			println("error without right")
+		}
+	}
+
+	// Option<string> and a switch on a function result
+	switch tagOf(Some(mkItem(1, "abc"))) {
+	case Some(t):
+		println("tag:", t, t.len())
+	case None:
+		println("no tag")
+	}
+	switch tagOf(None) {
+	case Some(t):
+		println("unexpected", t)
+	case None:
+		println("no tag")
+	}
+
+	// a long chain that is freed at once
+	println("length:", length(chain(1000)))
+
+	switch nested(true) {
+	case Ok(o):
+		switch o {
+		case Some(it):
+			println("nested:", it.id, it.tag)
+		case None:
+			println("empty")
+		}
+	case Err(e):
+		println(e)
+	}
+	switch nested(false) {
+	case Ok(o):
+		println("unexpected")
+	case Err(e):
+		println("error:", e)
+	}
+
+	// a Result that is discarded right away
+	lookup(5)
+	lookup(-5)
+	println("done")
+}

@@ -1,0 +1,45 @@
+// Operators on bigint.Int: + - * / %, unary -, comparisons, += and ++; an int on one side becomes bigint.of(n).
+func factorial(n int) bigint.Int {
+	f := bigint.of(1)
+	for i := 2; i <= n; i++ {
+		f *= i
+	}
+	return f
+}
+
+func fib(n int) bigint.Int {
+	a := bigint.of(0)
+	b := bigint.of(1)
+	for i := 0; i < n; i++ {
+		t := a + b
+		a = b
+		b = t
+	}
+	return a
+}
+
+func main() {
+	a := bigint.of(9223372036854775807)
+	b := a * a + 1
+	println(b)
+	println(-a - 1, a / 7, a % 1000, 2 * a, 1 - a)
+	println(a < b, b <= b, a > b, a == a, a != b, a == 9223372036854775807, b > 0)
+	c := bigint.of(10)
+	c += 5
+	c -= a
+	c++
+	c--
+	println(c)
+	println(factorial(30), fib(150))
+	var x byte = 200
+	println(c * x)
+	nums := []bigint.Int{bigint.of(3), bigint.of(1)}
+	total := bigint.zero()
+	for _, n := range nums {
+		total += n
+	}
+	println(total == 4, nums[0] + nums[1] * 10)
+	m := map<string, bigint.Int>{"x": bigint.of(1)}
+	m["x"] += 41
+	println(m["x"])
+}

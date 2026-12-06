@@ -1,0 +1,297 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "cgr",
+  "scopeName": "source.cgr",
+  "fileTypes": [
+    "cgr"
+  ],
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#members"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#constants"
+    },
+    {
+      "include": "#calls"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#operators"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.cgr",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "escapes": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.cgr",
+          "match": "\\\\([ntr0\\\\\"'`]|x[0-7][0-9A-Fa-f]|u\\{[0-9A-Fa-f]{1,6}\\})"
+        },
+        {
+          "name": "invalid.illegal.escape.cgr",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "comment": "\"\"\" over several lines; the text starts on the next line and ends at a line that starts with \"\"\"",
+          "name": "string.quoted.triple.cgr",
+          "begin": "\"\"\"",
+          "end": "^\\s*\"\"\"",
+          "patterns": [
+            {
+              "include": "#escapes"
+            },
+            {
+              "name": "constant.other.placeholder.cgr",
+              "match": "\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.cgr",
+          "begin": "\"",
+          "end": "\"|$",
+          "patterns": [
+            {
+              "include": "#escapes"
+            },
+            {
+              "name": "constant.other.placeholder.cgr",
+              "match": "\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ]
+        },
+        {
+          "comment": "between backquotes: a raw string (no escapes, may span lines), never translated",
+          "name": "string.quoted.other.raw.cgr",
+          "begin": "`",
+          "end": "`"
+        },
+        {
+          "name": "string.quoted.single.cgr",
+          "begin": "'",
+          "end": "'|$",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "comment": "func (r Recv<T>) name<T>(  and  func name<T>(",
+          "match": "\\b(func)\\s*(?:\\(\\s*([A-Za-z_][A-Za-z0-9_]*)\\s+([A-Za-z_][A-Za-z0-9_.]*)(?:<[^>]*>)?\\s*\\)\\s*)?([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.function.cgr"
+            },
+            "2": {
+              "name": "variable.parameter.cgr"
+            },
+            "3": {
+              "name": "entity.name.type.cgr"
+            },
+            "4": {
+              "name": "entity.name.function.cgr"
+            }
+          }
+        },
+        {
+          "match": "\\b(type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.cgr"
+            },
+            "2": {
+              "name": "entity.name.type.cgr"
+            }
+          }
+        },
+        {
+          "match": "\\b(const)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.modifier.cgr"
+            },
+            "2": {
+              "name": "variable.other.constant.cgr"
+            }
+          }
+        },
+        {
+          "match": "\\b(import)\\b",
+          "captures": {
+            "1": {
+              "name": "keyword.other.import.cgr"
+            }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.cgr",
+          "match": "\\b(if|else|for|range|switch|case|default|break|continue|return|select|defer)\\b"
+        },
+        {
+          "name": "keyword.control.concurrency.cgr",
+          "match": "\\b(run|worker|yield)\\b"
+        },
+        {
+          "name": "storage.type.cgr",
+          "match": "\\b(func|type|struct|interface|enum|var|const)\\b"
+        },
+        {
+          "name": "storage.modifier.cgr",
+          "match": "\\bprivate\\b"
+        },
+        {
+          "name": "storage.type.extern.cgr",
+          "match": "^\\s*extern\\b(?=\\s*(\"|\\{))"
+        },
+        {
+          "name": "keyword.other.extern.cgr",
+          "match": "^\\s*(header|source|link|cflags)\\b(?=\\s+\")"
+        },
+        {
+          "name": "keyword.other.extern.cgr",
+          "match": "(?<=\" )free\\b(?= \")|(?<=\\w )handle\\b(?= \")"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.cgr",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.cgr",
+          "match": "\\b0[oO][0-7_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.cgr",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.cgr",
+          "match": "(?<![\\w.])(?:\\d+\\.\\d+|\\.\\d+|\\d+)(?:[eE][+-]?\\d+)\\b|(?<![\\w.])(?:\\d+\\.\\d+|\\.\\d+)(?!\\.)"
+        },
+        {
+          "name": "constant.numeric.integer.cgr",
+          "match": "\\b\\d+\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.cgr",
+          "match": "\\b(true|false|None|iota)\\b"
+        },
+        {
+          "comment": "constants are written in capitals: MAX_SIZE, PI",
+          "name": "variable.other.constant.cgr",
+          "match": "\\b[A-Z][A-Z0-9_]+\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.builtin.cgr",
+          "match": "\\b(int|uint|byte|float|bool|char|string|map|set|chan|link)\\b"
+        },
+        {
+          "name": "support.type.builtin.cgr",
+          "match": "\\b(Option|Result|Ordered|Number|Integer|Comparable|Key)\\b"
+        },
+        {
+          "name": "entity.name.type.cgr",
+          "match": "\\b[A-Z][A-Za-z0-9]*[a-z][A-Za-z0-9]*\\b"
+        }
+      ]
+    },
+    "calls": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.cgr",
+          "match": "\\b(Some|Ok|Err|print|println|panic|make)\\b(?=\\s*\\()"
+        },
+        {
+          "name": "entity.name.function.call.cgr",
+          "match": "\\b[a-z_][A-Za-z0-9_]*\\b(?=\\s*(?:<[A-Za-z0-9_.,\\[\\]<> ]*>)?\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.channel.cgr",
+          "match": "<-"
+        },
+        {
+          "name": "keyword.operator.assignment.cgr",
+          "match": ":=|[-+*/%&|^]=|&\\^=|<<=|>>=|=(?!=)"
+        },
+        {
+          "name": "keyword.operator.range.cgr",
+          "match": "\\.\\."
+        },
+        {
+          "name": "keyword.operator.question.cgr",
+          "match": "\\?"
+        },
+        {
+          "name": "keyword.operator.cgr",
+          "match": "==|!=|<=|>=|&&|\\|\\||<<|>>|&\\^|[-+*/%&|^!<>]"
+        }
+      ]
+    },
+    "members": {
+      "patterns": [
+        {
+          "comment": "after a dot a keyword is a name: w.run(), p.select, t.type",
+          "name": "entity.name.function.call.cgr",
+          "match": "(?<=\\.)\\s*[A-Za-z_][A-Za-z0-9_]*\\b(?=\\s*\\()"
+        },
+        {
+          "name": "variable.other.member.cgr",
+          "match": "(?<=\\.)(?:if|else|for|range|switch|case|default|break|continue|return|select|defer|run|worker|yield|func|type|struct|interface|enum|var|const|private|import)\\b"
+        }
+      ]
+    }
+  }
+}

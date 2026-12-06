@@ -1,0 +1,13 @@
+ready about:blank
+500 400
+Ok({100 120 600 450})
+Ok(normal)
+Ok(hidden)
+Some(from cgr ✓)
+Ok(true)
+Err(the icon is not an image (PNG))
+Ok({100 120 400 300})
+Err(openURL opens https://, http://, mailto: and vscode:// addresses, not ftp://example.com)
+close asked 1 true
+close asked 2
+closed

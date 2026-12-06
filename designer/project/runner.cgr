@@ -1,0 +1,140 @@
+// runner: runs one command at a time (cgrc app dev or cgrc app build) in a project, and streams its output.
+
+import "project/project"
+
+// Runner runs one command at a time.
+type Runner struct {
+	proc    Option<os.Process>
+	stopped bool
+	env     map<string, string> // more environment variables for the next command
+}
+
+// BUSY is the error when a command is still running.
+const BUSY = "a command is already running. Stop it first"
+
+// DEV_VARIABLES tell a program where its dev server is (cgrc app dev). When the designer itself runs under cgrc app
+// dev, they must not reach the project being run.
+const DEV_VARIABLES = []string{"CGR_DEV_SERVER", "CGR_DEV_ASSETS", "CGR_DEV_VERSION"}
+
+// start runs name with args in dir. onLine gets each line of output (standard output and errors), onExit a one-line
+// summary when the command has ended: Finished, Failed: exit status 3, or Stopped. Both are called from a coroutine of
+// their own.
+func (r Runner) start(dir, name string, args []string, onLine func(string), onExit func(string)) Result<bool, string> {
+	if r.proc.isSome() {
+		return Err(BUSY)
+	}
+	program := name
+	if !os.exists(name) {
+		program = os.lookPath(name) else {
+			return Err("the \"" + name + "\" command was not found on the PATH")
+		}
+	}
+	env := r.env
+	r.env = map<string, string>{}
+	p := (os.Command{name: program, args: args, dir: dir, env: env, unset: DEV_VARIABLES}).start()?
+	r.proc = Some(p)
+	r.stopped = false
+	run follow(r, p, onLine, onExit)
+	return Ok(true)
+}
+
+private func follow(r Runner, p os.Process, onLine func(string), onExit func(string)) {
+	for line := range p {
+		// Progress output rewrites its line with \r; keep the last state.
+		if i := strings.lastIndex(line, "\r"); i >= 0 {
+			line = line[i + 1..]
+		}
+		onLine(project.stripANSI(line))
+	}
+	code := p.wait()
+	r.proc = None
+	if r.stopped {
+		onExit("Stopped")
+	} else if code != 0 {
+		onExit("Failed: exit status " + strings.itoa(code))
+	} else {
+		onExit("Finished")
+	}
+}
+
+// app runs "cgrc app dev" (mode "dev") or "cgrc app build" (mode "build") in the project at dir.
+func (r Runner) app(dir, mode string, onLine func(string), onExit func(string)) Result<bool, string> {
+	return r.appIn(dir, mode, "", onLine, onExit)
+}
+
+// appIn is app with the program in language ("nl": CGR_LANG, which only cgr programs read; "" the language of the
+// system).
+func (r Runner) appIn(dir, mode, language string, onLine func(string), onExit func(string)) Result<bool, string> {
+	if mode != "dev" && mode != "build" {
+		return Err("unknown run mode \"" + mode + "\"")
+	}
+	cgrc := compiler() else {
+		return Err("the \"cgrc\" command was not found on the PATH. Put the folder with cgrc (or cgrc.exe) on the PATH")
+	}
+	onLine("(" + cgrc + ")")
+	if language != "" {
+		r.env = map<string, string>{`CGR_LANG`: language}
+	}
+	return r.start(dir, cgrc, []string{"app", mode}, onLine, onExit)
+}
+
+// Table is a translation table that cgrc -strings made: its text, how many strings the program has, and how many of
+// them have no translation.
+type Table struct {
+	text    string
+	count   int
+	missing int
+}
+
+// translationTable makes the translation table of the program in the project at dir for language: every text of the
+// program (cgrc -strings), with the translations translations/<language>.txt has already.
+func translationTable(dir, language string) Result<Table, string> {
+	cgrc := compiler() else {
+		return Err("the \"cgrc\" command was not found on the PATH. Put the folder with cgrc (or cgrc.exe) on the PATH")
+	}
+	if !os.exists(path.join(dir, "main.cgr")) {
+		return Err(dir + " has no main.cgr: it is not a cgr app project")
+	}
+	project.ensureDist(dir)?
+	o := (os.Command{name: cgrc, args: []string{"-strings", language, "main.cgr"}, dir: dir, unset: DEV_VARIABLES}).output()?
+	if o.code != 0 {
+		return Err("cgrc -strings " + language + " main.cgr:\n" + strings.trim(o.stderr))
+	}
+	t := Table{text: o.stdout}
+	// the last line of stderr: "25 strings, 13 without a translation into nl"
+	for _, line := range strings.lines(o.stderr) {
+		f := strings.fields(line)
+		if f.len() >= 3 && f[1] == "strings," {
+			t.count = strings.atoi(f[0]).or(0)
+			t.missing = strings.atoi(f[2]).or(0)
+		}
+	}
+	return Ok(t)
+}
+
+// compiler is the cgrc to run: the one that runs the designer under cgrc app dev (CGRC), else the one on the PATH.
+// The generated code needs a cgrc as new as the designer, so another cgrc earlier on the PATH could be too old.
+func compiler() Option<string> {
+	if c := os.getenv("CGRC") {
+		if os.exists(c) {
+			return Some(c)
+		}
+	}
+	return os.lookPath("cgrc")
+}
+
+// running reports whether a command is in progress.
+func (r Runner) running() bool {
+	return r.proc.isSome()
+}
+
+// stop ends the running command and everything it started. It does nothing when no command is running.
+func (r Runner) stop() {
+	p := r.proc else {
+		return
+	}
+	r.stopped = true
+	p.kill() else err {
+		println("stop: " + err)
+	}
+}

@@ -1,0 +1,181 @@
+// Transactions: commit, rollback on Err, errors inside, after a failed COMMIT, nesting, and the state afterwards.
+import "srv"
+
+func same<T>(t testing.T, s srv.Server, what string, got T, want string) {
+	g := fmt.sprintf("%v", got)
+	if g != want {
+		t.errorf("%s: %s = %s, want %s", s.name, what, g, want)
+	}
+}
+
+func count(db sql.DB, table string) int {
+	switch db.queryRow("SELECT count(*) AS n FROM " + table) {
+	case Ok(r):
+		return r.or(sql.Row{}).getInt("n")
+	case Err(_):
+		return -1
+	}
+}
+
+func setup(t testing.T, s srv.Server, db sql.DB) {
+	srv.script(t, s, db, "DROP TABLE IF EXISTS cgrt_txchild; DROP TABLE IF EXISTS cgrt_tx")
+	srv.table(t, s, db, "cgrt_tx", "name VARCHAR(50) UNIQUE")
+	srv.script(t, s, db, "CREATE TABLE cgrt_txchild (parent BIGINT NOT NULL, FOREIGN KEY (parent) REFERENCES cgrt_tx(id))" + srv.engine(s))
+}
+
+func cleanup(db sql.DB) {
+	srv.drop(db, "cgrt_txchild")
+	srv.drop(db, "cgrt_tx")
+}
+
+func testCommit(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		setup(t, s, db)
+		defer cleanup(db)
+		ids := []int{}
+		r := db.transaction(func() Result<bool, string> {
+			for i := 0; i < 100; i++ {
+				ids.append(db.insert("INSERT INTO cgrt_tx (name) VALUES (?)" + srv.returning(s), "n" + strings.itoa(i))?)
+			}
+			// the transaction sees its own rows
+			same(t, s, "inside", count(db, "cgrt_tx"), "100")
+			return Ok(true)
+		})
+		same(t, s, "result", r, "Ok(true)")
+		same(t, s, "ids", ids.len(), "100")
+		// another connection sees them too
+		other := srv.connect(t, s)
+		defer other.close()
+		same(t, s, "other connection", count(other, "cgrt_tx"), "100")
+		return Ok(true)
+	})
+}
+
+func testRollback(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		setup(t, s, db)
+		defer cleanup(db)
+		other := srv.connect(t, s)
+		defer other.close()
+		r := db.transaction(func() Result<bool, string> {
+			db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "a")?
+			db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "b")?
+			same(t, s, "not yet visible", count(other, "cgrt_tx"), "0")
+			return Err("changed my mind")
+		})
+		same(t, s, "result", r, "Err(changed my mind)")
+		same(t, s, "rolled back", count(db, "cgrt_tx"), "0")
+		// an error of the database inside: the Err of ? leaves f and everything goes
+		r = db.transaction(func() Result<bool, string> {
+			db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "c")?
+			db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "c")? // UNIQUE
+			return Ok(true)
+		})
+		same(t, s, "duplicate fails", r.isErr(), "true")
+		same(t, s, "nothing", count(db, "cgrt_tx"), "0")
+		// a foreign key
+		r = db.transaction(func() Result<bool, string> {
+			db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "d")?
+			db.exec("INSERT INTO cgrt_txchild (parent) VALUES (?)", 999)?
+			return Ok(true)
+		})
+		same(t, s, "foreign key fails", r.isErr(), "true")
+		same(t, s, "nothing again", count(db, "cgrt_tx"), "0")
+		// the connection works normally afterwards, outside a transaction (autocommit)
+		db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "e")?
+		same(t, s, "autocommit", count(other, "cgrt_tx"), "1")
+		return Ok(true)
+	})
+}
+
+// An error that f ignores: on PostgreSQL the transaction is then aborted, and COMMIT rolls back; the result says so.
+func testIgnoredError(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		setup(t, s, db)
+		defer cleanup(db)
+		r := db.transaction(func() Result<bool, string> {
+			db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "x")?
+			db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "x") else { // ignored
+			}
+			return Ok(true)
+		})
+		if s.name == "postgres" {
+			same(t, s, "COMMIT of an aborted transaction is an error", r.isErr(), "true")
+			same(t, s, "rows", count(db, "cgrt_tx"), "0")
+		} else {
+			// MariaDB rolls back only the statement that failed
+			same(t, s, "result", r, "Ok(true)")
+			same(t, s, "rows", count(db, "cgrt_tx"), "1")
+		}
+		same(t, s, "usable", db.ping(), "Ok(true)")
+		return Ok(true)
+	})
+}
+
+func testNoNesting(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		setup(t, s, db)
+		defer cleanup(db)
+		var inner Result<bool, string> = Ok(true)
+		r := db.transaction(func() Result<bool, string> {
+			db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "outer")?
+			inner = db.transaction(func() Result<bool, string> {
+				return Ok(true)
+			})
+			return Ok(true)
+		})
+		srv.failsWith(t, s, "nested", inner, "do not nest")
+		same(t, s, "outer", r, "Ok(true)")
+		same(t, s, "rows", count(db, "cgrt_tx"), "1")
+		// one after the other works
+		for i := 0; i < 20; i++ {
+			db.transaction(func() Result<bool, string> {
+				db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "seq" + strings.itoa(i))?
+				return Ok(true)
+			})?
+		}
+		same(t, s, "20 transactions", count(db, "cgrt_tx"), "21")
+		return Ok(true)
+	})
+}
+
+// A transaction by hand with script works too, also with SAVEPOINT.
+func testManualTransaction(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		setup(t, s, db)
+		defer cleanup(db)
+		db.script("START TRANSACTION")?
+		db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "kept")?
+		db.script("SAVEPOINT sp1")?
+		db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "undone")?
+		db.script("ROLLBACK TO SAVEPOINT sp1")?
+		db.script("COMMIT")?
+		same(t, s, "rows", db.query("SELECT name FROM cgrt_tx")?.len(), "1")
+		return Ok(true)
+	})
+}
+
+// Two connections that wait for each other: a lock of one makes the other wait, not fail.
+func testLockWait(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		setup(t, s, db)
+		defer cleanup(db)
+		db.exec("INSERT INTO cgrt_tx (name) VALUES (?)", "row")?
+		other := srv.connect(t, s)
+		defer other.close()
+		done := make(chan string, 1)
+		db.script("START TRANSACTION")?
+		db.exec("UPDATE cgrt_tx SET name = ? WHERE name = ?", "mine", "row")?
+		run func() {
+			// waits for the lock of db (this coroutine waits, the others go on)
+			r := other.exec("UPDATE cgrt_tx SET name = ? WHERE id = ?", "theirs", 1)
+			done <- fmt.sprintf("%v", r)
+		}()
+		time.sleep(300 * time.MILLISECOND)
+		same(t, s, "still waiting", done.len(), "0")
+		db.script("COMMIT")?
+		same(t, s, "then it goes", <-done, "Ok(1)")
+		same(t, s, "name", db.queryRow("SELECT name FROM cgrt_tx")?.or(sql.Row{}).getString("name"), "theirs")
+		return Ok(true)
+	})
+}

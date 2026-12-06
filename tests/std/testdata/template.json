@@ -1,0 +1,614 @@
+[
+ {
+  "tpl": "Hello {{.name}}!",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "Hello Ann!",
+  "err": false
+ },
+ {
+  "tpl": "Hello {{.name}}!",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "Hello Bob \u0026 \u003cCo\u003e!",
+  "err": false
+ },
+ {
+  "tpl": "Hello {{.name}}!",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "Hello !",
+  "err": false
+ },
+ {
+  "tpl": "{{.user.email}} in {{.user.city}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "ann@x.nl in Delft",
+  "err": false
+ },
+ {
+  "tpl": "{{.user.email}} in {{.user.city}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": " in Zwolle",
+  "err": false
+ },
+ {
+  "tpl": "{{.user.email}} in {{.user.city}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "e in ",
+  "err": false
+ },
+ {
+  "tpl": "{{if .admin}}admin{{else}}user{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "admin",
+  "err": false
+ },
+ {
+  "tpl": "{{if .admin}}admin{{else}}user{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "user",
+  "err": false
+ },
+ {
+  "tpl": "{{if .admin}}admin{{else}}user{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "admin",
+  "err": false
+ },
+ {
+  "tpl": "{{if .admin}}A{{else if .age}}B{{else}}C{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "A",
+  "err": false
+ },
+ {
+  "tpl": "{{if .admin}}A{{else if .age}}B{{else}}C{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "C",
+  "err": false
+ },
+ {
+  "tpl": "{{if .admin}}A{{else if .age}}B{{else}}C{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "A",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}[{{.}}]{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "[a][b][c]",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}[{{.}}]{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}[{{.}}]{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "[x]",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}{{.}}{{else}}none{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "abc",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}{{.}}{{else}}none{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "none",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}{{.}}{{else}}none{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "x",
+  "err": false
+ },
+ {
+  "tpl": "{{range .empty}}x{{else}}empty{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "empty",
+  "err": false
+ },
+ {
+  "tpl": "{{range .empty}}x{{else}}empty{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "empty",
+  "err": false
+ },
+ {
+  "tpl": "{{range .empty}}x{{else}}empty{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "empty",
+  "err": false
+ },
+ {
+  "tpl": "{{with .user}}{{.city}}/{{.email}}{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "Delft/ann@x.nl",
+  "err": false
+ },
+ {
+  "tpl": "{{with .user}}{{.city}}/{{.email}}{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "Zwolle/",
+  "err": false
+ },
+ {
+  "tpl": "{{with .user}}{{.city}}/{{.email}}{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "/e",
+  "err": false
+ },
+ {
+  "tpl": "{{with .s}}s={{.}}{{else}}no s{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "no s",
+  "err": false
+ },
+ {
+  "tpl": "{{with .s}}s={{.}}{{else}}no s{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "s=x",
+  "err": false
+ },
+ {
+  "tpl": "{{with .s}}s={{.}}{{else}}no s{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "s=é",
+  "err": false
+ },
+ {
+  "tpl": "{{len .tags}} tags, {{len .name}} chars",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "3 tags, 3 chars",
+  "err": false
+ },
+ {
+  "tpl": "{{len .tags}} tags, {{len .name}} chars",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "0 tags, 10 chars",
+  "err": false
+ },
+ {
+  "tpl": "{{len .tags}} tags, {{len .name}} chars",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "1 tags, 0 chars",
+  "err": false
+ },
+ {
+  "tpl": "{{if eq .name \"Ann\"}}yes{{else}}no{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "yes",
+  "err": false
+ },
+ {
+  "tpl": "{{if eq .name \"Ann\"}}yes{{else}}no{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "no",
+  "err": false
+ },
+ {
+  "tpl": "{{if eq .name \"Ann\"}}yes{{else}}no{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "no",
+  "err": false
+ },
+ {
+  "tpl": "{{if not .no}}not no{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "not no",
+  "err": false
+ },
+ {
+  "tpl": "{{if not .no}}not no{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "not no",
+  "err": false
+ },
+ {
+  "tpl": "{{if not .no}}not no{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{if and .admin .age}}both{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "both",
+  "err": false
+ },
+ {
+  "tpl": "{{if and .admin .age}}both{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{if and .admin .age}}both{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "both",
+  "err": false
+ },
+ {
+  "tpl": "{{or .s \"default\"}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "default",
+  "err": false
+ },
+ {
+  "tpl": "{{or .s \"default\"}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "x",
+  "err": false
+ },
+ {
+  "tpl": "{{or .s \"default\"}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "é",
+  "err": false
+ },
+ {
+  "tpl": "{{and .admin .name}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "Ann",
+  "err": false
+ },
+ {
+  "tpl": "{{and .admin .name}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "false",
+  "err": false
+ },
+ {
+  "tpl": "{{and .admin .name}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "a {{- \" b \" -}} c",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "a b c",
+  "err": false
+ },
+ {
+  "tpl": "a {{- \" b \" -}} c",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "a b c",
+  "err": false
+ },
+ {
+  "tpl": "a {{- \" b \" -}} c",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "a b c",
+  "err": false
+ },
+ {
+  "tpl": "a  {{/* comment */}}  b",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "a    b",
+  "err": false
+ },
+ {
+  "tpl": "a  {{/* comment */}}  b",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "a    b",
+  "err": false
+ },
+ {
+  "tpl": "a  {{/* comment */}}  b",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "a    b",
+  "err": false
+ },
+ {
+  "tpl": "{{\"\\\"quoted\\\"\"}} {{12}} {{true}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "\"quoted\" 12 true",
+  "err": false
+ },
+ {
+  "tpl": "{{\"\\\"quoted\\\"\"}} {{12}} {{true}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "\"quoted\" 12 true",
+  "err": false
+ },
+ {
+  "tpl": "{{\"\\\"quoted\\\"\"}} {{12}} {{true}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "\"quoted\" 12 true",
+  "err": false
+ },
+ {
+  "tpl": "{{define \"row\"}}\u003c{{.}}\u003e{{end}}{{range .tags}}{{template \"row\" .}}{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "\u003ca\u003e\u003cb\u003e\u003cc\u003e",
+  "err": false
+ },
+ {
+  "tpl": "{{define \"row\"}}\u003c{{.}}\u003e{{end}}{{range .tags}}{{template \"row\" .}}{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{define \"row\"}}\u003c{{.}}\u003e{{end}}{{range .tags}}{{template \"row\" .}}{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "\u003cx\u003e",
+  "err": false
+ },
+ {
+  "tpl": "{{$.name}}{{range .tags}}{{$.age}}{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "Ann313131",
+  "err": false
+ },
+ {
+  "tpl": "{{$.name}}{{range .tags}}{{$.age}}{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "Bob \u0026 \u003cCo\u003e",
+  "err": false
+ },
+ {
+  "tpl": "{{$.name}}{{range .tags}}{{$.age}}{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "7",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}{{if eq . \"b\"}}B{{else}}{{.}}{{end}}{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "aBc",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}{{if eq . \"b\"}}B{{else}}{{.}}{{end}}{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}{{if eq . \"b\"}}B{{else}}{{.}}{{end}}{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "x",
+  "err": false
+ },
+ {
+  "tpl": "{{.name | len}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "3",
+  "err": false
+ },
+ {
+  "tpl": "{{.name | len}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "10",
+  "err": false
+ },
+ {
+  "tpl": "{{.name | len}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "0",
+  "err": false
+ },
+ {
+  "tpl": "{{if .zero}}z{{end}}{{if .empty}}e{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{if .zero}}z{{end}}{{if .empty}}e{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{if .zero}}z{{end}}{{if .empty}}e{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "z",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}{{range $.tags}}.{{end}}|{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "...|...|...|",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}{{range $.tags}}.{{end}}|{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{range .tags}}{{range $.tags}}.{{end}}|{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": ".|",
+  "err": false
+ },
+ {
+  "tpl": "line1\n  {{- if .admin}}\n  admin\n  {{- end}}\nend",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "line1\n  admin\nend",
+  "err": false
+ },
+ {
+  "tpl": "line1\n  {{- if .admin}}\n  admin\n  {{- end}}\nend",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "line1\nend",
+  "err": false
+ },
+ {
+  "tpl": "line1\n  {{- if .admin}}\n  admin\n  {{- end}}\nend",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "line1\n  admin\nend",
+  "err": false
+ },
+ {
+  "tpl": "{{.missing}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{.missing}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{.missing}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{.user.missing}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{.user.missing}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{.user.missing}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "",
+  "err": false
+ },
+ {
+  "tpl": "{{if .admin}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{if .admin}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{if .admin}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{.name",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{.name",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{.name",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{range}}{{end}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{range}}{{end}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{range}}{{end}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{template \"nope\"}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{template \"nope\"}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{template \"nope\"}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{nofunc .x}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{nofunc .x}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{nofunc .x}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{else}}",
+  "data": "{\"name\":\"Ann\",\"age\":31,\"admin\":true,\"tags\":[\"a\",\"b\",\"c\"],\"user\":{\"email\":\"ann@x.nl\",\"city\":\"Delft\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{else}}",
+  "data": "{\"name\":\"Bob \u0026 \u003cCo\u003e\",\"age\":0,\"admin\":false,\"tags\":[],\"user\":{\"email\":\"\",\"city\":\"Zwolle\"},\"empty\":[],\"zero\":0,\"no\":false,\"s\":\"x\"}",
+  "want": "",
+  "err": true
+ },
+ {
+  "tpl": "{{else}}",
+  "data": "{\"name\":\"\",\"age\":7,\"admin\":true,\"tags\":[\"x\"],\"user\":{\"email\":\"e\",\"city\":\"\"},\"empty\":[],\"zero\":1,\"no\":true,\"s\":\"é\"}",
+  "want": "",
+  "err": true
+ }
+]

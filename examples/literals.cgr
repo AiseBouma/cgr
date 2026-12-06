@@ -1,0 +1,86 @@
+// Array and map literals. Inside a literal the type of an element may be left out: {...} gets the element type
+// (an array, map or struct). Several lines are fine, with a comma after every element.
+
+type Student struct {
+	name   string
+	grades []int
+}
+
+func average(c []int) float {
+	if c.len() == 0 {
+		return 0
+	}
+	s := 0
+	for x := range c {
+		s += x
+	}
+	return float(s) / float(c.len())
+}
+
+func main() {
+	primes := []int{2, 3, 5, 7, 11}
+	println(primes, primes.len())
+
+	days := []string{"Mon", "Tue", "Wed", "Thu", "Fri"}
+	for i, d := range days {
+		print(i, "=", d, " ")
+	}
+	println()
+
+	var empty []float = []float{}
+	println(empty.len(), []float{1, 2.5, 1e3})
+
+	// structs: with or without the type name; fields not mentioned get their default value
+	class := []Student{
+		{name: "Ann", grades: {8, 7, 9}},
+		Student{name: "Bob"},
+		{name: "Cas", grades: {6}},
+	}
+	for l := range class {
+		println(l.name, l.grades.len(), average(l.grades))
+	}
+
+	// arrays of arrays
+	matrix := [][]int{
+		{1, 2, 3},
+		{4, 5, 6},
+	}
+	matrix[1][2] = 60
+	println(matrix[0], matrix[1])
+
+	// maps
+	number := map<string, int>{"one": 1, "two": 2, "three": 3}
+	println(number.keys(), number["two"])
+	roman := map<char, int>{'I': 1, 'V': 5, 'X': 10, 'L': 50}
+	total := 0
+	for c := range "XVI" {
+		total += roman[c]
+	}
+	println("XVI =", total)
+
+	// maps with arrays, structs and maps as values
+	neighbours := map<string, []string>{
+		"nl": {"be", "de"},
+		"be": {"nl", "de", "fr", "lu"},
+	}
+	println(neighbours["be"], neighbours["nl"].len())
+	seats := map<int, Student>{1: {name: "Dirk", grades: {10}}}
+	println(seats[1].name, seats[1].grades)
+	translation := map<string, map<string, string>>{
+		"cat": {"nl": "kat", "de": "Katze"},
+		"dog": {"nl": "hond"},
+	}
+	for word, t := range translation {
+		println(word, t.keys(), t.values())
+	}
+
+	// a literal can appear wherever a value is allowed: as an argument, in a range, in an if header
+	println(average([]int{4, 5}))
+	for w := range []string{"a", "b"} {
+		print(w)
+	}
+	println()
+	if m := map<bool, string>{true: "yes"}; m.has(true) {
+		println(m[true])
+	}
+}

@@ -1,0 +1,111 @@
+// More of webview (TestWebview): screens, zoom, the console of the page, once and onMultiple, the asset handler,
+// and one instance.
+
+func main() {
+	a := os.args()
+	if a.len() > 1 && a[1] == "second" { // a later instance: hands its arguments to the first one
+		println(webview.singleInstance("cgr.test.features"))
+		return
+	}
+	println(webview.singleInstance("cgr.test.features"))
+	println(webview.singleInstance("no spaces"))
+	w := webview.openWith(webview.Options{title: "features", width: 500, height: 400, background: "#102030"}) else err {
+		println(err)
+		return
+	}
+	println(webview.openWith(webview.Options{theme: "blue"}))
+	println(webview.openWith(webview.Options{background: "red"}))
+	got := make(chan string, 50)
+	list := webview.screens() else err {
+		println(err)
+		return
+	}
+	println(list.len() > 0, list[0].width > 0, list[0].scale >= 1.0)
+	sc := w.screen() else err {
+		println(err)
+		return
+	}
+	println(sc.current, sc.workArea.width <= sc.width)
+
+	w.setZoom(1.25)
+	println(w.zoom())
+	w.setZoom(1.0)
+	println(w.setZoom(0.0))
+	println(w.setBackground("#abc"))
+	println(w.setBackground("#ffffff80"))
+
+	w.setHtml("<title>f</title><p>features</p>") else err {
+		println(err)
+	}
+	n1 := 0
+	n2 := 0
+	w.once("tick", func(d json.Value) {
+		n1++
+	})
+	w.onMultiple("tick", 2, func(d json.Value) {
+		n2++
+	})
+	w.on("tick", func(d json.Value) {
+		got <- "tick " + d.encode()
+	})
+	w.eval("cgr.emit('tick', 1); cgr.emit('tick', 2); cgr.emit('tick', 3)")
+	for i := 0; i < 3; i++ {
+		println(<-got)
+	}
+	println("once", n1, "onMultiple", n2)
+	w.eval("window.n=0; cgr.once('t', function(){ n++ }); cgr.onMultiple('t', function(){ n += 10 }, 2)")
+	for i := 0; i < 3; i++ {
+		w.emit("t", json.null())
+	}
+	println(w.eval("n"))
+
+	webview.setAssets(map<string, []byte>{"index.html": []byte("<title>assets</title><p>page</p>")})
+	w.setAssetHandler(func(r webview.AssetRequest) webview.AssetResponse {
+		switch r.path {
+		case "/api/hello":
+			return webview.AssetResponse{mimeType: "application/json", body: []byte("{\"hello\":\"" + r.query + "\"}")}
+		case "/api/echo":
+			return webview.AssetResponse{body: []byte(r.method + " " + string(r.body))}
+		case "/page.txt":
+			return webview.AssetResponse{body: []byte("text by extension")}
+		}
+		return webview.AssetResponse{status: 404, body: []byte("no " + r.path)}
+	})
+	w.on("fetched", func(d json.Value) {
+		got <- d.stringOr("?")
+	})
+	w.loadAsset("index.html") else err {
+		println(err)
+	}
+	js := "function show(p, o){ return fetch(p, o).then(function(r){ return r.text().then(function(t){ cgr.emit('fetched', r.status + ' ' + t) }) }) }" +
+		"show('api/hello?x=1').then(function(){ return show('api/echo', {method: 'POST', body: 'some data'}) })" +
+		".then(function(){ return show('page.txt') }).then(function(){ return show('missing') })"
+	w.eval(js)
+	for i := 0; i < 4; i++ {
+		println(<-got)
+	}
+
+	w.onConsole(func(level, text string) {
+		got <- "console " + level + ": " + strings.split(text, " (")[0] // (without the place, which differs per system)
+	})
+	w.eval("console.log('hello', 42, {a: 1}); console.warn('careful'); var s = document.createElement('script'); s.textContent = 'setTimeout(function(){ throw new Error(\"boom\") }, 0)'; document.body.appendChild(s)")
+	for i := 0; i < 3; i++ {
+		println(<-got)
+	}
+
+	w.onSecondInstance(func(args []string, dir string) {
+		wd := os.workingDir() else {
+			return
+		}
+		got <- "second instance: " + strings.join(args, "|") + " " + fmt.sprintf("%t", dir == wd)
+	})
+	o := os.Command{name: a[0], args: []string{"second", "x y", "z"}}.output() else err {
+		println(err)
+		return
+	}
+	print("the second one said: " + o.stdout)
+	println(<-got)
+
+	w.close()
+	println("done")
+}

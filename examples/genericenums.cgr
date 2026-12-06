@@ -1,0 +1,72 @@
+// Generic enums and enums in JSON: a binary tree Tree<T>, Maybe<T>, and a drawing with shapes that goes to JSON
+// and back ("Empty", or {"Circle": {"r": 1.5}}).
+
+type Tree<T> enum {
+	Leaf
+	Node(left Tree<T>, value T, right Tree<T>)
+}
+
+func insert<T: Ordered>(t Tree<T>, v T) Tree<T> {
+	switch t {
+	case Leaf:
+		return Tree<T>.Node(Tree.Leaf, v, Tree.Leaf)
+	case Node(l, x, r):
+		if v < x {
+			return Tree.Node(insert(l, v), x, r)
+		}
+		return Tree.Node(l, x, insert(r, v))
+	}
+}
+
+func walk<T>(t Tree<T>, out []T) {
+	switch t {
+	case Leaf:
+	case Node(l, x, r):
+		walk(l, out)
+		out.append(x)
+		walk(r, out)
+	}
+}
+
+type Maybe<T> enum {
+	Nothing
+	Just(v T)
+}
+
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+
+type Drawing struct {
+	name   string
+	shapes []Shape
+	tree   Tree<string>
+}
+
+func main() {
+	var t Tree<int> = Tree.Leaf
+	for _, v := range []int{5, 2, 8, 1} {
+		t = insert(t, v)
+	}
+	var out []int
+	walk(t, out)
+	println(out)
+	s := Tree<string>.Node(Tree.Leaf, "x", Tree.Leaf)
+	println(s)
+	m := Maybe<float>.Just(2.5)
+	switch m {
+	case Just(v):
+		println("just", v)
+	case Nothing:
+	}
+
+	d := Drawing{name: "d", shapes: []Shape{Shape.Circle(1.5), Shape.Rect(2.0, 3.0), Shape.Empty},
+		tree: Tree<string>.Node(Tree.Leaf, "root", Tree.Node(Tree.Leaf, "kid", Tree.Leaf))}
+	text := json.encode(d)
+	println(text)
+	println(json.decode<Drawing>(text))
+	println(json.decode<Shape>("{\"Rect\": {\"w\": 1}}"))
+	println(json.decode<Shape>("\"Square\""))
+}

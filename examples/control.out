@@ -1,0 +1,10 @@
+primes: 2 3 5 7 11 13 17 19 23 29
+collatz(27) steps: 111 gcd(84, 36): 12
+sum of even numbers up to 20: 110
+bool: true false false true true
+short-circuit:
+  noisy 1
+  noisy 3
+  right side skipped
+-1 0 1
+number of a for which a b >= a exists with a*b = 24: 2

@@ -1,0 +1,182 @@
+// backend: what the page of the designer can call (frontend/src/backend.ts). It adds the native dialogs and passes
+// calls on to the modules: project/project.cgr creates, opens and saves projects, project/runner.cgr runs cgrc app.
+
+import "project/project"
+import "project/runner"
+
+// ProjectInfo describes an open project. dir is "" when the user cancelled the dialog. file is the full path of its
+// design file (<name>.gui, which may not exist yet). gui is the stored design as JSON, "" if the project has none.
+type ProjectInfo struct {
+	dir  string
+	name string
+	file string
+	gui  string
+}
+
+// App is the backend of the designer: it adds the native dialogs and passes calls on to the modules.
+type App struct {
+	w      webview.Window
+	runner runner.Runner
+}
+
+// newProject asks where to create a new project and creates it. The name typed in the dialog becomes the project
+// folder and the name of the project.
+func (a App) newProject() Result<ProjectInfo, string> {
+	dir := a.w.saveFileWith(webview.FileDialog{title: "New cgr app project: choose where, and type its name", name: "myapp", dir: projectsHome()}) else {
+		return Ok(ProjectInfo{})
+	}
+	name := project.create(dir)?
+	return Ok(ProjectInfo{dir: dir, name: name, file: nativePath(project.guiPath(dir)?)})
+}
+
+// saveProjectAs asks for a new place and name for the project at dir and copies it there, with its code and handlers;
+// the page then saves the design in the copy. Without a project yet (dir is "") it creates a new one, as newProject.
+func (a App) saveProjectAs(dir string) Result<ProjectInfo, string> {
+	if dir == "" {
+		return a.newProject()
+	}
+	start := path.dir(strings.replace(dir, "\\", "/"))
+	to := a.w.saveFileWith(webview.FileDialog{title: "Save as: choose where, and type the new name of the project", name: path.base(strings.replace(dir, "\\", "/")) + "-copy", dir: start}) else {
+		return Ok(ProjectInfo{})
+	}
+	name := project.copyAs(dir, to)?
+	return Ok(ProjectInfo{dir: to, name: name, file: nativePath(project.guiPath(to)?)})
+}
+
+// openProject asks for the folder of a project and opens it.
+func (a App) openProject() Result<ProjectInfo, string> {
+	dir := a.w.chooseFolder("Open cgr app project (the folder with app.json)") else {
+		return Ok(ProjectInfo{})
+	}
+	return a.openProjectAt(dir)
+}
+
+// openProjectAt opens the project in dir.
+func (a App) openProjectAt(dir string) Result<ProjectInfo, string> {
+	name := project.name(dir)?
+	gui := project.loadGUI(dir)?
+	return Ok(ProjectInfo{dir: dir, name: name, file: nativePath(project.guiPath(dir)?), gui: gui})
+}
+
+// saveProject stores the design (JSON) in the project's .gui file and generates its code. It gives a description of
+// each file written.
+func (a App) saveProject(dir, content string) Result<[]string, string> {
+	return project.save(dir, content)
+}
+
+// openInCode shows the project at dir in VS Code and, if file is set, opens it at line. Without the code command on
+// the PATH it uses a vscode:// link.
+func (a App) openInCode(dir, file string, line int) Result<bool, string> {
+	if r := project.openInCode(dir, file, line) {
+		return r
+	}
+	target := dir
+	if file != "" {
+		target = file
+	} else {
+		line = 0
+	}
+	return webview.openURL(project.codeURL(target, line))
+}
+
+// goToHandler opens the method that handles an event of the GUI in VS Code.
+func (a App) goToHandler(dir, method string) Result<bool, string> {
+	at := project.findHandler(dir, method)?
+	return a.openInCode(dir, at.file, at.line)
+}
+
+// runApp starts "cgrc app dev" (mode "dev") or "cgrc app build" (mode "build") in the project at dir, the program in
+// language ("" for that of the system). Its output arrives as the events run:line, its end as run:exit.
+func (a App) runApp(dir, mode, language string) Result<bool, string> {
+	return a.runner.appIn(dir, mode, language, func(line string) {
+		a.w.emit("run:line", json.str(line))
+	}, func(summary string) {
+		a.w.emit("run:exit", json.str(summary))
+	})
+}
+
+// Translations is a translation table that translations wrote: the full path of the file, how many texts the program
+// has and how many have no translation yet.
+type Translations struct {
+	file    string
+	count   int
+	missing int
+}
+
+// languages gives the languages the project at dir has translations for (translations/<language>.txt), sorted.
+func (a App) languages(dir string) []string {
+	var out []string
+	files := os.listDir(path.join(dir, "translations")) else {
+		return out
+	}
+	for _, f := range files {
+		if strings.hasSuffix(f, ".txt") {
+			out.append(strings.trimSuffix(f, ".txt"))
+		}
+	}
+	out.sort()
+	return out
+}
+
+// translations writes translations/<language>.txt in the project at dir: every text of the program (cgrc -strings),
+// keeping the translations the file has already.
+func (a App) translations(dir, language string) Result<Translations, string> {
+	t := runner.translationTable(dir, language)?
+	os.mkdirAll(path.join(dir, "translations"))?
+	file := path.join(path.join(dir, "translations"), language + ".txt")
+	os.writeFile(file, t.text)?
+	return Ok(Translations{file: nativePath(file), count: t.count, missing: t.missing})
+}
+
+// iconOf gives the icon of the project at dir as a data: URL, "" if it has none.
+func (a App) iconOf(dir string) string {
+	return project.iconURL(dir)
+}
+
+// chooseIcon lets the user choose a PNG image and makes it the icon of the project at dir (its appicon.png). It gives
+// the new icon as a data: URL ("" when the dialog was cancelled), and a note for the user.
+func (a App) chooseIcon(dir string) Result<[]string, string> {
+	file := a.w.openFileWith(webview.FileDialog{title: "Choose the icon of the app (a PNG image, at best 256 by 256 pixels)",
+		dir: dir, filters: []webview.FileFilter{webview.FileFilter{name: "PNG images", patterns: []string{"*.png"}}}}) else {
+		return Ok([]string{"", ""})
+	}
+	note := project.setIcon(dir, file)?
+	return Ok([]string{project.iconURL(dir), note})
+}
+
+// setTitle shows title in the bar of the window (the page sets the full path of the design file there).
+func (a App) setTitle(title string) Result<bool, string> {
+	return a.w.setTitle(title)
+}
+
+// systemColors gives the colours of the system now: the designer shows the palettes that follow the system with them.
+func (a App) systemColors() webview.SystemColors {
+	return webview.systemColors()
+}
+
+// stop ends the running cgrc command.
+func (a App) stop() {
+	a.runner.stop()
+}
+
+// projectsHome is where the dialog of New starts: the Documents folder of the user (or the home folder), not the folder
+// of the designer, so that a new project does not end up inside the designer (cgrc app dev would rebuild the designer
+// for every change in the project).
+private func projectsHome() string {
+	home := os.getenv("USERPROFILE").or(os.getenv("HOME").or(""))
+	if home == "" {
+		return ""
+	}
+	if os.isDir(home + "/Documents") {
+		return home + "/Documents"
+	}
+	return home
+}
+
+// nativePath writes p the way the system does: with \ on Windows.
+private func nativePath(p string) string {
+	if os.platform() == "windows" {
+		return strings.replace(p, "/", "\\")
+	}
+	return p
+}

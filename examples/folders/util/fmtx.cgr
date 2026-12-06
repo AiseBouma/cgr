@@ -1,0 +1,3 @@
+func two(f float) string {
+	return fmt.sprintf("%.2f", f)
+}

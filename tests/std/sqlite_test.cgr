@@ -1,0 +1,163 @@
+// sqlite: values of every kind there and back, large values, many rows, transactions, several connections to one
+// file, read-only, errors, scan.
+
+func must<T>(t testing.T, r Result<T, string>) {
+	if e := r.err() {
+		t.fatal(e)
+	}
+}
+
+type Row struct {
+	id    int
+	i     int
+	f     float
+	s     string
+	b     []byte
+	ok    bool
+	when  time.Time
+	maybe Option<int>
+}
+
+func testSqliteValues(t testing.T) {
+	db := sqlite.open(":memory:") else err {
+		t.fatal(err)
+		return
+	}
+	defer db.close()
+	must(t, db.script("CREATE TABLE v (id INTEGER PRIMARY KEY, i INTEGER, f REAL, s TEXT, b BLOB, ok BOOLEAN, when_ TEXT, maybe INTEGER)"))
+	ints := []int{0, 1, -1, math.MAX_INT, math.MIN_INT, 1 << 53, (1 << 53) + 1}
+	floats := []float{0.0, -0.5, 0.1, 1e300, 5e-324, 3.141592653589793}
+	strs := []string{"", "é😀", "a\u{0}b", strings.repeat("x", 1000000), "'; DROP TABLE v; --", "\"quoted\""}
+	blob := []byte{}
+	for i := 0; i < 256; i++ {
+		blob.append(byte(i))
+	}
+	when := time.dateUTC(2026, 11, 22, 10, 30, 15).add(123456789)
+	var none Option<int>
+	for k := 0; k < 7; k++ {
+		must(t, db.exec("INSERT INTO v (i, f, s, b, ok, when_, maybe) VALUES (?, ?, ?, ?, ?, ?, ?)", ints[k], floats[k % floats.len()],
+			strs[k % strs.len()], blob, k % 2 == 0, when, none))
+	}
+	rows := db.query("SELECT id, i, f, s, b, ok, when_ AS \"when\", maybe FROM v ORDER BY id") else err {
+		t.fatal(err)
+		return
+	}
+	for k, r := range rows {
+		if r.getInt("i") != ints[k] || r.getFloat("f") != floats[k % floats.len()] || r.getString("s") != strs[k % strs.len()] ||
+			!r.getBytes("b").equals(blob) || r.getBool("ok") != (k % 2 == 0) || !r.isNull("maybe") {
+			t.errorf("row %d: i %d f %v s %d chars", k, r.getInt("i"), r.getFloat("f"), r.getString("s").len())
+		}
+	}
+	list := sqlite.scan<Row>(db.query("SELECT id, i, f, s, b, ok, when_ AS \"when\", maybe FROM v ORDER BY id").or([]sqlite.Row{})) else err {
+		t.fatal(err)
+		return
+	}
+	if list.len() != 7 || list[3].i != math.MAX_INT || list[0].when.unixNano() != when.unixNano() || list[1].maybe.isSome() || !list[0].ok {
+		t.errorf("scan: %v %v", list[0].when, list[3].i)
+	}
+	// NUL inside text survives; LIKE with a value; numbers in SQL
+	r := db.queryRow("SELECT count(*) AS n, sum(i) AS s FROM v WHERE s LIKE ?", "a%").or(None).or(sqlite.Row{})
+	if r.getInt("n") != 1 {
+		t.errorf("LIKE: %d", r.getInt("n"))
+	}
+}
+
+func testSqliteFile(t testing.T) {
+	file := t.tempDir() + "/ü db.sqlite"
+	a := sqlite.open(file) else err {
+		t.fatal(err)
+		return
+	}
+	b := sqlite.open(file) else err {
+		t.fatal(err)
+		return
+	}
+	must(t, a.script("CREATE TABLE n (x INTEGER UNIQUE)"))
+	// many rows in one transaction, visible to the other connection afterwards
+	tx := a.transaction(func() Result<bool, string> {
+		for i := 0; i < 20000; i++ {
+			a.exec("INSERT INTO n (x) VALUES (?)", i)?
+		}
+		return Ok(true)
+	})
+	if tx.isErr() || b.queryRow("SELECT count(*) AS c FROM n").or(None).or(sqlite.Row{}).getInt("c") != 20000 {
+		t.errorf("transaction: %v", tx)
+	}
+	// a failed transaction changes nothing
+	tx = a.transaction(func() Result<bool, string> {
+		a.exec("INSERT INTO n (x) VALUES (?)", -1)?
+		a.exec("INSERT INTO n (x) VALUES (?)", 5)? // UNIQUE
+		return Ok(true)
+	})
+	if tx.isOk() || b.query("SELECT x FROM n WHERE x = -1").or([]sqlite.Row{}).len() != 0 {
+		t.error("rollback")
+	}
+	// read-only
+	ro := sqlite.openReadOnly(file) else err {
+		t.fatal(err)
+		return
+	}
+	if ro.exec("DELETE FROM n").isOk() || ro.query("SELECT x FROM n LIMIT 3").or([]sqlite.Row{}).len() != 3 {
+		t.error("read-only")
+	}
+	ro.close()
+	// errors
+	if a.query("SELECT nope FROM n").isOk() || a.exec("INSERT INTO n (x) VALUES (?)", 5).isOk() || a.script("NOT SQL").isOk() ||
+		a.exec("SELECT 1; SELECT 2").isOk() || sqlite.openReadOnly(t.tempDir() + "/missing.db").isOk() {
+		t.error("errors")
+	}
+	if !a.isOpen() {
+		t.error("open after errors")
+	}
+	a.close()
+	b.close()
+	if a.query("SELECT 1").isOk() || a.isOpen() {
+		t.error("closed")
+	}
+	a.close()
+	// a file that is no database
+	junk := t.tempDir() + "/junk.db"
+	os.writeFile(junk, strings.repeat("not a database ", 1000))
+	if j := sqlite.open(junk) {
+		if j.query("SELECT 1 FROM sqlite_master").isOk() {
+			t.error("junk file")
+		}
+		j.close()
+	}
+}
+
+// two writers from two workers on one file wait for each other (busy timeout), and lose nothing
+func writer(file string, id int, n int, out link int) {
+	db := sqlite.open(file) else {
+		out <- -1
+		return
+	}
+	done := 0
+	for i := 0; i < n; i++ {
+		db.exec("INSERT INTO w (who, i) VALUES (?, ?)", id, i) else {
+			continue
+		}
+		done++
+	}
+	db.close()
+	out <- done
+}
+
+func testSqliteWorkers(t testing.T) {
+	file := t.tempDir() + "/w.db"
+	db := sqlite.open(file).or(sqlite.DB{})
+	must(t, db.script("CREATE TABLE w (who INTEGER, i INTEGER)"))
+	out := make(link int)
+	for w := 0; w < 4; w++ {
+		worker writer(file, w, 300, out)
+	}
+	total := 0
+	for w := 0; w < 4; w++ {
+		total += <-out
+	}
+	n := db.queryRow("SELECT count(*) AS c FROM w").or(None).or(sqlite.Row{}).getInt("c")
+	if total != 1200 || n != 1200 {
+		t.errorf("4 workers: %d inserted, %d in the table", total, n)
+	}
+	db.close()
+}

@@ -1,0 +1,201 @@
+// Template for map<K, V>. The compiler makes a module of its own from it for every combination of key and value type,
+// with K and V as names for those types; a map<K, V> is then an ordinary struct Map (a heap object with arrays in it),
+// so memory management, copying to workers and cleaning up work as for any struct.
+//
+// The entries are in insertion order in ks and vs (range, keys() and values() follow that order). slots is
+// a hash table with open addressing: per slot 0 (empty), -1 (deleted) or the index in ks plus 1. A deleted
+// entry stays (marked in dead) until the table is rebuilt; that happens when growing, or when more than half
+// of the entries have been deleted.
+
+type Map struct {
+	ks    []K
+	vs    []V
+	dead  []bool
+	slots []int
+	n     int
+}
+
+// len returns the number of keys.
+func (m Map) len() int {
+	return m.n
+}
+
+// has: is k in the map?
+func (m Map) has(k K) bool {
+	return m.find(k) >= 0
+}
+
+// get returns the value for k, or None.
+func (m Map) get(k K) Option<V> {
+	i := m.find(k)
+	if i < 0 {
+		return None
+	}
+	return Some(m.vs[i])
+}
+
+// set gives k the value v (m[k] = v): a new key goes to the end, an existing one keeps its place.
+func (m Map) set(k K, v V) {
+	i := m.find(k)
+	if i >= 0 {
+		m.vs[i] = v
+		return
+	}
+	if (m.ks.len() + 1) * 4 > m.slots.len() * 3 {
+		m.rebuild()
+	}
+	m.ks.append(copyKey(k))
+	m.vs.append(v)
+	m.dead.append(false)
+	m.n++
+	m.place(m.ks.len() - 1)
+}
+
+// delete removes k; the result tells whether k was there.
+func (m Map) delete(k K) bool {
+	i := m.find(k)
+	if i < 0 {
+		return false
+	}
+	mask := m.slots.len() - 1
+	j := hashKey(k) & mask
+	for m.slots[j] != i + 1 {
+		j = (j + 1) & mask
+	}
+	m.slots[j] = -1
+	m.dead[i] = true
+	m.n--
+	if m.ks.len() >= 16 && m.n * 2 < m.ks.len() {
+		m.rebuild()
+	}
+	return true
+}
+
+// keys returns the keys in insertion order (a new array; struct keys are copies, so that changing them does not
+// change the map).
+func (m Map) keys() []K {
+	var r []K(m.n)
+	for i := 0; i < m.ks.len(); i++ {
+		if !m.dead[i] {
+			r.append(copyKey(m.ks[i]))
+		}
+	}
+	return r
+}
+
+// values returns the values in the same order as keys().
+func (m Map) values() []V {
+	var r []V(m.n)
+	for i := 0; i < m.ks.len(); i++ {
+		if !m.dead[i] {
+			r.append(m.vs[i])
+		}
+	}
+	return r
+}
+
+// clear makes the map empty.
+func (m Map) clear() {
+	var ks []K
+	var vs []V
+	var dead []bool
+	var slots []int
+	m.ks = ks
+	m.vs = vs
+	m.dead = dead
+	m.slots = slots
+	m.n = 0
+}
+
+// at is m[k]: the value, or a panic (with the line of m[k]) if k is missing.
+private func (m Map) at(k K, line int) V {
+	i := m.find(k)
+	if i < 0 {
+		missing(line)
+	}
+	return m.vs[i]
+}
+
+// find returns the index of k in ks, or -1.
+private func (m Map) find(k K) int {
+	if m.slots.len() == 0 {
+		return -1
+	}
+	mask := m.slots.len() - 1
+	i := hashKey(k) & mask
+	for {
+		s := m.slots[i]
+		if s == 0 {
+			return -1
+		}
+		if s > 0 && sameKey(m.ks[s - 1], k) {
+			return s - 1
+		}
+		i = (i + 1) & mask
+	}
+}
+
+// place puts entry e in the table (at the first empty or deleted slot).
+private func (m Map) place(e int) {
+	mask := m.slots.len() - 1
+	i := hashKey(m.ks[e]) & mask
+	for m.slots[i] > 0 {
+		i = (i + 1) & mask
+	}
+	m.slots[i] = e + 1
+}
+
+// rebuild leaves out the deleted entries and makes a new table (afterwards at most 3/8 full).
+private func (m Map) rebuild() {
+	if m.n < m.ks.len() {
+		var ks []K(m.n)
+		var vs []V(m.n)
+		var dead []bool(m.n)
+		for i := 0; i < m.ks.len(); i++ {
+			if !m.dead[i] {
+				ks.append(m.ks[i])
+				vs.append(m.vs[i])
+				dead.append(false)
+			}
+		}
+		m.ks = ks
+		m.vs = vs
+		m.dead = dead
+	}
+	size := 8
+	for size * 3 < (m.n + 1) * 8 {
+		size *= 2
+	}
+	m.slots = make([]int, size)
+	for i := 0; i < m.ks.len(); i++ {
+		m.place(i)
+	}
+}
+
+private func hashKey(k K) int {
+	// HASH
+}
+
+// sameKey: are a and b the same key? (For a struct key: all fields equal.)
+private func sameKey(a, b K) bool {
+	// SAME
+}
+
+// copyKey: the key as the map keeps it. A struct key is copied, so that changing the struct afterwards does not
+// change the key in the map.
+private func copyKey(k K) K {
+	// COPY
+}
+
+// mix spreads the bits (the finalizer of MurmurHash3), so that consecutive keys are spread out too.
+private func mix(x int) int {
+	x ^= x >> 33
+	x *= -49064778989728563
+	x ^= x >> 33
+	x *= -4265267296055464877
+	x ^= x >> 33
+	return x
+}
+
+// Written in C: panic "key not found in map" at the line of m[k].
+private func missing(line int)

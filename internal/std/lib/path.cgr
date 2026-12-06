@@ -1,0 +1,268 @@
+// path: file paths with / (as on Linux and macOS): join, split into directory, name and extension, clean up, and match
+// with a pattern. os.walk and os.glob use it. On Windows a path starts with a drive (C:/Users) and also uses /, which
+// Windows accepts everywhere (os.workingDir gives one like that); a \ is not a separator here.
+//
+//	path.join("docs", "intro.md")       // "docs/intro.md"
+//	path.base("/tmp/report.pdf")        // "report.pdf"
+//	path.ext("report.tar.gz")           // ".gz"
+//	path.clean("a/./b/../c/")           // "a/c"
+//	path.match("*.cgr", "main.cgr")     // true
+
+// join joins two parts of a path with a / and cleans the result: join("a/", "/b") is "a/b". An empty part is left
+// out.
+func join(a, b string) string {
+	return joinAll([]string{a, b})
+}
+
+// joinAll joins the parts with / and cleans the result; empty parts are left out.
+func joinAll(parts []string) string {
+	var ps []string
+	for _, p := range parts {
+		if p != "" {
+			ps.append(p)
+		}
+	}
+	if ps.len() == 0 {
+		return ""
+	}
+	return clean(ps.join("/"))
+}
+
+// clean returns the shortest path that means the same: no double slashes, no "." parts, ".." removes the part
+// before it (as far as possible), no / at the end. An empty path becomes ".".
+func clean(p string) string {
+	if p == "" {
+		return "."
+	}
+	vol := volume(p)
+	p = strings.substr(p, vol.len(), p.len())
+	if vol != "" && p == "" {
+		return vol + "."
+	}
+	abs := p != "" && p[0] == '/'
+	var out []string
+	for _, part := range strings.split(p, "/") {
+		switch part {
+		case "", ".":
+		case "..":
+			if out.len() > 0 && out[out.len() - 1] != ".." {
+				out.pop()
+			} else if !abs {
+				out.append("..")
+			}
+		default:
+			out.append(part)
+		}
+	}
+	s := out.join("/")
+	if abs {
+		return vol + "/" + s
+	}
+	if s == "" {
+		return vol + "."
+	}
+	return vol + s
+}
+
+// volume gives the Windows drive at the start of p ("C:" in "C:/Users"), or "".
+func volume(p string) string {
+	if p.len() >= 2 && p[1] == ':' && (p[0] >= 'a' && p[0] <= 'z' || p[0] >= 'A' && p[0] <= 'Z') {
+		return strings.substr(p, 0, 2)
+	}
+	return ""
+}
+
+// dir returns everything before the last part, cleaned: dir("a/b/c.txt") is "a/b", dir("c.txt") is ".".
+func dir(p string) string {
+	i := strings.lastIndex(p, "/")
+	if i < 0 {
+		return "."
+	}
+	if i == volume(p).len() {
+		return strings.substr(p, 0, i + 1) // the root: "/" or "C:/"
+	}
+	return clean(strings.substr(p, 0, i))
+}
+
+// base returns the last part of the path (after a / at the end has been removed): base("a/b/") is "b". An empty path
+// gives ".", "/" gives "/".
+func base(p string) string {
+	for p.len() > 1 && strings.hasSuffix(p, "/") {
+		p = strings.substr(p, 0, p.len() - 1)
+	}
+	if p == "" {
+		return "."
+	}
+	if p == "/" {
+		return p
+	}
+	return strings.substr(p, strings.lastIndex(p, "/") + 1, p.len())
+}
+
+// ext returns the extension of the last part, with the dot: ext("a/b.tar.gz") is ".gz"; "" if there is none.
+func ext(p string) string {
+	b := base(p)
+	i := strings.lastIndex(b, ".")
+	if i <= 0 {
+		return ""
+	}
+	return strings.substr(b, i, b.len())
+}
+
+// stem returns the last part without its extension: stem("a/report.pdf") is "report".
+func stem(p string) string {
+	return strings.trimSuffix(base(p), ext(p))
+}
+
+// isAbs reports whether p starts at the root: with a /, or with a drive and a / (C:/Users).
+func isAbs(p string) bool {
+	p = strings.substr(p, volume(p).len(), p.len())
+	return p.len() > 0 && p[0] == '/'
+}
+
+// split returns the parts of a cleaned path: split("/a/b/c") is ["a" "b" "c"], split(".") is [].
+func split(p string) []string {
+	var out []string
+	for _, part := range strings.split(clean(p), "/") {
+		if part != "" && part != "." {
+			out.append(part)
+		}
+	}
+	return out
+}
+
+// rel returns target relative to the directory from: rel("a/b", "a/c/d") is "../c/d". Both are cleaned first; Err if
+// one is absolute and the other not.
+func rel(from, target string) Result<string, string> {
+	if isAbs(from) != isAbs(target) {
+		return Err("path.rel: one path is absolute and the other is not: \"" + from + "\", \"" + target + "\"")
+	}
+	f := split(from)
+	t := split(target)
+	n := 0
+	for n < f.len() && n < t.len() && f[n] == t[n] {
+		n++
+	}
+	var out []string
+	for i := n; i < f.len(); i++ {
+		if f[i] == ".." {
+			return Err("path.rel: cannot go back from \"" + from + "\"")
+		}
+		out.append("..")
+	}
+	for i := n; i < t.len(); i++ {
+		out.append(t[i])
+	}
+	if out.len() == 0 {
+		return Ok(".")
+	}
+	return Ok(out.join("/"))
+}
+
+// match reports whether name matches the pattern, as in a shell: * is any text without /, ? one character (not /),
+// [abc] one of these, [a-z] a range, [!a-z] or [^a-z] none of these, \x the character x itself.
+func match(pattern, name string) bool {
+	return matchFrom(pattern, 0, name, 0)
+}
+
+private func matchFrom(p string, i int, s string, j int) bool {
+	for i < p.len() {
+		c := p[i]
+		switch c {
+		case '*':
+			for i < p.len() && p[i] == '*' {
+				i++
+			}
+			if i == p.len() {
+				return strings.index(strings.substr(s, j, s.len()), "/") < 0
+			}
+			for k := j; k <= s.len(); k++ {
+				if matchFrom(p, i, s, k) {
+					return true
+				}
+				if k < s.len() && s[k] == '/' {
+					return false
+				}
+			}
+			return false
+		case '?':
+			if j >= s.len() || s[j] == '/' {
+				return false
+			}
+			i++
+			j++
+		case '[':
+			if j >= s.len() {
+				return false
+			}
+			end := classEnd(p, i)
+			if end < 0 { // no closing ]: a plain [
+				if s[j] != '[' {
+					return false
+				}
+				i++
+				j++
+				continue
+			}
+			if !inClass(p, i + 1, end, s[j]) {
+				return false
+			}
+			i = end + 1
+			j++
+		default:
+			if c == '\\' && i + 1 < p.len() {
+				i++
+				c = p[i]
+			}
+			if j >= s.len() || s[j] != c {
+				return false
+			}
+			i++
+			j++
+		}
+	}
+	return j == s.len()
+}
+
+// classEnd: the position of the ] that closes the class that starts at p[i], or -1.
+private func classEnd(p string, i int) int {
+	k := i + 1
+	if k < p.len() && (p[k] == '!' || p[k] == '^') {
+		k++
+	}
+	if k < p.len() && p[k] == ']' {
+		k++
+	}
+	for k < p.len() {
+		if p[k] == ']' {
+			return k
+		}
+		k++
+	}
+	return -1
+}
+
+private func inClass(p string, from, to int, c char) bool {
+	neg := false
+	if p[from] == '!' || p[from] == '^' {
+		neg = true
+		from++
+	}
+	found := false
+	k := from
+	for k < to {
+		lo := p[k]
+		if k + 2 < to && p[k + 1] == '-' {
+			if c >= lo && c <= p[k + 2] {
+				found = true
+			}
+			k += 3
+		} else {
+			if c == lo {
+				found = true
+			}
+			k++
+		}
+	}
+	return found != neg
+}

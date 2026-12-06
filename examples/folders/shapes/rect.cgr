@@ -1,0 +1,17 @@
+type Rect struct {
+	w float
+	h float
+}
+
+func (r Rect) area() float {
+	return r.w * r.h
+}
+
+func (r Rect) name() string {
+	return "rect"
+}
+
+// Methods of Circle can be in another file of the module too.
+func (c Circle) diameter() float {
+	return 2.0 * c.r
+}

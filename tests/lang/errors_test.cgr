@@ -1,0 +1,40 @@
+// The compiler: each program in testdata/errors.txt must give exactly its error message (the first line), or compile
+// ("OK"). Needs cgrc on the PATH (skipped otherwise). Format: "=== name", "--- message", then the program.
+
+func testCompileErrors(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	text := os.readFile("testdata/errors.txt") else err {
+		t.fatal(err)
+		return
+	}
+	dir := t.tempDir()
+	n := 0
+	for _, part := range strings.split(text, "=== ")[1..] {
+		lines := strings.split(part, "\n")
+		name := lines[0]
+		want := strings.trimPrefix(lines[1], "--- ")
+		src := lines[2..].join("\n")
+		file := dir + "/main.cgr"
+		os.writeFile(file, src) else err {
+			t.fatal(err)
+			return
+		}
+		out := os.exec(cgrc, []string{"-check", file}) else err {
+			t.errorf("%s: %s", name, err)
+			continue
+		}
+		got := strings.trim(strings.replace(out.stdout + out.stderr, file, "main.cgr"))
+		if got == "" {
+			got = "OK"
+		}
+		got = strings.lines(got)[0]
+		if got != want {
+			t.errorf("%s:\n    got  %s\n    want %s", name, got, want)
+		}
+		n++
+	}
+	t.logf("%d programs", n)
+}

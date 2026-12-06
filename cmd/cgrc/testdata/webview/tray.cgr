@@ -1,0 +1,33 @@
+// The tray and notifications (TestWebview, on a private session bus with sniwatcher.c as the desktop).
+
+func main() {
+	w := webview.openWith(webview.Options{title: "tray", hidden: true}) else err {
+		println(err)
+		return
+	}
+	got := make(chan string, 10)
+	w.onTrayClick(func() {
+		got <- "clicked the icon"
+	})
+	icon := base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGP4z8DwHxkzkC4AADxAH+HggXe0AAAAAElFTkSuQmCC") else err {
+		println(err)
+		return
+	}
+	println(w.setTray(webview.Tray{icon: icon, tooltip: "Tray test", menu: []webview.MenuItem{
+		webview.item("&Show", "", func() {
+			got <- "show"
+		}),
+		webview.separator(),
+		webview.submenu("More", []webview.MenuItem{webview.item("Deeper", "", func() {
+			got <- "deeper"
+		})}),
+		webview.MenuItem{label: "Off", disabled: true, action: func() {
+		}},
+	}}))
+	println(<-got)
+	println(<-got)
+	println(webview.notify("Hello", "from the tray"))
+	println(w.setTray(webview.Tray{icon: []byte("not a png"), tooltip: "x"}))
+	println(w.removeTray())
+	w.close()
+}

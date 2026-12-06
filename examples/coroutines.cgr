@@ -1,0 +1,430 @@
+// Coroutines and channels. Cooperative on one thread: a coroutine runs until it waits (on a channel), calls yield()
+// or is done. run f(x) puts a new coroutine at the back of the queue.
+
+type Task struct {
+	id   int
+	name string
+}
+
+type Outcome struct {
+	task   Task
+	helper int
+	value  int
+}
+
+type Node struct {
+	value int
+	next  Option<Node>
+}
+
+type Question struct {
+	number int
+	answer chan int
+}
+
+type Counter struct {
+	name string
+	n    int
+}
+
+type Box struct {
+	channel chan string
+}
+
+// ---- a pipeline: generate -> square -> add ----
+func generate(n int, out chan int) {
+	for i := 1; i <= n; i++ {
+		out <- i
+	}
+	out.close()
+}
+
+func square(in chan int, out chan int) {
+	for v := range in {
+		out <- v * v
+	}
+	out.close()
+}
+
+func send(v int, out chan int) {
+	out <- v
+}
+
+// ---- a pool of helpers ----
+func helper(id int, tasks chan Task, results chan Outcome) {
+	for t := range tasks {
+		results <- Outcome{task: t, helper: id, value: t.id * 10}
+		yield() // give the other helpers a turn too
+	}
+}
+
+// ---- question and answer through a channel in a channel ----
+func service(questions chan Question) {
+	for v := range questions {
+		v.answer <- v.number * v.number
+	}
+}
+
+// ---- a method as a coroutine ----
+func (t Counter) tally(n int, done chan Counter) {
+	for i := 0; i < n; i++ {
+		t.n++
+		yield()
+	}
+	done <- t
+}
+
+// ---- waiting while another coroutine detaches something ----
+// read waits in the middle of a switch; meanwhile detach empties k.next. n must stay alive.
+func read(k Node, signal chan int, out chan int) {
+	switch k.next {
+	case Some(n):
+		<-signal
+		out <- n.value
+	case None:
+		out <- 0 - 1
+	}
+}
+
+func detach(k Node, signal chan int) {
+	k.next = None
+	k.value = 99
+	signal <- 1
+}
+
+// p is a field of the caller; while use waits, that field is replaced. p must stay alive.
+func use(p Task, signal chan int) string {
+	<-signal
+	return p.name
+}
+
+func replace(r Outcome, signal chan int) {
+	r.task = Task{id: 0, name: "new"}
+	signal <- 1
+}
+
+// receiving through a field that gets another channel meanwhile
+func waitForBox(d Box, out chan string) {
+	out <- <-d.channel
+}
+
+func swap(d Box, old chan string) {
+	d.channel = make(chan string)
+	old <- "through the old channel"
+}
+
+// a function with a heap result, as a coroutine (the result is discarded)
+func makeTask(id int, c chan int) Task {
+	c <- id
+	return Task{id: id, name: "gone"}
+}
+
+func staysStuck(c chan Task) {
+	t := Task{id: 7, name: "stuck"}
+	c <- t // nobody receives: the coroutine is still waiting when main is done
+}
+
+func fib(n int, out chan int) {
+	if n < 2 {
+		out <- n
+		return
+	}
+	a := make(chan int)
+	b := make(chan int)
+	run fib(n - 1, a)
+	run fib(n - 2, b)
+	out <- <-a + <-b
+}
+
+// ---- select ----
+func source(name string, n int, out chan Task) {
+	for i := 0; i < n; i++ {
+		out <- Task{id: i, name: name}
+	}
+	out.close()
+}
+
+// merges two channels until both are closed
+func merge(a chan Task, b chan Task, out chan string) {
+	open := 2
+	for open > 0 {
+		select {
+		case t, ok := <-a:
+			if !ok {
+				open--
+				a = make(chan Task) // never done again
+				continue
+			}
+			out <- t.name + string(char(48 + t.id))
+		case t, ok := <-b:
+			if !ok {
+				open--
+				b = make(chan Task)
+				continue
+			}
+			t = Task{id: t.id, name: t.name + "!"} // assign the bound variable again
+			out <- t.name + string(char(48 + t.id))
+		}
+	}
+	out.close()
+}
+
+// waits for x or y; the waiter on the other channel must be gone afterwards
+func oneOfTwo(x chan Task, y chan Task, out chan string) {
+	select {
+	case t := <-x:
+		out <- "x:" + t.name
+	case t := <-y:
+		out <- "y:" + t.name
+	}
+}
+
+func counter(work chan int, stop chan bool, out chan int) {
+	sum := 0
+	for {
+		select {
+		case v := <-work:
+			sum += v
+		case <-stop:
+			out <- sum
+			return
+		}
+	}
+}
+
+// a select that sends: a new struct to whoever is ready first
+func distribute(a chan Task, b chan Task, n int) {
+	for i := 0; i < n; i++ {
+		select {
+		case a <- Task{id: i, name: "to a"}:
+		case b <- Task{id: i, name: "to b"}:
+		}
+	}
+	a.close()
+	b.close()
+}
+
+func receive(c chan Task, out chan int) {
+	s := 0
+	for t := range c {
+		s += t.id + 1
+	}
+	out <- s
+}
+
+func main() {
+	// pipeline
+	numbers := make(chan int)
+	squares := make(chan int, 4)
+	run generate(10, numbers)
+	run square(numbers, squares)
+	sum := 0
+	for k := range squares {
+		sum += k
+	}
+	println("sum of squares:", sum)
+
+	// helpers
+	tasks := make(chan Task, 10)
+	results := make(chan Outcome)
+	for w := 1; w <= 3; w++ {
+		run helper(w, tasks, results)
+	}
+	names := "abcdef"
+	for i, c := range names {
+		tasks <- Task{id: i + 1, name: string(c)}
+	}
+	tasks.close()
+	total := 0
+	perWorker := make([]int, 4)
+	for i := 0; i < 6; i++ {
+		r := <-results
+		total += r.value
+		perWorker[r.helper]++
+		println("task", r.task.name, "by helper", r.helper)
+	}
+	println("total:", total, perWorker)
+
+	// question and answer
+	questions := make(chan Question)
+	run service(questions)
+	for i := 1; i <= 3; i++ {
+		v := Question{number: i, answer: make(chan int)}
+		questions <- v
+		println(i, "square", <-v.answer)
+	}
+	questions.close()
+
+	// methods as coroutines, alternating
+	done := make(chan Counter)
+	run (Counter{name: "a"}).tally(3, done)
+	run (Counter{name: "b"}).tally(2, done)
+	t1 := <-done
+	t2 := <-done
+	println(t1.name, t1.n, t2.name, t2.n)
+
+	// detaching while another one waits
+	list := Node{value: 1, next: Some(Node{value: 2})}
+	signal := make(chan int)
+	out := make(chan int)
+	run read(list, signal, out)
+	run detach(list, signal)
+	println("read:", <-out, list.value)
+
+	r := Outcome{task: Task{id: 5, name: "old"}}
+	signal2 := make(chan int)
+	run replace(r, signal2)
+	println("used:", use(r.task, signal2), r.task.name)
+
+	d := Box{channel: make(chan string)}
+	old := d.channel
+	msg := make(chan string)
+	run waitForBox(d, msg)
+	run swap(d, old)
+	println(<-msg)
+
+	ids := make(chan int, 1)
+	run makeTask(42, ids)
+	println("task made:", <-ids)
+
+	// buffer with strings that are never received, and a coroutine that stays stuck
+	rest := make(chan string, 3)
+	rest <- "x"
+	rest <- "y"
+	run staysStuck(make(chan Task))
+
+	// many coroutines
+	collect := make(chan int, 100)
+	for i := 0; i < 1000; i++ {
+		run send(1, collect)
+	}
+	n := 0
+	for i := 0; i < 1000; i++ {
+		n += <-collect
+	}
+	println("a thousand coroutines:", n)
+
+	f := make(chan int)
+	run fib(12, f)
+	println("fib(12) =", <-f)
+
+	// range with _ and receiving as a statement
+	c := make(chan int, 3)
+	c <- 1
+	c <- 2
+	c.close()
+	count := 0
+	for _ := range c {
+		count++
+	}
+	println("received:", count, c.len())
+	e := make(chan bool, 1)
+	e <- true
+	<-e
+	println("done")
+
+	// select: merging until both channels are closed
+	sa := make(chan Task)
+	sb := make(chan Task, 2)
+	together := make(chan string)
+	run source("a", 3, sa)
+	run source("b", 2, sb)
+	run merge(sa, sb, together)
+	for m := range together {
+		print(m, " ")
+	}
+	println()
+
+	// default: do not wait
+	free := make(chan int, 1)
+	select {
+	case v := <-free:
+		println("got", v)
+	default:
+		println("nothing ready")
+	}
+	select {
+	case free <- 7:
+		println("sent")
+	default:
+		println("full")
+	}
+	select {
+	case free <- 8:
+		println("sent")
+	default:
+		println("full")
+	}
+	select {
+	case <-free:
+		println("discarded")
+	}
+	select {
+	default:
+		println("only default")
+	}
+
+	// waiting on two channels; afterwards the other channel is still used
+	x := make(chan Task)
+	y := make(chan Task, 1)
+	oneOut := make(chan string)
+	run oneOfTwo(x, y, oneOut)
+	yield()
+	x <- Task{name: "first"}
+	println(<-oneOut)
+	y <- Task{name: "later"} // must not wake oneOfTwo any more
+	select {
+	case t := <-y:
+		println("y still:", t.name)
+	case t := <-y: // the same channel twice
+		println("y still (2):", t.name)
+	}
+
+	// a stop channel
+	work := make(chan int)
+	stop := make(chan bool)
+	outcome := make(chan int)
+	run counter(work, stop, outcome)
+	for i := 1; i <= 4; i++ {
+		work <- i
+	}
+	stop <- true
+	println("counter:", <-outcome)
+
+	// sending in a select
+	after := make(chan Task)
+	nb := make(chan Task)
+	ra := make(chan int)
+	rb := make(chan int)
+	run distribute(after, nb, 20)
+	run receive(after, ra)
+	run receive(nb, rb)
+	println("distributed:", <-ra + <-rb)
+
+	// fair: two channels that are always ready are both chosen
+	k1 := make(chan int, 1)
+	k2 := make(chan int, 1)
+	n1 := 0
+	n2 := 0
+	for i := 0; i < 1000; i++ {
+		k1 <- 1
+		k2 <- 2
+		select {
+		case <-k1:
+			n1++
+			<-k2
+		case <-k2:
+			n2++
+			<-k1
+		}
+	}
+	println("fair:", n1 > 300, n2 > 300, n1 + n2)
+
+	// closed channel in a select: the default value, ok = false
+	closed := make(chan Task)
+	closed.close()
+	select {
+	case t, ok := <-closed:
+		println("closed:", ok, t.id, t.name.len())
+	}
+}

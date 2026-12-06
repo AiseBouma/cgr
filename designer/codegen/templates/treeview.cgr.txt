@@ -1,0 +1,52 @@
+
+// getSelected gives the text of the selected item (without its indentation), "" when none is selected.
+func (i TreeView) getSelected() string {
+	path := i.getSelectedPath()
+	slash := strings.lastIndex(path, "/")
+	if slash >= 0 {
+		return path[slash + 1..]
+	}
+	return path
+}
+
+// getSelectedPath gives the path of the selected item: the texts from the top down to it, joined with /
+// ("Documents/Reports/2026.pdf"); "" when none is selected.
+func (i TreeView) getSelectedPath() string {
+	index := i.getItemIndex()
+	paths := wgd_treePaths(i.getItems())
+	if index < 0 || index >= paths.len() {
+		return ""
+	}
+	return paths[index]
+}
+
+// isTicked reports whether the item with path is ticked.
+func (i TreeView) isTicked(path string) bool {
+	return i.getTicked().contains(path)
+}
+
+// wgd_treePaths gives the path of every item of a TreeView (the indentation is two spaces or a tab per level).
+private func wgd_treePaths(items []string) []string {
+	var out []string
+	var stack []string
+	for _, line := range items {
+		if strings.trim(line) == "" {
+			continue
+		}
+		indent := 0
+		for _, c := range line {
+			if c == ' ' {
+				indent++
+			} else if c == '\t' {
+				indent += 2
+			} else {
+				break
+			}
+		}
+		level := math.min(indent / 2, stack.len())
+		stack = stack[..level]
+		stack.append(strings.trim(line))
+		out.append(strings.join(stack, "/"))
+	}
+	return out
+}

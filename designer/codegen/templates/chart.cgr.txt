@@ -1,0 +1,116 @@
+
+// setValues gives the series name these values (one per label), in place of the values it had; a series that is not
+// there yet is added after the others.
+func (i Chart) setValues(name string, values []float) {
+	var parts []string
+	for _, v := range values {
+		parts.append(strings.ftoa(v))
+	}
+	i.setLine(name, name + " | " + strings.join(parts, ", "))
+}
+
+// setPoints gives the series name of a time series these points: a time ("2026-01-05" or "2026-01-05 14:30") and a
+// value each, in place of the points it had.
+func (i Chart) setPoints(name string, times []string, values []float) {
+	var parts []string
+	for k := 0; k < times.len() && k < values.len(); k++ {
+		parts.append(times[k] + ": " + strings.ftoa(values[k]))
+	}
+	i.setLine(name, name + " | " + strings.join(parts, ", "))
+}
+
+// setPointsXY gives the series name of a scatter plot these points: xs[k], ys[k] each, in place of the points it had.
+func (i Chart) setPointsXY(name string, xs, ys []float) {
+	var parts []string
+	for k := 0; k < xs.len() && k < ys.len(); k++ {
+		parts.append(strings.ftoa(xs[k]) + " " + strings.ftoa(ys[k]))
+	}
+	i.setLine(name, name + " | " + strings.join(parts, ", "))
+}
+
+// setFlow sets the flow of a Sankey diagram from one node to another (value 0 or less: no flow); nodes come and go
+// with their flows.
+func (i Chart) setFlow(from, to string, value float) {
+	name := from + " -> " + to
+	if value <= 0.0 {
+		i.removeSeries(name)
+		return
+	}
+	i.setLine(name, name + " | " + strings.ftoa(value))
+}
+
+// removeSeries takes the series name out of the chart.
+func (i Chart) removeSeries(name string) {
+	var keep []string
+	for _, l := range i.getSeries() {
+		if wgd_seriesName(l) != name {
+			keep.append(l)
+		}
+	}
+	i.setSeries(keep)
+}
+
+// getValues gives the values of the series name (of a time series without their times, of a scatter plot the ys),
+// empty when it is not there.
+func (i Chart) getValues(name string) []float {
+	var out []float
+	for _, l := range i.getSeries() {
+		if wgd_seriesName(l) != name {
+			continue
+		}
+		bar := strings.index(l, "|")
+		for _, part := range strings.split(l[bar + 1..], ",") {
+			p := strings.trim(part)
+			c := strings.lastIndex(p, ": ")
+			if c >= 0 {
+				p = p[c + 2..]
+			}
+			xy := strings.fields(p) // a point of a scatter plot: x y
+			if xy.len() == 2 {
+				p = xy[1]
+			}
+			out.append(strings.atof(strings.trim(p)).or(0.0))
+		}
+	}
+	return out
+}
+
+// getPickedSeries gives the name of the series of the point (bar, slice, cell) the user clicked last, "" before the
+// first click. In an OnSelect handler it is the one just clicked.
+func (i Chart) getPickedSeries() string {
+	k := i.wgd_s.get(i.wgd_name, `picked`).at(0).intOr(-1)
+	series := i.getSeries()
+	if k < 0 || k >= series.len() {
+		return ""
+	}
+	return wgd_seriesName(series[k])
+}
+
+// getPickedIndex gives the index of the point the user clicked last in its series (0 is the first; for a pie or donut
+// the slice, for a heat map the column), -1 before the first click.
+func (i Chart) getPickedIndex() int {
+	return i.wgd_s.get(i.wgd_name, `picked`).at(1).intOr(-1)
+}
+
+// setLine replaces the line of the series name, or adds it.
+private func (i Chart) setLine(name, line string) {
+	series := i.getSeries()
+	for k, l := range series {
+		if wgd_seriesName(l) == name {
+			series[k] = line
+			i.setSeries(series)
+			return
+		}
+	}
+	series.append(line)
+	i.setSeries(series)
+}
+
+// wgd_seriesName gives the name in a line of the series of a Chart.
+private func wgd_seriesName(line string) string {
+	bar := strings.index(line, "|")
+	if bar < 0 {
+		return ""
+	}
+	return strings.trim(line[..bar])
+}

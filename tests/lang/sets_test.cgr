@@ -1,0 +1,186 @@
+// Sets: insertion order through deletes and re-inserts, struct elements by content, elements of every type, the
+// set operations, sorting, changes during range, a large set against a simple model, copies, JSON and workers.
+
+type Cell struct {
+	x, y int
+	name string
+}
+
+type Ranked struct {
+	rank int
+	name string
+}
+
+func (r Ranked) less(o Ranked) bool {
+	return r.rank < o.rank
+}
+
+type Holder struct {
+	ids set<int>
+	n   int
+}
+
+func testOrder(t testing.T) {
+	var s set<string>
+	for _, x := range []string{"c", "a", "b", "a", "d"} {
+		s.add(x)
+	}
+	if s.values().join("") != "cabd" || s.len() != 4 {
+		t.errorf("order: %v", s.values())
+	}
+	if !s.delete("a") || s.delete("a") || s.has("a") || s.len() != 3 {
+		t.error("delete")
+	}
+	if !s.add("a") || s.add("c") || s.values().join("") != "cbda" {
+		t.errorf("re-insert goes to the end, an existing element stays: %v", s.values())
+	}
+	s.clear()
+	if s.len() != 0 || s.values().len() != 0 || s.has("c") {
+		t.error("clear")
+	}
+	if fmt.sprintf("%v", set<int>{3, 1, 2}) != "set[3 1 2]" {
+		t.error("text form")
+	}
+}
+
+func testElementTypes(t testing.T) {
+	if !set<char>{'é', 'x'}.has('é') || set<bool>{true}.has(false) || !set<byte>{byte(200)}.has(byte(200)) {
+		t.error("char, bool, byte")
+	}
+	if !set<uint>{uint(1) << 63}.has(uint(1) << 63) || set<int>{-1}.has(1) {
+		t.error("uint, int")
+	}
+	cells := set<Cell>{{x: 1, y: 2, name: "a"}}
+	c := Cell{x: 1, y: 2, name: "a"}
+	if !cells.has(c) || cells.add(c) || cells.len() != 1 {
+		t.error("a struct counts by content")
+	}
+	c.x = 5 // the set keeps a copy
+	if !cells.has(Cell{x: 1, y: 2, name: "a"}) || cells.has(c) {
+		t.error("a struct element is a copy")
+	}
+	v := cells.values()
+	v[0].x = 9
+	if cells.values()[0].x != 1 {
+		t.error("values gives copies")
+	}
+}
+
+func testOperations(t testing.T) {
+	a := set<int>{1, 2, 3, 4}
+	b := set<int>{3, 4, 5}
+	if fmt.sprintf("%v", a.union(b)) != "set[1 2 3 4 5]" || fmt.sprintf("%v", a.intersect(b)) != "set[3 4]" ||
+		fmt.sprintf("%v", a.difference(b)) != "set[1 2]" || fmt.sprintf("%v", b.difference(a)) != "set[5]" {
+		t.error("union, intersect, difference")
+	}
+	if a.len() != 4 || b.len() != 3 {
+		t.error("the operations give new sets")
+	}
+	if !set<int>{4, 3}.isSubset(a) || b.isSubset(a) || !set<int>{}.isSubset(b) {
+		t.error("isSubset")
+	}
+	if !a.equals(set<int>{4, 3, 2, 1}) || a.equals(b) || a != set<int>{4, 3, 2, 1} || a == b || sameObject(a, set<int>{1, 2, 3, 4}) {
+		t.error("equals and == compare the content, sameObject the identity")
+	}
+	if a.addAll([]int{2, 9, 9}).values().len() != 5 || []int{5, 1, 5, 2}.toSet().values().len() != 3 {
+		t.error("addAll, toSet")
+	}
+}
+
+func testSort(t testing.T) {
+	s := set<string>{"pear", "apple", "fig"}
+	if s.sorted().join(" ") != "apple fig pear" || s.values().join(" ") != "pear apple fig" {
+		t.error("sorted leaves the set as it is")
+	}
+	if s.sort().values().join(" ") != "apple fig pear" {
+		t.error("sort")
+	}
+	s.sort(func(a, b string) bool {
+		return a.len() < b.len()
+	})
+	if s.values().join(" ") != "fig pear apple" {
+		t.errorf("sort(less): %v", s.values())
+	}
+	r := set<Ranked>{{rank: 2, name: "b"}, {rank: 1, name: "a"}}
+	if r.sorted()[0].name != "a" {
+		t.error("the natural order of a struct (less)")
+	}
+}
+
+func testRangeWhileChanging(t testing.T) {
+	s := set<int>{1, 2, 3, 4}
+	var seen []int
+	for x := range s {
+		seen.append(x)
+		s.delete(x + 1)
+		s.add(x + 10)
+	}
+	if fmt.sprintf("%v", seen) != "[1 2 3 4]" {
+		t.errorf("range goes over the elements at the start: %v", seen)
+	}
+	if fmt.sprintf("%v", s) != "set[1 11 12 13 14]" {
+		t.errorf("after: %v", s)
+	}
+}
+
+func testLarge(t testing.T) {
+	var s set<int>
+	model := make([]bool, 5000)
+	r := random.new(7)
+	for i := 0; i < 100000; i++ {
+		x := r.below(5000)
+		if r.below(3) == 0 {
+			if s.delete(x) != model[x] {
+				t.fatalf("delete %d", x)
+			}
+			model[x] = false
+		} else {
+			if s.add(x) == model[x] {
+				t.fatalf("add %d", x)
+			}
+			model[x] = true
+		}
+	}
+	n := 0
+	for i, in := range model {
+		if in {
+			n++
+		}
+		if s.has(i) != in {
+			t.fatalf("has %d", i)
+		}
+	}
+	if s.len() != n || s.values().len() != n {
+		t.error("len")
+	}
+}
+
+func testCopyJSONWorkers(t testing.T) {
+	h := Holder{ids: {3, 1}, n: 2}
+	c := h.ids.copy()
+	c.add(7)
+	if h.ids.len() != 2 || c.len() != 3 {
+		t.error("copy")
+	}
+	text := json.encode(h)
+	if text != `{"ids":[3,1],"n":2}` {
+		t.errorf("json: %s", text)
+	}
+	switch json.decode<Holder>(`{"ids": [5, 5, 6], "n": 1}`) {
+	case Ok(back):
+		if fmt.sprintf("%v", back.ids) != "set[5 6]" {
+			t.errorf("decode: %v", back.ids)
+		}
+	case Err(e):
+		t.error(e)
+	}
+	l := make(link set<string>, 1)
+	done := worker func(out link set<string>) {
+		out <- set<string>{"w", "x"}
+	}(l)
+	got := <-l
+	<-done
+	if !got.has("w") || got.len() != 2 {
+		t.error("over a link")
+	}
+}

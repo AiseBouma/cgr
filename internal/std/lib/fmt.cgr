@@ -1,0 +1,41 @@
+// fmt: formatted text, as Go's fmt.Printf and fmt.Sprintf.
+//
+//	fmt.printf("%-10s %5d %6.2f\n", name, count, price)
+//	line := fmt.sprintf("%s has %d items (%v)", who, n, ok)
+//
+// The verbs: %v (the value in its usual form), %d %b %o %O %x %X (integers), %c %q %U (characters), %e %E %f %F %g %G
+// (floats), %s %q %x %X (strings and []byte), %t (bool), %T (the type), %% (a percent sign). %v of an array gives
+// [a b c], with the verb's flags and width applied to every element. Flags: - (left), + (sign), space, 0 (zeros),
+// # (alternate form: 0x, 0b, `raw`). A width and a precision are numbers in the format (%8.3f) or int arguments (%*d,
+// %.*f); [n] takes argument n (from 1) for the next verb or *: fmt.printf("%[2]s %[1]s", a, b).
+//
+// printf and sprintf are written by the compiler (like json.encode): the format must be a constant, and the compiler
+// checks every verb against the type of its argument and the number of arguments.
+//
+// sscanf and scanf read values from text, the other way round:
+//
+//	var count, from, to int
+//	fmt.sscanf(line, "move %d from %d to %d", count, from, to)?
+//
+// The variables (also fields and array elements) get the values when the whole text matches the format; the result
+// is Ok(the number of values) or Err(where it went wrong). A space in the format matches any amount of white space;
+// %d (int, byte, uint), %x (hexadecimal), %f (float), %s (a word), %c (a character), %t (bool) and %v (by the type of
+// the variable). scanf reads one line of standard input.
+
+// scanResult is the result of sscanf and scanf (the compiler calls it).
+private func scanResult(err string, n int) Result<int, string> {
+	if err != "" {
+		return Err(err)
+	}
+	return Ok(n)
+}
+
+// stdinLine is the next line of standard input for scanf (the compiler calls it).
+private func stdinLine() Option<string> {
+	return os.stdin().readLine()
+}
+
+// scanMatched is the result of sscanf and scanf as a bool: if fmt.sscanf(...) { (the compiler calls it).
+private func scanMatched(err string, n int) bool {
+	return err == ""
+}

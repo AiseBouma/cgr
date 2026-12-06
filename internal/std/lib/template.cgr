@@ -1,0 +1,559 @@
+// template: text with holes, filled in from data: for generated code, HTML pages, mails and reports. The syntax is a
+// part of Go's text/template:
+//
+//	t := template.parse("Hello {{.name}}! {{range .items}}[{{$index}}: {{. | upper}}]{{else}}none{{end}}")?
+//	s := t.render(json.toValue(order))?        // any value, as a json.Value (cgr has no reflection)
+//
+// Actions between {{ and }} ({{- and -}} also remove the white space before or after them):
+//
+//	{{.}}  {{.name}}  {{.user.email}}  {{.items.0}}   the value: the data, a field, an element (counted from 0)
+//	{{$}}  {{$.title}}                                  the data the template started with
+//	{{if .x}} ... {{else if .y}} ... {{else}} ... {{end}}   false, 0, "", JSON null, [] and {} count as false
+//	{{range .items}} ... {{else}} ... {{end}}         for each element (or value of an object, by sorted key): . is it,
+//	                                                  $index its position, $key its key (objects); else when empty
+//	{{with .user}} ... {{else}} ... {{end}}           . is .user, when that is not false
+//	{{define "row"}} ... {{end}}  {{template "row" .}}   a part of its own, used with a value
+//	{{len .items}}  {{upper .name}}  {{.name | lower}}  {{json .}}  {{eq .a "x"}}  {{ne .a .b}}  {{not .x}}
+//	{{and .a .b}}  {{or .a "default"}}  {{join .tags ", "}}  {{raw .html}}   functions; | passes a value on as the last
+//	                                                                         argument
+//	{{/* a comment */}}
+//
+// A value is written as text: a string as it is, a number as JSON writes it, true/false, JSON null as nothing, arrays and
+// objects as JSON. parseHTML escapes what the actions write (& < > " '), except with raw.
+
+// Template is a parsed template; render fills it in.
+type Template struct {
+	nodes []Node
+	parts map<string, []Node> // the parts of {{define}}
+	html  bool
+}
+
+// Node is a piece of a template.
+private type Node enum {
+	Text(s string)
+	Output(p Pipe, line int)
+	If(cond Pipe, then []Node, otherwise []Node, line int)
+	Range(over Pipe, body []Node, otherwise []Node, line int)
+	With(value Pipe, body []Node, otherwise []Node, line int)
+	Call(name string, value Pipe, line int)
+}
+
+// Pipe is commands joined with |: a command is a function with its arguments, or one value.
+private type Pipe struct {
+	cmds [][]Arg
+}
+
+// Arg is a value in an action: a path (.a.b), a variable ($, $index, $key, with a path), a string, a number, a bool,
+// null, or the name of a function.
+private type Arg struct {
+	kind string // "path", "var", "str", "num", "bool", "null", "func"
+	name string
+	path []string
+	text string
+	num  float
+}
+
+private const FUNCS = []string{"len", "upper", "lower", "json", "eq", "ne", "not", "and", "or", "join", "raw"}
+
+// parse reads a template; an error names the line.
+func parse(text string) Result<Template, string> {
+	t := Template{}
+	p := Parser{text: text, line: 1}
+	t.nodes = p.list(t, false)?
+	if p.stop != "" {
+		return Err(p.failAt(p.stopLine, "{{" + p.stop + "}} without {{if}}, {{range}} or {{with}}"))
+	}
+	return Ok(t)
+}
+
+// parseHTML is parse for HTML: what the actions write is escaped (& < > " '), except with raw.
+func parseHTML(text string) Result<Template, string> {
+	t := parse(text)?
+	t.html = true
+	return Ok(t)
+}
+
+// render parses text and fills it in with data, in one go.
+func render(text string, data json.Value) Result<string, string> {
+	t := parse(text)?
+	return t.render(data)
+}
+
+// render fills in the template with data.
+func (t Template) render(data json.Value) Result<string, string> {
+	out := Out{}
+	t.exec(t.nodes, data, map<string, json.Value>{"$": data}, out, 0)?
+	return Ok(out.parts.join(""))
+}
+
+// ---------- parsing ----------
+
+private type Parser struct {
+	text     string
+	pos      int // where the reading is (in characters)
+	line     int
+	trim     bool   // the last action ended with -}}: the text after it loses its white space at the start
+	stop     string // the action that ended the last list: "end", "else", "else if ..."; "" at the end of the text
+	stopLine int
+}
+
+// list reads nodes up to {{end}} or {{else ...}} (inBlock) or the end of the text; the action that ended it is in
+// p.stop.
+private func (p Parser) list(t Template, inBlock bool) Result<[]Node, string> {
+	var nodes []Node
+	for {
+		start := strings.index(p.text[p.pos..], "{{")
+		if start < 0 {
+			nodes.append(Node.Text(p.textPart(p.text[p.pos..], false)))
+			p.pos = p.text.len()
+			if inBlock {
+				return Err(p.fail("{{end}} is missing"))
+			}
+			p.stop = ""
+			return Ok(nodes)
+		}
+		raw := p.text[p.pos..p.pos + start]
+		end := strings.index(p.text[p.pos + start..], "}}")
+		if end < 0 {
+			return Err(p.fail("{{ without }}"))
+		}
+		action := p.text[p.pos + start + 2..p.pos + start + end]
+		trimLeft := strings.hasPrefix(action, "-")
+		if trimLeft {
+			action = action[1..]
+		}
+		trimRight := strings.hasSuffix(action, "-")
+		if trimRight {
+			action = action[..action.len() - 1]
+		}
+		nodes.append(Node.Text(p.textPart(raw, trimLeft)))
+		p.line += strings.count(raw, "\n")
+		line := p.line
+		p.line += strings.count(action, "\n")
+		p.pos += start + end + 2
+		p.trim = trimRight
+		action = strings.trim(action)
+		if strings.hasPrefix(action, "/*") {
+			continue
+		}
+		word := strings.fields(action + " x")[0]
+		rest := strings.trim(action[word.len()..])
+		switch word {
+		case "end", "else":
+			if !inBlock {
+				p.stop, p.stopLine = action, line
+				return Err(p.failAt(line, "{{" + word + "}} without {{if}}, {{range}} or {{with}}"))
+			}
+			p.stop = action
+			p.stopLine = line
+			return Ok(nodes)
+		case "if", "range", "with":
+			nodes.append(p.block(t, word, rest, line)?)
+		case "define":
+			name := quoted(rest) else {
+				return Err(p.failAt(line, "{{define}} needs a name in quotes: {{define \"row\"}}"))
+			}
+			part := p.list(t, true)?
+			if p.stop != "end" {
+				return Err(p.failAt(line, "{{define}} ends with {{end}}, not {{" + p.stop + "}}"))
+			}
+			t.parts[name] = part
+		case "template":
+			name := quoted(rest) else {
+				return Err(p.failAt(line, "{{template}} needs a name in quotes: {{template \"row\" .}}"))
+			}
+			after := strings.trim(rest[name.len() + 2..])
+			value := Pipe{cmds: [][]Arg{[]Arg{Arg{kind: "path"}}}}
+			if after != "" {
+				value = p.pipe(after, line)?
+			}
+			nodes.append(Node.Call(name, value, line))
+		default:
+			nodes.append(Node.Output(p.pipe(action, line)?, line))
+		}
+	}
+	return Ok(nodes)
+}
+
+// block reads {{if}}, {{range}} or {{with}} after its first action, up to its {{end}}; {{else if ...}} is an if in the
+// else part that shares the {{end}}.
+private func (p Parser) block(t Template, word, rest string, line int) Result<Node, string> {
+	cond := p.pipe(rest, line)?
+	body := p.list(t, true)?
+	var otherwise []Node
+	if p.stop != "end" {
+		elseRest := strings.trim(p.stop[4..])
+		if strings.hasPrefix(elseRest, "if ") && word == "if" {
+			inner := p.block(t, "if", strings.trim(elseRest[3..]), p.stopLine)?
+			otherwise.append(inner)
+		} else if elseRest != "" {
+			return Err(p.failAt(p.stopLine, "{{else}} has nothing after it, except in an if: {{else if ...}}"))
+		} else {
+			otherwise = p.list(t, true)?
+			if p.stop != "end" {
+				return Err(p.failAt(p.stopLine, "a second {{else}}"))
+			}
+		}
+	}
+	switch word {
+	case "if":
+		return Ok(Node.If(cond, body, otherwise, line))
+	case "range":
+		return Ok(Node.Range(cond, body, otherwise, line))
+	}
+	return Ok(Node.With(cond, body, otherwise, line))
+}
+
+private func (p Parser) textPart(raw string, trimEnd bool) string {
+	if p.trim {
+		raw = strings.trimLeft(raw)
+		p.trim = false
+	}
+	if trimEnd {
+		raw = strings.trimRight(raw)
+	}
+	return raw
+}
+
+private func (p Parser) fail(msg string) string {
+	return p.failAt(p.line, msg)
+}
+
+private func (p Parser) failAt(line int, msg string) string {
+	return "template: line " + strings.itoa(line) + ": " + msg
+}
+
+// quoted gives the string in quotes at the start of s.
+private func quoted(s string) Option<string> {
+	if !strings.hasPrefix(s, "\"") {
+		return None
+	}
+	end := strings.index(s[1..], "\"")
+	if end < 0 {
+		return None
+	}
+	return Some(s[1..end + 1])
+}
+
+// pipe reads the commands of an action.
+private func (p Parser) pipe(action string, line int) Result<Pipe, string> {
+	words := words(action) else {
+		return Err(p.failAt(line, "a string without its closing quote"))
+	}
+	var cmds [][]Arg
+	var cur []Arg
+	for _, w := range words {
+		if w == "|" {
+			cmds.append(cur)
+			cur = []Arg{}
+			continue
+		}
+		cur.append(p.arg(w, line)?)
+	}
+	cmds.append(cur)
+	for i, c := range cmds {
+		if c.len() == 0 {
+			return Err(p.failAt(line, "an empty command in {{" + action + "}}"))
+		}
+		if c[0].kind != "func" && (c.len() > 1 || i > 0) {
+			return Err(p.failAt(line, "{{" + action + "}}: a value cannot take arguments; after | comes a function"))
+		}
+		for j, a := range c {
+			if j > 0 && a.kind == "func" {
+				return Err(p.failAt(line, "{{" + action + "}}: a function as an argument; pass its result with |"))
+			}
+		}
+	}
+	return Ok(Pipe{cmds: cmds})
+}
+
+// words splits an action at spaces, keeping strings in quotes together; None for a string without its end.
+private func words(s string) Option<[]string> {
+	var out []string
+	cur := ""
+	inString := false
+	escaped := false
+	for _, c := range s {
+		if inString {
+			cur += string(c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '|' {
+			if cur != "" {
+				out.append(cur)
+				cur = ""
+			}
+			if c == '|' {
+				out.append("|")
+			}
+			continue
+		}
+		if c == '"' {
+			inString = true
+		}
+		cur += string(c)
+	}
+	if inString {
+		return None
+	}
+	if cur != "" {
+		out.append(cur)
+	}
+	return Some(out)
+}
+
+private func (p Parser) arg(w string, line int) Result<Arg, string> {
+	if w == "." {
+		return Ok(Arg{kind: "path"})
+	}
+	if strings.hasPrefix(w, ".") {
+		return Ok(Arg{kind: "path", path: strings.split(w[1..], ".")})
+	}
+	if strings.hasPrefix(w, "$") {
+		parts := strings.split(w, ".")
+		return Ok(Arg{kind: "var", name: parts[0], path: parts[1..]})
+	}
+	if strings.hasPrefix(w, "\"") {
+		v := json.parse(w) else {
+			return Err(p.failAt(line, "not a valid string: " + w))
+		}
+		return Ok(Arg{kind: "str", text: v.stringOr("")})
+	}
+	switch w {
+	case "true", "false":
+		return Ok(Arg{kind: "bool", text: w})
+	case "null":
+		return Ok(Arg{kind: "null"})
+	}
+	if n := strings.atof(w) {
+		return Ok(Arg{kind: "num", num: n})
+	}
+	if FUNCS.contains(w) {
+		return Ok(Arg{kind: "func", name: w})
+	}
+	return Err(p.failAt(line, "unknown function \"" + w + "\" (there are " + FUNCS.join(", ") + "; a field is .name)"))
+}
+
+// ---------- filling in ----------
+
+private type Out struct {
+	parts []string
+}
+
+private func (t Template) exec(nodes []Node, dot json.Value, vars map<string, json.Value>, out Out, depth int) Result<bool, string> {
+	for _, n := range nodes {
+		switch n {
+		case Text(s):
+			out.parts.append(s)
+		case Output(p, line):
+			v := t.eval(p, dot, vars, line)?
+			s := textOf(v)
+			last := p.cmds[p.cmds.len() - 1][0]
+			if t.html && !(last.kind == "func" && last.name == "raw") {
+				s = escapeHTML(s)
+			}
+			out.parts.append(s)
+		case If(cond, then, otherwise, line):
+			if truthy(t.eval(cond, dot, vars, line)?) {
+				t.exec(then, dot, vars, out, depth)?
+			} else {
+				t.exec(otherwise, dot, vars, out, depth)?
+			}
+		case With(value, body, otherwise, line):
+			v := t.eval(value, dot, vars, line)?
+			if truthy(v) {
+				t.exec(body, v, vars, out, depth)?
+			} else {
+				t.exec(otherwise, dot, vars, out, depth)?
+			}
+		case Range(over, body, otherwise, line):
+			v := t.eval(over, dot, vars, line)?
+			if !truthy(v) || (v.kind() != "array" && v.kind() != "object") {
+				t.exec(otherwise, dot, vars, out, depth)?
+				continue
+			}
+			oldIndex := vars.get("$index")
+			oldKey := vars.get("$key")
+			if v.kind() == "array" {
+				for i, el := range v.items() {
+					vars["$index"] = json.integer(i)
+					t.exec(body, el, vars, out, depth)?
+				}
+			} else {
+				keys := v.keys()
+				keys.sort()
+				for i, k := range keys {
+					vars["$index"] = json.integer(i)
+					vars["$key"] = json.str(k)
+					t.exec(body, v.get(k), vars, out, depth)?
+				}
+			}
+			restore(vars, "$index", oldIndex)
+			restore(vars, "$key", oldKey)
+		case Call(name, value, line):
+			part := t.parts.get(name) else {
+				return Err("template: line " + strings.itoa(line) + ": no template \"" + name + "\" ({{define \"" + name + "\"}})")
+			}
+			if depth > 100 {
+				return Err("template: line " + strings.itoa(line) + ": {{template \"" + name + "\"}} goes too deep (more than 100)")
+			}
+			t.exec(part, t.eval(value, dot, vars, line)?, vars, out, depth + 1)?
+		}
+	}
+	return Ok(true)
+}
+
+private func restore(vars map<string, json.Value>, name string, old Option<json.Value>) {
+	switch old {
+	case Some(v):
+		vars[name] = v
+	case None:
+		vars.delete(name)
+	}
+}
+
+// eval gives the value of a pipe.
+private func (t Template) eval(p Pipe, dot json.Value, vars map<string, json.Value>, line int) Result<json.Value, string> {
+	var prev Option<json.Value> = None
+	for _, c := range p.cmds {
+		if c[0].kind != "func" {
+			prev = Some(value(c[0], dot, vars))
+			continue
+		}
+		var args []json.Value
+		for _, a := range c[1..] {
+			args.append(value(a, dot, vars))
+		}
+		if v := prev {
+			args.append(v)
+		}
+		prev = Some(call(c[0].name, args, line)?)
+	}
+	return Ok(prev.or(json.null()))
+}
+
+private func value(a Arg, dot json.Value, vars map<string, json.Value>) json.Value {
+	switch a.kind {
+	case "path":
+		return walk(dot, a.path)
+	case "var":
+		return walk(vars.get(a.name).or(json.null()), a.path)
+	case "str":
+		return json.str(a.text)
+	case "num":
+		return json.number(a.num)
+	case "bool":
+		return json.boolean(a.text == "true")
+	}
+	return json.null()
+}
+
+// walk follows a path of fields (and positions in arrays) from v; null where there is nothing.
+private func walk(v json.Value, path []string) json.Value {
+	for _, seg := range path {
+		if v.kind() == "object" {
+			v = v.get(seg)
+		} else if v.kind() == "array" {
+			i := strings.atoi(seg).or(-1)
+			if i < 0 || i >= v.len() {
+				return json.null()
+			}
+			v = v.at(i)
+		} else {
+			return json.null()
+		}
+	}
+	return v
+}
+
+private func call(name string, args []json.Value, line int) Result<json.Value, string> {
+	need := map<string, int>{"len": 1, "upper": 1, "lower": 1, "json": 1, "eq": 2, "ne": 2, "not": 1, "join": 2, "raw": 1}
+	if n := need.get(name) {
+		if args.len() != n {
+			return Err("template: line " + strings.itoa(line) + ": " + name + " takes " + strings.itoa(n) + " argument(s), not " + strings.itoa(args.len()))
+		}
+	} else if args.len() == 0 {
+		return Err("template: line " + strings.itoa(line) + ": " + name + " needs arguments")
+	}
+	switch name {
+	case "len":
+		if args[0].kind() == "string" {
+			return Ok(json.integer(args[0].stringOr("").len()))
+		}
+		return Ok(json.integer(args[0].len()))
+	case "upper":
+		return Ok(json.str(strings.upper(textOf(args[0]))))
+	case "lower":
+		return Ok(json.str(strings.lower(textOf(args[0]))))
+	case "json":
+		return Ok(json.str(args[0].encode()))
+	case "eq":
+		return Ok(json.boolean(args[0].encode() == args[1].encode()))
+	case "ne":
+		return Ok(json.boolean(args[0].encode() != args[1].encode()))
+	case "not":
+		return Ok(json.boolean(!truthy(args[0])))
+	case "and": // the first false value, or the last
+		for _, a := range args {
+			if !truthy(a) {
+				return Ok(a)
+			}
+		}
+		return Ok(args[args.len() - 1])
+	case "or": // the first true value, or the last
+		for _, a := range args {
+			if truthy(a) {
+				return Ok(a)
+			}
+		}
+		return Ok(args[args.len() - 1])
+	case "join":
+		var parts []string
+		for _, x := range args[0].items() {
+			parts.append(textOf(x))
+		}
+		return Ok(json.str(parts.join(textOf(args[1]))))
+	}
+	return Ok(args[0]) // raw
+}
+
+// truthy: false, 0, "", null, [] and {} are false; everything else is true.
+private func truthy(v json.Value) bool {
+	switch v.kind() {
+	case "null":
+		return false
+	case "bool":
+		return v.boolOr(false)
+	case "number":
+		return v.numberOr(0.0) != 0.0
+	case "string":
+		return v.stringOr("") != ""
+	}
+	return v.len() > 0
+}
+
+// text: how a value is written: a string as it is, null as nothing, the rest as JSON.
+private func textOf(v json.Value) string {
+	switch v.kind() {
+	case "string":
+		return v.stringOr("")
+	case "null":
+		return ""
+	}
+	return v.encode()
+}
+
+private func escapeHTML(s string) string {
+	s = strings.replace(s, "&", "&amp;")
+	s = strings.replace(s, "<", "&lt;")
+	s = strings.replace(s, ">", "&gt;")
+	s = strings.replace(s, "\"", "&#34;")
+	return strings.replace(s, "'", "&#39;")
+}

@@ -1,0 +1,395 @@
+// design: a GUI as cgr GUI Designer stores it (the JSON in a project's .gui file), and what the generator asks of it.
+
+// Design is a GUI: the content of a project's .gui file.
+type Design struct {
+	version int
+	gui     GUIProps
+	theme   Theme
+	fonts   map<string, Font> // the fonts the design sets (Fonts tab); css.cgr has the defaults
+	widgets []Widget
+	menu    []MenuEntry // the menu bar of the window: its menus (none: no menu bar)
+}
+
+// MenuEntry is an entry of the menu bar: a menu (kind "menu", with entries), a command (kind "command": caption, name,
+// shortcut, handler and enabled) or a separator (kind "separator").
+type MenuEntry struct {
+	kind     string
+	caption  string // & marks the letter for Alt: "&File"
+	name     string // a command: its field of GUI (MenuOpen)
+	shortcut string // a command: "Ctrl+O", "" for none
+	handler  string // a command: the method of GUI it runs (MenuOpenClick), "" for none
+	enabled  bool
+	items    []MenuEntry
+}
+
+// Font is a font of the Fonts tab: family ("" for the family of body), size in pixels and weight.
+type Font struct {
+	family string
+	size   float
+	weight float
+}
+
+// GUIProps are the properties of the GUI as a whole.
+type GUIProps struct {
+	caption string
+	width   float
+	height  float
+	color   string
+}
+
+// Widget is an item of the GUI: a control or a container.
+type Widget struct {
+	kind   string // the type: Label, Button, ..., GroupBox, FlexBox
+	name   string
+	parent string // the name of the container it sits in, "" for the GUI itself
+	// Position and size: CSS ("12px", "100%", "calc(100% - 16px)"); "" when the design has none.
+	left   string
+	top    string
+	width  string
+	height string
+	props  json.Value          // an object: caption, enabled, style properties, ...
+	events map<string, string> // event (OnClick) -> handler (Button1Click), sorted by event
+}
+
+// Theme is the colour theme of a GUI: a light and a dark palette, and which of the two the GUI shows.
+type Theme struct {
+	mode     string                                        // what the GUI shows when it runs: light, dark or system ("": light)
+	palettes map<string, map<string, map<string, string>>> // palette (light, dark, system-light, ...): group: colour: CSS colour
+}
+
+// Handler is one event handler the GUI needs.
+type Handler struct {
+	method  string // the method of App in handlers.cgr: Button1Click
+	control string // the first item that uses it
+	event   string // the designer's event: OnClick
+}
+
+// CONTAINERS: how each container lays out its items: "free" by left and top, "flex" and "grid" in order.
+const CONTAINERS = map<string, string>{"GroupBox": "free", "Panel": "free", "FlexBox": "flex", "GridBox": "grid", "Indicator": "flex", "Dialog": "free", "Collapse": "free", "Card": "free", "Accordion": "flex", "Toolbar": "flex", "Drawer": "free",
+	"Pages": "pages", "Page": "free", "Window": "free"}
+
+// EVENTS: the events each item type has.
+const EVENTS = map<string, []string>{
+	"Label":        []string{"OnClick"},
+	"Button":       []string{"OnClick"},
+	"Edit":         []string{"OnChange"},
+	"Memo":         []string{"OnChange"},
+	"CheckBox":     []string{"OnChange"},
+	"RadioButton":  []string{"OnChange"},
+	"ComboBox":     []string{"OnChange"},
+	"ListBox":      []string{"OnChange"},
+	"GroupBox":     []string{},
+	"Panel":        []string{},
+	"FlexBox":      []string{},
+	"GridBox":      []string{},
+	"ProgressBar":  []string{},
+	"Slider":       []string{"OnChange"},
+	"Image":        []string{"OnClick"},
+	"Splitter":     []string{},
+	"Loading":      []string{},
+	"Indicator":    []string{},
+	"Dialog":       []string{"OnClose"},
+	"Window":       []string{"OnClose"},
+	"Drawer":       []string{"OnClose"},
+	"Card":         []string{},
+	"Accordion":    []string{},
+	"Toolbar":      []string{},
+	"IconButton":   []string{"OnClick"},
+	"Autocomplete": []string{"OnChange", "OnType"},
+	"ChipSet":      []string{"OnChange"},
+	"ColorPicker":  []string{"OnChange"},
+	"HtmlView":     []string{},
+	"FileChooser":  []string{"OnChange"},
+	// as in FlyonUI: input
+	"Switch":     []string{"OnChange"},
+	"NumberEdit": []string{"OnChange"},
+	"DateEdit":   []string{"OnChange"},
+	"DateRange":  []string{"OnChange"},
+	"Rating":     []string{"OnChange"},
+	"PinInput":   []string{"OnChange"},
+	"Tabs":       []string{"OnChange"},
+	"Pagination": []string{"OnChange"},
+	"MenuButton": []string{"OnChange"},
+	"Link":       []string{"OnClick"},
+	// display
+	"Badge":          []string{},
+	"Alert":          []string{"OnClose"},
+	"Avatar":         []string{"OnClick"},
+	"Kbd":            []string{},
+	"Divider":        []string{},
+	"Stat":           []string{},
+	"Status":         []string{},
+	"Skeleton":       []string{},
+	"RadialProgress": []string{},
+	"Steps":          []string{},
+	"Table":          []string{"OnChange"},
+	"DataGrid":       []string{"OnChange", "OnEdit"},
+	"Chart":          []string{"OnSelect"},
+	"TreeView":       []string{"OnChange", "OnCheck"},
+	"Collapse":       []string{"OnChange"},
+	"Pages":          []string{"OnChange"},
+	"Page":           []string{},
+}
+
+// parse reads the JSON of a design (not yet validated: see generate.validate).
+func parse(text string) Result<Design, string> {
+	v := json.parse(text) else err {
+		return Err("not a valid GUI design: " + err)
+	}
+	if v.kind() != "object" {
+		return Err("not a valid GUI design: it is not a JSON object")
+	}
+	d := Design{version: v.get("version").intOr(0)}
+	g := v.get("gui")
+	d.gui = GUIProps{caption: g.get("caption").stringOr(""), width: g.get("width").numberOr(0.0),
+		height: g.get("height").numberOr(0.0), color: g.get("color").stringOr("")}
+	t := v.get("theme")
+	d.theme = Theme{mode: t.get("mode").stringOr("")}
+	if t.get("system").boolOr(false) {
+		d.theme.mode = "system" // (as an earlier designer wrote it)
+	}
+	for _, id := range PALETTES {
+		d.theme.palettes[id] = palette(t.get(id))
+	}
+	f := v.get("fonts")
+	for _, name := range f.keys() {
+		x := f.get(name)
+		d.fonts[name] = Font{family: x.get("family").stringOr(""), size: x.get("size").numberOr(0.0), weight: x.get("weight").numberOr(0.0)}
+	}
+	for i, w := range v.get("widgets").items() {
+		x := Widget{kind: w.get("type").stringOr(""), name: w.get("name").stringOr(""), parent: w.get("parent").stringOr("")}
+		where := "item " + strings.itoa(i + 1)
+		if x.name != "" {
+			where = "\"" + x.name + "\""
+		}
+		x.left = length(w.get("left"), where)?
+		x.top = length(w.get("top"), where)?
+		x.width = length(w.get("width"), where)?
+		x.height = length(w.get("height"), where)?
+		x.props = w.get("props")
+		if x.props.kind() != "object" {
+			x.props = json.object()
+		}
+		ev := w.get("events")
+		keys := ev.keys()
+		keys.sort()
+		for _, k := range keys {
+			x.events[k] = ev.get(k).stringOr("")
+		}
+		d.widgets.append(x)
+	}
+	d.menu = menuEntries(v.get("menu"))
+	return Ok(d)
+}
+
+// menuEntries reads the entries of a menu (or of the menu bar). An entry with items is a menu; one that says it is a
+// separator is one; the rest are commands.
+private func menuEntries(v json.Value) []MenuEntry {
+	var out []MenuEntry
+	for _, e := range v.items() {
+		kind := e.get("kind").stringOr("")
+		if kind != "menu" && kind != "separator" && kind != "command" {
+			kind = "command"
+			if e.get("items").kind() == "array" {
+				kind = "menu"
+			}
+		}
+		entry := MenuEntry{kind: kind, caption: e.get("caption").stringOr(""), name: e.get("name").stringOr("")}
+		entry.shortcut = e.get("shortcut").stringOr("")
+		entry.handler = e.get("handler").stringOr("")
+		entry.enabled = e.get("enabled").boolOr(true)
+		entry.items = menuEntries(e.get("items"))
+		out.append(entry)
+	}
+	return out
+}
+
+// commands gives the commands of the menu bar, in order (also those in menus inside menus).
+func (d Design) commands() []MenuEntry {
+	var out []MenuEntry
+	collectCommands(d.menu, out)
+	return out
+}
+
+private func collectCommands(entries []MenuEntry, out []MenuEntry) {
+	for _, e := range entries {
+		if e.kind == "command" {
+			out.append(e)
+		}
+		collectCommands(e.items, out)
+	}
+}
+
+// PALETTES are the palettes of a theme: the user's light and dark, and the four a GUI that follows the system chooses
+// from (light or dark, with or without high contrast).
+const PALETTES = []string{"light", "dark", "system-light", "system-light-hc", "system-dark", "system-dark-hc"}
+
+// palette reads one palette of the theme: group -> colour -> CSS colour.
+private func palette(v json.Value) map<string, map<string, string>> {
+	p := map<string, map<string, string>>{}
+	for _, g := range v.keys() {
+		m := map<string, string>{}
+		for _, k := range v.get(g).keys() {
+			m[k] = v.get(g).get(k).stringOr("")
+		}
+		p[g] = m
+	}
+	return p
+}
+
+// length reads a position or size: a number of pixels, or a CSS length as text ("" when the design has none).
+private func length(v json.Value, where string) Result<string, string> {
+	if v.isNull() {
+		return Ok("")
+	}
+	css := cssLength(v) else {
+		return Err("not a valid GUI design: " + v.encode() + " of " + where +
+			" is not a length: use a number of pixels, or text such as \"100%\", \"auto\" or \"calc(100% - 16px)\"")
+	}
+	return Ok(css)
+}
+
+// CSS gives a position or size as CSS, "0px" when the design has none.
+func css(l string) string {
+	if l == "" {
+		return "0px"
+	}
+	return l
+}
+
+// ---------- the properties of a widget ----------
+
+// has reports whether the design gives key a value other than null and "".
+func (w Widget) has(key string) bool {
+	v := w.props.get(key)
+	return !v.isNull() && !(v.kind() == "string" && v.stringOr("") == "")
+}
+
+// str gives a property as text ("" when it is not there).
+func (w Widget) str(key string) string {
+	v := w.props.get(key)
+	switch v.kind() {
+	case "string":
+		return v.stringOr("")
+	case "number":
+		return numStr(v.numberOr(0.0))
+	case "bool":
+		if v.boolOr(false) {
+			return "true"
+		}
+		return "false"
+	}
+	return ""
+}
+
+// num gives a number property, def when it is not a number.
+func (w Widget) num(key string, def float) float {
+	return w.props.get(key).asNumber().or(def)
+}
+
+// boolean gives a bool property, def when it is not a bool.
+func (w Widget) boolean(key string, def bool) bool {
+	return w.props.get(key).asBool().or(def)
+}
+
+// items gives the lines of the items property (a ComboBox or ListBox), without empty ones.
+func (w Widget) items() []string {
+	var out []string
+	for _, line := range strings.split(strings.replace(w.str("items"), "\r", ""), "\n") {
+		if line != "" {
+			out.append(line)
+		}
+	}
+	return out
+}
+
+// word gives the value of key if it is one of allowed, else allowed[0].
+func (w Widget) word(key string, allowed []string) string {
+	v := w.str(key)
+	for _, a := range allowed {
+		if v == a {
+			return v
+		}
+	}
+	return allowed[0]
+}
+
+// handlers gives the distinct handlers of the design, in item order.
+func (d Design) handlers() []Handler {
+	var out []Handler
+	seen := map<string, bool>{}
+	for _, w := range d.widgets {
+		for ev, m := range w.events {
+			if m == "" || seen.has(m) {
+				continue
+			}
+			seen[m] = true
+			out.append(Handler{method: m, control: w.name, event: ev})
+		}
+	}
+	for _, c := range d.commands() {
+		if c.handler != "" && !seen.has(c.handler) {
+			seen[c.handler] = true
+			out.append(Handler{method: c.handler, control: c.name, event: "OnClick"})
+		}
+	}
+	return out
+}
+
+// find gives the widget with this name.
+func (d Design) find(name string) Option<Widget> {
+	for _, w := range d.widgets {
+		if w.name == name {
+			return Some(w)
+		}
+	}
+	return None
+}
+
+// ---------- numbers and CSS values ----------
+
+// px rounds to whole pixels (halves away from zero).
+func px(v float) int {
+	return int(v)
+}
+
+// numStr writes a number as Go's %g does: 1, 0.5, 1e+21.
+func numStr(v float) string {
+	return fmt.sprintf("%g", v)
+}
+
+// LENGTH: a CSS length the designer accepts.
+const LENGTH = regexp.mustCompile(`^(auto|0|-?(\d+(\.\d+)?|\.\d+)(px|%|em|rem|vw|vh|vmin|vmax|ch)|calc\([0-9a-z%.+\-*/ ()]+\))$`)
+
+// cssLength turns a design value into a CSS length: a number (also as text) is pixels.
+func cssLength(v json.Value) Option<string> {
+	if n := v.asNumber() {
+		return Some(strings.itoa(px(n)) + "px")
+	}
+	t := v.asString() else {
+		return None
+	}
+	s := strings.trim(t)
+	if isNumber(s) {
+		n := strings.atof(s) else {
+			return None
+		}
+		return Some(strings.itoa(px(n)) + "px")
+	}
+	if LENGTH.matches(s) {
+		return Some(s)
+	}
+	return None
+}
+
+// cssLengthText is cssLength for text.
+func cssLengthText(s string) Option<string> {
+	return cssLength(json.str(s))
+}
+
+// NUMBER: a number as Go's strconv.ParseFloat reads it (without inf and nan).
+const NUMBER = regexp.mustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$`)
+
+private func isNumber(s string) bool {
+	return NUMBER.matches(s)
+}

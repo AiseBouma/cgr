@@ -1,0 +1,123 @@
+// The time library: moments, dates, formatting and parsing, durations, and sleeping.
+// (This example computes in UTC, so the output does not depend on the time zone of the computer; time.now(),
+// time.date(...) and time.parse(...) give local time.)
+
+type Message struct {
+	txt string
+}
+
+type Mailbox struct {
+	last Message
+}
+
+// sleeps with a message as an argument; meanwhile another coroutine overwrites the field it was in
+func read(b Message) string {
+	time.sleep(20 * time.MILLISECOND)
+	return "read: " + b.txt
+}
+
+// calls read directly with a field as the argument: because read can sleep (impure), the argument is kept alive
+func reader(p Mailbox, done chan string) {
+	done <- read(p.last)
+}
+
+func overwrite(p Mailbox, done chan string) {
+	time.sleep(5 * time.MILLISECOND)
+	p.last = Message{txt: "new"}
+	done <- "overwritten"
+}
+
+func alarm(name string, ms int, done chan string) {
+	time.sleep(ms * time.MILLISECOND)
+	done <- name
+}
+
+func compute(n int, answer link int) {
+	time.sleep(30 * time.MILLISECOND) // this worker sleeps; main waits on the link (no deadlock)
+	s := 0
+	for i := 1; i <= n; i++ {
+		s += i
+	}
+	answer <- s
+}
+
+func main() {
+	// moments and components
+	t := time.dateUTC(2024, 2, 29, 13, 5, 9)
+	println(t.string())
+	println(t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second(), "weekday", t.weekday(), "day", t.yearDay())
+	println(t.unix(), time.unix(0).utc().string())
+
+	// formatting (names in the language of the user: English by default)
+	println(t.format("EEEE d MMMM yyyy 'at' H:mm"))
+	println(t.format("dd-MM-yy"), t.format("EEE d MMM"), t.format("yyyy-MM-dd'T'HH:mm:ssZZ"))
+	println(t.add(1234 * time.MILLISECOND).format("HH:mm:ss.SSS"))
+
+	// another language for the messages and names of the standard library (see the text module)
+	println(text.language(), text.languages())
+	if text.setLanguage("nl") {
+		println(t.format("EEEE d MMMM yyyy 'om' H:mm"))
+		switch time.parseUTC("EEEE d MMMM yyyy", "vrijdag 31 februari 2026") {
+		case Ok(p):
+			println(p.string())
+		case Err(e):
+			println("fout:", e)
+		}
+		text.setLanguage("en")
+	}
+
+	// arithmetic
+	println(t.add(36 * time.HOUR).string())
+	println(t.addDate(0, 1, 0).string(), "|", t.addDate(1, 0, 0).string(), "|", t.addDate(0, 0, -60).string())
+	newYear := time.dateUTC(2025, 1, 1, 0, 0, 0)
+	d := newYear.sub(t)
+	println("until new year:", time.formatDuration(d), "=", d / (24 * time.HOUR), "days", t.before(newYear), t.after(newYear))
+	println(time.formatDuration(90 * time.MINUTE), time.formatDuration(1500 * time.MICROSECOND), time.formatDuration(2 * time.SECOND + 5 * time.MILLISECOND),
+		time.formatDuration(0 - 61 * time.SECOND), time.formatDuration(42))
+	println(time.dateUTC(2026, 13, 1, 0, 0, 0).string(), time.dateUTC(2026, 3, 0, 0, 0, 0).string()) // values carry over
+
+	// parsing
+	for s := range []string{"05-11-2026 08:30", "5-11-2026 8:30", "31-02-2026 10:00", "05-13-2026 10:00", "yesterday"} {
+		switch time.parseUTC("d-M-yyyy H:mm", s) {
+		case Ok(p):
+			println("ok:", p.string(), p.format("EEEE"))
+		case Err(e):
+			println("error:", e)
+		}
+	}
+	switch time.parseUTC("yyyy-MM-dd'T'HH:mm:ssZ", "2026-07-01T12:00:00+02:00") {
+	case Ok(p):
+		println(p.string(), p.equal(time.dateUTC(2026, 7, 1, 10, 0, 0)))
+	case Err(e):
+		println("error:", e)
+	}
+	switch time.parseUTC("EEEE d MMMM yyyy", "Friday 13 March 2026") {
+	case Ok(p):
+		println(p.string())
+	case Err(e):
+		println("error:", e)
+	}
+
+	// sleeping: the other coroutines run meanwhile; they wake up in the order of their wake times
+	done := make(chan string, 10)
+	begin := time.now()
+	run alarm("third", 45, done)
+	run alarm("first", 15, done)
+	run alarm("second", 30, done)
+	println(<-done, <-done, <-done)
+	elapsed := time.since(begin)
+	println(elapsed >= 45 * time.MILLISECOND, elapsed < 2 * time.SECOND)
+
+	// an argument that is overwritten elsewhere during the sleep stays valid
+	p := Mailbox{last: Message{txt: "old"}}
+	run reader(p, done)
+	run overwrite(p, done)
+	println(<-done, "|", <-done, "|", p.last.txt)
+
+	// a worker sleeps; main waits on the link meanwhile
+	answer := make(link int, 1)
+	worker compute(100, answer)
+	println("sum:", <-answer)
+	time.sleep(0) // 0 or negative: only let the others run for a moment
+	println(time.now().after(begin), time.until(time.now().add(time.HOUR)) > 59 * time.MINUTE)
+}

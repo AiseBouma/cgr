@@ -1,0 +1,139 @@
+// A linked list and a binary search tree with Option. An Option is unpacked with a switch; inside a
+// switch break refers to the enclosing loop (as in Rust). Run with CGR_TRACE=1.
+type Node struct {
+	val  int
+	next Option<Node>
+}
+
+func push(h Option<Node>, v int) Option<Node> {
+	return Some(Node{val: v, next: h})
+}
+
+func sum(h Option<Node>) int {
+	total := 0
+	cur := h
+	for {
+		switch cur {
+		case Some(n):
+			total += n.val
+			cur = n.next
+		case None:
+			return total
+		}
+	}
+}
+
+func contains(h Option<Node>, v int) bool {
+	cur := h
+	for {
+		switch cur {
+		case Some(n):
+			if n.val == v {
+				return true
+			}
+			cur = n.next
+		case None:
+			return false
+		}
+	}
+}
+
+func reverse(h Option<Node>) Option<Node> {
+	var prev Option<Node>
+	cur := h
+	for {
+		switch cur {
+		case Some(n):
+			next := n.next
+			n.next = prev
+			prev = cur
+			cur = next
+		case None:
+			return prev
+		}
+	}
+}
+
+func show(h Option<Node>) {
+	cur := h
+	for {
+		switch cur {
+		case Some(n):
+			print(n.val, " ")
+			cur = n.next
+		case None:
+			println("")
+			return
+		}
+	}
+}
+
+type Tree struct {
+	key   int
+	left  Option<Tree>
+	right Option<Tree>
+}
+
+func insert(t Option<Tree>, k int) Tree {
+	switch t {
+	case Some(n):
+		if k < n.key {
+			n.left = Some(insert(n.left, k))
+		} else if k > n.key {
+			n.right = Some(insert(n.right, k))
+		}
+		return n
+	case None:
+		return Tree{key: k}
+	}
+}
+
+func height(t Option<Tree>) int {
+	switch t {
+	case Some(n):
+		l := height(n.left)
+		r := height(n.right)
+		if l > r {
+			return l + 1
+		}
+		return r + 1
+	case None:
+		return 0
+	}
+}
+
+func inorder(t Option<Tree>) {
+	switch t {
+	case Some(n):
+		inorder(n.left)
+		print(n.key, " ")
+		inorder(n.right)
+	case None:
+	}
+}
+
+func main() {
+	var list Option<Node> // None
+	for i := 1; i <= 6; i++ {
+		list = push(list, i * i)
+	}
+	show(list)
+	println("sum:", sum(list), "contains 16:", contains(list, 16), "contains 17:", contains(list, 17))
+
+	list = reverse(list)
+	show(list)
+
+	var root Option<Tree>
+	keys := 1
+	for i := 0; i < 9; i++ {
+		keys = (keys * 7 + 2) % 13
+		root = Some(insert(root, keys))
+	}
+	inorder(root)
+	println("")
+	println("height:", height(root))
+
+	list = None
+	root = None
+	println("everything released")
+}

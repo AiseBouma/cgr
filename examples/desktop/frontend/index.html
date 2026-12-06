@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>cgr desktop</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 18px 22px; background: transparent; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p.hint { margin: 0 0 14px; opacity: .7; font-size: 13px; }
+  ul { list-style: none; padding: 0; margin: 0 0 14px; }
+  li { padding: 7px 10px; margin: 4px 0; border-radius: 6px; background: rgba(127, 127, 127, .15); cursor: default; }
+  li:hover { background: rgba(127, 127, 127, .3); }
+  button { margin: 0 6px 6px 0; padding: 6px 12px; }
+  #log { font: 12px ui-monospace, monospace; opacity: .8; white-space: pre-wrap; margin-top: 10px; }
+</style>
+</head>
+<body>
+<h1>cgr desktop</h1>
+<p class="hint">Right-click a task. Close the window: it goes to the tray. Start the program again: this window comes back.</p>
+<ul id="tasks"></ul>
+<button id="add">Add a task</button>
+<button id="ask">Ask something</button>
+<button id="notify">Notify me</button>
+<button id="time">Time from the program</button>
+<div id="log"></div>
+<script>
+  const log = (s) => { document.getElementById('log').textContent = s + '\n' + document.getElementById('log').textContent }
+  function show(tasks) {
+    const ul = document.getElementById('tasks')
+    ul.innerHTML = ''
+    tasks.forEach((t, i) => {
+      const li = document.createElement('li')
+      li.textContent = (t.done ? '✓ ' : '') + t.title
+      li.setAttribute('data-cgr-menu', String(i))   // the program makes the context menu for this task
+      ul.appendChild(li)
+    })
+  }
+  cgr.on('tasks', show)
+  cgr.on('log', log)
+  document.getElementById('add').onclick = () => cgr.emit('add', 'Task ' + (document.querySelectorAll('li').length + 1))
+  document.getElementById('ask').onclick = () => cgr.emit('ask')
+  document.getElementById('notify').onclick = () => cgr.emit('notify')
+  document.getElementById('time').onclick = () =>
+    fetch('api/time').then(r => r.json()).then(j => log('the program says it is ' + j.time))   // the asset handler
+  console.log('the page is ready')   // shows up under cgrc app dev, and in onConsole
+  cgr.emit('ready')
+</script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+a die: 3 3 4
+below 100: 93 fraction: true chance 0.5: false
+spades 1, spades 2, spades 5, hearts 1, hearts 2, spades 3, hearts 5, hearts 4, spades 4, hearts 3, 
+a permutation: [2 6 8 0 9 4 3 5 1 7]
+most common total: 7 (about 16 % of the throws)
+within one standard deviation: 68 %
+pi is about 314 / 100, the same in both workers: true
+a key of 32 bytes

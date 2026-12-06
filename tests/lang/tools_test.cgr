@@ -1,0 +1,138 @@
+// cgrc fmt: every example, with its layout spoiled (indentation with spaces, spaces at the end of lines, double
+// spaces and missing spaces between words), must come back exactly as it was; and formatting twice changes nothing.
+// Needs cgrc on the PATH (skipped otherwise).
+
+// spoil changes only white space outside strings and comments (lines with quotes or // keep their middle).
+func spoil(src string, rng random.Rng) string {
+	out := []string{}
+	inside := false // in a string over several lines ("""...""" or `...`): left alone
+	for _, line := range strings.split(src, "\n") {
+		wasInside := inside
+		if !strings.hasPrefix(strings.trim(line), "//") && (strings.count(line, "\"\"\"") + strings.count(line, "`")) % 2 == 1 {
+			inside = !inside
+		}
+		if wasInside || inside {
+			out.append(line)
+			continue
+		}
+		tabs := 0
+		for tabs < line.len() && line[tabs] == '\t' {
+			tabs++
+		}
+		body := line[tabs..]
+		indent := strings.repeat(" ", tabs * (2 + rng.below(3)))
+		if rng.below(4) == 0 {
+			indent = strings.repeat("\t", tabs) + " "
+		}
+		simple := !strings.contains(body, "\"") && !strings.contains(body, "`") && !strings.contains(body, "//") &&
+			!strings.contains(body, "'") && body != ""
+		if simple && rng.below(2) == 0 {
+			body = strings.replace(body, ", ", ",")
+		}
+		if simple && rng.below(2) == 0 {
+			body = strings.replace(body, " = ", "  =   ")
+		}
+		if simple && rng.below(3) == 0 {
+			body = strings.replace(body, " {", "{")
+		}
+		trail := ""
+		if rng.below(3) == 0 {
+			trail = strings.repeat(" ", 1 + rng.below(3))
+		}
+		if body == "" {
+			out.append(trail)
+		} else {
+			out.append(indent + body + trail)
+		}
+	}
+	return out.join("\n")
+}
+
+func testFormatRestores(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	rng := random.new(11)
+	files := os.glob("../../examples/*.cgr")
+	files.append(os.glob("../../examples/*/main.cgr"))
+	if files.len() < 20 {
+		t.fatalf("examples: %d", files.len())
+	}
+	n := 0
+	for _, f := range files {
+		orig := os.readFile(f) else {
+			continue
+		}
+		bad := spoil(orig, rng)
+		tmp := dir + "/x.cgr"
+		os.writeFile(tmp, bad) else {
+			t.fatal("cannot write")
+			return
+		}
+		out := os.exec(cgrc, []string{"fmt", tmp}) else err {
+			t.errorf("%s: %s", f, err)
+			continue
+		}
+		if !out.ok() {
+			t.errorf("%s: %s", f, out.stderr)
+			continue
+		}
+		if out.stdout != orig {
+			// show the first line that differs
+			a := strings.split(out.stdout, "\n")
+			b := strings.split(orig, "\n")
+			for i := 0; i < math.min(a.len(), b.len()); i++ {
+				if a[i] != b[i] {
+					t.errorf("%s line %d:\n    got  %q\n    want %q", f, i + 1, a[i], b[i])
+					break
+				}
+			}
+			continue
+		}
+		n++
+	}
+	t.logf("%d of %d examples restored", n, files.len())
+}
+
+// Formatting is stable: formatting the result again changes nothing, for every .cgr file of cgr (the standard
+// library, the examples, the designer, the tests).
+func testFormatStable(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	all := os.walk("../..") else err {
+		t.fatal(err)
+		return
+	}
+	n := 0
+	for _, f := range all {
+		if !strings.hasSuffix(f, ".cgr") || strings.contains(f, "node_modules") || strings.contains(f, "/templates/") {
+			continue
+		}
+		once := os.exec(cgrc, []string{"fmt", f}) else {
+			continue
+		}
+		if !once.ok() {
+			continue // (files that are not cgr on their own)
+		}
+		tmp := dir + "/x.cgr"
+		os.writeFile(tmp, once.stdout) else {
+			continue
+		}
+		twice := os.exec(cgrc, []string{"fmt", tmp}) else {
+			continue
+		}
+		if twice.stdout != once.stdout {
+			t.errorf("%s: formatting twice gives something else", f)
+		}
+		n++
+	}
+	if n < 100 {
+		t.errorf("only %d files", n)
+	}
+	t.logf("%d files", n)
+}

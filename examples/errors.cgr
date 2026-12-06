@@ -1,0 +1,105 @@
+// Error handling as in Rust: Result<T, E> with Ok(...) and Err(...), unpacked with switch or with the ? operator.
+// An Option<T> is a value that may be absent: Some(x) or None. There is no nil.
+type Config struct {
+	name string
+	port int
+}
+
+func parsePort(n int) Result<int, string> {
+	if n < 1 {
+		return Err("port too low")
+	}
+	if n > 65535 {
+		return Err("port too high")
+	}
+	return Ok(n)
+}
+
+// ? gives the value of an Ok, or returns from this function with the same error.
+func makeConfig(name string, port int) Result<Config, string> {
+	p := parsePort(port)?
+	if name.len() == 0 {
+		return Err("name is missing")
+	}
+	return Ok(Config{name: name, port: p})
+}
+
+func describe(r Result<Config, string>) {
+	switch r {
+	case Ok(c):
+		print("config ", c.name, " on port ")
+		println(c.port)
+	case Err(e):
+		print("error: ")
+		println(e)
+	}
+}
+
+// ? also works on an Option, in a function that returns an Option itself.
+func double(o Option<int>) Option<int> {
+	v := o?
+	return Some(v * 2)
+}
+
+func firstPositive(a int, b int, c int) Option<int> {
+	if a > 0 {
+		return Some(a)
+	}
+	if b > 0 {
+		return Some(b)
+	}
+	if c > 0 {
+		return Some(c)
+	}
+	return None
+}
+
+func show(o Option<int>) {
+	switch o {
+	case Some(v):
+		println("Some", v)
+	case None:
+		println("None")
+	}
+}
+
+// ports: ? inside the argument of a call that itself ends in ? (each one returns early on its own Err)
+func ports(names []string) Result<[]int, string> {
+	return Ok(validPorts(lookup(names)?)?)
+}
+
+func lookup(names []string) Result<[]int, string> {
+	var ps []int
+	for _, n := range names {
+		if n == "" {
+			return Err("lookup: an empty name")
+		}
+		ps.append(n.len() * 1000)
+	}
+	return Ok(ps)
+}
+
+func validPorts(ps []int) Result<[]int, string> {
+	for _, p := range ps {
+		if p > 65535 {
+			return Err("port too high: " + strings.itoa(p))
+		}
+	}
+	return Ok(ps)
+}
+
+func main() {
+	describe(makeConfig("web", 8080))
+	describe(makeConfig("web", 0))
+	describe(makeConfig("", 80))
+	describe(makeConfig("db", 70000))
+
+	show(double(Some(21)))
+	show(double(None))
+	show(double(firstPositive(-1, -2, 5)))
+	show(firstPositive(0, 0, 0))
+
+	println(ports([]string{"web", "mail"}))
+	println(ports([]string{"web", ""}))
+	println(ports([]string{"a-very-long-service-name-indeed-yes-really-long-more-than-sixty-five-characters"}))
+}

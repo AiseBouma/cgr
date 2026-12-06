@@ -1,0 +1,17 @@
+{
+  "name": "{{name}}",
+  "title": "{{title}}",
+  "version": "1.0.0",
+  "description": "{{title}}, made with cgr",
+  "company": "",
+  "copyright": "",
+  "frontend": {
+    "dir": "frontend",
+    "install": "npm install",
+    "dev": "npm run dev",
+    "devServer": "auto",
+    "build": "npm run build",
+    "dist": "frontend/dist",
+    "bindings": "frontend/src"
+  }
+}

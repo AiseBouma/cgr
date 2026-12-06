@@ -1,0 +1,32 @@
+// b: hang a temporary object in the field of a rooted object; the previous one is overwritten each time
+type Node struct {
+	val  int
+	next Option<Node>
+	link Option<Node>
+}
+
+func valOf(o Option<Node>) int {
+	switch o {
+	case Some(n):
+		return n.val
+	case None:
+		return -1
+	}
+}
+
+func main() {
+	var h Option<Node>
+	for i := 0; i < LIVE; i++ {
+		h = Some(Node{val: i, next: h})
+	}
+
+	switch h {
+	case Some(hn):
+		for i := 0; i < CHURN; i++ {
+			t := Node{val: i}
+			hn.link = Some(t)
+		}
+	case None:
+	}
+	println("done", valOf(h))
+}

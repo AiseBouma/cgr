@@ -1,0 +1,74 @@
+// Reading values out of text with fmt.sscanf (and fmt.scanf for standard input).
+// The compiler checks the format against the variables and fills them in place.
+
+type Move struct {
+	count, from, to int
+}
+
+func parseMove(line string) Result<Move, string> {
+	m := Move{}
+	fmt.sscanf(line, "move %d from %d to %d", m.count, m.from, m.to)?
+	return Ok(m)
+}
+
+type Sensor struct {
+	name string
+	x, y int
+}
+
+func main() {
+	// a plan of crate moves
+	for _, line := range []string{"move 3 from 1 to 2", "move 12 from 9 to 4", "move 3 form 1 to 2", "move x from 1 to 2"} {
+		switch parseMove(line) {
+		case Ok(mv):
+			fmt.printf("%2d crates %d -> %d\n", mv.count, mv.from, mv.to)
+		case Err(e):
+			println("bad line:", e)
+		}
+	}
+
+	// fields, array elements and every kind of value
+	sensors := []Sensor{}
+	for _, line := range []string{"Sensor ann at x=2, y=-18", "Sensor bob at x=-4,   y=7"} {
+		s := Sensor{}
+		if fmt.sscanf(line, "Sensor %s at x=%d, y=%d", s.name, s.x, s.y) { // as a bool: true when it matched
+			sensors.append(s)
+		}
+	}
+	println(sensors)
+
+	var ok bool
+	var c char
+	var f float
+	var b byte
+	var u uint
+	var h int
+	n := fmt.sscanf("flag: true c=Z f=2.5e3 b=200 u=18446744073709551615 h=ff", "flag: %t c=%c f=%f b=%d u=%d h=%x", ok, c, f, b, u, h) else err {
+		println(err)
+		return
+	}
+	println(n, ok, c, f, b, u, h)
+
+	words := []string{"", ""}
+	for _, line := range []string{"hello   world", "one"} {
+		fmt.sscanf(line, "%s %s", words[0], words[1]) else err { // a statement with else: when it did not match
+			println("skipped:", err)
+			continue
+		}
+		println(words)
+	}
+
+	// errors
+	println(fmt.sscanf("1 2 3", "%d %d", h, h))
+	println(fmt.sscanf("b=300", "b=%d", b), b)
+	println(fmt.sscanf("99999999999999999999", "%d", h))
+	println(fmt.sscanf("", "%d", h))
+	println(fmt.sscanf("50%", "%d%%", h), h)
+
+	// standard input (empty when the tests run this program): read lines until one does not match
+	var name string
+	for fmt.scanf("%s %d", name, h) {
+		println(name, h)
+	}
+	println("stdin:", fmt.scanf("%s %d", name, h))
+}

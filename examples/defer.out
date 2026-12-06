@@ -1,0 +1,29 @@
+one
+two
+three
+x now: 2
+x at defer: 1
+end of loop
+loop 2
+loop 1
+loop 0
+opened: abc
+closed: abc
+opened: de
+closed: de
+both done
+ok 5
+opened: abc
+closed: abc
+opened: error
+closed: error
+both done
+error cannot read
+[a by defer]
+block done 50
+closed: from a block
+coroutine 1 done
+3
+coroutine 2 done
+sum 6
+main done

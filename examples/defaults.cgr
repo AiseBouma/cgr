@@ -1,0 +1,59 @@
+// Every variable and every field gets a default value right away: 0, false, an empty []byte, None, or a struct whose
+// fields all have their default values. A Result starts as Ok with the default value of its value.
+type Inner struct {
+	a int
+	b bool
+}
+
+type Outer struct {
+	n     int
+	flag  bool
+	data  []byte
+	inner Inner
+	maybe Option<Inner>
+	num   Option<int>
+	res   Result<int, []byte>
+}
+
+func main() {
+	var o Outer
+	println(o.n, o.flag, o.data.len(), o.inner.a, o.inner.b)
+	switch o.maybe {
+	case Some(i):
+		println("unexpected", i.a)
+	case None:
+		println("maybe is None")
+	}
+	switch o.num {
+	case Some(v):
+		println("unexpected", v)
+	case None:
+		println("num is None")
+	}
+	switch o.res {
+	case Ok(v):
+		println("res is Ok with", v)
+	case Err(e):
+		println("unexpected", e)
+	}
+
+	var x int
+	var b bool
+	var by byte
+	var s []byte
+	var bare Option<int>
+	println(x, b, by, s.len())
+	switch bare {
+	case Some(v):
+		println("unexpected", v)
+	case None:
+		println("bare is None")
+	}
+
+	// fields you do not give in a struct literal get their default value too
+	p := Outer{n: 7}
+	println(p.n, p.inner.a, p.data.len())
+	p.inner.a = 5
+	o2 := Outer{inner: Inner{a: 1}}
+	println(p.inner.a, o2.inner.a)
+}

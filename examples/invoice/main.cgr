@@ -1,0 +1,141 @@
+// Printing (module webview): an invoice made with a template (invoice.html, filled in by module template), saved
+// as a PDF file without a dialog (webview.savePdf), and shown in a window with a button that prints it with the
+// printer dialog of the system (w.printHtml). Run it from this directory:
+//
+//	cgrc -run main.cgr                     saves invoice.pdf
+//	cgrc -run main.cgr --window            also shows the window with the Print button
+//	cgrc -run main.cgr other.pdf           saves it under another name
+//	cgrc -run main.cgr --test              (for the tests of cgr) saves it in the temporary folder and removes it
+//
+// The page sets the paper and the margins itself with CSS (@page); without it the paper of the system is used.
+
+// Line is a line of the invoice; the amounts are in cents, so that they add up exactly.
+type Line struct {
+	what  string
+	qty   int
+	price int
+}
+
+// Party is the seller or the customer.
+type Party struct {
+	name    string
+	address []string
+	vat     string
+	iban    string
+}
+
+// Invoice is what the template shows: the amounts as text, made by makeInvoice.
+type Invoice struct {
+	number   string
+	date     string
+	days     int
+	seller   Party
+	customer Party
+	lines    []Row
+	subtotal string
+	vatRate  string
+	vat      string
+	total    string
+}
+
+// Row is a line as the template shows it.
+type Row struct {
+	what   string
+	qty    int
+	price  string
+	amount string
+}
+
+// money writes cents as euros: 123456 is "€ 1,234.56".
+func money(cents int) string {
+	s := strings.itoa(cents / 100)
+	for i := s.len() - 3; i > 0; i -= 3 {
+		s = s[..i] + "," + s[i..]
+	}
+	c := strings.itoa(cents % 100)
+	if c.len() == 1 {
+		c = "0" + c
+	}
+	return "€ " + s + "." + c
+}
+
+// makeInvoice works out the amounts (VAT in percent).
+func makeInvoice(number string, seller, customer Party, lines []Line, vatPercent int) Invoice {
+	inv := Invoice{number: number, date: "25 November 2026", days: 30, seller: seller, customer: customer}
+	sub := 0
+	for _, l := range lines {
+		inv.lines.append(Row{what: l.what, qty: l.qty, price: money(l.price), amount: money(l.qty * l.price)})
+		sub += l.qty * l.price
+	}
+	vat := (sub * vatPercent + 50) / 100
+	inv.subtotal = money(sub)
+	inv.vatRate = strings.itoa(vatPercent) + "%"
+	inv.vat = money(vat)
+	inv.total = money(sub + vat)
+	return inv
+}
+
+const TEMPLATE = "invoice.html"
+
+func main() {
+	demo() else err {
+		println("error:", err)
+	}
+}
+
+func demo() Result<bool, string> {
+	seller := Party{name: "Example Software Ltd", address: []string{"1 Harbour Street", "1011 AB Amsterdam"},
+		vat: "NL001234567B01", iban: "NL00 BANK 0123 4567 89"}
+	customer := Party{name: "Bakery De Gouden Korst", address: []string{"Main Road 12", "3511 CD Utrecht"}}
+	lines := []Line{
+		Line{what: "Website: design and building", qty: 1, price: 245000},
+		Line{what: "Hosting (months)", qty: 12, price: 1995},
+		Line{what: "Photos of the shop", qty: 8, price: 4500},
+		Line{what: "Support (hours)", qty: 3, price: 8500},
+	}
+	inv := makeInvoice("2026-042", seller, customer, lines, 21)
+
+	// the template: parseHTML escapes the values (a & in a name stays a &)
+	t := template.parseHTML(string(os.readBytes(TEMPLATE)?))?
+	html := t.render(json.toValue(inv))?
+
+	path := "invoice.pdf"
+	window := false
+	test := false
+	for _, a := range os.args()[1..] {
+		if a == "--window" {
+			window = true
+		} else if a == "--test" { // (for the tests of cgr: a file that is removed again)
+			test = true
+			path = os.tempDir() + "/cgr-invoice-test.pdf"
+		} else {
+			path = a
+		}
+	}
+	// a PDF without a dialog: the page is laid out in a hidden window and printed to the file
+	webview.savePdf(html, path)?
+	println("saved the PDF, total", inv.total)
+	if test {
+		data := os.readBytes(path)?
+		println("a PDF:", string(data[..5]) == "%PDF-")
+		os.remove(path)?
+	}
+	if !window {
+		return Ok(true)
+	}
+	// a window that shows the invoice under a bar with a button; the button prints only the invoice (printHtml),
+	// not the bar. (window.print() in the page would print the whole page; @media print could hide the bar.)
+	w := webview.openWith(webview.Options{title: "Invoice " + inv.number, width: 820, height: 900})?
+	w.bind("printInvoice", func(args json.Value) Result<json.Value, string> {
+		w.printHtml(html)?
+		return Ok(json.null())
+	})?
+	page := "<!DOCTYPE html><meta charset=utf-8><style>body{margin:0;font-family:sans-serif;background:#eee}" +
+		"nav{padding:8px 12px;background:#333}button{font-size:14px;padding:4px 14px}" +
+		"iframe{display:block;width:210mm;height:calc(100vh - 60px);margin:8px auto;border:0;background:#fff;" +
+		"box-shadow:0 1px 6px #0003}</style><nav><button onclick=\"printInvoice()\">Print…</button></nav>" +
+		"<iframe id=doc></iframe><script>document.getElementById('doc').srcdoc = " + json.encode(html) + "</script>"
+	w.setHtml(page)?
+	w.wait()
+	return Ok(true)
+}

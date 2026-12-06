@@ -1,0 +1,18 @@
+// shapes: shapes and their areas (a folder module: shape.cgr, circle.cgr and rect.cgr).
+
+import "util/fmtx"
+
+// Shape is anything with an area.
+type Shape interface {
+	area() float
+	name() string
+}
+
+// describe says what s is.
+func describe(s Shape) string {
+	return s.name() + " " + fmtx.two(s.area())
+}
+
+private func square(x float) float {
+	return x * x
+}

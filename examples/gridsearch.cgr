@@ -1,0 +1,40 @@
+// grid: a 2D grid with points, neighbours and directions (a breadth-first search).
+import "grid"
+
+func main() {
+	text := "#####\n#S..#\n#.#E#\n#####\n"
+	g := grid.parse(text)
+	println(g.width(), g.height())
+	s := g.find('S').or(grid.pt(0, 0))
+	e := g.find('E').or(grid.pt(0, 0))
+	println(s.x, s.y, e.x, e.y, s.manhattan(e))
+	// breadth-first search
+	dist := grid.new(g.width(), g.height(), -1)
+	dist.set(s, 0)
+	queue := []grid.Point{s}
+	for i := 0; i < queue.len(); i++ {
+		p := queue[i]
+		for _, n := range g.neighbors4(p) {
+			if g.get(n) != '#' && dist.get(n) < 0 {
+				dist.set(n, dist.get(p) + 1)
+				queue.append(n)
+			}
+		}
+	}
+	println("distance", dist.get(e))
+	println(g.count('#'), g.findAll('.').len(), g.at(grid.pt(9, 9)).isNone())
+	println(string(g.row(1)), string(g.col(1)))
+	d := grid.up()
+	for i := 0; i < 4; i++ {
+		print(d.x, ",", d.y, " ")
+		d = d.turnRight()
+	}
+	println()
+	h := g.copy()
+	h.set(s, '@')
+	print(grid.show(h))
+	println(g.get(s), grid.dir('>').or(grid.pt(0, 0)).x, grid.pt(1, 2).equals(grid.pt(1, 2)))
+	seen := map<grid.Point, bool>{}
+	seen[grid.pt(1, 1)] = true
+	println(seen.has(grid.pt(1, 1)), g.neighbors8(grid.pt(0, 0)).len(), g.points().len())
+}

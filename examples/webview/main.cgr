@@ -1,0 +1,87 @@
+// A window with a web page (module webview): a local HTML file with its style sheet, the methods of a struct that
+// the page calls (bindAll), and a coroutine that changes the page while the program waits for the window (eval).
+// Run it from this directory: cgrc -run main.cgr (on Linux it needs libwebkit2gtk-4.1-dev). With --test the program
+// clicks the button itself and closes the window (for the tests of cgr).
+
+// App is the part of the program that the page uses: w.bindAll(app) makes every public method callable from
+// JavaScript as App.method(...), which returns a Promise. bindings.js (made with cgrc bindings main.cgr) describes them
+// for the editor.
+type App struct {
+	greeted []string
+}
+
+// greet greets name; an empty name is an error (the Promise is rejected with this message).
+func (a App) greet(name string) Result<string, string> {
+	name = strings.trim(name)
+	if name == "" {
+		return Err("please type a name")
+	}
+	a.greeted.append(name)
+	return Ok("Hello, " + name + "! (" + strings.itoa(name.len()) + " characters, from cgr)")
+}
+
+// Stats is what stats gives the page (a JavaScript object with these fields).
+type Stats struct {
+	count int
+	names []string
+}
+
+// stats tells who has been greeted so far.
+func (a App) stats() Stats {
+	return Stats{count: a.greeted.len(), names: a.greeted}
+}
+
+// clock shows the seconds in the page and the title until the window is closed.
+func clock(w webview.Window) {
+	for s := 1; w.isOpen(); s++ {
+		time.sleep(time.SECOND)
+		w.eval("document.getElementById('seconds').textContent = " + strings.itoa(s))
+		w.setTitle("cgr webview: " + strings.itoa(s) + " s")
+	}
+}
+
+func main() {
+	demo() else err {
+		println("error:", err)
+	}
+}
+
+func demo() Result<bool, string> {
+	w := webview.openWith(webview.Options{title: "cgr webview", width: 720, height: 460, devTools: true})?
+	answers := make(chan string, 10)
+	app := App{}
+	w.bindAll(app)?
+	w.bind("done", func(args json.Value) Result<json.Value, string> {
+		answers <- args.at(0).stringOr("")
+		return Ok(json.null())
+	})?
+	w.loadFile("index.html")?
+	println("page:", w.pageTitle()?)
+
+	// a page made from a string (with characters outside ASCII)
+	other := webview.open("second window", 360, 200)?
+	other.setHtml("<title>Grüße, €5</title><h2>A page from a string</h2>")?
+	println("second page:", other.pageTitle()?)
+	other.close()
+	println("second window open:", other.isOpen())
+
+	run clock(w)
+	args := os.args()
+	if args.len() > 1 && args[1] == "--test" {
+		for _, name := range []string{"Ann", "", "Zoë"} {
+			w.eval("document.getElementById('name').value = " + json.encode(name) + "; document.getElementById('go').click()")?
+			println("answer:", <-answers)
+		}
+		println("greeted:", app.greeted)
+		w.close()
+	} else {
+		run func() {
+			for {
+				println("answer:", <-answers)
+			}
+		}()
+	}
+	w.wait()
+	println("the window is closed")
+	return Ok(true)
+}

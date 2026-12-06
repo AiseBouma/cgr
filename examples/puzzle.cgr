@@ -1,0 +1,74 @@
+// A puzzle in the style of Advent of Code (the input between backquotes: fixed text, not translated): the cheapest path through a grid of digits (entering a cell costs its
+// digit), with Dijkstra's algorithm. It shows strings.lines, a struct as map key, heap, o.or and uint.
+
+type Point struct {
+	x, y int
+}
+
+type Step struct {
+	cost int
+	at   Point
+}
+
+func cheaper(a, b Step) bool { return a.cost < b.cost }
+
+const INPUT = `1163751742
+1381373672
+2136511328
+3694931569
+7463417111
+1319128137
+1359912421
+3125421639
+1293138521
+2311944581
+`
+
+const DIRECTIONS = []Point{{x: 1}, {x: -1}, {y: 1}, {y: -1}}
+
+func cheapest(grid []string) int {
+	h := grid.len()
+	w := grid[0].len()
+	goal := Point{x: w - 1, y: h - 1}
+	best := map<Point, int>{{x: 0, y: 0}: 0}
+	q := heap.of(cheaper)
+	q.push(Step{cost: 0, at: {x: 0, y: 0}})
+	for !q.isEmpty() {
+		s := q.pop().or(Step{})
+		if s.at.x == goal.x && s.at.y == goal.y {
+			return s.cost
+		}
+		if s.cost > best.get(s.at).or(math.MAX_INT) {
+			continue // a cheaper way to this cell was found meanwhile
+		}
+		for _, d := range DIRECTIONS {
+			n := Point{x: s.at.x + d.x, y: s.at.y + d.y}
+			if n.x < 0 || n.y < 0 || n.x >= w || n.y >= h {
+				continue
+			}
+			cost := s.cost + int(grid[n.y][n.x]) - 48
+			if cost < best.get(n).or(math.MAX_INT) {
+				best[n] = cost
+				q.push(Step{cost: cost, at: n})
+			}
+		}
+	}
+	return -1
+}
+
+// fingerprint: FNV-1a over the text, in a uint (wraps around on purpose)
+func fingerprint(s string) uint {
+	var h uint = 0xcbf29ce484222325
+	for _, b := range []byte(s) {
+		h = (h ^ uint(b)) * 0x100000001b3
+	}
+	return h
+}
+
+func main() {
+	grid := strings.lines(INPUT)
+	println("grid:", grid.len(), "x", grid[0].len(), "fingerprint", strings.utoa(fingerprint(INPUT)))
+	println("cheapest path:", cheapest(grid))
+	numbers := strings.ints("Sensor at x=2, y=-18: closest beacon is at x=-2, y=15")
+	println(numbers, strings.fields("  move 3  from 1 to\t2 "))
+}

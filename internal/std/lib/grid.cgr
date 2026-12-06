@@ -1,0 +1,329 @@
+// grid: a two-dimensional grid and points on it, for maps and puzzles.
+//
+//	g := grid.parse(text)                   // a Grid<char> with one row per line
+//	start := g.find('S').or(grid.pt(0, 0))
+//	for _, n := range g.neighbors4(start) {    // the neighbours inside the grid
+//		if g.get(n) != '#' { ... }
+//	}
+//	seen := grid.new(g.width(), g.height(), false)    // a Grid<bool> of the same size
+//
+// x runs from left to right (0 .. width-1), y from top to bottom (0 .. height-1); up is y - 1. A Point is a struct, so
+// p == q compares identity: compare points with p.equals(q). As a map key a Point is compared by content.
+import "strings"
+
+// Point is a position (or a direction) on a grid.
+type Point struct {
+	x, y int
+}
+
+// pt makes a point.
+func pt(x, y int) Point {
+	return Point{x: x, y: y}
+}
+
+// add gives p + q (also: a step in direction q).
+func (p Point) add(q Point) Point {
+	return Point{x: p.x + q.x, y: p.y + q.y}
+}
+
+// sub gives p - q.
+func (p Point) sub(q Point) Point {
+	return Point{x: p.x - q.x, y: p.y - q.y}
+}
+
+// mul gives p * k (k steps in direction p).
+func (p Point) mul(k int) Point {
+	return Point{x: p.x * k, y: p.y * k}
+}
+
+// equals says whether p and q are the same position.
+func (p Point) equals(q Point) bool {
+	return p.x == q.x && p.y == q.y
+}
+
+// hash is the hash of p (with equals it makes a Point a key of a map or an element of a set).
+func (p Point) hash() int {
+	h := (p.x * -7046029254386353131) ^ (p.y * -4658895280553007687)
+	return h ^ (h >> 32)
+}
+
+// turnRight turns a direction a quarter to the right (clockwise): up becomes right.
+func (p Point) turnRight() Point {
+	return Point{x: 0 - p.y, y: p.x}
+}
+
+// turnLeft turns a direction a quarter to the left: up becomes left.
+func (p Point) turnLeft() Point {
+	return Point{x: p.y, y: 0 - p.x}
+}
+
+// manhattan is the distance from p to q in steps along the axes: |dx| + |dy|.
+func (p Point) manhattan(q Point) int {
+	dx := p.x - q.x
+	dy := p.y - q.y
+	if dx < 0 {
+		dx = 0 - dx
+	}
+	if dy < 0 {
+		dy = 0 - dy
+	}
+	return dx + dy
+}
+
+// up is the step one row up: (0, -1). up, down, left and right are the directions of one step.
+func up() Point {
+	return Point{x: 0, y: -1}
+}
+
+// down is the step one row down: (0, 1).
+func down() Point {
+	return Point{x: 0, y: 1}
+}
+
+// left is the step one column to the left: (-1, 0).
+func left() Point {
+	return Point{x: -1, y: 0}
+}
+
+// right is the step one column to the right: (1, 0).
+func right() Point {
+	return Point{x: 1, y: 0}
+}
+
+// dirs4 gives the four directions clockwise, starting with up.
+func dirs4() []Point {
+	return []Point{up(), right(), down(), left()}
+}
+
+// dirs8 gives the eight directions (also diagonal) clockwise, starting with up.
+func dirs8() []Point {
+	return []Point{{x: 0, y: -1}, {x: 1, y: -1}, {x: 1, y: 0}, {x: 1, y: 1}, {x: 0, y: 1}, {x: -1, y: 1}, {x: -1, y: 0}, {x: -1, y: -1}}
+}
+
+// dir reads a direction from a character: ^ v < > (also U D L R and N S E W, in capitals).
+func dir(c char) Option<Point> {
+	switch c {
+	case '^', 'U', 'N':
+		return Some(up())
+	case 'v', 'D', 'S':
+		return Some(down())
+	case '<', 'L', 'W':
+		return Some(left())
+	case '>', 'R', 'E':
+		return Some(right())
+	}
+	return None
+}
+
+// Grid is a grid of width x height cells of type T. The fields are for the library: use the methods.
+type Grid<T> struct {
+	w, h  int
+	cells []T // row by row
+}
+
+// new makes a grid of w by h cells, all with the value fill. (With a struct as fill, every cell refers to the
+// same object: set the cells yourself if they must be separate.)
+func new<T>(w, h int, fill T) Grid<T> {
+	if w < 0 || h < 0 {
+		fail("grid.new: negative size")
+	}
+	var cells []T(w * h)
+	for i := 0; i < w * h; i++ {
+		cells.append(fill)
+	}
+	return Grid<T>{w: w, h: h, cells: cells}
+}
+
+// parse makes a grid of characters with one row per line of text (an empty last line is left out). The width is that
+// of the longest line; shorter lines are filled up with spaces.
+func parse(text string) Grid<char> {
+	return ofLines(strings.lines(text))
+}
+
+// ofLines makes a grid of characters with one row per line.
+func ofLines(lines []string) Grid<char> {
+	w := 0
+	for _, l := range lines {
+		if l.len() > w {
+			w = l.len()
+		}
+	}
+	var cells []char(w * lines.len())
+	for _, l := range lines {
+		for _, c := range l {
+			cells.append(c)
+		}
+		for i := l.len(); i < w; i++ {
+			cells.append(' ')
+		}
+	}
+	return Grid<char>{w: w, h: lines.len(), cells: cells}
+}
+
+// show gives a grid of characters as text, one line per row.
+func show(g Grid<char>) string {
+	var lines []string(g.h)
+	for y := 0; y < g.h; y++ {
+		lines.append(string(g.cells[y * g.w..(y + 1) * g.w]))
+	}
+	return lines.join("\n") + "\n"
+}
+
+// width is the number of columns.
+func (g Grid<T>) width() int {
+	return g.w
+}
+
+// height is the number of rows.
+func (g Grid<T>) height() int {
+	return g.h
+}
+
+// inside says whether p lies on the grid.
+func (g Grid<T>) inside(p Point) bool {
+	return p.x >= 0 && p.y >= 0 && p.x < g.w && p.y < g.h
+}
+
+// at gives the cell at p, or None outside the grid.
+func (g Grid<T>) at(p Point) Option<T> {
+	if !g.inside(p) {
+		return None
+	}
+	return Some(g.cells[p.y * g.w + p.x])
+}
+
+// get gives the cell at p; outside the grid that is a panic.
+func (g Grid<T>) get(p Point) T {
+	if !g.inside(p) {
+		g.outside("get", p)
+	}
+	return g.cells[p.y * g.w + p.x]
+}
+
+// set changes the cell at p; outside the grid that is a panic.
+func (g Grid<T>) set(p Point, v T) {
+	if !g.inside(p) {
+		g.outside("set", p)
+	}
+	g.cells[p.y * g.w + p.x] = v
+}
+
+private func (g Grid<T>) outside(what string, p Point) {
+	fail("grid." + what + ": point (" + itoa(p.x) + ", " + itoa(p.y) + ") is outside the grid of " + itoa(g.w) + " x " + itoa(g.h))
+}
+
+// neighbors4 gives the neighbours of p up, right, down and left that lie on the grid.
+func (g Grid<T>) neighbors4(p Point) []Point {
+	return g.around(p, dirs4())
+}
+
+// neighbors8 gives the neighbours of p in all eight directions that lie on the grid.
+func (g Grid<T>) neighbors8(p Point) []Point {
+	return g.around(p, dirs8())
+}
+
+private func (g Grid<T>) around(p Point, dirs []Point) []Point {
+	var out []Point(dirs.len())
+	for _, d := range dirs {
+		n := p.add(d)
+		if g.inside(n) {
+			out.append(n)
+		}
+	}
+	return out
+}
+
+// find gives the first position (row by row) with the value v, or None.
+func (g Grid<T>) find(v T) Option<Point> {
+	for i, c := range g.cells {
+		if c == v {
+			return Some(Point{x: i % g.w, y: i / g.w})
+		}
+	}
+	return None
+}
+
+// findAll gives every position with the value v, row by row.
+func (g Grid<T>) findAll(v T) []Point {
+	out := []Point{}
+	for i, c := range g.cells {
+		if c == v {
+			out.append(Point{x: i % g.w, y: i / g.w})
+		}
+	}
+	return out
+}
+
+// count gives the number of cells with the value v.
+func (g Grid<T>) count(v T) int {
+	n := 0
+	for _, c := range g.cells {
+		if c == v {
+			n++
+		}
+	}
+	return n
+}
+
+// points gives every position of the grid, row by row.
+func (g Grid<T>) points() []Point {
+	var out []Point(g.w * g.h)
+	for y := 0; y < g.h; y++ {
+		for x := 0; x < g.w; x++ {
+			out.append(Point{x: x, y: y})
+		}
+	}
+	return out
+}
+
+// row gives the cells of row y (a copy).
+func (g Grid<T>) row(y int) []T {
+	if y < 0 || y >= g.h {
+		fail("grid.row: row " + itoa(y) + " is outside the grid of height " + itoa(g.h))
+	}
+	return g.cells[y * g.w..(y + 1) * g.w]
+}
+
+// col gives the cells of column x (a copy).
+func (g Grid<T>) col(x int) []T {
+	if x < 0 || x >= g.w {
+		fail("grid.col: column " + itoa(x) + " is outside the grid of width " + itoa(g.w))
+	}
+	var out []T(g.h)
+	for y := 0; y < g.h; y++ {
+		out.append(g.cells[y * g.w + x])
+	}
+	return out
+}
+
+// copy gives a new grid with the same cells.
+func (g Grid<T>) copy() Grid<T> {
+	return Grid<T>{w: g.w, h: g.h, cells: g.cells[..]}
+}
+
+private func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	var digits []char(20)
+	for n != 0 {
+		d := n % 10
+		if d < 0 {
+			d = 0 - d
+		}
+		digits.append(char(48 + d))
+		n = n / 10
+	}
+	if neg {
+		digits.append('-')
+	}
+	var out []char(digits.len())
+	for i := digits.len() - 1; i >= 0; i-- {
+		out.append(digits[i])
+	}
+	return string(out)
+}
+
+// Written in C: a panic (a mistake of the program, such as a point outside the grid).
+private func fail(msg string)

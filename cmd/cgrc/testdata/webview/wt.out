@@ -1,0 +1,12 @@
+ticks while loading: true
+Ok(big)
+Ok(true) Ok(from a file)
+missing file: true true
+missing page: true
+Err(not a URL (it needs a scheme such as https:// or file:///): not a url)
+Ok(true) Ok(true)
+Ok(true) Ok(ünïcödé €)
+worker: worker page
+b open: false a open: true
+Err(the window is closed) Err(the window is closed)
+done

@@ -1,0 +1,49 @@
+// pop and truncate on arrays, and digit on a char.
+type Node struct {
+	v    int
+	kids []Node
+}
+
+func main() {
+	a := []int{1, 2, 3}
+	println(a.pop().or(-1), a.pop().or(-1), a)
+	a.truncate(0)
+	println(a.pop().isNone(), a.len())
+
+	// a stack of strings
+	stack := []string{}
+	for _, w := range []string{"x", "y", "z"} {
+		stack.append(w)
+	}
+	for w := stack.pop() {
+		print(w, " ")
+	}
+	println(stack.len())
+
+	// references: the popped node stays alive, the truncated ones are freed
+	nodes := []Node{}
+	for i := 0; i < 5; i++ {
+		nodes.append(Node{v: i})
+	}
+	nodes[4].kids.append(Node{v: 40})
+	last := nodes.pop().or(Node{})
+	println(last.v, last.kids[0].v, nodes.len())
+	nodes.truncate(2)
+	println(nodes.len(), nodes[1].v)
+	for n := nodes.pop() {
+		println("n", n.v)
+	}
+
+	// digits
+	println('7'.digit(), 'a'.digit(), 'Z'.digit(), '-'.digit())
+	sum := 0
+	for _, c := range "9183" {
+		sum += c.digit()
+	}
+	println(sum)
+	hex := 0
+	for _, c := range "ff" {
+		hex = hex * 16 + c.digit()
+	}
+	println(hex)
+}

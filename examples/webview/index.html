@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>cgr webview</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="bindings.js"></script>
+</head>
+<body>
+  <h1>Hello from cgr</h1>
+  <p>This page is a local file (index.html), shown in a window by <code>webview.loadFile</code>. The button calls
+     the cgr method <code>App.greet</code>: the program made the methods of its struct <code>App</code> available with
+     <code>w.bindAll(app)</code>, and the answer comes back as a Promise. <code>bindings.js</code> (made with
+     <code>cgrc bindings main.cgr</code>) describes them for the editor.</p>
+  <p id="stats"></p>
+  <p><input id="name" placeholder="your name" autofocus> <button id="go">Greet</button></p>
+  <p id="answer"></p>
+  <p>Seconds since the start, set by a coroutine of the program with <code>w.eval</code>: <b id="seconds">0</b></p>
+  <script>
+    document.getElementById('go').onclick = async () => {
+      const answer = document.getElementById('answer');
+      try {
+        answer.textContent = await App.greet(document.getElementById('name').value);
+        const s = await App.stats();
+        document.getElementById('stats').textContent = s.count + ' greeted: ' + s.names.join(', ');
+      } catch (e) {
+        answer.textContent = 'error: ' + e.message;
+      }
+      done(answer.textContent);    // tells the program (for its output)
+    };
+  </script>
+</body>
+</html>

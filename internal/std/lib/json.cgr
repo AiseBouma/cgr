@@ -1,0 +1,908 @@
+// json: reading and writing JSON (RFC 8259).
+//
+// A JSON value is a json.Value: null, a boolean, a number, a string, an array or an object. json.parse reads text into a
+// Value, v.encode() and v.pretty() write it. Reading a value is forgiving: v.get("a").at(0).intOr(0) never fails, a
+// missing field or a value of another kind gives null (and then the default). Use the as... methods (an Option) when
+// the difference matters. The fields of an object keep their order (the order of the text, or of set).
+
+// Value is a JSON value. Make one with json.parse, or with null(), boolean(b), number(f), integer(n), str(s), array()
+// and object(). The fields are for the library: use the methods. (The string and the containers are an Option, so
+// that a number or a boolean does not create an empty string, array and map: most values in a document are small.)
+type Value struct {
+	k      int  // 0 null, 1 bool, 2 number, 3 string, 4 array, 5 object
+	b      bool // a boolean
+	isInt  bool // a number without fraction or exponent that fits in an int: i, otherwise f
+	i      int
+	isUint bool // a whole number above MAX_INT that fits in a uint: u (exact; isInt is false)
+	u      uint
+	f      float
+	s      Option<string>
+	list   Option<[]Value>
+	fields Option<map<string, Value>>
+}
+
+// ---------- making values ----------
+
+// null returns the JSON value null.
+func null() Value {
+	return Value{}
+}
+
+// boolean returns b as a JSON value.
+func boolean(b bool) Value {
+	return Value{k: 1, b: b}
+}
+
+// number returns f as a JSON number.
+func number(f float) Value {
+	return Value{k: 2, f: f}
+}
+
+// integer returns n as a JSON number (kept exact: it is written without a fraction).
+func integer(n int) Value {
+	return Value{k: 2, isInt: true, i: n}
+}
+
+// unsigned returns u as a JSON number, also above MAX_INT (kept exact: it is written without a fraction).
+func unsigned(u uint) Value {
+	if u <= uint(math.MAX_INT) {
+		return Value{k: 2, isInt: true, i: int(u)}
+	}
+	return Value{k: 2, isUint: true, u: u}
+}
+
+// str returns s as a JSON string.
+func str(s string) Value {
+	return Value{k: 3, s: Some(s)}
+}
+
+// array returns an empty JSON array; add elements with v.add(x).
+func array() Value {
+	return Value{k: 4}
+}
+
+// object returns an empty JSON object; add fields with v.set(name, x).
+func object() Value {
+	return Value{k: 5}
+}
+
+// set gives field key of an object the value x (a null value first becomes an empty object). The result is v itself,
+// so that calls can be chained: json.object().set("a", json.integer(1)).set("b", json.str("x")).
+func (v Value) set(key string, x Value) Value {
+	if v.k == 0 {
+		v.k = 5
+	}
+	if v.k != 5 {
+		fail("json: set on a " + v.kind() + ", not an object")
+	}
+	m := v.obj()
+	m[key] = x
+	return v
+}
+
+// add appends x to an array (a null value first becomes an empty array). The result is v itself.
+func (v Value) add(x Value) Value {
+	if v.k == 0 {
+		v.k = 4
+	}
+	if v.k != 4 {
+		fail("json: add on a " + v.kind() + ", not an array")
+	}
+	a := v.arr()
+	a.append(x)
+	return v
+}
+
+// remove removes field key from an object; true if it was there.
+func (v Value) remove(key string) bool {
+	switch v.fields {
+	case Some(m):
+		return m.delete(key)
+	case None:
+	}
+	return false
+}
+
+// obj and arr return the map and the array of v, made the first time.
+private func (v Value) obj() map<string, Value> {
+	switch v.fields {
+	case Some(m):
+		return m
+	case None:
+	}
+	var m map<string, Value>
+	v.fields = Some(m)
+	return m
+}
+
+private func (v Value) arr() []Value {
+	switch v.list {
+	case Some(a):
+		return a
+	case None:
+	}
+	var a []Value
+	v.list = Some(a)
+	return a
+}
+
+// ---------- reading values ----------
+
+// kind returns "null", "bool", "number", "string", "array" or "object".
+func (v Value) kind() string {
+	switch v.k {
+	case 1:
+		return "bool"
+	case 2:
+		return "number"
+	case 3:
+		return "string"
+	case 4:
+		return "array"
+	case 5:
+		return "object"
+	}
+	return "null"
+}
+
+// isNull reports whether v is null.
+func (v Value) isNull() bool {
+	return v.k == 0
+}
+
+// get returns field key of an object; null if v is not an object or has no such field.
+func (v Value) get(key string) Value {
+	switch v.fields {
+	case Some(m):
+		switch m.get(key) {
+		case Some(x):
+			return x
+		case None:
+		}
+	case None:
+	}
+	return Value{}
+}
+
+// has says whether v is an object with field key.
+func (v Value) has(key string) bool {
+	switch v.fields {
+	case Some(m):
+		return m.has(key)
+	case None:
+	}
+	return false
+}
+
+// at returns element i of an array; null if v is not an array or i is out of range.
+func (v Value) at(i int) Value {
+	switch v.list {
+	case Some(a):
+		if i >= 0 && i < a.len() {
+			return a[i]
+		}
+	case None:
+	}
+	return Value{}
+}
+
+// len returns the number of elements of an array or fields of an object, otherwise 0.
+func (v Value) len() int {
+	switch v.list {
+	case Some(a):
+		return a.len()
+	case None:
+	}
+	switch v.fields {
+	case Some(m):
+		return m.len()
+	case None:
+	}
+	return 0
+}
+
+// keys returns the names of the fields of an object, in order; empty for another kind.
+func (v Value) keys() []string {
+	switch v.fields {
+	case Some(m):
+		return m.keys()
+	case None:
+	}
+	var none []string
+	return none
+}
+
+// items returns the elements of an array (the array itself: changes are visible in v); empty for another kind.
+func (v Value) items() []Value {
+	if v.k == 4 {
+		return v.arr()
+	}
+	var none []Value
+	return none
+}
+
+// asBool returns the value of a boolean, None for anything else.
+func (v Value) asBool() Option<bool> {
+	if v.k == 1 {
+		return Some(v.b)
+	}
+	return None
+}
+
+// asNumber returns a number as a float (also an integer).
+func (v Value) asNumber() Option<float> {
+	if v.k == 2 {
+		if v.isInt {
+			return Some(float(v.i))
+		}
+		if v.isUint {
+			return Some(float(v.u))
+		}
+		return Some(v.f)
+	}
+	return None
+}
+
+// asInt returns a number that is a whole number (also 3.0 or 1e3) as an int.
+func (v Value) asInt() Option<int> {
+	if v.k == 2 {
+		if v.isInt {
+			return Some(v.i)
+		}
+		if v.isUint { // larger than any int
+			return None
+		}
+		if v.f == math.floor(v.f) && v.f >= -9.2e18 && v.f <= 9.2e18 {
+			return Some(int(v.f))
+		}
+	}
+	return None
+}
+
+// asUint returns a number that is a whole number from 0 to 18446744073709551615 (also 3.0) as a uint.
+func (v Value) asUint() Option<uint> {
+	if v.k == 2 {
+		if v.isUint {
+			return Some(v.u)
+		}
+		if v.isInt {
+			if v.i < 0 {
+				return None
+			}
+			return Some(uint(v.i))
+		}
+		if v.f == math.floor(v.f) && v.f >= 0.0 && v.f < 1.8e19 {
+			return Some(uint(v.f))
+		}
+	}
+	return None
+}
+
+// asString returns the text of a string, None for anything else.
+func (v Value) asString() Option<string> {
+	return v.s
+}
+
+// boolOr, numberOr, intOr and stringOr return the value, or def if v is of another kind (or missing: null).
+func (v Value) boolOr(def bool) bool {
+	if v.k == 1 {
+		return v.b
+	}
+	return def
+}
+
+// numberOr returns a number as a float, or def if v is not a number.
+func (v Value) numberOr(def float) float {
+	switch v.asNumber() {
+	case Some(f):
+		return f
+	case None:
+	}
+	return def
+}
+
+// intOr returns a whole number as an int, or def if v is not one.
+func (v Value) intOr(def int) int {
+	switch v.asInt() {
+	case Some(n):
+		return n
+	case None:
+	}
+	return def
+}
+
+// uintOr returns a whole number from 0 up as a uint, or def if v is not one.
+func (v Value) uintOr(def uint) uint {
+	switch v.asUint() {
+	case Some(n):
+		return n
+	case None:
+	}
+	return def
+}
+
+// stringOr returns the text of a string, or def if v is not a string.
+func (v Value) stringOr(def string) string {
+	switch v.s {
+	case Some(s):
+		return s
+	case None:
+	}
+	return def
+}
+
+// ---------- writing ----------
+
+// encode returns v as compact JSON text. A number that is not finite (NaN, infinity) is written as null, as JSON has no
+// such numbers.
+func (v Value) encode() string {
+	var out []char(64)
+	write(out, v, -1, 0)
+	return string(out)
+}
+
+// pretty returns v as JSON text over several lines, indented with two spaces.
+func (v Value) pretty() string {
+	var out []char(64)
+	write(out, v, 0, 0)
+	return string(out)
+}
+
+// write appends v to out; indent < 0 means compact, otherwise the current depth of indentation.
+private func write(out []char, v Value, indent, depth int) {
+	if depth > 1000 {
+		fail("json: the value is nested more than 1000 levels deep (does it contain itself?)")
+	}
+	switch v.k {
+	case 0:
+		appendText(out, "null")
+	case 1:
+		if v.b {
+			appendText(out, "true")
+		} else {
+			appendText(out, "false")
+		}
+	case 2:
+		if v.isInt {
+			appendText(out, strings.itoa(v.i))
+		} else if v.isUint {
+			appendText(out, strings.utoa(v.u))
+		} else if v.f != v.f || v.f - v.f != 0.0 { // NaN or infinite
+			appendText(out, "null")
+		} else {
+			appendText(out, numberText(v.f))
+		}
+	case 3:
+		quote(out, v.stringOr(""))
+	case 4:
+		items := v.arr()
+		if items.len() == 0 {
+			appendText(out, "[]")
+			return
+		}
+		out.append('[')
+		for i, x := range items {
+			if i > 0 {
+				out.append(',')
+			}
+			newline(out, indent, depth + 1)
+			write(out, x, indent, depth + 1)
+		}
+		newline(out, indent, depth)
+		out.append(']')
+	case 5:
+		fields := v.obj()
+		if fields.len() == 0 {
+			appendText(out, "{}")
+			return
+		}
+		out.append('{')
+		first := true
+		for key, x := range fields {
+			if !first {
+				out.append(',')
+			}
+			first = false
+			newline(out, indent, depth + 1)
+			quote(out, key)
+			out.append(':')
+			if indent >= 0 {
+				out.append(' ')
+			}
+			write(out, x, indent, depth + 1)
+		}
+		newline(out, indent, depth)
+		out.append('}')
+	}
+}
+
+private func newline(out []char, indent, depth int) {
+	if indent < 0 {
+		return
+	}
+	out.append('\n')
+	for i := 0; i < depth; i++ {
+		out.append(' ', ' ')
+	}
+}
+
+private func appendText(out []char, s string) {
+	for c := range s {
+		out.append(c)
+	}
+}
+
+// numberText writes a float as JavaScript (and Go) do in JSON: without an exponent from 1e-6 up to 1e21 (1000000,
+// 0.000001), otherwise with one (1e+21, 1e-7).
+private func numberText(f float) string {
+	s := strings.ftoa(f)
+	e := strings.index(s, "e")
+	a := f
+	if a < 0.0 {
+		a = -a
+	}
+	if e < 0 {
+		return s
+	}
+	exp := strings.atoi(strings.trimPrefix(strings.substr(s, e + 1, s.len()), "+")).or(0)
+	if a >= 1e21 || a < 1e-6 {
+		if exp < 0 && exp > -10 { // e-07 is e-7
+			return strings.substr(s, 0, e) + "e-" + strings.itoa(-exp)
+		}
+		return s
+	}
+	// shift the decimal point of the mantissa by exp places
+	neg := strings.hasPrefix(s, "-")
+	mant := strings.trimPrefix(strings.substr(s, 0, e), "-")
+	point := strings.index(mant, ".")
+	digits := strings.replace(mant, ".", "")
+	if point < 0 {
+		point = mant.len()
+	}
+	point += exp
+	out := ""
+	if point <= 0 {
+		out = "0." + strings.repeat("0", -point) + digits
+	} else if point >= digits.len() {
+		out = digits + strings.repeat("0", point - digits.len())
+	} else {
+		out = strings.substr(digits, 0, point) + "." + strings.substr(digits, point, digits.len())
+	}
+	if neg {
+		return "-" + out
+	}
+	return out
+}
+
+// quote appends s as a JSON string: with \" \\ and the control characters escaped; other characters stay UTF-8.
+private func quote(out []char, s string) {
+	digits := "0123456789abcdef"
+	out.append('"')
+	for c := range s {
+		switch c {
+		case '"':
+			out.append('\\', '"')
+		case '\\':
+			out.append('\\', '\\')
+		case '\n':
+			out.append('\\', 'n')
+		case '\r':
+			out.append('\\', 'r')
+		case '\t':
+			out.append('\\', 't')
+		case '\u{2028}', '\u{2029}': // (as Go: line separators end a line in old JavaScript)
+			out.append('\\', 'u', '2', '0', '2', digits[int(c) & 15])
+		default:
+			if int(c) < 32 {
+				out.append('\\', 'u', '0', '0', digits[int(c) >> 4], digits[int(c) & 15])
+			} else {
+				out.append(c)
+			}
+		}
+	}
+	out.append('"')
+}
+
+// ---------- reading JSON text ----------
+
+// parse reads JSON text. An error says where: `invalid JSON at line 3, column 7: expected ',' or '}'`.
+func parse(s string) Result<Value, string> {
+	p := reader{src: s, n: s.len()}
+	p.space()
+	v := p.value(0)
+	if !p.failed {
+		p.space()
+		if p.pos < p.n {
+			p.fail(text.get("json.what.trailing"))
+		}
+	}
+	switch p.err {
+	case Some(e):
+		return Err(e)
+	case None:
+	}
+	return Ok(v)
+}
+
+// reader reads JSON text. Its functions return a value directly (no Result per value: a document has many); the first
+// error is kept in err, and failed makes everything stop.
+private type reader struct {
+	src    string
+	pos    int
+	n      int
+	failed bool
+	err    Option<string>
+}
+
+// fail keeps the message for an error at the current position (line and column counted in characters, from 1).
+private func (p reader) fail(what string) {
+	if p.failed {
+		return
+	}
+	line := 1
+	col := 1
+	for i := 0; i < p.pos && i < p.n; i++ {
+		if p.src[i] == '\n' {
+			line++
+			col = 1
+		} else {
+			col++
+		}
+	}
+	p.failed = true
+	p.err = Some(text.format("json.syntax", map<string, string>{"line": strings.itoa(line), "col": strings.itoa(col), "what": what}))
+}
+
+private func (p reader) space() {
+	for p.pos < p.n {
+		c := p.src[p.pos]
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+			return
+		}
+		p.pos++
+	}
+}
+
+// unexpected: the error for the character at the current position (or the end of the text).
+private func (p reader) unexpected() {
+	if p.pos >= p.n {
+		p.fail(text.get("json.what.unexpectedEnd"))
+		return
+	}
+	p.fail(text.format("json.what.char", map<string, string>{"char": string(p.src[p.pos])}))
+}
+
+// expected: the error "expected ..." with what was found instead.
+private func (p reader) expected(id string) {
+	found := text.get("json.what.end")
+	if p.pos < p.n {
+		found = "'" + string(p.src[p.pos]) + "'"
+	}
+	p.fail(text.format("json.what.expected", map<string, string>{"what": text.get(id), "found": found}))
+}
+
+// word reads true, false or null.
+private func (p reader) word(w string) bool {
+	if p.pos + w.len() > p.n {
+		return false
+	}
+	for i := 0; i < w.len(); i++ {
+		if p.src[p.pos + i] != w[i] {
+			return false
+		}
+	}
+	p.pos += w.len()
+	return true
+}
+
+private func (p reader) value(depth int) Value {
+	if depth > 1000 {
+		p.fail(text.get("json.what.deep"))
+		return Value{}
+	}
+	if p.pos >= p.n {
+		p.unexpected()
+		return Value{}
+	}
+	switch p.src[p.pos] {
+	case '{':
+		return p.object(depth)
+	case '[':
+		return p.array(depth)
+	case '"':
+		return Value{k: 3, s: Some(p.readString())}
+	case 't':
+		if p.word("true") {
+			return Value{k: 1, b: true}
+		}
+	case 'f':
+		if p.word("false") {
+			return Value{k: 1}
+		}
+	case 'n':
+		if p.word("null") {
+			return Value{}
+		}
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		return p.number()
+	}
+	p.unexpected()
+	return Value{}
+}
+
+private func (p reader) object(depth int) Value {
+	p.pos++ // {
+	v := Value{k: 5}
+	var fields map<string, Value>
+	v.fields = Some(fields)
+	p.space()
+	if p.pos < p.n && p.src[p.pos] == '}' {
+		p.pos++
+		return v
+	}
+	for !p.failed {
+		p.space()
+		if p.pos >= p.n || p.src[p.pos] != '"' {
+			p.expected("json.what.key")
+			break
+		}
+		key := p.readString()
+		p.space()
+		if p.pos >= p.n || p.src[p.pos] != ':' {
+			p.expected("json.what.colon")
+			break
+		}
+		p.pos++
+		p.space()
+		fields[key] = p.value(depth + 1)
+		p.space()
+		if p.pos < p.n && p.src[p.pos] == ',' {
+			p.pos++
+			continue
+		}
+		if p.pos < p.n && p.src[p.pos] == '}' {
+			p.pos++
+			break
+		}
+		p.expected("json.what.endObject")
+	}
+	return v
+}
+
+private func (p reader) array(depth int) Value {
+	p.pos++ // [
+	v := Value{k: 4}
+	var items []Value
+	v.list = Some(items)
+	p.space()
+	if p.pos < p.n && p.src[p.pos] == ']' {
+		p.pos++
+		return v
+	}
+	for !p.failed {
+		p.space()
+		items.append(p.value(depth + 1))
+		p.space()
+		if p.pos < p.n && p.src[p.pos] == ',' {
+			p.pos++
+			continue
+		}
+		if p.pos < p.n && p.src[p.pos] == ']' {
+			p.pos++
+			break
+		}
+		p.expected("json.what.endArray")
+	}
+	return v
+}
+
+// readString reads a string; p.pos is at the opening quote. Without escapes (the usual case) the characters are copied
+// in one go; otherwise they are collected one by one.
+private func (p reader) readString() string {
+	p.pos++
+	start := p.pos
+	for p.pos < p.n {
+		c := p.src[p.pos]
+		if c == '"' {
+			p.pos++
+			return strings.substr(p.src, start, p.pos - 1)
+		}
+		if c == '\\' || int(c) < 32 {
+			break
+		}
+		p.pos++
+	}
+	var cs []char(p.pos - start + 16)
+	for i := start; i < p.pos; i++ {
+		cs.append(p.src[i])
+	}
+	for {
+		if p.pos >= p.n {
+			p.fail(text.get("json.what.unterminated"))
+			return ""
+		}
+		c := p.src[p.pos]
+		if c == '"' {
+			p.pos++
+			return string(cs)
+		}
+		if int(c) < 32 {
+			p.fail(text.get("json.what.control"))
+			return ""
+		}
+		if c != '\\' {
+			cs.append(c)
+			p.pos++
+			continue
+		}
+		p.pos++
+		if p.pos >= p.n {
+			p.fail(text.get("json.what.unterminated"))
+			return ""
+		}
+		e := p.src[p.pos]
+		p.pos++
+		switch e {
+		case '"', '\\', '/':
+			cs.append(e)
+		case 'b':
+			cs.append(char(8))
+		case 'f':
+			cs.append(char(12))
+		case 'n':
+			cs.append('\n')
+		case 'r':
+			cs.append('\r')
+		case 't':
+			cs.append('\t')
+		case 'u':
+			u := p.hex4()
+			if u < 0 {
+				return ""
+			}
+			if u >= 55296 && u <= 56319 { // a high surrogate: together with a low one it is one character
+				if p.pos + 1 < p.n && p.src[p.pos] == '\\' && p.src[p.pos + 1] == 'u' {
+					save := p.pos
+					p.pos += 2
+					lo := p.hex4()
+					if lo < 0 {
+						return ""
+					}
+					if lo >= 56320 && lo <= 57343 {
+						cs.append(char(65536 + (u - 55296) * 1024 + (lo - 56320)))
+						continue
+					}
+					p.pos = save
+				}
+				cs.append(char(65533)) // a lone surrogate becomes U+FFFD
+			} else if u >= 56320 && u <= 57343 {
+				cs.append(char(65533))
+			} else {
+				cs.append(char(u))
+			}
+		default:
+			p.pos -= 2
+			p.fail(text.get("json.what.escape"))
+			return ""
+		}
+	}
+}
+
+// hex4 reads four hexadecimal digits; -1 (and an error) if they are not.
+private func (p reader) hex4() int {
+	if p.pos + 4 > p.n {
+		p.fail(text.get("json.what.escape"))
+		return -1
+	}
+	u := 0
+	for i := 0; i < 4; i++ {
+		c := p.src[p.pos]
+		d := -1
+		if c >= '0' && c <= '9' {
+			d = int(c) - 48
+		} else if c >= 'a' && c <= 'f' {
+			d = int(c) - 87
+		} else if c >= 'A' && c <= 'F' {
+			d = int(c) - 55
+		}
+		if d < 0 {
+			p.fail(text.get("json.what.escape"))
+			return -1
+		}
+		u = u * 16 + d
+		p.pos++
+	}
+	return u
+}
+
+// number reads -?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?. A whole number that fits in an int is computed while it
+// is read; anything else goes through strings.atof.
+private func (p reader) number() Value {
+	start := p.pos
+	neg := p.src[p.pos] == '-'
+	if neg {
+		p.pos++
+	}
+	whole := true
+	big := false // whole, but too large for an int: perhaps a uint
+	n := 0       // as a negative number: the smallest int has no positive counterpart
+	if p.pos < p.n && p.src[p.pos] == '0' {
+		p.pos++
+	} else {
+		digits := 0
+		for p.pos < p.n && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' {
+			d := int(p.src[p.pos]) - 48
+			if n < (math.MIN_INT + d) / 10 {
+				whole = false // too large for an int
+				big = true
+			}
+			n = n * 10 - d
+			digits++
+			p.pos++
+		}
+		if digits == 0 {
+			p.fail(text.get("json.what.number"))
+			return Value{}
+		}
+	}
+	if p.pos < p.n && p.src[p.pos] == '.' {
+		p.pos++
+		whole = false
+		big = false
+		if !p.digits() {
+			p.fail(text.get("json.what.number"))
+			return Value{}
+		}
+	}
+	if p.pos < p.n && (p.src[p.pos] == 'e' || p.src[p.pos] == 'E') {
+		p.pos++
+		whole = false
+		big = false
+		if p.pos < p.n && (p.src[p.pos] == '+' || p.src[p.pos] == '-') {
+			p.pos++
+		}
+		if !p.digits() {
+			p.fail(text.get("json.what.number"))
+			return Value{}
+		}
+	}
+	if whole && !(neg && n == 0) { // (-0 is a float, as in JavaScript and Go)
+		if neg {
+			return Value{k: 2, isInt: true, i: n}
+		}
+		if n != math.MIN_INT {
+			return Value{k: 2, isInt: true, i: 0 - n}
+		}
+		big = true
+	}
+	if big && !neg { // above MAX_INT: exact as a uint, when it fits
+		switch strings.atou(strings.substr(p.src, start, p.pos)) {
+		case Ok(u):
+			return Value{k: 2, isUint: true, u: u}
+		case Err(_):
+		}
+	}
+	switch strings.atof(strings.substr(p.src, start, p.pos)) {
+	case Ok(f):
+		return Value{k: 2, f: f}
+	case Err(_):
+	}
+	p.fail(text.get("json.what.number"))
+	return Value{}
+}
+
+private func (p reader) digits() bool {
+	start := p.pos
+	for p.pos < p.n && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' {
+		p.pos++
+	}
+	return p.pos > start
+}
+
+// Written in C: a panic (a mistake of the program, such as set on an array).
+private func fail(msg string)
+
+// toString gives the value as compact JSON text, as encode (also what println and %v show).
+func (v Value) toString() string {
+	return v.encode()
+}

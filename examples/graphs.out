@@ -1,0 +1,5 @@
+shared via left: 99 via right: 99
+after left is gone: 99
+all gone
+cycle via a: 10
+end

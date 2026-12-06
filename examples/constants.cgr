@@ -1,0 +1,60 @@
+// Constants: simple ones are known at compile time; structs, arrays, maps and results of functions are computed once
+// when the program starts, and frozen. Names in capitals, so a constant stands out wherever it is used.
+
+type Planet struct {
+	name    string
+	gravity float // m/s²
+}
+
+const EARTH_G = 9.81 // compile time
+const DAYS = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+const WEEKEND = map<string, bool>{"sat": true, "sun": true}
+const PLANETS = []Planet{{name: "Mercury", gravity: 3.7}, {name: "Earth", gravity: EARTH_G}, {name: "Mars", gravity: 3.71}}
+const HEAVIEST = heaviest(PLANETS) // computed after PLANETS: the order follows what is needed
+const PRIMES = sieve(50)
+
+func heaviest(ps []Planet) Planet {
+	best := ps[0]
+	for _, p := range ps {
+		if p.gravity > best.gravity {
+			best = p
+		}
+	}
+	return best
+}
+
+func sieve(n int) []int {
+	composite := make([]bool, n)
+	var out []int
+	for i := 2; i < n; i++ {
+		if composite[i] {
+			continue
+		}
+		out.append(i)
+		for j := i * i; j < n; j += i {
+			composite[j] = true
+		}
+	}
+	return out
+}
+
+func weight(kg float, p Planet) float {
+	return kg * p.gravity / EARTH_G
+}
+
+func main() {
+	for _, d := range DAYS {
+		if WEEKEND.has(d) {
+			println(d, "weekend")
+		}
+	}
+	println("heaviest:", HEAVIEST.name, "primes:", PRIMES)
+	for _, p := range PLANETS {
+		println(p.name, int(weight(70, p)), "kg")
+	}
+	// a copy of your own may change; the constant itself not (DAYS.append("x") is a compile error)
+	var mine []string
+	mine.append(DAYS)
+	mine.sort()
+	println(mine, DAYS[0])
+}

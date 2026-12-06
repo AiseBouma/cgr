@@ -1,0 +1,11 @@
+host: example.org
+no user, host is example.org
+error: not an integer: "x1"
+port: 8080
+error: no port configured
+still fine
+sum: 6
+1 2 3 
+1 alpha
+3 gamma
+no value for nothing, v = 9

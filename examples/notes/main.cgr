@@ -1,0 +1,207 @@
+// cgr notes: a small desktop app with a user interface in HTML, CSS and JavaScript, made with the module webview.
+// The page (frontend/) is embedded in the executable (embed.dir), the buttons call the methods of App (bindAll; see
+// frontend/bindings.js, made with cgrc bindings main.cgr), the page and the program send each other events, and
+// opening and saving use the file dialogs of the system. It has a menu with shortcuts, asks before closing with
+// unsaved changes, and opens a file that is dropped on it.
+// Run it from this directory: cgrc -run main.cgr [file]. It runs once: a second start hands its file to the first.
+// With --test [file] the program types a note and saves it itself.
+
+// Doc is what the page shows: the text and the file it belongs to ("" for a new note).
+type Doc struct {
+	path string
+	text string
+}
+
+// Stats are the numbers in the status bar.
+type Stats struct {
+	words int
+	lines int
+}
+
+type App struct {
+	w     webview.Window
+	doc   Doc
+	dirty bool // changed since it was opened or saved
+}
+
+// current gives the note that is open.
+func (a App) current() Doc {
+	return a.doc
+}
+
+// open asks for a file and reads it; an error when the dialog is cancelled or the file cannot be read.
+func (a App) open() Result<Doc, string> {
+	file := a.w.openFile("Open a note", []string{"*.txt", "*.md"}) else {
+		return Err("nothing opened")
+	}
+	return a.load(file)
+}
+
+// load reads file (opened, or dropped on the window).
+func (a App) load(file string) Result<Doc, string> {
+	text := os.readFile(file)?
+	a.doc = Doc{path: file, text: text}
+	a.changed(text)
+	a.dirty = false
+	a.w.emit("status", json.str("opened " + path.base(file)))
+	return Ok(a.doc)
+}
+
+// save writes the note to its file (asking for a name the first time).
+func (a App) save() Result<Doc, string> {
+	if a.doc.path == "" {
+		return a.saveAs()
+	}
+	os.writeFile(a.doc.path, a.doc.text)?
+	a.dirty = false
+	a.w.emit("status", json.str("saved " + path.base(a.doc.path)))
+	return Ok(a.doc)
+}
+
+// saveAs asks for a new name and writes the note there.
+func (a App) saveAs() Result<Doc, string> {
+	name := "note.txt"
+	if a.doc.path != "" {
+		name = path.base(a.doc.path)
+	}
+	p := a.w.saveFile("Save the note", name) else {
+		return Err("not saved")
+	}
+	a.doc.path = p
+	return a.save()
+}
+
+// changed takes the text of the page (the event "changed") and sends the new numbers back.
+func (a App) changed(text string) {
+	a.dirty = a.dirty || text != a.doc.text
+	a.doc.text = text
+	a.w.emit("stats", json.toValue(Stats{words: strings.fields(text).len(), lines: strings.lines(text).len()}))
+}
+
+// menu gives the window a menu bar with shortcuts; the page shows what an action gives.
+func menu(w webview.Window, app App) Result<bool, string> {
+	return w.setMenu([]webview.MenuItem{
+		webview.submenu("&File", []webview.MenuItem{
+			webview.item("&Open…", "Ctrl+O", func() {
+				show(w, app.open())
+			}),
+			webview.item("&Save", "Ctrl+S", func() {
+				show(w, app.save())
+			}),
+			webview.item("Save &as…", "Ctrl+Shift+S", func() {
+				show(w, app.saveAs())
+			}),
+			webview.separator(),
+			webview.item("&Quit", "Ctrl+Q", func() {
+				w.eval("cgr.window.close()") // as the close button: onClose may ask first
+			}),
+		}),
+		webview.submenu("&View", []webview.MenuItem{
+			webview.item("&Full screen", "F11", func() {
+				switch w.state() {
+				case Ok(s):
+					w.setFullscreen(s != "fullscreen")
+				case Err(_):
+				}
+			}),
+		}),
+		webview.submenu("&Help", []webview.MenuItem{
+			webview.item("&About cgr notes", "", func() {
+				w.message("About cgr notes", "A small app made with cgr and the module webview.")
+			}),
+		}),
+	})
+}
+
+// show puts the result of a menu action in the page (the note, or the error in the status bar).
+func show(w webview.Window, r Result<Doc, string>) {
+	switch r {
+	case Ok(doc):
+		w.emit("doc", json.toValue(doc))
+	case Err(e):
+		w.emit("status", json.str(e))
+	}
+}
+
+// clock shows the time in the page while the window is open.
+func clock(w webview.Window) {
+	for w.isOpen() {
+		w.emit("clock", json.str(time.now().local().format("HH:mm:ss")))
+		time.sleep(time.SECOND)
+	}
+}
+
+func main() {
+	demo() else err {
+		println("error:", err)
+	}
+}
+
+func demo() Result<bool, string> {
+	args := os.args()
+	testing := args.len() > 1 && args[1] == "--test"
+	if !testing && !webview.singleInstance("org.cgr.examples.notes")? {
+		return Ok(true) // notes runs already: it opens the file of this command (see onSecondInstance)
+	}
+	webview.setAssets(embed.dir("frontend"))
+	w := webview.openWith(webview.Options{title: "cgr notes", width: 640, height: 480})?
+	app := App{w: w}
+	w.bindAll(app)?
+	w.on("changed", func(text json.Value) {
+		app.changed(text.stringOr(""))
+	})
+	menu(w, app)?
+	w.onClose(func() bool { // the close button: ask first when there are unsaved changes
+		return !app.dirty || w.confirm("cgr notes", "The note has changes that are not saved. Close anyway?")
+	})
+	w.onFileDrop(func(files []string) {
+		show(w, app.load(files[0]))
+	})
+	w.onSecondInstance(func(more []string, dir string) { // cgrc -run main.cgr other.txt, while notes runs
+		if more.len() > 0 {
+			file := more[0]
+			if !path.isAbs(file) {
+				file = path.join(dir, file)
+			}
+			show(w, app.load(file))
+		}
+		w.show()
+	})
+	w.loadAsset("index.html")?
+	run clock(w)
+	if !testing && args.len() > 1 { // a file to open: cgrc -run main.cgr notes.txt
+		show(w, app.load(args[1]))
+	}
+	if testing {
+		file := "test-note.txt"
+		if args.len() > 2 {
+			file = args[2]
+		}
+		os.remove(file)
+		test(w, app, file)?
+		w.close()
+	}
+	w.wait()
+	return Ok(true)
+}
+
+// test types a note in the page, waits until the program has it, and saves it to file (which then has a name, so
+// there is no dialog).
+func test(w webview.Window, app App, file string) Result<bool, string> {
+	println("page:", w.pageTitle()?)
+	app.doc.path = file
+	w.eval("const t = document.getElementById('text'); t.value = 'first line\\nsecond line here'; t.dispatchEvent(new Event('input'))")?
+	for app.doc.text == "" {
+		time.sleep(10 * time.MILLISECOND)
+	}
+	w.eval("document.getElementById('save').click()")?
+	for !os.exists(file) {
+		time.sleep(10 * time.MILLISECOND)
+	}
+	time.sleep(200 * time.MILLISECOND) // (the page gets the status and the numbers)
+	println("saved:", os.readFile(file)?.len() > 0, os.readFile(file)?)
+	println("status:", w.eval("document.getElementById('status').textContent")?)
+	println("stats:", w.eval("document.getElementById('stats').textContent")?)
+	println("file shown:", w.eval("document.getElementById('file').textContent.endsWith('.txt')")?)
+	return Ok(true)
+}

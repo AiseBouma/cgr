@@ -1,0 +1,356 @@
+{
+  "version": 1,
+  "gui": {
+    "caption": "Sign in",
+    "width": 360,
+    "height": 240,
+    "color": "background.primary"
+  },
+  "theme": {
+    "mode": "light",
+    "light": {
+      "background": {
+        "primary": "#F8FAFC",
+        "secondary": "#F1F5F9",
+        "overlay": "rgba(15, 23, 42, 0.5)"
+      },
+      "surface": {
+        "default": "#FFFFFF",
+        "elevated": "#FFFFFF",
+        "hover": "#F1F5F9",
+        "active": "#E2E8F0"
+      },
+      "brand": {
+        "primary": "#2563EB",
+        "primaryHover": "#1D4ED8",
+        "onPrimary": "#FFFFFF",
+        "secondary": "#0EA5E9",
+        "secondaryHover": "#0284C7",
+        "onSecondary": "#FFFFFF"
+      },
+      "text": {
+        "primary": "#0F172A",
+        "secondary": "#475569",
+        "muted": "#94A3B8",
+        "disabled": "#CBD5E1"
+      },
+      "border": {
+        "default": "#E2E8F0",
+        "subtle": "#F1F5F9",
+        "focus": "#2563EB"
+      },
+      "status": {
+        "success": "#16A34A",
+        "onSuccess": "#FFFFFF",
+        "warning": "#D97706",
+        "onWarning": "#FFFFFF",
+        "error": "#DC2626",
+        "onError": "#FFFFFF",
+        "info": "#0284C7",
+        "onInfo": "#FFFFFF"
+      },
+      "userdefined": {
+        "extra1": "#000000",
+        "extra2": "#000000",
+        "extra3": "#000000",
+        "extra4": "#000000",
+        "extra5": "#000000",
+        "extra6": "#000000",
+        "extra7": "#000000",
+        "extra8": "#000000",
+        "extra9": "#000000",
+        "extra10": "#000000"
+      }
+    },
+    "dark": {
+      "background": {
+        "primary": "#0B0F19",
+        "secondary": "#111827",
+        "overlay": "rgba(0, 0, 0, 0.75)"
+      },
+      "surface": {
+        "default": "#1E293B",
+        "elevated": "#334155",
+        "hover": "#283548",
+        "active": "#3B4B63"
+      },
+      "brand": {
+        "primary": "#3B82F6",
+        "primaryHover": "#60A5FA",
+        "onPrimary": "#0B0F19",
+        "secondary": "#38BDF8",
+        "secondaryHover": "#7DD3FC",
+        "onSecondary": "#0B0F19"
+      },
+      "text": {
+        "primary": "#F8FAFC",
+        "secondary": "#94A3B8",
+        "muted": "#64748B",
+        "disabled": "#475569"
+      },
+      "border": {
+        "default": "#334155",
+        "subtle": "#1E293B",
+        "focus": "#3B82F6"
+      },
+      "status": {
+        "success": "#22C55E",
+        "onSuccess": "#052E16",
+        "warning": "#F59E0B",
+        "onWarning": "#451A03",
+        "error": "#EF4444",
+        "onError": "#450A0A",
+        "info": "#38BDF8",
+        "onInfo": "#082F49"
+      },
+      "userdefined": {
+        "extra1": "#000000",
+        "extra2": "#000000",
+        "extra3": "#000000",
+        "extra4": "#000000",
+        "extra5": "#000000",
+        "extra6": "#000000",
+        "extra7": "#000000",
+        "extra8": "#000000",
+        "extra9": "#000000",
+        "extra10": "#000000"
+      }
+    }
+  },
+  "widgets": [
+    {
+      "type": "GroupBox",
+      "name": "GroupBox1",
+      "left": 16,
+      "top": 16,
+      "width": 328,
+      "height": 136,
+      "props": {
+        "enabled": true,
+        "visible": true,
+        "hint": "",
+        "caption": "Account",
+        "color": "text.primary",
+        "borderColor": "border.default"
+      },
+      "events": {},
+      "parent": ""
+    },
+    {
+      "type": "Label",
+      "name": "LabelUser",
+      "left": 16,
+      "top": 24,
+      "width": 80,
+      "height": 24,
+      "props": {
+        "enabled": true,
+        "visible": true,
+        "hint": "",
+        "caption": "User name",
+        "color": "text.primary"
+      },
+      "events": {},
+      "parent": "GroupBox1"
+    },
+    {
+      "type": "Edit",
+      "name": "EditUser",
+      "left": 104,
+      "top": 24,
+      "width": 208,
+      "height": 24,
+      "props": {
+        "text": "",
+        "placeholder": "name@example.com",
+        "password": false,
+        "enabled": true,
+        "visible": true,
+        "hint": "",
+        "color": "text.primary",
+        "background": "surface.default",
+        "borderColor": "border.default",
+        "required": true,
+        "checkMessage": "Please enter your user name"
+      },
+      "events": {
+        "OnChange": "EditUserChange"
+      },
+      "parent": "GroupBox1"
+    },
+    {
+      "type": "Label",
+      "name": "LabelPassword",
+      "left": 16,
+      "top": 56,
+      "width": 80,
+      "height": 24,
+      "props": {
+        "enabled": true,
+        "visible": true,
+        "hint": "",
+        "caption": "Password",
+        "color": "text.primary"
+      },
+      "events": {},
+      "parent": "GroupBox1"
+    },
+    {
+      "type": "Edit",
+      "name": "EditPassword",
+      "left": 104,
+      "top": 56,
+      "width": 208,
+      "height": 24,
+      "props": {
+        "text": "",
+        "placeholder": "",
+        "password": true,
+        "enabled": true,
+        "visible": true,
+        "hint": "",
+        "color": "text.primary",
+        "background": "surface.default",
+        "borderColor": "border.default",
+        "required": true,
+        "checkMessage": "Please enter your password"
+      },
+      "events": {
+        "OnChange": "EditPasswordChange"
+      },
+      "parent": "GroupBox1"
+    },
+    {
+      "type": "CheckBox",
+      "name": "CheckRemember",
+      "left": 104,
+      "top": 96,
+      "width": 160,
+      "height": 24,
+      "props": {
+        "checked": true,
+        "enabled": true,
+        "visible": true,
+        "hint": "",
+        "caption": "Remember me",
+        "color": "text.primary"
+      },
+      "events": {
+        "OnChange": "CheckRememberChange"
+      },
+      "parent": "GroupBox1"
+    },
+    {
+      "type": "Label",
+      "name": "LabelMessage",
+      "parent": "",
+      "left": 16,
+      "top": 154,
+      "width": 328,
+      "height": 20,
+      "props": {
+        "caption": "",
+        "enabled": true,
+        "visible": true,
+        "hint": "",
+        "color": "status.error"
+      },
+      "events": {}
+    },
+    {
+      "type": "FlexBox",
+      "name": "Buttons",
+      "left": 16,
+      "top": 176,
+      "width": 328,
+      "height": 48,
+      "props": {
+        "direction": "row",
+        "wrap": "nowrap",
+        "justify": "end",
+        "align": "center",
+        "gap": 8,
+        "padding": 0,
+        "framed": false,
+        "enabled": true,
+        "visible": true,
+        "hint": "",
+        "color": "text.primary"
+      },
+      "events": {},
+      "parent": ""
+    },
+    {
+      "type": "Button",
+      "name": "ButtonOK",
+      "left": 0,
+      "top": 0,
+      "width": 80,
+      "height": 32,
+      "props": {
+        "enabled": true,
+        "visible": true,
+        "hint": "Sign in with these details",
+        "caption": "Sign in",
+        "grow": 0,
+        "color": "text.primary",
+        "background": "surface.default",
+        "borderColor": "border.default",
+        "check": true
+      },
+      "events": {
+        "OnClick": "ButtonOKClick"
+      },
+      "parent": "Buttons"
+    },
+    {
+      "type": "Button",
+      "name": "ButtonCancel",
+      "left": 0,
+      "top": 0,
+      "width": 80,
+      "height": 32,
+      "props": {
+        "enabled": true,
+        "visible": true,
+        "hint": "",
+        "caption": "Cancel",
+        "grow": 0,
+        "color": "text.primary",
+        "background": "surface.default",
+        "borderColor": "border.default"
+      },
+      "events": {
+        "OnClick": "ButtonCancelClick"
+      },
+      "parent": "Buttons"
+    }
+  ],
+  "menu": [
+    {
+      "kind": "menu",
+      "caption": "&File",
+      "items": [
+        {
+          "kind": "command",
+          "caption": "&Sign in",
+          "name": "MenuSignIn",
+          "shortcut": "Ctrl+Enter",
+          "handler": "ButtonOKClick",
+          "enabled": true
+        },
+        {
+          "kind": "separator"
+        },
+        {
+          "kind": "command",
+          "caption": "&Quit",
+          "name": "MenuQuit",
+          "shortcut": "Ctrl+Q",
+          "handler": "ButtonCancelClick",
+          "enabled": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+// a: temporary objects without parents (create and throw away at once)
+type Node struct {
+	val  int
+	next Option<Node>
+	link Option<Node>
+}
+
+func valOf(o Option<Node>) int {
+	switch o {
+	case Some(n):
+		return n.val
+	case None:
+		return -1
+	}
+}
+
+func main() {
+	var h Option<Node>
+	for i := 0; i < LIVE; i++ {
+		h = Some(Node{val: i, next: h})
+	}
+
+	for i := 0; i < CHURN; i++ {
+		t := Node{val: i}
+	}
+	println("done", valOf(h))
+}

@@ -1,0 +1,58 @@
+// Methods as values: x.method is a func that keeps the receiver it was taken from (as in Go), for structs,
+// private methods inside their module, and interfaces.
+
+type Counter struct {
+	n    int
+	name string
+}
+
+func (c Counter) inc() {
+	c.n++
+}
+
+func (c Counter) add(k int) int {
+	c.n += k
+	return c.n
+}
+
+private func (c Counter) show() string {
+	return c.name + "=" + strings.itoa(c.n)
+}
+
+type Shape interface {
+	area() float
+}
+
+type Sq struct {
+	s float
+}
+
+func (q Sq) area() float {
+	return q.s * q.s
+}
+
+func twice(f func()) {
+	f()
+	f()
+}
+
+func main() {
+	a := Counter{name: "a"}
+	twice(a.inc)
+	f := a.add
+	println(f(10), a.n)
+	b := a
+	a = Counter{name: "other"}
+	g := b.show
+	println(g())
+	h := a.show // the receiver is taken now
+	a = Counter{name: "later"}
+	println(h())
+	var s Shape = Sq{s: 3.0}
+	ar := s.area
+	println(ar())
+	fs := []func() string{b.show, Counter{name: "lit", n: 5}.show}
+	for _, x := range fs {
+		println(x())
+	}
+}

@@ -1,0 +1,10 @@
+3 circle
+6 other
+0 other
+true true
+-10
+0
+3 2
+Circle(1.5) Rect(2, 3) Empty West
+Add(Num(1), Neg(Num(2))) | Rect(w:1, h:2)
+[North South] map[East:1]

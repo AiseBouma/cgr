@@ -1,0 +1,8 @@
+3 4 + -> 7
+2 3 4 * + -> 14
+10 2 swap - -> -8
+5 dup *  1 - -> 24
+1 0 / -> error: division by zero
+1 + -> error: stack is empty
+7 seven -> error: unknown word 'seven'
+Dutch German French ?

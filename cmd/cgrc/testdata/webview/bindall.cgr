@@ -1,0 +1,81 @@
+// w.bindAll (TestWebview): every public method of App callable from JavaScript, with structs, arrays, Option,
+// Result (errors become rejected Promises), wrong arguments, a private method that stays out, and a second binding of
+// the same struct under another name (bindAllAs). bindall.html loads bindings.js, which cgrc bindings made from this
+// file (TestBindings checks that it is up to date).
+
+type Note struct {
+	id    int
+	title string
+	tags  []string
+	done  Option<bool>
+}
+
+type App struct {
+	notes []Note
+	calls int
+}
+
+// greet says hello to name.
+// (a second line)
+func (a App) greet(name string) string {
+	a.calls++
+	return "Hello, " + name
+}
+
+func (a App) add(title string, tags []string) Note {
+	n := Note{id: a.notes.len() + 1, title: title, tags: tags}
+	a.notes.append(n)
+	return n
+}
+
+func (a App) list() []Note {
+	return a.notes
+}
+
+func (a App) find(id int) Result<Note, string> {
+	for _, n := range a.notes {
+		if n.id == id {
+			return Ok(n)
+		}
+	}
+	return Err("no note " + strings.itoa(id))
+}
+
+func (a App) reset() {
+	a.notes.truncate(0)
+}
+
+private func (a App) secret() int {
+	return 42
+}
+
+func main() {
+	w := webview.open("bindAll", 400, 300) else err {
+		println(err)
+		return
+	}
+	app := App{}
+	w.bindAll(app) else err {
+		println(err)
+	}
+	w.bindAllAs("Notes", app) else err {
+		println(err)
+	}
+	log := make(chan string, 20)
+	w.bind("log", func(args json.Value) Result<json.Value, string> {
+		log <- args.at(0).stringOr("?")
+		return Ok(json.null())
+	})
+	w.loadFile("bindall.html") else err {
+		println(err)
+	}
+	for {
+		s := <-log
+		println(s)
+		if s == "end" {
+			break
+		}
+	}
+	println("calls:", app.calls, "notes:", app.notes.len())
+	w.close()
+}

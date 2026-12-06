@@ -1,0 +1,45 @@
+3 3 4
+1.2 x [a ] [ a]
+a-b [a b=c] Some([key value]) None
+007 ab..| olléh Hello Wide-World
+[a b c] 3
+bcd
+STRAßE ÉLAN Ÿ ΩΜΈΓΑ ПРИВЕТ àéî σω дом
+true true true false true true true
+true false true true false Q ж 35
+true true
+docs/intro.md a/b /x/z
+a/c ../../a /a . a/b
+a/b . / b / .
+.gz | report true [a b c]
+Ok(../c/d) Err(path.rel: one path is absolute and the other is not: "/a", "b") Ok(.)
+true false true false true true
+[.hidden .hidden/x.cgr a.cgr src src/b.cgr src/lib src/lib/c.cgr src/lib/d.txt]
+* [a.cgr src]
+*/*.cgr [src/b.cgr]
+src/lib/[c]* [src/lib/c.cgr]
+.* [.hidden]
+true
+false
+Ok([[name age] [Ann 42] [Bo, Jr. 7]])
+Ok([[a say "hi" two
+lines] [b  ] []])
+Err(line 1: unexpected 'c' after a closing quote (a quote inside a quoted field is written "")) Err(line 2: a quote is not closed)
+Ok([[x y] [1 2]])
+Ok([map[name:Ann age:42] map[name:Bo age:]])
+a,"b,c","say ""x"""
+" pad","multi
+line"
+Ok([[a b,c say "x"] [ pad multi
+line]])
+https ann:pw example.com 8443 /a b/c q=cgr+lang&page=2&q=two top
+Some(cgr lang) [cgr lang two] None map[q:cgr lang page:2] example.com:8443
+https://ann:pw@example.com:8443/a%20b/c?q=cgr+lang&page=2&q=two#top
+Ok(/rel/path?x=1) Ok(http://[::1]:8080/) Ok(mailto:ann@example.com)
+Err(url: invalid port "99999") Err(url: invalid port "abc")
+n=1&q=a+b&%C3%A9=%26 a%20b%2Fc a%20b/c
+12000 74 31 139
+true
+12000
+Err(gzip: incorrect header check) Err(gzip: the data ends too early)
+Ok()

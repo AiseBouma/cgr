@@ -1,0 +1,8 @@
+set color -> 201 stored color
+set city -> 201 stored home town
+get color -> 200 blue
+get home town -> 200 Zwolle
+get size -> 404 no value for size
+keys -> 200 ["color","home town"]
+set with GET -> 405 use POST
+server stopped after 7 requests

@@ -1,0 +1,125 @@
+// Operators through methods: add, sub, mul, div, rem, neg and cmp give a struct + - * / % unary - and < <= > >=.
+
+import "bigint"
+
+type Vec struct {
+	x, y float
+}
+
+func (a Vec) add(b Vec) Vec {
+	return Vec{x: a.x + b.x, y: a.y + b.y}
+}
+
+func (a Vec) sub(b Vec) Vec {
+	return Vec{x: a.x - b.x, y: a.y - b.y}
+}
+
+func (a Vec) mul(k float) Vec { // a scalar on the right
+	return Vec{x: a.x * k, y: a.y * k}
+}
+
+func (a Vec) neg() Vec {
+	return Vec{x: 0 - a.x, y: 0 - a.y}
+}
+
+// Money has an of(n int) Money in its module (here: this file), so ints mix with it.
+type Money struct {
+	cents int
+}
+
+func of(n int) Money {
+	return Money{cents: n}
+}
+
+func (a Money) add(b Money) Money {
+	return Money{cents: a.cents + b.cents}
+}
+
+func (a Money) sub(b Money) Money {
+	return Money{cents: a.cents - b.cents}
+}
+
+func (a Money) mul(b Money) Money {
+	return Money{cents: a.cents * b.cents}
+}
+
+func (a Money) div(b Money) Money {
+	return Money{cents: a.cents / b.cents}
+}
+
+func (a Money) rem(b Money) Money {
+	return Money{cents: a.cents % b.cents}
+}
+
+func (a Money) cmp(b Money) int {
+	return a.cents - b.cents
+}
+
+func largest<T: Ordered>(xs []T) T {
+	best := xs[0]
+	for _, x := range xs {
+		if x > best {
+			best = x
+		}
+	}
+	return best
+}
+
+func total<T: Number>(xs []T) T {
+	var s T
+	for _, x := range xs {
+		s = s + x
+	}
+	return s
+}
+
+func testArithmetic(t testing.T) {
+	a := Vec{x: 1, y: 2}
+	b := Vec{x: 3, y: 4}
+	if a + b != Vec{x: 4, y: 6} || b - a != Vec{x: 2, y: 2} || a * 2 != Vec{x: 2, y: 4} || -a != Vec{x: -1, y: -2} {
+		t.error("Vec operators")
+	}
+	c := a
+	c += b
+	c -= Vec{x: 1, y: 1}
+	if c != Vec{x: 3, y: 5} || a != Vec{x: 1, y: 2} {
+		t.errorf("+= and -=: %v %v", c, a)
+	}
+	if (a + b) * 0.5 != Vec{x: 2, y: 3} {
+		t.error("precedence and a float constant")
+	}
+}
+
+func testOrderingAndInts(t testing.T) {
+	m := Money{cents: 150}
+	if !(m > Money{cents: 100}) || m < Money{cents: 100} || !(m <= m) || !(m >= m) {
+		t.error("cmp")
+	}
+	if m + 50 != Money{cents: 200} || 1000 - m != Money{cents: 850} || m * 2 != Money{cents: 300} || m % 100 != of(50) {
+		t.error("ints on either side through of")
+	}
+	if m != 150 || m == 151 || 150 != m {
+		t.error("== with an int")
+	}
+	m += 1
+	m++
+	m--
+	m *= 2
+	if m != 302 {
+		t.errorf("compound assignments: %v", m)
+	}
+	if largest([]Money{of(3), of(9), of(4)}) != 9 || total([]Money{of(1), of(2), of(3)}) != 6 {
+		t.error("Ordered and Number with a type of our own")
+	}
+}
+
+func testBigint(t testing.T) {
+	a := bigint.of(10)
+	b := a * a * a + 1
+	if b != 1001 || -b >= 0 || b % 7 != 0 || b / 11 != 91 || !(b > a) {
+		t.errorf("bigint.Int: %v", b)
+	}
+	if largest([]bigint.Int{a, b}) != b {
+		t.error("bigint.Int as Ordered")
+	}
+}

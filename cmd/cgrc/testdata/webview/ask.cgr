@@ -1,0 +1,36 @@
+// Message boxes with buttons of their own and a context menu (TestWebview, answered by xdotool).
+
+func main() {
+	w := webview.open("askwin", 400, 300) else err {
+		println(err)
+		return
+	}
+	got := make(chan string, 10)
+	w.setHtml("<title>askwin</title><div data-cgr-menu='note:7' style='position:fixed;left:0;top:0;right:0;bottom:0'>note</div>") else err {
+		println(err)
+		return
+	}
+	w.onContextMenu(func(target string) []webview.MenuItem {
+		got <- "menu for " + target
+		return []webview.MenuItem{
+			webview.item("&Copy", "Ctrl+C", func() {
+				got <- "copy " + target
+			}),
+			webview.separator(),
+			webview.item("&Delete", "", func() {
+				got <- "delete " + target
+			}),
+		}
+	})
+	println(w.ask(webview.MessageDialog{kind: "question", title: "Ask", message: "Save the changes?",
+		buttons: []string{"&Save", "Do&n't save", "Cancel"}, defaultButton: "&Save", cancelButton: "Cancel"}))
+	println(w.ask(webview.MessageDialog{kind: "warning", title: "Ask 2", message: "Really?", buttons: []string{"Yes", "No", "Cancel"},
+		cancelButton: "Cancel"}))
+	println(w.ask(webview.MessageDialog{title: "Ask 3", message: "No cancel button", buttons: []string{"One", "Two"}}))
+	println(w.ask(webview.MessageDialog{buttons: []string{"a", "b", "c", "d"}}))
+	println(w.ask(webview.MessageDialog{kind: "odd"}))
+	println("menu now")
+	println(<-got)
+	println(<-got)
+	w.close()
+}

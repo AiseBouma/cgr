@@ -1,0 +1,2 @@
+Hello from a file inside the program.
+It was read when the program was compiled.

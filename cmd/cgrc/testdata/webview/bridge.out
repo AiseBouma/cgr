@@ -1,0 +1,17 @@
+sum 42
+error: cannot do that
+crash: panic: index out of range (line 6)
+order: quick 2, slow done
+title: bridge test
+echo: ["ünï €",1.5,[true,null],{"k":"v"}," "]
+end
+Ok(42)
+Ok([1,"two",{"three":3}])
+Ok(null)
+Err(oops)
+Ok(1)
+late call
+Err(not a valid name for JavaScript: "not valid")
+new page 3
+worker: hello from the page of a worker / thanks
+Err(the window is closed)

@@ -1,0 +1,208 @@
+// slices: generic functions on arrays (and the keys of a map), as Go's package slices. They are also methods of
+// every array: a.contains(x) is slices.contains(a, x).
+//
+//	words := []string{"b", "a", "b"}
+//	words.contains("a")           // true
+//	words.count("b")              // 2
+//	words.unique()                // [b a]
+//	[]int{3, 1, 2}.max()          // Some(3)
+//	nums.sum()                    // for an array of numbers
+//	ages.sortedKeys()             // the keys of a map, sorted
+//	ages.sort()                   // the map itself in the order of its keys (also sort(less), sortByValue(less?))
+//	seen.sorted()                 // the elements of a set, sorted (also seen.sort(), seen.sort(less))
+//	nums.toSet()                  // a set with the elements of an array
+//
+// contains, index, count and equals compare with ==, so they work on numbers, bool, char and string (on structs ==
+// would compare identity: use unique, a map or a set of their own for those). unique works on every type that can be
+// a map key, structs by content.
+
+// contains says whether x is in a.
+func contains<T>(a []T, x T) bool {
+	for _, e := range a {
+		if e == x {
+			return true
+		}
+	}
+	return false
+}
+
+// index gives the position of the first x in a, or -1.
+func index<T>(a []T, x T) int {
+	for i, e := range a {
+		if e == x {
+			return i
+		}
+	}
+	return -1
+}
+
+// count gives the number of times x is in a.
+func count<T>(a []T, x T) int {
+	n := 0
+	for _, e := range a {
+		if e == x {
+			n++
+		}
+	}
+	return n
+}
+
+// equals says whether a and b have the same elements in the same order (a == b compares identity).
+func equals<T>(a, b []T) bool {
+	if a.len() != b.len() {
+		return false
+	}
+	for i := 0; i < a.len(); i++ {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// reverse puts the elements of a in the opposite order (a itself changes, as with sort), and gives a back:
+// keys := m.keys().reverse().
+func reverse<T>(a []T) []T {
+	i := 0
+	j := a.len() - 1
+	for i < j {
+		t := a[i]
+		a[i] = a[j]
+		a[j] = t
+		i++
+		j--
+	}
+	return a
+}
+
+// sum adds the elements (numbers); 0 for an empty array.
+func sum<T>(a []T) T {
+	var s T
+	for _, e := range a {
+		s += e
+	}
+	return s
+}
+
+// min gives the smallest element, or None for an empty array (numbers, char and string).
+func min<T>(a []T) Option<T> {
+	if a.len() == 0 {
+		return None
+	}
+	m := a[0]
+	for _, e := range a {
+		if e < m {
+			m = e
+		}
+	}
+	return Some(m)
+}
+
+// max gives the largest element, or None for an empty array.
+func max<T>(a []T) Option<T> {
+	if a.len() == 0 {
+		return None
+	}
+	m := a[0]
+	for _, e := range a {
+		if e > m {
+			m = e
+		}
+	}
+	return Some(m)
+}
+
+// unique gives the elements of a without repeats, in the order of their first appearance (a new array). Structs are
+// compared by content, as map keys.
+func unique<T>(a []T) []T {
+	seen := map<T, bool>{}
+	out := []T{}
+	for _, e := range a {
+		if !seen.has(e) {
+			seen[e] = true
+			out.append(e)
+		}
+	}
+	return out
+}
+
+// sortedKeys gives the keys of m sorted (m.keys() gives them in the order they were added).
+func sortedKeys<K, V>(m map<K, V>) []K {
+	k := m.keys()
+	k.sort()
+	return k
+}
+
+// sortMap puts the entries of m in the order of their keys (as sortedKeys): range, keys and values follow it. A key
+// added later goes at the end, as always. m.sort() is sortMap(m). It gives m back.
+func sortMap<K, V>(m map<K, V>) map<K, V> {
+	reorderMap(m, sortedKeys(m))
+	return m
+}
+
+// sortMapBy puts the entries of m in the order of their keys that less(a, b) gives (a before b when less(a, b));
+// keys that are equal to less keep the order they had (a stable sort). m.sort(less) is sortMapBy(m, less).
+func sortMapBy<K, V>(m map<K, V>, less func(K, K) bool) map<K, V> {
+	k := m.keys()
+	k.sort(less, true)
+	reorderMap(m, k)
+	return m
+}
+
+// sortMapByValue puts the entries of m in the order of their values that less(a, b) gives; entries with equal values
+// keep the order they had (a stable sort). m.sortByValue(less) is sortMapByValue(m, less); m.sortByValue() is
+// sortMapByValue with the natural order of the values (as a.sort()).
+func sortMapByValue<K, V>(m map<K, V>, less func(V, V) bool) map<K, V> {
+	k := m.keys()
+	k.sort(func(a, b K) bool {
+		return less(m[a], m[b])
+	}, true)
+	reorderMap(m, k)
+	return m
+}
+
+// toSet gives a new set with the elements of a (each once, in the order they first occur). a.toSet() is toSet(a).
+func toSet<T>(a []T) set<T> {
+	var s set<T>
+	s.addAll(a)
+	return s
+}
+
+// sortedSet gives the elements of s sorted (s.values() gives them in the order they were added). s.sorted() is
+// sortedSet(s).
+func sortedSet<T>(s set<T>) []T {
+	v := s.values()
+	v.sort()
+	return v
+}
+
+// sortSet puts the elements of s in their natural order: range and values follow it. An element added later goes at
+// the end, as always. s.sort() is sortSet(s). It gives s back.
+func sortSet<T>(s set<T>) set<T> {
+	v := sortedSet(s)
+	s.clear()
+	s.addAll(v)
+	return s
+}
+
+// sortSetBy puts the elements of s in the order that less(a, b) gives (a before b when less(a, b)); elements that
+// are equal to less keep the order they had (a stable sort). s.sort(less) is sortSetBy(s, less).
+func sortSetBy<T>(s set<T>, less func(T, T) bool) set<T> {
+	v := s.values()
+	v.sort(less, true)
+	s.clear()
+	s.addAll(v)
+	return s
+}
+
+// reorderMap gives m the order of keys (all keys of m, each once).
+private func reorderMap<K, V>(m map<K, V>, keys []K) {
+	var values []V
+	for _, k := range keys {
+		values.append(m[k])
+	}
+	m.clear()
+	for i, k := range keys {
+		m[k] = values[i]
+	}
+}

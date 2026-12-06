@@ -1,0 +1,67 @@
+// println and %v show every value: structs, Options, Results, maps, interfaces; toString() as Go's String().
+type Point struct {
+	x, y int
+}
+
+type Person struct {
+	name  string
+	age   int
+	tags  []string
+	where Point
+	boss  Option<Person>
+}
+
+type Node struct {
+	value int
+	next  Option<Node>
+}
+
+type Shape interface {
+	area() float
+}
+
+type Circle struct {
+	r float
+}
+
+func (c Circle) area() float { return 3.0 * c.r * c.r }
+
+type Square struct {
+	side float
+}
+
+func (s Square) area() float { return s.side * s.side }
+
+type Money struct {
+	cents int
+}
+
+func (m Money) toString() string { return fmt.sprintf("€%d.%02d", m.cents / 100, m.cents % 100) }
+
+func parse(s string) Result<int, string> {
+	return strings.atoi(s)
+}
+
+func main() {
+	p := Person{name: "ann", age: 31, tags: []string{"a", "b"}, where: Point{x: 1, y: 2}}
+	p.boss = Some(Person{name: "bob"})
+	println(p)
+	fmt.printf("%v\n%+v\n", p, Point{x: 3, y: 4})
+	var o Option<int> = Some(3)
+	var n Option<int> = None
+	println(o, n, parse("12"), parse("x"))
+	m := map<string, Point>{"a": {x: 1}, "b": {y: 2}}
+	println(m, []Point{{x: 1}, {x: 2}})
+	var shapes []Shape
+	shapes.append(Circle{r: 1}, Square{side: 2})
+	println(shapes)
+	println(Money{cents: 1234}, []Money{{cents: 5}})
+	list := Node{value: 1, next: Some(Node{value: 2, next: Some(Node{value: 3})})}
+	println(list)
+	cyc := Node{value: 7}
+	cyc.next = Some(cyc)
+	fmt.printf("[%.40v]\n", cyc)
+	println(bigint.of(2).pow(70), time.date(2026, 11, 21, 10, 0, 0).year())
+	println([][]int{{1, 2}, {3}}, grid.pt(1, 2))
+	fmt.printf("[%20v] [%-12v]\n", Point{x: 1}, o)
+}

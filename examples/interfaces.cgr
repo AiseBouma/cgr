@@ -1,0 +1,207 @@
+// Interfaces: a struct belongs to an interface if it has all its methods (as in Go, without saying so).
+// An interface value always points to an object (there is no nil); use Option<I> for "maybe nothing".
+// With a type switch or x.(T) you get back to the concrete type.
+
+type Shape interface {
+	area() float
+	name() string
+}
+
+// An interface with fewer methods: every Shape fits in it.
+type Named interface {
+	name() string
+}
+
+type Circle struct {
+	r float
+}
+
+func (c Circle) area() float  { return 3.0 * c.r * c.r }
+func (c Circle) name() string { return "circle(" + strings.ftoa(c.r) + ")" }
+
+type Rectangle struct {
+	b, h float
+}
+
+func (r Rectangle) area() float   { return r.b * r.h }
+func (r Rectangle) name() string  { return "rectangle" }
+func (r Rectangle) scale(f float) { r.b *= f; r.h *= f }
+
+// A group is a Shape too, with other shapes in it (an interface in a field and in an array).
+type Group struct {
+	title   string
+	members []Shape
+	largest Option<Shape>
+}
+
+func (g Group) area() float {
+	t := 0.0
+	for v := range g.members {
+		t += v.area()
+	}
+	return t
+}
+
+func (g Group) name() string { return g.title + "[" + strings.itoa(g.members.len()) + "]" }
+
+func (g Group) add(v Shape) {
+	g.members.append(v)
+	switch g.largest {
+	case Some(b):
+		if v.area() > b.area() {
+			g.largest = Some(v)
+		}
+	case None:
+		g.largest = Some(v)
+	}
+}
+
+// A struct with an interface field has no default value: the field must be given in the literal.
+type Label struct {
+	msg    string
+	target Named
+}
+
+// A counter that changes its state through an interface (impure method, with an object as an argument).
+type Counter interface {
+	count(word string)
+	total() int
+}
+
+type Words struct {
+	seen map<string, int>
+	last string
+}
+
+func (w Words) count(word string) {
+	if w.seen.has(word) {
+		w.seen[word] += 1
+	} else {
+		w.seen[word] = 1
+	}
+	w.last = word
+}
+
+func (w Words) total() int { return w.seen.len() }
+
+// Overwriting, through an interface, a field that held the argument: the caller must pass the argument (a field)
+// rooted. The compiler knows that because the dispatcher is impure if one of the methods is.
+type Thing struct {
+	name string
+}
+
+type Holder struct {
+	thing Thing
+}
+
+type Setter interface {
+	replace(oud Thing) string
+}
+
+type Replacer struct {
+	h Holder
+}
+
+func (v Replacer) replace(oud Thing) string {
+	v.h.thing = Thing{name: "new"}
+	return oud.name + " -> " + v.h.thing.name
+}
+
+func describe(b Named) string { return "<" + b.name() + ">" }
+
+func build(kind string, x float) Shape {
+	switch kind {
+	case "circle":
+		return Circle{r: x}
+	case "square":
+		return Rectangle{b: x, h: x}
+	}
+	return Group{title: "empty", members: {}}
+}
+
+func main() {
+	var v Shape = Circle{r: 1}
+	println(v.name(), v.area())
+	r := Rectangle{b: 2, h: 3}
+	v = r
+	println(v.name(), v.area(), v == r)
+
+	g := Group{title: "all", members: {Circle{r: 2}, r}}
+	g.add(build("square", 4))
+	g.add(build("circle", 1))
+	g.add(Group{title: "inner", members: {Rectangle{b: 1, h: 1}}})
+	var all Shape = g
+	println(all.name(), all.area())
+	switch g.largest {
+	case Some(b):
+		println("largest:", b.name())
+	case None:
+	}
+
+	// type switch: a variable of its own per type; several types or default: the interface itself
+	for w := range g.members {
+		switch x := w.(type) {
+		case Circle:
+			println("circle, radius", x.r)
+		case Rectangle:
+			x.scale(10)
+			println("rectangle, now", x.b, "by", x.h)
+		default:
+			println("something else:", x.name())
+		}
+	}
+	println(r.b) // r was in the group and has been scaled along
+
+	// x.(T) gives an Option
+	for w := range []Shape{Circle{r: 5}, Rectangle{b: 1, h: 2}} {
+		switch w.(Circle) {
+		case Some(c):
+			println("a circle with radius", c.r)
+		case None:
+			println("not a circle:", w.name())
+		}
+	}
+
+	// a Shape fits in Named (fewer methods); a struct directly too
+	names := []Named{v, g, Circle{r: 3}}
+	for n := range names {
+		print(describe(n), " ")
+	}
+	println()
+	l := Label{msg: "look", target: all}
+	println(l.msg, l.target.name())
+
+	// interfaces in a map, with impure methods
+	var counters map<string, Counter>
+	counters["a"] = Words{}
+	counters["b"] = Words{}
+	sentence := []string{"the", "cat", "the", "dog", "and", "the", "mouse"}
+	for i, word := range sentence {
+		if i % 2 == 0 {
+			counters["a"].count(word)
+		} else {
+			counters["b"].count(word)
+		}
+	}
+	for k, t := range counters {
+		switch x := t.(type) {
+		case Words:
+			println(k, t.total(), x.seen.keys(), x.last)
+		}
+	}
+
+	h := Holder{thing: Thing{name: "old"}}
+	var z Setter = Replacer{h: h}
+	println(z.replace(h.thing))
+
+	// Option<Shape>
+	var maybe Option<Shape> = None
+	for i := 0; i < 3; i++ {
+		maybe = Some(build("circle", float(i)))
+	}
+	switch maybe {
+	case Some(m):
+		println("last:", m.name())
+	case None:
+	}
+}

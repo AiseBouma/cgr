@@ -1,0 +1,80 @@
+// The module webview on a virtual display (TestWebview): two windows, a page that loads while other coroutines go
+// on, files, errors, a window of a worker, and waiting for a window that another coroutine closes.
+
+func inWorker(out link string) {
+	w := webview.open("from a worker", 300, 200) else err {
+		out <- "error " + err
+		return
+	}
+	w.setHtml("<title>worker page</title>")
+	switch w.pageTitle() {
+	case Ok(t):
+		out <- t
+	case Err(e):
+		out <- e
+	}
+	w.close()
+}
+
+func main() {
+	a := webview.openWith(webview.Options{title: "A", width: 400, height: 300, fixedSize: true, devTools: true}) else err {
+		println("error:", err)
+		return
+	}
+	b := webview.open("B", 300, 200) else err {
+		println("error:", err)
+		return
+	}
+	// coroutines go on while a page loads
+	ticks := 0
+	done := make(chan bool)
+	run func() {
+		a.setHtml("<title>big</title>" + strings.repeat("<p>line</p>", 20000))
+		done <- true
+	}()
+	waiting := true
+	for waiting {
+		select {
+		case <-done:
+			waiting = false
+		default:
+			ticks++
+			time.sleep(time.MILLISECOND)
+		}
+	}
+	println("ticks while loading:", ticks > 0)
+	println(a.pageTitle())
+	println(b.loadFile("page.html"), b.pageTitle())
+	switch b.loadFile("missing.html") {
+	case Ok(_):
+		println("a missing file loaded")
+	case Err(e):
+		println("missing file:", strings.hasPrefix(e, "no such file: "), strings.hasSuffix(e, "/missing.html"))
+	}
+	switch b.navigate("file:///no/such/file.html") {
+	case Ok(_):
+		println("a missing page loaded")
+	case Err(e):
+		println("missing page:", strings.hasPrefix(e, "the page could not be loaded"))
+	}
+	println(b.navigate("not a url"))
+	println(b.setTitle("B2"), b.setSize(500, 400))
+	unicode := "<title>ünïcödé €</title>"
+	println(b.setHtml(unicode), b.pageTitle())
+	// a worker opens a window of its own
+	l := make(link string)
+	worker inWorker(l)
+	println("worker:", <-l)
+	// wait wakes up when another coroutine closes the window
+	run func() {
+		time.sleep(100 * time.MILLISECOND)
+		b.close()
+	}()
+	b.wait()
+	println("b open:", b.isOpen(), "a open:", a.isOpen())
+	println(b.setHtml("x"), b.pageTitle())
+	b.close()
+	a.close()
+	a.wait()
+	println("done")
+}

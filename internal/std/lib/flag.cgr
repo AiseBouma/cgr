@@ -1,0 +1,212 @@
+// flag: command-line options, as Go's flag package parses them. Declare the flags, parse the arguments, then read
+// the values (cgr has no pointers, so the values are read after parsing instead of through variables):
+//
+//	f := flag.parse(os.args()[1..], []flag.Flag{
+//		flag.integer("port", 8080, "the port to listen on"),
+//		flag.boolean("v", false, "show more"),
+//		flag.str("name", "world", "who to greet"),
+//	}) else err {
+//		println(err)     // an unknown flag, a bad value, or -h: the usage text
+//		os.exit(2)
+//		return
+//	}
+//	port := f.integer("port")
+//	files := f.args()    // what follows the flags
+//
+// Accepted: -name value, -name=value, --name and --name=value; a bool flag without a value is true (-v), with one it
+// is -v=false. The flags end at the first argument that is not one, at "-" and after "--". -h, -help and --help give
+// an Err with the usage text.
+
+// Flag is the declaration of one flag: made with integer, number, str or boolean.
+type Flag struct {
+	name  string
+	kind  string // "integer", "number", "str" or "boolean"
+	value string // the default, as text
+	doc   string
+}
+
+// integer declares a flag with a whole number.
+func integer(name string, def int, doc string) Flag {
+	return Flag{name: name, kind: "integer", value: strings.itoa(def), doc: doc}
+}
+
+// number declares a flag with a float.
+func number(name string, def float, doc string) Flag {
+	return Flag{name: name, kind: "number", value: strings.ftoa(def), doc: doc}
+}
+
+// str declares a flag with text.
+func str(name string, def string, doc string) Flag {
+	return Flag{name: name, kind: "str", value: def, doc: doc}
+}
+
+// boolean declares a flag that is on or off.
+func boolean(name string, def bool, doc string) Flag {
+	v := "false"
+	if def {
+		v = "true"
+	}
+	return Flag{name: name, kind: "boolean", value: v, doc: doc}
+}
+
+// Flags are the parsed flags: read them with integer, number, str and boolean.
+type Flags struct {
+	decls  []Flag
+	values map<string, string>
+	set    map<string, bool>
+	rest   []string
+}
+
+// parse reads the flags in args (the arguments without the name of the program: os.args()[1..]).
+func parse(args []string, flags []Flag) Result<Flags, string> {
+	f := Flags{decls: flags}
+	for _, d := range flags {
+		if d.name == "" || strings.hasPrefix(d.name, "-") || strings.contains(d.name, "=") {
+			panic("flag: \"" + d.name + "\" is not a flag name")
+		}
+		if f.values.has(d.name) {
+			panic("flag: -" + d.name + " is declared twice")
+		}
+		f.values[d.name] = d.value
+	}
+	i := 0
+	for i < args.len() {
+		a := args[i]
+		if a == "--" {
+			i++
+			break
+		}
+		if !strings.hasPrefix(a, "-") || a == "-" {
+			break
+		}
+		i++
+		name := strings.trimPrefix(strings.trimPrefix(a, "-"), "-")
+		value := ""
+		hasValue := false
+		if eq := strings.index(name, "="); eq >= 0 {
+			value = name[eq + 1..]
+			name = name[..eq]
+			hasValue = true
+		}
+		d := f.decl(name) else {
+			if name == "h" || name == "help" {
+				return Err(f.usage())
+			}
+			return Err("flag provided but not defined: -" + name + "\n" + f.usage())
+		}
+		if d.kind == "boolean" {
+			if !hasValue {
+				value = "true"
+			} else if b := parseBool(value) {
+				value = b
+			} else {
+				return Err("invalid boolean value \"" + value + "\" for -" + name + "\n" + f.usage())
+			}
+		} else if !hasValue {
+			if i >= args.len() {
+				return Err("flag needs an argument: -" + name + "\n" + f.usage())
+			}
+			value = args[i]
+			i++
+		}
+		if d.kind == "integer" && strings.atoi(value).isErr() {
+			return Err("invalid value \"" + value + "\" for -" + name + ": not a whole number\n" + f.usage())
+		}
+		if d.kind == "number" && strings.atof(value).isErr() {
+			return Err("invalid value \"" + value + "\" for -" + name + ": not a number\n" + f.usage())
+		}
+		f.values[name] = value
+		f.set[name] = true
+	}
+	f.rest = args[i..]
+	return Ok(f)
+}
+
+private func parseBool(s string) Option<string> {
+	switch s {
+	case "1", "t", "T", "true", "TRUE", "True":
+		return Some("true")
+	case "0", "f", "F", "false", "FALSE", "False":
+		return Some("false")
+	}
+	return None
+}
+
+private func (f Flags) decl(name string) Option<Flag> {
+	for _, d := range f.decls {
+		if d.name == name {
+			return Some(d)
+		}
+	}
+	return None
+}
+
+private func (f Flags) value(name, kind string) string {
+	d := f.decl(name) else {
+		panic("flag: no flag -" + name + " was declared")
+	}
+	if d.kind != kind {
+		panic("flag: -" + name + " is a " + d.kind + " flag, not a " + kind + " flag")
+	}
+	return f.values[name]
+}
+
+// integer gives the value of an integer flag (its default when it was not given).
+func (f Flags) integer(name string) int {
+	return strings.atoi(f.value(name, "integer")).or(0)
+}
+
+// number gives the value of a number flag.
+func (f Flags) number(name string) float {
+	return strings.atof(f.value(name, "number")).or(0.0)
+}
+
+// str gives the value of a text flag.
+func (f Flags) str(name string) string {
+	return f.value(name, "str")
+}
+
+// boolean gives the value of a bool flag.
+func (f Flags) boolean(name string) bool {
+	return f.value(name, "boolean") == "true"
+}
+
+// isSet reports whether the flag was given (also when with its default value).
+func (f Flags) isSet(name string) bool {
+	return f.set.has(name)
+}
+
+// args gives the arguments after the flags.
+func (f Flags) args() []string {
+	return f.rest
+}
+
+// usage gives the help text: every flag with its type, explanation and default, as Go prints it.
+func (f Flags) usage() string {
+	prog := "program"
+	if all := os.args(); all.len() > 0 {
+		prog = path.base(all[0])
+	}
+	out := "Usage of " + prog + ":\n"
+	for _, d := range f.decls {
+		line := "  -" + d.name
+		kind := map<string, string>{"integer": " int", "number": " float", "str": " string", "boolean": ""} [d.kind]
+		line += kind
+		if line.len() <= 4 && kind == "" {
+			line += "\t"
+		} else {
+			line += "\n    \t"
+		}
+		line += strings.replace(d.doc, "\n", "\n    \t")
+		zero := map<string, string>{"integer": "0", "number": "0", "str": "", "boolean": "false"} [d.kind]
+		if d.value != zero {
+			if d.kind == "str" {
+				line += " (default \"" + d.value + "\")"
+			} else {
+				line += " (default " + d.value + ")"
+			}
+		}
+		out += line + "\n"
+	}
+	return out
+}

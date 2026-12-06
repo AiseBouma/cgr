@@ -1,0 +1,1742 @@
+// generate: turns a design into code for a cgr app: frontend/src/gui.js and gui.css that build the GUI in the page,
+// and the module gui (the folder gui/): gui/gui.cgr with the type GUI and its items, and the event handlers in
+// gui/handlers.cgr (the user's file), as methods of GUI.
+
+import "codegen/css"
+import "codegen/design"
+
+// Output is the generated code for a design.
+type Output struct {
+	js       string // frontend/src/gui.js
+	css      string // frontend/src/gui.css
+	gui      string // gui/gui.cgr
+	handlers []design.Handler
+}
+
+// GUI_FILE is the generated part of the module gui; HANDLERS_FILE the user's part, with the event handlers.
+const GUI_FILE = "gui/gui.cgr"
+const HANDLERS_FILE = "gui/handlers.cgr"
+
+// RESERVED_PREFIX starts the names of what the generated code has besides the items (wgd_state, ...). Item and
+// handler names cannot start with it, in any case.
+const RESERVED_PREFIX = "wgd_"
+
+// KEYWORDS of cgr, and names it reserves: items become fields of GUI, so an item cannot be one of them. attach is a
+// method of GUI and app its field with the App of handlers.cgr.
+const KEYWORDS = []string{"func", "var", "type", "struct", "return", "switch", "case", "default", "true", "false", "if",
+	"else", "for", "break", "continue", "range", "run", "select", "worker", "defer", "import", "private", "const", "int",
+	"byte", "uint", "float", "bool", "char", "string", "chan", "link", "yield", "panic", "make", "print", "println",
+	"Option", "Result", "map", "Some", "None", "Ok", "Err", "_", "attach", "app", "toast", "toastFor", "setTheme", "getTheme",
+	"getThemeSetting", "getPalette", "getHighContrast", "validate", "clearChecks", "setLanguage"}
+
+const IDENT = regexp.mustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+const EXPORTED = regexp.mustCompile(`^[A-Z][A-Za-z0-9_]*$`)
+const HEX = regexp.mustCompile(`^#[0-9A-Fa-f]{3,8}$`)
+
+private func reservedPrefix(name string) bool {
+	return strings.hasPrefix(strings.lower(name), RESERVED_PREFIX)
+}
+
+// checkItemName gives why name cannot be the name of an item.
+func checkItemName(name string) Result<bool, string> {
+	if KEYWORDS.contains(name) {
+		return Err("\"" + name + "\" cannot be an item name: cgr uses it already")
+	}
+	if reservedPrefix(name) {
+		return Err("\"" + name + "\" cannot be an item name: names starting with " + RESERVED_PREFIX + " are for the generated code")
+	}
+	return Ok(true)
+}
+
+// SPLITTER_PLACE starts the error for a Splitter outside a FlexBox.
+const SPLITTER_PLACE = "a Splitter goes between two items in a FlexBox, but "
+
+// validate gives the first problem that would give broken code.
+func validate(d design.Design) Result<bool, string> {
+	if d.gui.color != "" && !HEX.matches(d.gui.color) && css.themeToken(d.gui.color).isNone() {
+		return Err("GUI color \"" + d.gui.color + "\" must be a hex color such as #f0f0f0, or a theme colour such as background.primary")
+	}
+	css.checkTheme(d.theme)?
+	seen := map<string, bool>{}
+	for _, w := range d.widgets {
+		if !design.EVENTS.has(w.kind) {
+			return Err("control \"" + w.name + "\" has unknown type \"" + w.kind + "\"")
+		}
+		allowed := design.EVENTS[w.kind]
+		if !IDENT.matches(w.name) {
+			return Err("control name \"" + w.name + "\" must contain only letters, digits and underscores and not start with a digit")
+		}
+		checkItemName(w.name)?
+		css.checkStyle(w)?
+		if css.cssGap(w.props.get("gap")).isNone() {
+			return Err("gap of \"" + w.name + "\" is " + css.show(w.props.get("gap")) + ", which is not one or two CSS lengths")
+		}
+		for _, key := range []string{"badgeColor", "badgeTextColor"} {
+			if w.has(key) && css.cssColor(w.props.get(key)).isNone() {
+				return Err(key + " of \"" + w.name + "\" is " + css.show(w.props.get(key)) + ", which is not a colour")
+			}
+		}
+		if w.kind == "DataGrid" {
+			for _, c := range strings.lines(w.str("columns")) {
+				parts := strings.split(c, "|")
+				if parts.len() < 2 {
+					continue
+				}
+				for _, f := range strings.fields(strings.replace(strings.lower(strings.join(parts[1..], ",")), ",", " ")) {
+					if !GRID_FLAGS.contains(f) {
+						return Err("column \"" + strings.trim(c) + "\" of \"" + w.name + "\" has \"" + f +
+							"\": after | come the type (text, number, date or check) and readonly")
+					}
+				}
+			}
+		}
+		if w.kind == "Chart" && w.str("kind") != "" && !CHART_KINDS.contains(w.str("kind")) {
+			return Err("kind of \"" + w.name + "\" is \"" + w.str("kind") + "\": choose line, bar, stackedBar, pie, donut, timeSeries, heatMap, radar, rose, scatter or sankey")
+		}
+		if w.kind == "DateRange" {
+			for _, key := range []string{"from", "to"} {
+				if w.str(key) != "" && !DAY.matches(w.str(key)) {
+					return Err(key + " of \"" + w.name + "\" is \"" + w.str(key) + "\", which is not a date such as 2026-11-25")
+				}
+			}
+		}
+		if w.has("basis") && design.cssLength(w.props.get("basis")).isNone() {
+			return Err("basis of \"" + w.name + "\" is " + css.show(w.props.get("basis")) + ", which is not a valid CSS length")
+		}
+		if seen.has(w.name) {
+			return Err("control name \"" + w.name + "\" is used more than once")
+		}
+		seen[w.name] = true
+		for ev, method := range w.events {
+			if method == "" {
+				continue
+			}
+			if !allowed.contains(ev) {
+				return Err(w.kind + " \"" + w.name + "\" has no event \"" + ev + "\"")
+			}
+			if reservedPrefix(method) {
+				return Err("handler \"" + method + "\" of " + w.name + "." + ev + ": names starting with " + RESERVED_PREFIX +
+					" are for the generated code. Choose another name")
+			}
+			if !EXPORTED.matches(method) || KEYWORDS.contains(method) {
+				return Err("handler \"" + method + "\" of " + w.name + "." + ev +
+					" must start with a capital letter and contain only letters, digits and underscores")
+			}
+		}
+	}
+	checkMenu(d, seen)?
+	// Items are fields of GUI and handlers its methods: cgr does not allow both to have the same name.
+	for _, c := range d.commands() {
+		if seen.has(c.handler) {
+			return Err("handler \"" + c.handler + "\" of the menu command " + c.name + " has the name of an item. Choose another name")
+		}
+	}
+	for _, w := range d.widgets {
+		for ev, method := range w.events {
+			if seen.has(method) {
+				return Err("handler \"" + method + "\" of " + w.name + "." + ev + " has the name of an item. Choose another name")
+			}
+		}
+	}
+	for _, w := range d.widgets {
+		if (isDialog(w.kind) || w.kind == "Window") && w.parent != "" {
+			return Err(w.kind + " \"" + w.name + "\" is in \"" + w.parent + "\": a " + w.kind + " is always at the top of the design")
+		}
+		if w.parent == "" {
+			if w.kind == "Splitter" {
+				return Err(SPLITTER_PLACE + w.name + " is on the GUI itself")
+			}
+			if w.kind == "Page" {
+				return Err("\"" + w.name + "\" is on the GUI itself: a Page goes in a Pages container")
+			}
+			continue
+		}
+		p := d.find(w.parent) else {
+			return Err("control \"" + w.name + "\" is in \"" + w.parent + "\", which does not exist")
+		}
+		if !design.CONTAINERS.has(p.kind) {
+			return Err("control \"" + w.name + "\" is in \"" + p.name + "\", but a " + p.kind + " cannot contain controls")
+		}
+		if (w.kind == "Page") != (p.kind == "Pages") {
+			return Err("\"" + w.name + "\" is in \"" + p.name + "\": a Pages container holds Pages, and a Page goes in a Pages container")
+		}
+		if w.kind == "Splitter" && p.kind != "FlexBox" {
+			return Err(SPLITTER_PLACE + w.name + " is in " + p.kind + " " + p.name)
+		}
+		// Walk up to the GUI; more steps than controls means a loop.
+		steps := 0
+		a := w
+		for a.parent != "" {
+			steps++
+			if steps > d.widgets.len() {
+				return Err("control \"" + w.name + "\" contains itself")
+			}
+			next := d.find(a.parent) else {
+				break
+			}
+			a = next
+		}
+	}
+	return Ok(true)
+}
+
+// checkMenu checks the menu bar: menus at the top, commands with good names (not those of items, in seen, nor of each
+// other), handlers and shortcuts.
+private func checkMenu(d design.Design, seen map<string, bool>) Result<bool, string> {
+	for _, e := range d.menu {
+		if e.kind != "menu" {
+			return Err("the menu bar holds menus (File, Edit, ...), not a " + e.kind + ": put it in a menu")
+		}
+	}
+	keys := map<string, string>{}
+	for _, c := range d.commands() {
+		if !IDENT.matches(c.name) {
+			return Err("menu command name \"" + c.name + "\" must contain only letters, digits and underscores and not start with a digit")
+		}
+		checkItemName(c.name)?
+		if seen.has(c.name) {
+			return Err("menu command name \"" + c.name + "\" is used more than once (by an item or another command)")
+		}
+		seen[c.name] = true
+		if c.handler != "" {
+			if reservedPrefix(c.handler) {
+				return Err("handler \"" + c.handler + "\" of the menu command " + c.name + ": names starting with " + RESERVED_PREFIX +
+					" are for the generated code. Choose another name")
+			}
+			if !EXPORTED.matches(c.handler) || KEYWORDS.contains(c.handler) {
+				return Err("handler \"" + c.handler + "\" of the menu command " + c.name +
+					" must start with a capital letter and contain only letters, digits and underscores")
+			}
+		}
+		if c.shortcut != "" {
+			key := shortcutKey(c.shortcut) else {
+				return Err("shortcut \"" + c.shortcut + "\" of the menu command " + c.name + " is not a shortcut: write it as Ctrl+O, Ctrl+Shift+S, Alt+Enter or F5")
+			}
+			if keys.has(key) {
+				return Err("shortcut \"" + c.shortcut + "\" of the menu command " + c.name + " is also that of " + keys[key])
+			}
+			keys[key] = c.name
+		}
+	}
+	return Ok(true)
+}
+
+// KEY_NAMES are the keys of a shortcut that have a name (cgr_wv_parsekey in the runtime of cgr reads the same).
+const KEY_NAMES = []string{"enter", "return", "escape", "esc", "tab", "space", "backspace", "delete", "del", "insert", "home",
+	"end", "pageup", "pagedown", "up", "down", "left", "right", "plus"}
+
+// shortcutKey reads a shortcut ("Ctrl+Shift+S", "Alt+F4", "F5", "Ctrl++", "Ctrl+Plus"): modifiers and one key, as one
+// text that is the same for the same keys; None when it is not a shortcut. shortcutKey in frontend/src/menu.svelte.ts
+// does the same.
+func shortcutKey(s string) Option<string> {
+	ctrl := false
+	shift := false
+	alt := false
+	key := ""
+	var parts []string
+	rest := strings.trim(s)
+	for rest != "" {
+		i := strings.index(rest, "+")
+		if i == 0 {
+			// "Ctrl++": the key is +
+			parts.append("+")
+			rest = rest[1..]
+			if strings.hasPrefix(rest, "+") {
+				rest = rest[1..]
+			}
+			continue
+		}
+		if i < 0 {
+			parts.append(rest)
+			break
+		}
+		parts.append(rest[..i])
+		rest = rest[i + 1..]
+	}
+	for _, part := range parts {
+		p := strings.lower(strings.trim(part))
+		if p == "ctrl" || p == "control" || p == "cmd" || p == "cmdorctrl" {
+			ctrl = true
+		} else if p == "shift" {
+			shift = true
+		} else if p == "alt" || p == "option" {
+			alt = true
+		} else {
+			if key != "" || p == "" {
+				return None
+			}
+			if p == "plus" {
+				p = "+"
+			} else if p == "return" {
+				p = "enter"
+			} else if p == "esc" {
+				p = "escape"
+			} else if p == "del" {
+				p = "delete"
+			}
+			fkey := false
+			if p.len() >= 2 && p.len() <= 3 && p[..1] == "f" {
+				if n := strings.atoi(p[1..]) {
+					fkey = n >= 1 && n <= 24
+				}
+			}
+			if []byte(p).len() != 1 && !fkey && !KEY_NAMES.contains(p) {
+				return None
+			}
+			key = p
+		}
+	}
+	if key == "" {
+		return None
+	}
+	return Some(when(ctrl, "ctrl+") + when(shift, "shift+") + when(alt, "alt+") + key)
+}
+
+// generate gives the code for a design.
+func generate(d design.Design) Result<Output, string> {
+	return generateFor(d, false)
+}
+
+// generateFor gives the code for a design; with icon, attach gives the window the project's icon (appicon.png).
+func generateFor(d design.Design, icon bool) Result<Output, string> {
+	validate(d)?
+	return Ok(Output{
+		js:       generateJS(d),
+		css:      "/* Code generated by cgr GUI Designer. DO NOT EDIT. */\n" + embed.text("widgets.css") + css.themeCSS(d.theme) + css.fontsCSS(d.fonts) + printCSS(d),
+		gui:      generateGUI(d, icon),
+		handlers: d.handlers(),
+	})
+}
+
+// ---------- the page: gui.js ----------
+
+private func generateJS(d design.Design) string {
+	// Without a colour of its own the GUI has the theme's background.
+	color := "var(--wgd-background-primary)"
+	if d.gui.color != "" {
+		color = css.themeToken(d.gui.color).or(d.gui.color)
+	}
+	// The GUI fills the window, so its colour and items sized in % follow the window when it is resized. Its design
+	// size is the window's first size (WIDTH and HEIGHT in gui.cgr).
+	markup := "<div class=\"wf-gui\" data-theme=\"" + css.mode(d.theme) + "\"" + when(d.theme.mode == "system", " data-follow=\"system\"") + " aria-label=\"" + escape(d.gui.caption) +
+		"\" style=\"width:100%;height:100vh;overflow:auto;background:" + color + ";--wf-bg:" + color + "\">\n"
+	markup += controls(d, None, "  ")
+	markup += "</div>"
+	// The page of each Window (gui.js shows the one its address names: #wgd-window=Name).
+	markups := "{\n  '': " + jsTemplate(markup)
+	for _, w := range d.widgets {
+		if w.kind == "Window" {
+			markups += ",\n  " + w.name + ": " + jsTemplate(windowMarkup(d, w))
+		}
+	}
+	markups += ",\n}"
+	bindings := json.array()
+	for _, w := range d.widgets {
+		for ev, m := range w.events {
+			if m != "" {
+				bindings.add(json.array().add(json.str(w.name)).add(json.str(domEvent(w.kind, ev))).add(json.str(m)))
+			}
+		}
+	}
+	js := embed.text("templates/gui.js.txt")
+	js = strings.replace(js, "{{BINDINGS}}", bindings.encode())
+	js = strings.replace(js, "{{WIDGETS}}", strings.replace(embed.text("widgets.js"), "\nexport ", "\n"))
+	return strings.replace(js, "{{MARKUPS}}", markups)
+}
+
+// windowMarkup is the page of Window w: its items on a GUI of their own, which fills that window.
+private func windowMarkup(d design.Design, w design.Widget) string {
+	color := "var(--wgd-background-primary)"
+	if w.str("background") != "" {
+		color = css.themeToken(w.str("background")).or(w.str("background"))
+	}
+	style := "width:100%;height:100vh;overflow:auto;background:" + color + ";--wf-bg:" + color
+	if w.str("color") != "" {
+		style += ";color:" + css.themeToken(w.str("color")).or(w.str("color"))
+	}
+	out := "<div class=\"wf-gui wf-window\" data-window=\"" + w.name + "\" data-theme=\"" + css.mode(d.theme) + "\"" +
+		when(d.theme.mode == "system", " data-follow=\"system\"") + " aria-label=\"" + escape(w.str("caption")) + "\" style=\"" +
+		escape(style) + "\">\n"
+	return out + controls(d, Some(w), "  ") + "</div>"
+}
+
+// owners gives the items inside Windows as cgr map entries: item name: the name of its Window (also of the Window
+// itself). The other items are in the window of the GUI.
+private func owners(d design.Design) string {
+	out := ""
+	for _, w := range d.widgets {
+		top := w
+		steps := 0
+		for top.parent != "" && steps <= d.widgets.len() {
+			top = d.find(top.parent) else {
+				break
+			}
+			steps++
+		}
+		if top.kind == "Window" {
+			if out != "" {
+				out += ", "
+			}
+			out += "`" + w.name + "`: `" + top.name + "`"
+		}
+	}
+	return out
+}
+
+// windowColor is the colour behind the page of Window w (the window shows it before the page paints), as #rrggbb.
+private func windowColor(d design.Design, w design.Widget) string {
+	c := w.str("background")
+	if c == "" || css.isToken(c) {
+		group := "background"
+		key := "primary"
+		if p := css.tokenParts(c) {
+			group = p[0]
+			key = p[1]
+		}
+		return css.color(d.theme, css.mode(d.theme), group, key)
+	}
+	return hexColor(c)
+}
+
+// controls writes the items inside parent (None for the GUI) in document order, containers followed by their own
+// items.
+private func controls(d design.Design, parent Option<design.Widget>, indent string) string {
+	name := ""
+	if p := parent {
+		name = p.name
+	}
+	out := ""
+	for _, w := range d.widgets {
+		// (a Window has a page of its own: windowMarkup)
+		if w.parent != name || w.kind == "Window" {
+			continue
+		}
+		open := controlOpen(w, parent)
+		if p := parent {
+			if w.kind == "Page" && p.kind == "Pages" && activePage(d, p) != w.name {
+				open = strings.replace(open, "class=\"wf-ctl wf-pagepane", "class=\"wf-ctl wf-pagepane wf-off")
+			}
+		}
+		if w.kind == "Pages" {
+			open += pagesTabs(d, w)
+		}
+		if !design.CONTAINERS.has(w.kind) {
+			out += indent + open + "\n"
+			continue
+		}
+		end := "</div>"
+		if isDialog(w.kind) {
+			end = "</div></dialog>"
+		}
+		out += indent + open + "\n" + controls(d, Some(w), indent + "  ") + indent + end + "\n"
+	}
+	return out
+}
+
+// placement is the CSS that positions and sizes w inside parent (placement() in frontend/src/layout.ts).
+private func placement(w design.Widget, parent Option<design.Widget>) string {
+	if p := parent {
+		switch design.CONTAINERS.get(p.kind).or("") {
+		case "grid":
+			return "width:100%;height:" + design.css(w.height)
+		case "pages":
+			// A Page fills its Pages container below the tabs (placement in frontend/src/layout.ts).
+			return "left:0;top:36px;width:100%;height:calc(100% - 36px)"
+		case "flex":
+			if w.kind == "Splitter" {
+				return css.splitterPlacement(w, p)
+			}
+			return css.flexItemPlacement(w, p)
+		}
+	}
+	return "left:" + design.css(w.left) + ";top:" + design.css(w.top) + ";width:" + design.css(w.width) + ";height:" + design.css(w.height)
+}
+
+// containerStyle is the CSS that lays out the items of container w (containerStyle() in frontend/src/layout.ts).
+private func containerStyle(w design.Widget) string {
+	// Padding is a style property of every item, see css.lookStyle.
+	gap := css.cssGap(w.props.get("gap")).or("0px")
+	switch design.CONTAINERS.get(w.kind).or("") {
+	case "flex":
+		return css.flexContainerStyle(w, gap)
+	case "grid":
+		cols := w.num("columns", 2.0)
+		if cols > 24.0 {
+			cols = 24.0
+		}
+		if cols < 1.0 {
+			cols = 1.0
+		}
+		return ";grid-template-columns:repeat(" + strings.itoa(design.px(cols)) + ",minmax(0,1fr));gap:" + gap
+	}
+	return ""
+}
+
+const CLASSES = map<string, string>{
+	"Label":    "wf-label", "Button": "wf-button", "Edit": "wf-edit", "Memo": "wf-memo",
+	"CheckBox": "wf-check", "RadioButton": "wf-radio", "ComboBox": "wf-combo", "ListBox": "wf-list",
+	"GroupBox": "wf-group", "ProgressBar": "wf-progress", "Slider": "wf-slider", "Image": "wf-image",
+	"Panel":    "wf-panel", "FlexBox": "wf-flex", "GridBox": "wf-grid", "Splitter": "wf-splitter",
+	"Loading":  "wf-loading", "Indicator": "wf-indicator", "FileChooser": "wf-file", "Collapse": "wf-collapse",
+	"Pages":    "wf-pagebox", "Page": "wf-pagepane", "Card": "wf-card", "Accordion": "wf-accordion", "Toolbar": "wf-toolbar",
+}
+
+// printCSS hides the items whose Print property says so: "never" on paper, "only when printing" on the screen.
+func printCSS(d design.Design) string {
+	never := []string{}
+	only := []string{}
+	for _, w := range d.widgets {
+		sel := "[data-name=\"" + w.name + "\"]"
+		switch w.str("print") {
+		case "never":
+			never.append(sel)
+		case "only when printing":
+			only.append(sel)
+		}
+	}
+	out := ""
+	if never.len() > 0 || only.len() > 0 {
+		out = "\n/* Print property of the items. */\n"
+	}
+	if never.len() > 0 {
+		out += "@media print {\n  " + strings.join(never, ",\n  ") + " { display: none !important; }\n}\n"
+	}
+	if only.len() > 0 {
+		out += "@media screen {\n  " + strings.join(only, ",\n  ") + " { display: none !important; }\n}\n"
+	}
+	return out
+}
+
+// controlOpen gives the markup of w; for a container only the opening tag (its items and </div> follow).
+private func controlOpen(w design.Widget, parent Option<design.Widget>) string {
+	if isDialog(w.kind) {
+		return dialogOpen(w)
+	}
+	if sc := SCRIPTED.get(w.kind) {
+		return scriptedOpen(w, sc, parent)
+	}
+	style := placement(w, parent) + css.marginStyle(w) + containerStyle(w) + css.lookStyle(w)
+	if !w.boolean("visible", true) {
+		style += ";display:none"
+	}
+	class := CLASSES.get(w.kind).or("")
+	if w.kind == "Collapse" && !w.boolean("open", true) {
+		class += " wf-closed"
+	}
+	if p := parent {
+		if ordered(p) {
+			class += " wf-flow"
+		}
+	}
+	if w.kind == "Splitter" {
+		// In a row it is a vertical bar, in a column a horizontal one.
+		across := "v"
+		if p := parent {
+			if !css.flexRow(p) {
+				across = "h"
+			}
+		}
+		class += " wf-splitter-" + across
+	}
+	if w.kind != "GroupBox" && w.kind != "Indicator" && design.CONTAINERS.has(w.kind) && css.framed(w) {
+		class += " wf-bordered"
+	}
+	// Items without a disabled state of their own are greyed out, and containers also stop the items inside them
+	// from being used.
+	inert := ""
+	enabled := w.boolean("enabled", true)
+	if !enabled {
+		switch w.kind {
+		case "Label", "CheckBox", "RadioButton", "ProgressBar", "Image", "Splitter", "Loading", "FileChooser":
+			class += " wf-disabled"
+		case "GroupBox", "Panel", "FlexBox", "GridBox", "Indicator", "Collapse", "Pages", "Page", "Card", "Accordion", "Toolbar":
+			class += " wf-disabled"
+			inert = " inert"
+		}
+	}
+	common := "class=\"wf-ctl " + class + "\" data-name=\"" + w.name + "\" style=\"" + escape(style) + "\"" + inert
+	common += hintAttrs(w) + checkAttrs(w)
+	disabled := when(!enabled, " disabled")
+	caption := escape(w.str("caption"))
+	switch w.kind {
+	case "Label":
+		return "<div " + common + ">" + caption + "</div>"
+	case "Button":
+		closes := ""
+		if c := w.str("closes"); c != "" && DIALOG_RESULTS.contains(c) {
+			closes = " data-closes=\"" + c + "\""
+		}
+		return "<button type=\"button\" " + common + closes + when(w.boolean("check", false), " data-check") + disabled + ">" + caption + "</button>"
+	case "Edit":
+		kind := "text"
+		if w.boolean("password", false) {
+			kind = "password"
+		}
+		return "<input type=\"" + kind + "\" " + common + " value=\"" + escape(w.str("text")) + "\" placeholder=\"" +
+			escape(w.str("placeholder")) + "\"" + disabled + ">"
+	case "Memo":
+		return "<textarea " + common + " placeholder=\"" + escape(w.str("placeholder")) + "\"" + disabled + ">" + escape(w.str("text")) + "</textarea>"
+	case "CheckBox":
+		return "<label " + common + "><input type=\"checkbox\"" + when(w.boolean("checked", false), " checked") + disabled +
+			"><span>" + caption + "</span></label>"
+	case "RadioButton":
+		return "<label " + common + "><input type=\"radio\" name=\"" + escape(w.str("group")) + "\"" +
+			when(w.boolean("checked", false), " checked") + disabled + "><span>" + caption + "</span></label>"
+	case "ComboBox", "ListBox":
+		size := ""
+		if w.kind == "ListBox" {
+			size = " size=\"2\""
+		}
+		opts := ""
+		index := int(w.num("itemIndex", -1.0))
+		for i, item := range w.items() {
+			opts += "<option" + when(i == index, " selected") + ">" + escape(item) + "</option>"
+		}
+		return "<select " + common + size + disabled + ">" + opts + "</select>"
+	case "GroupBox":
+		return "<div " + common + "><span>" + caption + "</span>"
+	case "Panel", "FlexBox", "GridBox", "Page":
+		return "<div " + common + ">"
+	case "Pages":
+		return "<div " + common + ">"
+	case "ProgressBar":
+		return "<progress " + common + " value=\"" + design.numStr(w.num("value", 0.0)) + "\" max=\"" + design.numStr(w.num("max", 100.0)) + "\"></progress>"
+	case "Slider":
+		return "<input type=\"range\" " + common + " min=\"" + design.numStr(w.num("min", 0.0)) + "\" max=\"" +
+			design.numStr(w.num("max", 100.0)) + "\" value=\"" + design.numStr(w.num("value", 0.0)) + "\"" + disabled + ">"
+	case "Collapse":
+		return "<div " + common + "><button type=\"button\" class=\"wf-collapse-head\">" + caption + "<span class=\"wf-caret\"></span></button>"
+	case "Card":
+		return "<div " + common + ">" + cardHead(w)
+	case "Accordion", "Toolbar":
+		return "<div " + common + " role=\"" + when(w.kind == "Toolbar", "toolbar") + when(w.kind == "Accordion", "group") + "\"" +
+			when(w.kind == "Accordion" && w.boolean("multiple", false), " data-multiple") + ">"
+	case "FileChooser":
+		// gui.js shows the chosen files in the span; the button asks the program for its file dialog (GUI.browse).
+		placeholder := escape(w.str("placeholder"))
+		return "<div " + common + " data-mode=\"" + w.word("mode", FILE_MODES) + "\" data-placeholder=\"" + placeholder +
+			"\"><span class=\"wf-file-name wf-empty\">" + placeholder + "</span><button type=\"button\" class=\"wf-file-button\"" +
+			disabled + ">" + escape(w.str("button")) + "</button></div>"
+	case "Indicator":
+		// The badge is always there, so that setBadgeVisible can show it.
+		hidden := when(!w.boolean("badge", true), " style=\"display:none\"")
+		return "<div " + common + "><span class=\"" + css.badgeClass(w) + "\"" + hidden + ">" + escape(w.str("text")) + "</span>"
+	case "Loading":
+		// gui.js puts the animation in (LOADING).
+		return "<div " + common + " role=\"status\" data-kind=\"" + w.word("kind", css.LOADING_KINDS) + "\"></div>"
+	case "Splitter":
+		return "<div " + common + " data-min=\"" + design.numStr(w.num("min", 0.0)) + "\"></div>"
+	case "Image":
+		src := ""
+		if s := w.str("src"); s != "" {
+			src = " src=\"" + escape(s) + "\""
+		}
+		return "<img " + common + src + " alt=\"" + escape(w.str("alt")) + "\">"
+	}
+	return ""
+}
+
+// Scripted is a widget that gui.js draws with codegen/widgets.js: its class, and the properties that draw it.
+type Scripted struct {
+	class string
+	props []string
+}
+
+// SCRIPTED: the widgets of codegen/widgets.js (WIDGETS there: the same classes and properties).
+const SCRIPTED = map<string, Scripted>{
+	"Switch":         Scripted{class: "wf-switch", props: []string{"caption", "checked"}},
+	"NumberEdit":     Scripted{class: "wf-number", props: []string{"value", "min", "max", "step"}},
+	"DateEdit":       Scripted{class: "wf-date", props: []string{"mode", "value"}},
+	"DateRange":      Scripted{class: "wf-daterange", props: []string{"from", "to", "placeholder", "weekStart"}},
+	"Rating":         Scripted{class: "wf-rating", props: []string{"value", "max"}},
+	"PinInput":       Scripted{class: "wf-pin", props: []string{"length", "text", "password"}},
+	"Tabs":           Scripted{class: "wf-tabs", props: []string{"items", "itemIndex"}},
+	"Pagination":     Scripted{class: "wf-pages", props: []string{"pages", "page"}},
+	"MenuButton":     Scripted{class: "wf-menu", props: []string{"caption", "items", "itemIndex"}},
+	"Link":           Scripted{class: "wf-link", props: []string{"caption", "url"}},
+	"Badge":          Scripted{class: "wf-badge", props: []string{"caption", "variant", "look"}},
+	"Alert":          Scripted{class: "wf-alert", props: []string{"caption", "variant", "closable"}},
+	"Avatar":         Scripted{class: "wf-avatar", props: []string{"src", "text", "shape"}},
+	"Kbd":            Scripted{class: "wf-kbd", props: []string{"caption"}},
+	"Divider":        Scripted{class: "wf-divider", props: []string{"caption", "orientation"}},
+	"Stat":           Scripted{class: "wf-stat", props: []string{"caption", "text", "description"}},
+	"Status":         Scripted{class: "wf-status", props: []string{"caption", "variant", "pulse"}},
+	"Skeleton":       Scripted{class: "wf-skeleton", props: []string{"shape"}},
+	"RadialProgress": Scripted{class: "wf-radial", props: []string{"value", "max", "showText"}},
+	"Steps":          Scripted{class: "wf-steps", props: []string{"items", "current", "vertical"}},
+	"IconButton":     Scripted{class: "wf-iconbtn", props: []string{"icon", "caption", "toggle", "checked", "look"}},
+	"Autocomplete":   Scripted{class: "wf-auto", props: []string{"items", "text", "placeholder", "maxShown"}},
+	"ChipSet":        Scripted{class: "wf-chips", props: []string{"items", "placeholder", "editable", "variant"}},
+	"ColorPicker":    Scripted{class: "wf-colorpick", props: []string{"value"}},
+	"HtmlView":       Scripted{class: "wf-html", props: []string{"html"}},
+	"TreeView":       Scripted{class: "wf-tree", props: []string{"items", "itemIndex", "checkboxes", "ticked", "expanded", "icons"}},
+	"Chart":          Scripted{class: "wf-chart", props: []string{"kind", "labels", "series", "legend", "smooth"}},
+	"DataGrid":       Scripted{class: "wf-datagrid", props: []string{"columns", "rows", "itemIndex", "editable", "sortable", "filterable", "striped"}},
+	"Table":          Scripted{class: "wf-table", props: []string{"columns", "rows", "itemIndex", "striped"}},
+}
+
+// FILE_MODES: the file dialogs of a FileChooser, the default first (FILE_MODES in frontend/src/widgets.ts).
+const FILE_MODES = []string{"open", "openMany", "save", "folder"}
+
+// hasKind reports whether the design has an item of type kind.
+func hasKind(d design.Design, kind string) bool {
+	for _, w := range d.widgets {
+		if w.kind == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// scriptedOpen gives the markup of a widget that gui.js draws (codegen/widgets.js): an empty element with its
+// properties in data-props.
+private func scriptedOpen(w design.Widget, sc Scripted, parent Option<design.Widget>) string {
+	props := json.object()
+	for _, k := range sc.props {
+		v := w.props.get(k)
+		if !v.isNull() {
+			props.set(k, v)
+		}
+	}
+	style := placement(w, parent) + css.marginStyle(w) + css.lookStyle(w)
+	if !w.boolean("visible", true) {
+		style += ";display:none"
+	}
+	class := "wf-ctl " + sc.class
+	if p := parent {
+		if ordered(p) {
+			class += " wf-flow"
+		}
+	}
+	attrs := ""
+	if !w.boolean("enabled", true) {
+		// Greyed out, and what is in it cannot be used.
+		class += " wf-disabled"
+		attrs = " inert"
+	}
+	attrs += hintAttrs(w) + checkAttrs(w)
+	return "<div class=\"" + class + "\" data-name=\"" + w.name + "\" style=\"" + escape(style) + "\"" + attrs +
+		" data-widget=\"" + w.kind + "\" data-props=\"" + escape(props.encode()) + "\"></div>"
+}
+
+// ordered reports whether container p places its items in order (FlexBox, GridBox): they get the class wf-flow.
+private func ordered(p design.Widget) bool {
+	layout := design.CONTAINERS.get(p.kind).or("")
+	return layout == "flex" || layout == "grid"
+}
+
+// pagesOf gives the Pages of Pages container p, in order.
+private func pagesOf(d design.Design, p design.Widget) []design.Widget {
+	var out []design.Widget
+	for _, w := range d.widgets {
+		if w.parent == p.name && w.kind == "Page" {
+			out.append(w)
+		}
+	}
+	return out
+}
+
+// activePage is the name of the page Pages container p starts with (its Page property), "" when it has none.
+private func activePage(d design.Design, p design.Widget) string {
+	pages := pagesOf(d, p)
+	if pages.len() == 0 {
+		return ""
+	}
+	i := int(p.num("itemIndex", 0.0))
+	if i < 0 || i >= pages.len() {
+		i = 0
+	}
+	return pages[i].name
+}
+
+// pagesTabs gives the tabs of Pages container p: a button per page, with its caption (gui.js switches the pages).
+private func pagesTabs(d design.Design, p design.Widget) string {
+	active := activePage(d, p)
+	out := "<div class=\"wf-tabs wf-pages-tabs\" role=\"tablist\">"
+	for _, pg := range pagesOf(d, p) {
+		on := when(pg.name == active, " wf-on")
+		hidden := when(!pg.boolean("visible", true), " style=\"display:none\"")
+		out += "<button type=\"button\" role=\"tab\" class=\"wf-tab" + on + "\" data-page=\"" + pg.name + "\"" + hidden + ">" +
+			escape(pg.str("caption")) + "</button>"
+	}
+	return out + "</div>"
+}
+
+// DIALOG_RESULTS: what a Button in a Dialog can close it with (DIALOG_RESULTS in frontend/src/widgets.ts).
+const DIALOG_RESULTS = []string{"ok", "cancel", "yes", "no", "close"}
+
+// dialogOpen gives the start of the markup of Dialog w: a <dialog> with a title bar, and the body its items go in
+// (which controls closes with </div></dialog>). gui.js opens it with showModal().
+private func dialogOpen(w design.Widget) string {
+	style := "width:" + design.css(w.width) + css.lookStyle(w)
+	attrs := ""
+	x := ""
+	if w.boolean("closable", true) {
+		x = "<button type=\"button\" class=\"wf-dialog-x\" aria-label=\"Close\">&times;</button>"
+	} else {
+		attrs += " data-closable=\"false\""
+	}
+	if !w.boolean("enabled", true) {
+		attrs += " inert"
+	}
+	attrs += hintAttrs(w)
+	class := "wf-dialog"
+	if w.kind == "Drawer" {
+		class += " wf-drawer"
+		if w.str("side") == "right" {
+			class += " wf-right"
+		}
+	}
+	return "<dialog class=\"" + class + "\" data-name=\"" + w.name + "\" tabindex=\"-1\" style=\"" + escape(style) + "\"" + attrs +
+		"><div class=\"wf-dialog-title\"><span>" + escape(w.str("caption")) + "</span>" + x +
+		"</div><div class=\"wf-dialog-body\" style=\"height:" + design.css(w.height) + "\">"
+}
+
+// hintAttrs gives the tooltip of an item (Hint) and where it shows (Hint place), for wireHints in widgets.js.
+private func hintAttrs(w design.Widget) string {
+	hint := w.str("hint")
+	if hint == "" {
+		return ""
+	}
+	out := " data-hint=\"" + escape(hint) + "\""
+	place := w.str("hintPlace")
+	if HINT_PLACES.contains(place) && place != "top" {
+		out += " data-hint-place=\"" + place + "\""
+	}
+	return out
+}
+
+// CHECKS: the input checks each item type has (CHECK_PROPS in frontend/src/widgets.ts; checkProblem in widgets.js).
+const CHECKS = map<string, []string>{
+	"Edit":         []string{"required", "minLength", "maxLength", "pattern"},
+	"Memo":         []string{"required", "minLength", "maxLength"},
+	"ListBox":      []string{"required"},
+	"CheckBox":     []string{"required"},
+	"Switch":       []string{"required"},
+	"DateEdit":     []string{"required"},
+	"DateRange":    []string{"required"},
+	"PinInput":     []string{"required"},
+	"Autocomplete": []string{"required"},
+	"FileChooser":  []string{"required"},
+}
+
+// checkAttrs gives the input checks of an item (Required, Min length, Max length, Pattern, and the Message when one
+// is not right), for wireChecks in widgets.js.
+func checkAttrs(w design.Widget) string {
+	checks := CHECKS.get(w.kind) else {
+		return ""
+	}
+	out := when(w.boolean("required", false), " data-required")
+	if checks.contains("minLength") && int(w.num("minLength", 0.0)) > 0 {
+		out += " data-min-length=\"" + strings.itoa(int(w.num("minLength", 0.0))) + "\""
+	}
+	if checks.contains("maxLength") && int(w.num("maxLength", 0.0)) > 0 {
+		// (the field takes no more than that either)
+		n := strings.itoa(int(w.num("maxLength", 0.0)))
+		out += " data-max-length=\"" + n + "\" maxlength=\"" + n + "\""
+	}
+	if checks.contains("pattern") && w.str("pattern") != "" {
+		out += " data-pattern=\"" + escape(w.str("pattern")) + "\""
+	}
+	if out != "" && w.str("checkMessage") != "" {
+		out += " data-check-message=\"" + escape(w.str("checkMessage")) + "\""
+	}
+	return out
+}
+
+// HINT_PLACES are where a tooltip can show (HINT_PLACES in frontend/src/widgets.ts).
+const HINT_PLACES = []string{"top", "bottom", "left", "right"}
+
+// cardHead is the header of a Card: its avatar (initials), title and subtitle (cardHead in frontend/src/WidgetView.svelte).
+func cardHead(w design.Widget) string {
+	out := "<div class=\"wf-card-head\">"
+	if a := w.str("avatar"); a != "" {
+		out += "<span class=\"wf-card-avatar\">" + escape(a) + "</span>"
+	}
+	out += "<div class=\"wf-card-titles\"><div class=\"wf-card-title\">" + escape(w.str("caption")) + "</div>"
+	if sub := w.str("subtitle"); sub != "" {
+		out += "<div class=\"wf-card-subtitle\">" + escape(sub) + "</div>"
+	}
+	return out + "</div></div>"
+}
+
+// isDialog reports whether items of kind are shown over the GUI as a <dialog>: a Dialog or a Drawer.
+func isDialog(kind string) bool {
+	return kind == "Dialog" || kind == "Drawer"
+}
+
+private func domEvent(kind, event string) string {
+	if event == "OnType" {
+		return "type"
+	}
+	if event == "OnClick" {
+		return "click"
+	}
+	if event == "OnClose" {
+		return "close"
+	}
+	if event == "OnEdit" {
+		return "edit"
+	}
+	if event == "OnCheck" {
+		return "check"
+	}
+	if event == "OnSelect" {
+		return "wfselect"
+	}
+	switch kind {
+	case "Edit", "Memo", "Slider":
+		return "input"
+	}
+	return "change"
+}
+
+private func when(on bool, s string) string {
+	if on {
+		return s
+	}
+	return ""
+}
+
+// escape escapes text for HTML, as Go's html.EscapeString.
+func escape(s string) string {
+	s = strings.replace(s, "&", "&amp;")
+	s = strings.replace(s, "'", "&#39;")
+	s = strings.replace(s, "<", "&lt;")
+	s = strings.replace(s, ">", "&gt;")
+	return strings.replace(s, "\"", "&#34;")
+}
+
+// jsTemplate quotes s as a JavaScript template literal.
+private func jsTemplate(s string) string {
+	s = strings.replace(s, "\\", "\\\\")
+	s = strings.replace(s, "`", "\\`")
+	return "`" + strings.replace(s, "${", "\\${") + "`"
+}
+
+// ---------- the program: gui/gui.cgr ----------
+
+// Setter is a method of an item that changes one property while the app runs, and its getter.
+type Setter struct {
+	method string // setText
+	prop   string // the property, as in the design and in gui.js
+	param  string
+	kind   string // the cgr type of the parameter
+	doc    string // completes "<method> ..."
+}
+
+private func setter(method, prop, param, kind, doc string) Setter {
+	return Setter{method: method, prop: prop, param: param, kind: kind, doc: doc}
+}
+
+// COMMON_SETTERS work on every item.
+const COMMON_SETTERS = []Setter{
+	setter("setEnabled", "enabled", "enabled", "bool", "makes the item usable (true) or greys it out (false)"),
+	setter("setVisible", "visible", "visible", "bool", "shows (true) or hides (false) the item"),
+	setter("setHint", "hint", "hint", "string", "sets the tooltip shown when the pointer rests on the item"),
+}
+
+const SET_CAPTION = setter("setCaption", "caption", "caption", "string", "sets the text the item shows")
+const SET_TEXT = setter("setText", "text", "text", "string", "sets the text in the field")
+const SET_PLACEHOLDER = setter("setPlaceholder", "placeholder", "placeholder", "string", "sets the grey text shown while the field is empty")
+const SET_CHECKED = setter("setChecked", "checked", "checked", "bool", "ticks (true) or clears (false) the item")
+const SET_ITEMS = setter("setItems", "items", "items", "[]string", "replaces the entries of the list")
+const SET_ITEM_INDEX = setter("setItemIndex", "itemIndex", "index", "int", "selects the entry at index (0 is the first, -1 selects none)")
+const SET_VALUE = setter("setValue", "value", "value", "float", "sets the current value")
+const SET_MIN = setter("setMin", "min", "min", "float", "sets the lowest value")
+const SET_VARIANT = setter("setVariant", "variant", "variant", "string", "sets the colour: \"primary\", \"success\", \"warning\", \"error\", \"info\", ...")
+const SET_MAX = setter("setMax", "max", "max", "float", "sets the highest value")
+const SET_REQUIRED = setter("setRequired", "required", "required", "bool", "makes the item one that must be filled in (true) or not (false), as Required in the designer")
+
+// ItemType is an item type with its own setters.
+type ItemType struct {
+	kind    string
+	setters []Setter
+}
+
+// ITEM_TYPES lists the item types in a fixed order.
+const ITEM_TYPES = []ItemType{
+	ItemType{kind: "Label", setters: []Setter{SET_CAPTION}},
+	ItemType{kind: "Button", setters: []Setter{SET_CAPTION}},
+	ItemType{kind: "Edit", setters: []Setter{SET_TEXT, SET_PLACEHOLDER,
+		setter("setPassword", "password", "password", "bool", "hides the typed text (true) or shows it (false)"), SET_REQUIRED}},
+	ItemType{kind: "Memo", setters: []Setter{SET_TEXT, SET_PLACEHOLDER, SET_REQUIRED}},
+	ItemType{kind: "CheckBox", setters: []Setter{SET_CAPTION, SET_CHECKED, SET_REQUIRED}},
+	ItemType{kind: "RadioButton", setters: []Setter{SET_CAPTION, SET_CHECKED}},
+	ItemType{kind: "ComboBox", setters: []Setter{SET_ITEMS, SET_ITEM_INDEX}},
+	ItemType{kind: "ListBox", setters: []Setter{SET_ITEMS, SET_ITEM_INDEX, SET_REQUIRED}},
+	ItemType{kind: "GroupBox", setters: []Setter{SET_CAPTION}},
+	ItemType{kind: "Panel", setters: []Setter{}},
+	ItemType{kind: "FlexBox", setters: []Setter{}},
+	ItemType{kind: "GridBox", setters: []Setter{}},
+	ItemType{kind: "ProgressBar", setters: []Setter{SET_VALUE, SET_MAX}},
+	ItemType{kind: "Slider", setters: []Setter{SET_VALUE, SET_MIN, SET_MAX}},
+	ItemType{kind: "Splitter", setters: []Setter{}},
+	ItemType{kind: "Dialog", setters: []Setter{SET_CAPTION}},
+	ItemType{kind: "FileChooser", setters: []Setter{
+		setter("setFiles", "files", "files", "[]string", "sets the chosen files (paths with /; an empty list: none)"), SET_PLACEHOLDER, SET_REQUIRED}},
+	// as in FlyonUI: input
+	ItemType{kind: "Switch", setters: []Setter{SET_CAPTION, SET_CHECKED, SET_REQUIRED}},
+	ItemType{kind: "NumberEdit", setters: []Setter{SET_VALUE, SET_MIN, SET_MAX,
+		setter("setStep", "step", "step", "float", "sets how much the buttons add or take away")}},
+	ItemType{kind: "DateEdit", setters: []Setter{
+		setter("setValue", "value", "value", "string", "sets the date or time, as \"2026-11-25\", \"14:30\" or \"2026-11-25T14:30\" (\"\": none)"), SET_REQUIRED}},
+	ItemType{kind: "DateRange", setters: []Setter{
+		setter("setFrom", "from", "from", "string", "sets the first day of the range, as \"2026-11-25\" (\"\": none)"),
+		setter("setTo", "to", "to", "string", "sets the last day of the range, as \"2026-12-02\" (\"\": none)"), SET_PLACEHOLDER, SET_REQUIRED}},
+	ItemType{kind: "Rating", setters: []Setter{setter("setValue", "value", "value", "int", "sets the number of stars given"),
+		setter("setMax", "max", "max", "int", "sets the number of stars")}},
+	ItemType{kind: "PinInput", setters: []Setter{setter("setText", "text", "text", "string", "sets the code in the boxes"), SET_REQUIRED}},
+	ItemType{kind: "Tabs", setters: []Setter{SET_ITEMS, SET_ITEM_INDEX}},
+	ItemType{kind: "Pagination", setters: []Setter{setter("setPage", "page", "page", "int", "sets the current page (1 is the first)"),
+		setter("setPages", "pages", "pages", "int", "sets the number of pages")}},
+	ItemType{kind: "MenuButton", setters: []Setter{SET_CAPTION, SET_ITEMS, SET_ITEM_INDEX}},
+	ItemType{kind: "Link", setters: []Setter{SET_CAPTION,
+		setter("setUrl", "url", "url", "string", "sets the address it opens in the browser (https://..., mailto:...; \"\": none)")}},
+	// display
+	ItemType{kind: "Badge", setters: []Setter{SET_CAPTION, SET_VARIANT}},
+	ItemType{kind: "Alert", setters: []Setter{SET_CAPTION, SET_VARIANT}},
+	ItemType{kind: "Avatar", setters: []Setter{
+		setter("setSrc", "src", "src", "string", "sets the address of the picture (\"\": the text instead)"),
+		setter("setText", "text", "text", "string", "sets the text shown without a picture, such as initials")}},
+	ItemType{kind: "Kbd", setters: []Setter{SET_CAPTION}},
+	ItemType{kind: "Divider", setters: []Setter{SET_CAPTION}},
+	ItemType{kind: "Stat", setters: []Setter{SET_CAPTION, setter("setText", "text", "text", "string", "sets the value shown large"),
+		setter("setDescription", "description", "description", "string", "sets the text below the value")}},
+	ItemType{kind: "Status", setters: []Setter{SET_CAPTION, SET_VARIANT}},
+	ItemType{kind: "Skeleton", setters: []Setter{}},
+	ItemType{kind: "RadialProgress", setters: []Setter{SET_VALUE, SET_MAX}},
+	ItemType{kind: "Steps", setters: []Setter{SET_ITEMS,
+		setter("setCurrent", "current", "current", "int", "sets the current step (0 is the first; the ones before it are done)")}},
+	ItemType{kind: "IconButton", setters: []Setter{
+		setter("setIcon", "icon", "icon", "string", "sets the icon by its name (\"save\", \"print\", ...; see ICON_NAMES in the designer manual)"),
+		SET_CAPTION, SET_CHECKED}},
+	ItemType{kind: "Autocomplete", setters: []Setter{
+		setter("setItems", "items", "items", "[]string", "replaces the items it suggests from (in an OnType handler: those that fit what is typed)"),
+		setter("setText", "text", "text", "string", "sets the text in the field"), SET_PLACEHOLDER, SET_REQUIRED}},
+	ItemType{kind: "ChipSet", setters: []Setter{
+		setter("setItems", "items", "items", "[]string", "replaces the chips"),
+		setter("setEditable", "editable", "editable", "bool", "lets the user remove and add chips (true) or not (false)")}},
+	ItemType{kind: "ColorPicker", setters: []Setter{
+		setter("setValue", "value", "value", "string", "sets the colour, as #rrggbb")}},
+	ItemType{kind: "HtmlView", setters: []Setter{
+		setter("setHtml", "html", "html", "string", "shows this HTML (scripts and event handlers are left out; links open in the browser)")}},
+	ItemType{kind: "Card", setters: []Setter{
+		setter("setCaption", "caption", "caption", "string", "sets the title of the card"),
+		setter("setSubtitle", "subtitle", "subtitle", "string", "sets the line under the title (\"\": none)")}},
+	ItemType{kind: "Accordion", setters: []Setter{}},
+	ItemType{kind: "Toolbar", setters: []Setter{}},
+	ItemType{kind: "Drawer", setters: []Setter{SET_CAPTION}},
+	ItemType{kind: "Window", setters: []Setter{setter("setCaption", "caption", "caption", "string", "sets the title of the window")}},
+	ItemType{kind: "TreeView", setters: []Setter{
+		setter("setItems", "items", "items", "[]string", "replaces the items, one per entry; two spaces before an item per level put it under the item above it"),
+		setter("setItemIndex", "itemIndex", "index", "int", "selects the item at index in getItems (0 is the first, -1 selects none)"),
+		setter("setTicked", "ticked", "paths", "[]string", "ticks the items with these paths (\"Documents/Reports\"; a ticked branch ticks all below it)"),
+		setter("setCheckboxes", "checkboxes", "checkboxes", "bool", "shows (true) or hides (false) a tick box before every item"),
+		setter("setExpanded", "expanded", "expanded", "bool", "opens (true) or closes (false) all branches"),
+		setter("setIcons", "icons", "icons", "bool", "shows (true) or hides (false) a folder or file icon before every item")}},
+	ItemType{kind: "Chart", setters: []Setter{
+		setter("setKind", "kind", "kind", "string", "sets the kind of chart: line, bar, stackedBar, pie, donut, timeSeries, heatMap, radar, rose, scatter or sankey"),
+		setter("setLabels", "labels", "labels", "[]string", "replaces the labels: along the x axis, of the slices of a pie or donut, or of the columns of a heat map"),
+		setter("setSeries", "series", "series", "[]string", "replaces the series, a line each: \"Sales | 12, 19, 15\" (setValues is easier)"),
+		setter("setLegend", "legend", "legend", "bool", "shows (true) or hides (false) the legend"),
+		setter("setSmooth", "smooth", "smooth", "bool", "draws the lines of a line chart or time series as curves (true) or straight (false)")}},
+	ItemType{kind: "DataGrid", setters: []Setter{
+		setter("setColumns", "columns", "columns", "[]string", "replaces the columns: a title each, with its type and flags after | (\"Age | number\", \"Id | number, readonly\")"),
+		setter("setRows", "rows", "rows", "[][]string", "replaces the rows: a list of cells per row"), SET_ITEM_INDEX,
+		setter("setEditable", "editable", "editable", "bool", "lets the user change the cells (true) or not (false)"),
+		setter("setSortable", "sortable", "sortable", "bool", "lets the user sort by clicking a column header (true) or not (false)"),
+		setter("setFilterable", "filterable", "filterable", "bool", "shows (true) or hides (false) the filter fields under the headers")}},
+	ItemType{kind: "Table", setters: []Setter{setter("setColumns", "columns", "columns", "[]string", "replaces the column headers"),
+		setter("setRows", "rows", "rows", "[][]string", "replaces the rows: a list of cells per row"), SET_ITEM_INDEX}},
+	ItemType{kind: "Pages", setters: []Setter{
+		setter("setItemIndex", "itemIndex", "index", "int", "shows the page at index (0 is the first)")}},
+	ItemType{kind: "Page", setters: []Setter{setter("setCaption", "caption", "caption", "string", "sets the text of its tab")}},
+	ItemType{kind: "Collapse", setters: []Setter{SET_CAPTION, setter("setOpen", "open", "open", "bool", "opens (true) or closes (false) it")}},
+	ItemType{kind: "Loading", setters: []Setter{
+		setter("setKind", "kind", "kind", "string", "sets the animation: \"spinner\", \"dots\", \"ring\", \"ball\", \"bars\" or \"infinity\"")}},
+	ItemType{kind: "Indicator", setters: []Setter{
+		setter("setText", "text", "text", "string", "sets the text of the badge, such as a count (\"\": a dot)"),
+		setter("setBadgeVisible", "badge", "visible", "bool", "shows (true) or hides (false) the badge")}},
+	ItemType{kind: "Image", setters: []Setter{
+		setter("setSrc", "src", "src", "string", "sets the address of the picture, for example a file in frontend/src/assets or a data: URL"),
+		setter("setAlt", "alt", "alt", "string", "sets the text that describes the picture")}},
+}
+
+// settersOf gives the setters of an item type besides the common ones.
+func settersOf(kind string) []Setter {
+	for _, t := range ITEM_TYPES {
+		if t.kind == kind {
+			return t.setters
+		}
+	}
+	return []Setter{}
+}
+
+// getterName is the getter that goes with a setter: setText, getText.
+func getterName(s Setter) string {
+	return "get" + s.method[3..]
+}
+
+// startValues are the values of an item's properties as the page starts with them: what the design says, as the
+// browser shows it.
+func startValues(w design.Widget) json.Value {
+	v := map<string, json.Value>{
+		"enabled":     json.boolean(w.boolean("enabled", true)), "visible": json.boolean(w.boolean("visible", true)),
+		"hint":        json.str(w.str("hint")), "caption": json.str(w.str("caption")), "text": json.str(w.str("text")),
+		"placeholder": json.str(w.str("placeholder")), "password": json.boolean(w.boolean("password", false)),
+		"checked":     json.boolean(w.boolean("checked", false)), "src": json.str(w.str("src")), "alt": json.str(w.str("alt")),
+	}
+	v["kind"] = json.str(w.word("kind", css.LOADING_KINDS))
+	v["badge"] = json.boolean(w.boolean("badge", true))
+	items := w.items()
+	index := int(w.num("itemIndex", -1.0))
+	if index >= items.len() || index < -1 {
+		index = -1
+	}
+	// A drop-down list without a choice shows its first entry.
+	if w.kind == "ComboBox" && index < 0 && items.len() > 0 {
+		index = 0
+	}
+	list := json.array()
+	for _, s := range items {
+		list.add(json.str(s))
+	}
+	v["items"] = list
+	v["itemIndex"] = json.number(float(index))
+	if w.kind == "Slider" {
+		lo := w.num("min", 0.0)
+		hi := w.num("max", 100.0)
+		v["min"] = json.number(lo)
+		v["max"] = json.number(hi)
+		v["value"] = json.number(clampSlider(w.num("value", 0.0), lo, hi))
+	} else if w.kind == "ProgressBar" {
+		hi := w.num("max", 100.0)
+		v["max"] = json.number(hi)
+		v["value"] = json.number(clamp(w.num("value", 0.0), 0.0, hi))
+	}
+	out := json.object()
+	if w.kind == "FileChooser" {
+		out.set("mode", json.str(w.word("mode", FILE_MODES)))
+		out.set("filter", json.str(w.str("filter")))
+		out.set("title", json.str(w.str("title")))
+	}
+	v["files"] = json.array()
+	if isDialog(w.kind) {
+		out.set("open", json.boolean(false))
+		out.set("result", json.str(""))
+	}
+	for _, s := range COMMON_SETTERS {
+		out.set(s.prop, v[s.prop])
+	}
+	for _, s := range settersOf(w.kind) {
+		// The widgets drawn by script read their properties as they are in the design.
+		if v.has(s.prop) && !SCRIPTED.has(w.kind) && w.kind != "Pages" {
+			out.set(s.prop, v[s.prop])
+			continue
+		}
+		out.set(s.prop, designValue(w, s))
+	}
+	if w.kind == "Collapse" {
+		out.set("open", json.boolean(w.boolean("open", true)))
+	}
+	return out
+}
+
+// designValue gives a property of the newer item types as the design has it, as the type of its setter.
+private func designValue(w design.Widget, s Setter) json.Value {
+	switch s.kind {
+	case "bool":
+		return json.boolean(w.boolean(s.prop, false))
+	case "int":
+		return json.number(float(int(w.num(s.prop, 0.0))))
+	case "float":
+		return json.number(w.num(s.prop, 0.0))
+	case "[]string":
+		out := json.array()
+		if w.kind == "TreeView" && s.prop == "items" {
+			// (the indentation is the tree)
+			for _, line := range strings.lines(w.str(s.prop)) {
+				if strings.trim(line) != "" {
+					out.add(json.str(strings.trimRight(line)))
+				}
+			}
+			return out
+		}
+		for _, line := range strings.lines(w.str(s.prop)) {
+			if t := strings.trim(line); t != "" {
+				out.add(json.str(t))
+			}
+		}
+		return out
+	case "[][]string":
+		rows := json.array()
+		for _, line := range strings.lines(w.str(s.prop)) {
+			if strings.trim(line) == "" {
+				continue
+			}
+			row := json.array()
+			for _, cell := range strings.split(line, "|") {
+				row.add(json.str(strings.trim(cell)))
+			}
+			rows.add(row)
+		}
+		return rows
+	}
+	return json.str(w.str(s.prop))
+}
+
+// clampSlider is what a range input does with a value: whole steps from min, within min and max. gui.cgr has the
+// same function.
+func clampSlider(v, lo, hi float) float {
+	if hi < lo {
+		hi = lo
+	}
+	return clamp(lo + math.round(v - lo), lo, hi)
+}
+
+private func clamp(v, lo, hi float) float {
+	if v > hi {
+		v = hi
+	}
+	if v < lo {
+		v = lo
+	}
+	return v
+}
+
+// cgrString writes s as a cgr string literal: between backquotes when it can (never translated), else with escapes.
+func cgrString(s string, fixed bool) string {
+	if fixed && !strings.contains(s, "`") && !strings.contains(s, "\n") && !strings.contains(s, "\r") {
+		return "`" + s + "`"
+	}
+	s = strings.replace(s, "\\", "\\\\")
+	s = strings.replace(s, "\"", "\\\"")
+	s = strings.replace(s, "\n", "\\n")
+	s = strings.replace(s, "\r", "\\r")
+	s = strings.replace(s, "\t", "\\t")
+	return "\"" + strings.replace(s, "\0", "\\0") + "\""
+}
+
+// padded writes names in a column of the width of the longest, as cgrc fmt aligns fields.
+private func pad(s string, width int) string {
+	return s + strings.repeat(" ", width - s.len())
+}
+
+private func widest(names []string, extra int) int {
+	n := 0
+	for _, s := range names {
+		n = math.max(n, s.len() + extra)
+	}
+	return n
+}
+
+// generateGUI writes gui.cgr: the constants for the window, Handlers, GUI with its items, new and attach, the copy of
+// the state, and the item types with their setters and getters.
+private func generateGUI(d design.Design, icon bool) string {
+	// The window behind the GUI: its own colour, else the theme's background.
+	bg := d.gui.color
+	if bg == "" || css.isToken(bg) {
+		group := "background"
+		key := "primary"
+		if p := css.tokenParts(d.gui.color) {
+			group = p[0]
+			key = p[1]
+		}
+		bg = css.color(d.theme, css.mode(d.theme), group, key)
+	}
+	handlers := d.handlers()
+	out := "// Code generated by cgr GUI Designer. DO NOT EDIT.\n// Change the GUI in the designer and save again instead.\n\n"
+	out += "// gui: the GUI designed in cgr GUI Designer. This file has the type GUI with its items, new and attach;\n"
+	out += "// handlers.cgr, next to it in the same module, has the event handlers.\n\n"
+	out += "// The caption and size of the GUI, and its colour, for the window that shows it.\n"
+	out += "const TITLE = " + cgrString(d.gui.caption, false) + "\n"
+	out += "const WIDTH = " + strings.itoa(design.px(d.gui.width)) + "\n"
+	out += "const HEIGHT = " + strings.itoa(design.px(d.gui.height)) + "\n"
+	out += "const BACKGROUND = \"" + hexColor(bg) + "\"\n\n"
+	out += "// GUI receives the events of the GUI (its handlers are in handlers.cgr) and gives access to its items through\n"
+	out += "// its fields, for example:\n//\n//\tg.Button1.setEnabled(false)\n//\tname := g.Edit1.getText()\n//\n"
+	out += "// app is the App of handlers.cgr: what the program keeps between events.\ntype GUI struct {\n"
+	var fields []string
+	fields.append("wgd_state")
+	fields.append("app")
+	for _, w := range d.widgets {
+		fields.append(w.name)
+	}
+	commands := d.commands()
+	for _, c := range commands {
+		fields.append(c.name)
+	}
+	width := widest(fields, 0)
+	out += "\t" + pad("wgd_state", width) + " State\n"
+	out += "\t" + pad("app", width) + " App\n"
+	for _, w := range d.widgets {
+		out += "\t" + pad(w.name, width) + " " + w.kind + "\n"
+	}
+	for _, c := range commands {
+		out += "\t" + pad(c.name, width) + " MenuCommand\n"
+	}
+	out += "}\n\n"
+
+	start := json.object()
+	kinds := ""
+	groups := ""
+	for i, w := range d.widgets {
+		start.set(w.name, startValues(w))
+		if i > 0 {
+			kinds += ", "
+		}
+		kinds += "`" + w.name + "`: `" + w.kind + "`"
+		if w.kind == "RadioButton" && w.str("group") != "" {
+			if groups != "" {
+				groups += ", "
+			}
+			groups += "`" + w.name + "`: " + cgrString(w.str("group"), true)
+		}
+	}
+	for _, w := range d.widgets {
+		if w.kind == "Window" {
+			// what showWindow opens it with
+			start.get(w.name).set("width", json.integer(design.px(strings.atof(strings.trimSuffix(w.width, "px")).or(400.0))))
+			start.get(w.name).set("height", json.integer(design.px(strings.atof(strings.trimSuffix(w.height, "px")).or(300.0))))
+			start.get(w.name).set("fixedSize", json.boolean(w.boolean("fixedSize", false)))
+			start.get(w.name).set("background", json.str(windowColor(d, w)))
+		}
+	}
+	for _, c := range commands {
+		start.set(c.name, json.object().set("enabled", json.boolean(c.enabled)).set("caption", json.str(c.caption)))
+		if kinds != "" {
+			kinds += ", "
+		}
+		kinds += "`" + c.name + "`: `MenuCommand`"
+	}
+	out += "// new creates the GUI and its items, with the values of the design, and with app as its App.\nfunc new(app App) GUI {\n"
+	out += "\ts := newState(" + cgrString(start.encode(), true) + ",\n"
+	out += "\t\tmap<string, string>{" + kinds + "},\n"
+	out += "\t\tmap<string, string>{" + groups + "},\n"
+	out += "\t\t`" + css.themeSetting(d.theme) + "`,\n"
+	out += "\t\tmap<string, string>{" + owners(d) + "})\n"
+	out += "\treturn GUI{\n"
+	width = widest(fields, 1)
+	out += "\t\t" + pad("wgd_state:", width) + " s,\n"
+	out += "\t\t" + pad("app:", width) + " app,\n"
+	for _, w := range d.widgets {
+		out += "\t\t" + pad(w.name + ":", width) + " " + w.kind + "{wgd_s: s, wgd_name: `" + w.name + "`},\n"
+	}
+	for _, c := range commands {
+		out += "\t\t" + pad(c.name + ":", width) + " MenuCommand{wgd_s: s, wgd_name: `" + c.name + "`},\n"
+	}
+	out += "\t}\n}\n\n"
+	out += textsFunc(d) + menuFunc(d)
+
+	out += "// attach shows the GUI in window w (frontend/src/gui.js asks for it) and runs its handlers for the events. Items\n"
+	out += "// can only change once the GUI is attached.\n"
+	out += "func (g GUI) attach(w webview.Window) Result<bool, string> {\n"
+	out += "\tg.wgd_state.attach(w)\n"
+	if hasKind(d, "Window") {
+		out += "\t// The Windows of the design: show() opens one, wired as this window; OnClose runs when the user closes it.\n"
+		out += "\tg.wgd_state.wire = func(win webview.Window) Result<bool, string> {\n\t\treturn g.wgd_wire(win)\n\t}\n"
+		out += "\tg.wgd_state.onClosed = func(name string) Result<bool, string> {\n"
+		out += "\t\tvalues := g.wgd_state.values()\n\t\tswitch name {\n"
+		for _, w := range d.widgets {
+			if w.kind == "Window" && w.events.get("OnClose").or("") != "" {
+				out += "\t\tcase `" + w.name + "`:\n\t\t\treturn g." + w.events["OnClose"] + "(values)\n"
+			}
+		}
+		out += "\t\t}\n\t\treturn Ok(true)\n\t}\n"
+	}
+	out += "\t// The texts in the language of the user (translations/<language>.txt): in the window title and the page.\n"
+	out += "\tg.wgd_state.useTexts(wgd_texts())\n"
+	if d.menu.len() > 0 {
+		out += "\t// The menu bar: its commands run their handlers.\n"
+		out += "\tg.wgd_state.onMenu = func(method string) Result<bool, string> {\n"
+		out += "\t\tvalues := g.wgd_state.values()\n\t\tswitch method {\n"
+		seenMenu := map<string, bool>{}
+		for _, c := range commands {
+			if c.handler == "" || seenMenu.has(c.handler) {
+				continue
+			}
+			seenMenu[c.handler] = true
+			out += "\t\tcase `" + c.handler + "`:\n\t\t\treturn g." + c.handler + "(values)\n"
+		}
+		out += "\t\t}\n\t\treturn Ok(true)\n\t}\n"
+		out += "\tg.wgd_state.setMenu(wgd_menu())\n"
+	}
+	out += "\treturn g.wgd_wire(w)\n}\n\n"
+	out += "// wgd_wire makes window w (of the GUI or of a Window) run the handlers of the events of its page.\n"
+	out += "func (g GUI) wgd_wire(w webview.Window) Result<bool, string> {\n"
+	if icon {
+		out += "\t// The icon of the project (appicon.png; cgrc app build also makes it the icon of the program).\n"
+		out += "\tw.setIcon(embed.file(\"../appicon.png\")) else {\n\t}\n"
+	}
+	if hasKind(d, "Link") || hasKind(d, "HtmlView") {
+		out += "\t// Links: an address opens in the browser of the system.\n"
+		out += "\tw.bind(\"GUI.openURL\", func(args json.Value) Result<json.Value, string> {\n"
+		out += "\t\twebview.openURL(args.at(0).stringOr(\"\"))?\n\t\treturn Ok(json.null())\n\t})?\n"
+	}
+	if hasKind(d, "FileChooser") {
+		out += "\t// FileChoosers: Browse opens the file dialog of the program, and files dropped on one go to it.\n"
+		out += "\tw.bind(\"GUI.browse\", func(args json.Value) Result<json.Value, string> {\n"
+		out += "\t\treturn Ok(g.wgd_state.browse(w, args.at(0).stringOr(\"\")))\n\t})?\n"
+		out += "\tw.onFileDrop(func(paths []string) {\n\t\tw.emit(\"gui:drop\", wgd_strings(paths))\n\t})\n"
+	}
+	out += "\treturn w.bind(\"GUI.dispatch\", func(args json.Value) Result<json.Value, string> {\n"
+	out += "\t\tmethod := args.at(0).stringOr(\"\")\n"
+	out += "\t\tvalues := g.wgd_state.received(args)\n"
+	out += "\t\tswitch method {\n"
+	for _, h := range handlers {
+		out += "\t\tcase `" + h.method + "`:\n\t\t\tg." + h.method + "(values)?\n"
+	}
+	out += "\t\tdefault:\n\t\t\treturn Err(`the GUI has no handler ` + method)\n\t\t}\n"
+	out += "\t\treturn Ok(json.null())\n\t})\n}\n"
+	out += embed.text("templates/gui.cgr.txt")
+	for _, t := range ITEM_TYPES {
+		out += itemType(t)
+	}
+	return out
+}
+
+// TEXT_PROPS are the properties of items that are text for the user, which the program can translate.
+const TEXT_PROPS = []string{"caption", "placeholder", "hint", "checkMessage", "subtitle", "description", "button", "title"}
+
+// TEXT_LISTS are the item types whose entries (items) are text for the user.
+const TEXT_LISTS = []string{"ComboBox", "ListBox", "Tabs", "MenuButton", "Steps"}
+
+// textsFunc writes wgd_texts: the texts of the design as string literals, so that cgrc -strings lists them and the
+// program translates them (translations/<language>.txt next to main.cgr) when wgd_texts runs.
+private func textsFunc(d design.Design) string {
+	out := "// wgd_texts gives the texts of the design in the current language (translations/<language>.txt next to main.cgr;\n"
+	out += "// cgrc -strings nl main.cgr lists them).\nprivate func wgd_texts() wgd_Texts {\n\tt := wgd_Texts{all: json.object()}\n"
+	if isText(d.gui.caption) {
+		out += "\tt.add(`gui`, `caption`, " + cgrString(d.gui.caption, false) + ")\n"
+	}
+	for _, w := range d.widgets {
+		for _, prop := range TEXT_PROPS {
+			if w.kind == "Kbd" && prop == "caption" {
+				continue
+			}
+			if v := w.str(prop); isText(v) && w.props.get(prop).kind() == "string" {
+				out += "\tt.add(`" + w.name + "`, `" + prop + "`, " + cgrString(v, false) + ")\n"
+			}
+		}
+		if TEXT_LISTS.contains(w.kind) {
+			for _, item := range textLines(w.str("items")) {
+				out += "\tt.addEntry(`" + w.name + "`, `items`, " + cgrString(item, false) + ", ``)\n"
+			}
+		}
+		if w.kind == "Table" || w.kind == "DataGrid" {
+			for _, col := range textLines(w.str("columns")) {
+				title := col
+				end := ""
+				if i := strings.index(col, "|"); i >= 0 {
+					title = strings.trim(col[..i])
+					end = " | " + strings.trim(col[i + 1..])
+				}
+				out += "\tt.addEntry(`" + w.name + "`, `columns`, " + cgrString(title, false) + ", " + cgrString(end, true) + ")\n"
+			}
+		}
+	}
+	out += "\twgd_checkTexts(t)\n\treturn t\n}\n\n"
+	return out
+}
+
+// textLines gives the lines of a list property, trimmed, without empty ones (as designValue).
+private func textLines(s string) []string {
+	var out []string
+	for _, line := range strings.lines(s) {
+		if t := strings.trim(line); t != "" {
+			out.append(t)
+		}
+	}
+	return out
+}
+
+// isText reports whether s is text to translate: not empty, with a letter.
+private func isText(s string) bool {
+	for _, c := range s {
+		if c.isLetter() {
+			return true
+		}
+	}
+	return false
+}
+
+// menuFunc writes wgd_menu: the menu bar of the design, its captions as string literals (translated as the texts).
+private func menuFunc(d design.Design) string {
+	out := "// wgd_menu gives the menu bar of the design, its captions in the current language.\nprivate func wgd_menu() []wgd_Entry {\n"
+	if d.menu.len() == 0 {
+		return out + "\treturn []wgd_Entry{}\n}\n\n"
+	}
+	return out + "\treturn " + menuEntries(d.menu, "\t") + "\n}\n\n"
+}
+
+private func menuEntries(entries []design.MenuEntry, indent string) string {
+	out := "[]wgd_Entry{\n"
+	for _, e := range entries {
+		out += indent + "\t"
+		switch e.kind {
+		case "menu":
+			out += "wgd_submenu(" + cgrString(e.caption, false) + ", " + menuEntries(e.items, indent + "\t") + ")"
+		case "command":
+			out += "wgd_command(" + cgrString(e.caption, false) + ", " + cgrString(e.shortcut, true) + ", " + cgrString(e.name, true) +
+				", " + cgrString(e.handler, true) + ")"
+		default:
+			out += "wgd_separator()"
+		}
+		out += ",\n"
+	}
+	return out + indent + "}"
+}
+
+// itemType writes the type of an item with its methods.
+private func itemType(t ItemType) string {
+	article := "a"
+	if strings.contains("AEIOU", t.kind[..1]) {
+		article = "an"
+	}
+	k := t.kind
+	out := "\n// " + k + " is " + article + " " + k + " of the GUI.\ntype " + k + " struct {\n\twgd_s    State\n\twgd_name string\n}\n"
+	out += "\n// name gives the name of the item in the designer.\nfunc (i " + k + ") name() string {\n\treturn i.wgd_name\n}\n"
+	var all []Setter
+	all.append(COMMON_SETTERS)
+	all.append(t.setters)
+	for _, s := range all {
+		out += "\n// " + s.method + " " + s.doc + ".\nfunc (i " + k + ") " + s.method + "(" + s.param + " " + s.kind + ") {\n"
+		out += "\ti.wgd_s.set(i.wgd_name, `" + s.prop + "`, " + CONVERT[s.kind] + "(" + s.param + "))\n}\n"
+		doc := ""
+		if GETTER_DOCS.has(k + "." + s.prop) {
+			doc = GETTER_DOCS[k + "." + s.prop]
+		} else if GETTER_DOCS.has(s.prop) {
+			doc = GETTER_DOCS[s.prop]
+		} else {
+			doc = "gives " + strings.trimPrefix(strings.trimPrefix(s.doc, "sets "), "replaces ")
+		}
+		out += "\n// " + getterName(s) + " " + doc + ".\nfunc (i " + k + ") " + getterName(s) + "() " + s.kind + " {\n"
+		out += "\treturn " + GETTERS[s.kind] + "(i.wgd_s.get(i.wgd_name, `" + s.prop + "`))\n}\n"
+	}
+	out += "\n// setStyle sets a CSS property of the item, for example setStyle(\"width\", \"100%\") or setStyle(\"background\",\n"
+	out += "// \"#fde68a\"). An empty value removes the property again.\nfunc (i " + k + ") setStyle(property, value string) {\n"
+	out += "\ti.wgd_s.set(i.wgd_name, `style`, json.array().add(json.str(property)).add(json.str(value)))\n}\n"
+	if design.CONTAINERS.has(k) {
+		out += "\n// validate checks the input items in the " + strings.lower(k) + " by their checks (Required, Min length, Max length,\n"
+		out += "// Pattern): it marks those that are not right, shows the message of the first and gives whether all are right.\n"
+		out += "// Hidden and disabled items are left out. false before the GUI is attached.\n"
+		out += "func (i " + k + ") validate() bool {\n\treturn i.wgd_s.check(i.wgd_name)\n}\n"
+		out += "\n// clearChecks takes away the marks of validate in the " + strings.lower(k) + ".\n"
+		out += "func (i " + k + ") clearChecks() {\n\ti.wgd_s.clearChecks(i.wgd_name)\n}\n"
+	}
+	if k == "Dialog" {
+		out += embed.text("templates/dialog.cgr.txt")
+	}
+	if k == "Drawer" {
+		// the same methods as a Dialog
+		out += strings.replace(strings.replace(embed.text("templates/dialog.cgr.txt"), "(i Dialog)", "(i Drawer)"), "the dialog", "the drawer")
+	}
+	if k == "Autocomplete" {
+		out += "\n// getTyped gives the text typed so far (in an OnType handler: what to look up), also before it is chosen.\n"
+		out += "func (i Autocomplete) getTyped() string {\n\treturn wgd_string(i.wgd_s.get(i.wgd_name, `typed`))\n}\n"
+	}
+	if k == "Window" {
+		out += embed.text("templates/window.cgr.txt")
+	}
+	if k == "DataGrid" {
+		out += embed.text("templates/datagrid.cgr.txt")
+	}
+	if k == "Chart" {
+		out += embed.text("templates/chart.cgr.txt")
+	}
+	if k == "TreeView" {
+		out += embed.text("templates/treeview.cgr.txt")
+	}
+	if k == "FileChooser" {
+		out += "\n// getFile gives the first chosen file, \"\" when none.\nfunc (i FileChooser) getFile() string {\n"
+		out += "\tfiles := i.getFiles()\n\tif files.len() == 0 {\n\t\treturn \"\"\n\t}\n\treturn files[0]\n}\n"
+	}
+	if k == "ComboBox" || k == "ListBox" || k == "Tabs" || k == "MenuButton" {
+		out += "\n// getSelected gives the text of the selected entry, \"\" when none is selected.\nfunc (i " + k + ") getSelected() string {\n"
+		out += "\titems := i.getItems()\n\tindex := i.getItemIndex()\n\tif index < 0 || index >= items.len() {\n\t\treturn \"\"\n\t}\n\treturn items[index]\n}\n"
+	}
+	return out
+}
+
+const CONVERT = map<string, string>{"bool": "json.boolean", "string": "json.str", "int": "json.integer", "float": "json.number", "[]string": "wgd_strings",
+	"[][]string": "wgd_table"}
+const GETTERS = map<string, string>{"bool": "wgd_bool", "string": "wgd_string", "int": "wgd_int", "float": "wgd_float", "[]string": "wgd_list",
+	"[][]string": "wgd_rows"}
+
+// GETTER_DOCS describe the getters whose doc does not follow from the setter.
+const GETTER_DOCS = map<string, string>{
+	"enabled":  "reports whether the item can be used",
+	"visible":  "reports whether the item is shown",
+	"checked":  "reports whether the item is ticked",
+	"password": "reports whether the typed text is hidden",
+	"badge":    "reports whether the badge is shown",
+	// for one item type: type.property
+	"Pages.itemIndex":    "gives the index of the page shown (0 is the first)",
+	"Tabs.itemIndex":     "gives the index of the chosen tab (0 is the first)",
+	"DataGrid.itemIndex": "gives the index in getRows of the selected row (0 is the first, -1 when none is selected)",
+	"DataGrid.rows":      "gives the rows, as the user edited them, in their own order (not as sorted or filtered)",
+	"IconButton.checked": "reports whether a toggle button is pressed",
+	"IconButton.icon":    "gives the name of the icon",
+	"ChipSet.items":      "gives the chips, as the user left them",
+	"Autocomplete.text":  "gives the text in the field, as chosen or typed",
+	"HtmlView.html":      "gives the HTML it shows",
+	"Card.subtitle":      "gives the line under the title",
+	"TreeView.items":     "gives the items, one per entry, with two spaces per level before them",
+	"TreeView.itemIndex": "gives the index in getItems of the selected item (0 is the first, -1 when none is selected)",
+	"ticked":             "gives the paths of the ticked items (\"Documents/Reports\"), branches included",
+	"checkboxes":         "reports whether there are tick boxes",
+	"expanded":           "reports whether all branches were last opened (true) or closed (false) with setExpanded or the designer",
+	"icons":              "reports whether there are folder and file icons",
+	"Chart.series":       "gives the series, a line each: \"Sales | 12, 19, 15\"",
+	"legend":             "reports whether the legend is shown",
+	"smooth":             "reports whether the lines are drawn as curves",
+	"editable":           "reports whether the user can change the cells",
+	"sortable":           "reports whether the user can sort by a column",
+	"filterable":         "reports whether the filter fields are shown",
+	"Table.itemIndex":    "gives the index of the selected row (0 is the first, -1 when none is selected)",
+	"files":              "gives the chosen files: paths with /, also on Windows (empty when none)",
+	"itemIndex":          "gives the index of the selected entry (0 is the first, -1 when none is selected)",
+}
+
+// CHART_KINDS are the kinds of Chart (CHART_KINDS in widgets.js).
+const CHART_KINDS = []string{"line", "bar", "stackedBar", "pie", "donut", "timeSeries", "heatMap", "radar", "rose", "scatter", "sankey"}
+
+// GRID_FLAGS are what may follow | in a column of a DataGrid (gridColumn in widgets.js).
+const GRID_FLAGS = []string{"text", "number", "date", "check", "readonly"}
+
+// DAY is a date as a DateRange keeps it.
+const DAY = regexp.mustCompile(`^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$`)
+
+const HEX6 = regexp.mustCompile(`^[0-9a-f]{6}$`)
+
+// hexColor gives a #rrggbb colour for the window: #rgb and #rgba are widened, the alpha of #rrggbbaa is left out;
+// anything else is the GUI's default colour.
+func hexColor(c string) string {
+	hex := strings.lower(strings.trimPrefix(c, "#"))
+	if hex.len() == 3 || hex.len() == 4 {
+		hex = hex[..1] + hex[..1] + hex[1..2] + hex[1..2] + hex[2..3] + hex[2..3]
+	}
+	if hex.len() == 8 {
+		hex = hex[..6]
+	}
+	if hex.len() != 6 || !HEX6.matches(hex) || !strings.hasPrefix(c, "#") {
+		return "#f0f0f0"
+	}
+	return "#" + hex
+}
+
+// ---------- the user's file: handlers.cgr ----------
+
+// handlerPattern matches the declaration of a handler in handlers.cgr.
+func handlerPattern(method string) regexp.Regexp {
+	return regexp.mustCompile(`(?m)^[ \t]*func\s*\(\s*\w+\s+GUI\s*\)\s*` + regexp.escape(method) + `\s*\(`)
+}
+
+// HANDLERS_HEAD starts a new handlers.cgr.
+const HANDLERS_HEAD = """
+	// Event handlers of the GUI.
+	//
+	// This file is yours. cgr GUI Designer creates it once; later saves only append handlers that are not in here yet and
+	// never change your code. It is part of the module gui, with gui.cgr: every handler is a method of GUI, and changes
+	// items through the fields of g, for example
+	//
+	//	g.Label1.setCaption("Hello")
+	//	g.Button1.setEnabled(false)
+	//
+	// values holds the current value of every input item, keyed by item name. An Err is shown in the console of the page.
+
+	// App holds what your program keeps between events (cgr has no global variables): main.cgr makes it, the handlers
+	// reach it as g.app.
+	type App struct {
+		w webview.Window // the window of the GUI
+	}
+	"""
+
+// handlersSource gives handlers.cgr for d, given its current content ("" if it does not exist yet), and how many
+// handlers were added.
+func handlersSource(existing string, d design.Design) HandlersFile {
+	out := ""
+	if strings.trim(existing) == "" {
+		out = strings.trimRight(HANDLERS_HEAD) + "\n"
+	} else {
+		out = strings.trimRight(existing) + "\n"
+	}
+	added := 0
+	for _, h := range d.handlers() {
+		if handlerPattern(h.method).matches(existing) {
+			continue
+		}
+		out += "\n// " + h.method + " handles " + h.event + " of " + h.control + ".\nfunc (g GUI) " + h.method +
+			"(values map<string, json.Value>) Result<bool, string> {\n\treturn Ok(true)\n}\n"
+		added++
+	}
+	return HandlersFile{text: out, added: added}
+}
+
+// HandlersFile is handlers.cgr after a save, and how many handlers were added.
+type HandlersFile struct {
+	text  string
+	added int
+}
+
+// ---------- export ----------
+
+// GENERATED marks the files the designer writes and may remove again.
+const GENERATED = "// Code generated by cgr GUI Designer. DO NOT EDIT."
+
+// export writes the generated code into the project at dir and gives a description of each file it touched.
+//
+// frontend/src/gui.js, frontend/src/gui.css and gui/gui.cgr are written on every export. gui/handlers.cgr belongs to
+// the user: it is created once, and afterwards only stubs for handlers it does not have yet are appended.
+func export(dir string, d design.Design) Result<[]string, string> {
+	out := generateFor(d, os.exists(path.join(dir, "appicon.png")))?
+	if !os.isDir(dir) {
+		return Err("\"" + dir + "\" is not a folder")
+	}
+	os.mkdirAll(path.join(dir, "frontend/src"))?
+	os.mkdirAll(path.join(dir, "gui"))?
+	var report []string
+	for _, f := range []string{"frontend/src/gui.js", "frontend/src/gui.css", GUI_FILE} {
+		text := out.js
+		if f == "frontend/src/gui.css" {
+			text = out.css
+		} else if f == GUI_FILE {
+			text = out.gui
+		}
+		os.writeFile(path.join(dir, f), text)?
+		report.append(f)
+	}
+	// The first version of the designer wrote gui.cgr and connect.cgr next to main.cgr: a gui.cgr there would make
+	// import "gui" ambiguous.
+	for _, old := range []string{"gui.cgr", "connect.cgr"} {
+		p := path.join(dir, old)
+		text := os.readFile(p) else {
+			continue
+		}
+		if strings.hasPrefix(text, GENERATED) {
+			os.remove(p)?
+			report.append(old + " (removed: made by an earlier version of the designer)")
+		}
+	}
+	file := path.join(dir, HANDLERS_FILE)
+	existing := ""
+	if os.exists(file) {
+		existing = os.readFile(file)?
+	}
+	updated := handlersSource(existing, d)
+	if existing == "" {
+		os.writeFile(file, updated.text)?
+		report.append(HANDLERS_FILE + " (created, " + strings.itoa(updated.added) + " handlers)")
+	} else if updated.added > 0 {
+		os.writeFile(file, updated.text)?
+		report.append(HANDLERS_FILE + " (" + strings.itoa(updated.added) + " new handlers appended)")
+	} else {
+		report.append(HANDLERS_FILE + " (unchanged)")
+	}
+	if os.exists(path.join(dir, "handlers.cgr")) {
+		report.append("handlers.cgr: from an earlier version of the designer; move its code into " + HANDLERS_FILE +
+			" (handlers are now methods of GUI: func (g GUI) Button1Click(values ...)), then delete it")
+	}
+	return Ok(report)
+}

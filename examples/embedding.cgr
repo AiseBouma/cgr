@@ -1,0 +1,33 @@
+// embed: files that become part of the program when it is compiled (embedded/ next to this file), so the
+// executable needs nothing next to it.
+
+const GREETING = "embedded/hello.txt"
+
+func main() {
+	print(embed.text(GREETING))
+
+	// a whole directory: every file by its name (with /), except names that start with a dot
+	files := embed.dir("embedded")
+	println(files.keys())
+
+	// a file as bytes, read as CSV
+	rows := csv.parse(string(embed.file("embedded/data/budget.csv"))) else err {
+		println(err)
+		return
+	}
+	total := 0
+	for _, r := range rows[1..] {
+		switch strings.atoi(r[1]) {
+		case Ok(n):
+			total += n
+		case Err(_):
+		}
+	}
+	println(rows.len() - 1, "rows, total", total)
+
+	// every call gives a copy of its own
+	a := embed.file("embedded/hello.txt")
+	a[0] = byte(35) // '#'
+	println(string(embed.file("embedded/hello.txt")[0..5]), string(a[0..5]))
+	println(files["hello.txt"].len(), "bytes")
+}

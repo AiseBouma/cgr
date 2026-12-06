@@ -1,0 +1,577 @@
+// strings: working with text. Positions count in characters (like s[i] and s.len()), not in bytes. Also numbers as
+// text and back: itoa, atoi, utoa, atou, ftoa, atof.
+
+// index returns the position where sub first occurs in s, or -1.
+func index(s, sub string) int {
+	n := s.len()
+	m := sub.len()
+	for i := 0; i + m <= n; i++ {
+		if matchAt(s, sub, i) {
+			return i
+		}
+	}
+	return 0 - 1
+}
+
+private func matchAt(s, sub string, i int) bool {
+	for j := 0; j < sub.len(); j++ {
+		if s[i + j] != sub[j] {
+			return false
+		}
+	}
+	return true
+}
+
+// contains reports whether sub occurs in s.
+func contains(s, sub string) bool {
+	return index(s, sub) >= 0
+}
+
+// hasPrefix reports whether s starts with prefix.
+func hasPrefix(s, prefix string) bool {
+	return prefix.len() <= s.len() && matchAt(s, prefix, 0)
+}
+
+// hasSuffix reports whether s ends with suffix.
+func hasSuffix(s, suffix string) bool {
+	return suffix.len() <= s.len() && matchAt(s, suffix, s.len() - suffix.len())
+}
+
+// substr returns the characters from position from up to (not including) position to.
+func substr(s string, from, to int) string {
+	return slice(s, from, to)
+}
+
+// split splits s at every sep: split("a,b,,c", ",") is ["a" "b" "" "c"]. With an empty sep: every character separately.
+func split(s, sep string) []string {
+	var r []string
+	if sep.len() == 0 {
+		for _, c := range s {
+			r.append(string(c))
+		}
+		return r
+	}
+	begin := 0
+	i := 0
+	for i + sep.len() <= s.len() {
+		if matchAt(s, sep, i) {
+			r.append(substr(s, begin, i))
+			i += sep.len()
+			begin = i
+		} else {
+			i++
+		}
+	}
+	r.append(substr(s, begin, s.len()))
+	return r
+}
+
+// lines splits text into lines: at "\n" (a "\r" before it is removed too), without an empty last line after a final
+// "\n". lines("a\nb\n") is ["a" "b"]; lines("") is [].
+func lines(s string) []string {
+	var r []string
+	begin := 0
+	b := []byte(s)
+	for i := 0; i <= b.len(); i++ {
+		if i == b.len() || b[i] == 10 { // "\n"
+			end := i
+			if end > begin && b[end - 1] == 13 { // "\r"
+				end--
+			}
+			if i < b.len() || end > begin {
+				r.append(string(b[begin..end]))
+			}
+			begin = i + 1
+		}
+	}
+	return r
+}
+
+// fields splits s at runs of white space (spaces, tabs, line ends): fields("  a b\t c ") is ["a" "b" "c"].
+func fields(s string) []string {
+	if s.size() != s.len() { // not only ASCII: white space as c.isSpace() knows it (also U+00A0, U+3000, ...)
+		return fieldsFunc(s, func(c char) bool {
+			return c.isSpace()
+		})
+	}
+	var r []string
+	b := []byte(s)
+	begin := -1
+	for i := 0; i <= b.len(); i++ {
+		space := i == b.len() || b[i] == 32 || (b[i] >= 9 && b[i] <= 13)
+		if space && begin >= 0 {
+			r.append(string(b[begin..i]))
+			begin = -1
+		} else if !space && begin < 0 {
+			begin = i
+		}
+	}
+	return r
+}
+
+// ints returns all whole numbers in s, in order: ints("Button A: X+94, Y=-34 (x3)") is [94 -34 3]. A '-' directly
+// before the digits counts as a minus sign, unless a letter or digit comes before it ("a-1" is 1, "x=-1" is -1).
+// A number that does not fit in an int is cut off at the limit.
+func ints(s string) []int {
+	var r []int
+	b := []byte(s)
+	i := 0
+	for i < b.len() {
+		if b[i] < 48 || b[i] > 57 { // not a digit
+			i++
+			continue
+		}
+		neg := i > 0 && b[i - 1] == 45 && (i == 1 || !isWordByte(b[i - 2])) // '-'
+		n := 0
+		for i < b.len() && b[i] >= 48 && b[i] <= 57 {
+			d := int(b[i]) - 48
+			if n <= (9223372036854775807 - d) / 10 {
+				n = n * 10 + d
+			}
+			i++
+		}
+		if neg {
+			n = 0 - n
+		}
+		r.append(n)
+	}
+	return r
+}
+
+private func isWordByte(c byte) bool {
+	return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+// join concatenates the parts with sep in between.
+func join(parts []string, sep string) string {
+	return parts.join(sep)
+}
+
+// repeat returns n copies of s after each other ("" for n <= 0).
+func repeat(s string, n int) string {
+	var r []char(s.len() * max0(n))
+	cs := []char(s)
+	for i := 0; i < n; i++ {
+		r.append(cs)
+	}
+	return string(r)
+}
+
+private func max0(n int) int {
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+private func isSpace(c char) bool {
+	return c.isSpace()
+}
+
+// trim removes white space (spaces, tabs, line ends) at the start and end.
+func trim(s string) string {
+	from := 0
+	to := s.len()
+	for from < to && isSpace(s[from]) {
+		from++
+	}
+	for to > from && isSpace(s[to - 1]) {
+		to--
+	}
+	return substr(s, from, to)
+}
+
+// upper returns s in upper case (Latin, Greek and Cyrillic letters, as c.upper()).
+func upper(s string) string {
+	cs := []char(s)
+	for i, c := range cs {
+		cs[i] = c.upper()
+	}
+	return string(cs)
+}
+
+// lower returns s in lower case.
+func lower(s string) string {
+	cs := []char(s)
+	for i, c := range cs {
+		cs[i] = c.lower()
+	}
+	return string(cs)
+}
+
+// title returns s with the first letter of every word in upper case: title("hello world") is "Hello World".
+func title(s string) string {
+	cs := []char(s)
+	start := true
+	for i, c := range cs {
+		if start && c.isLetter() {
+			cs[i] = c.upper()
+		}
+		start = c.isSpace() || c == '-'
+	}
+	return string(cs)
+}
+
+// lessFold is a < b without regard to case (like lower: A counts as a, É as é), character by character and without making
+// new strings. Useful for sorting: words.sort(strings.lessFold). "Apple" and "apple" are equal then.
+func lessFold(a, b string) bool {
+	n := a.len()
+	m := b.len()
+	for i := 0; i < n && i < m; i++ {
+		x := lowerChar(a[i])
+		y := lowerChar(b[i])
+		if x != y {
+			return x < y
+		}
+	}
+	return n < m
+}
+
+// less is a < b by code point (capitals before lower case): words.sort(strings.less) sorts that way, instead of
+// case-insensitively like words.sort().
+func less(a, b string) bool {
+	return a < b
+}
+
+// equalFold: are a and b equal when case is ignored?
+func equalFold(a, b string) bool {
+	if a.len() != b.len() {
+		return false
+	}
+	n := a.len()
+	for i := 0; i < n; i++ {
+		x := a[i]
+		y := b[i]
+		if x != y && x.lower() != y.lower() && x.upper() != y.upper() { // (σ, ς and Σ are one letter)
+			return false
+		}
+	}
+	return true
+}
+
+private func lowerChar(c char) char {
+	return c.lower()
+}
+
+// lastIndex returns the position where sub last occurs in s, or -1.
+func lastIndex(s, sub string) int {
+	for i := s.len() - sub.len(); i >= 0; i-- {
+		if matchAt(s, sub, i) {
+			return i
+		}
+	}
+	return -1
+}
+
+// count returns how often sub occurs in s (without overlap); for an empty sub the number of characters plus one.
+func count(s, sub string) int {
+	if sub.len() == 0 {
+		return s.len() + 1
+	}
+	n := 0
+	i := 0
+	for i + sub.len() <= s.len() {
+		if matchAt(s, sub, i) {
+			n++
+			i += sub.len()
+		} else {
+			i++
+		}
+	}
+	return n
+}
+
+// trimPrefix returns s without prefix in front, if it starts with it (otherwise s itself).
+func trimPrefix(s, prefix string) string {
+	if hasPrefix(s, prefix) {
+		return substr(s, prefix.len(), s.len())
+	}
+	return s
+}
+
+// trimSuffix returns s without suffix at the end, if it ends with it (otherwise s itself).
+func trimSuffix(s, suffix string) string {
+	if hasSuffix(s, suffix) {
+		return substr(s, 0, s.len() - suffix.len())
+	}
+	return s
+}
+
+// trimLeft returns s without white space at the start.
+func trimLeft(s string) string {
+	from := 0
+	for from < s.len() && s[from].isSpace() {
+		from++
+	}
+	return substr(s, from, s.len())
+}
+
+// trimRight returns s without white space at the end.
+func trimRight(s string) string {
+	to := s.len()
+	for to > 0 && s[to - 1].isSpace() {
+		to--
+	}
+	return substr(s, 0, to)
+}
+
+// trimChars returns s without the characters of chars at both ends: trimChars("--a-b--", "-") is "a-b".
+func trimChars(s, chars string) string {
+	from := 0
+	to := s.len()
+	for from < to && contains(chars, string(s[from])) {
+		from++
+	}
+	for to > from && contains(chars, string(s[to - 1])) {
+		to--
+	}
+	return substr(s, from, to)
+}
+
+// removeChars returns s without any of the characters of chars, wherever they are: removeChars("a-b c-d", "- ") is
+// "abcd". (trimChars removes them only at both ends, replace removes a whole string.)
+func removeChars(s, chars string) string {
+	if chars.len() == 0 || s.len() == 0 {
+		return s
+	}
+	var drop set<char>
+	for c := range chars {
+		drop.add(c)
+	}
+	var kept []char(s.len())
+	for c := range s {
+		if !drop.has(c) {
+			kept.append(c)
+		}
+	}
+	if kept.len() == s.len() {
+		return s
+	}
+	return string(kept)
+}
+
+// splitN splits s at sep into at most n parts (the last part is the rest): splitN("a=b=c", "=", 2) is ["a" "b=c"].
+// With n <= 0 it is split.
+func splitN(s, sep string, n int) []string {
+	if n <= 0 || sep.len() == 0 {
+		return split(s, sep)
+	}
+	var r []string
+	begin := 0
+	i := 0
+	for r.len() < n - 1 && i + sep.len() <= s.len() {
+		if matchAt(s, sep, i) {
+			r.append(substr(s, begin, i))
+			i += sep.len()
+			begin = i
+		} else {
+			i++
+		}
+	}
+	r.append(substr(s, begin, s.len()))
+	return r
+}
+
+// cut splits s around the first sep: cut("key=value", "=") is Some(["key" "value"]); None if sep does not occur.
+func cut(s, sep string) Option<[]string> {
+	i := index(s, sep)
+	if i < 0 {
+		return None
+	}
+	return Some([]string{substr(s, 0, i), substr(s, i + sep.len(), s.len())})
+}
+
+// padLeft makes s at least n characters long by putting c in front: padLeft("7", 3, '0') is "007".
+func padLeft(s string, n int, c char) string {
+	if s.len() >= n {
+		return s
+	}
+	return repeat(string(c), n - s.len()) + s
+}
+
+// padRight makes s at least n characters long by putting c after it.
+func padRight(s string, n int, c char) string {
+	if s.len() >= n {
+		return s
+	}
+	return s + repeat(string(c), n - s.len())
+}
+
+// reverse returns the characters of s in the opposite order.
+func reverse(s string) string {
+	cs := []char(s)
+	cs.reverse()
+	return string(cs)
+}
+
+// fieldsFunc splits s at every character for which sep gives true, without empty parts:
+// fieldsFunc("a1b22c", func(c char) bool { return c.isDigit() }) is ["a" "b" "c"].
+func fieldsFunc(s string, sep func(char) bool) []string {
+	var r []string
+	begin := -1
+	for i, c := range s {
+		if sep(c) {
+			if begin >= 0 {
+				r.append(substr(s, begin, i))
+				begin = -1
+			}
+		} else if begin < 0 {
+			begin = i
+		}
+	}
+	if begin >= 0 {
+		r.append(substr(s, begin, s.len()))
+	}
+	return r
+}
+
+// indexFunc returns the position of the first character for which f gives true, or -1.
+func indexFunc(s string, f func(char) bool) int {
+	for i, c := range s {
+		if f(c) {
+			return i
+		}
+	}
+	return -1
+}
+
+// mapChars returns s with every character c replaced by f(c).
+func mapChars(s string, f func(char) char) string {
+	cs := []char(s)
+	for i, c := range cs {
+		cs[i] = f(c)
+	}
+	return string(cs)
+}
+
+// replace replaces every old in s by new.
+func replace(s, old, new string) string {
+	if old.len() == 0 {
+		return s
+	}
+	return join(split(s, old), new)
+}
+
+// Written in C: the characters from .. to-1 of s, copied in one go (a panic if the range is not within s).
+private func slice(s string, from, to int) string
+
+// ---------- numbers as text and back ----------
+
+// itoa returns an int as text: itoa(-42) is "-42".
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	var digits []char(20)
+	for n != 0 {
+		d := n % 10
+		if d < 0 {
+			d = 0 - d // also for the smallest int, where 0 - n does not fit
+		}
+		digits.append(char(48 + d))
+		n = n / 10
+	}
+	var r []char(21)
+	if neg {
+		r.append('-')
+	}
+	for i := digits.len() - 1; i >= 0; i-- {
+		r.append(digits[i])
+	}
+	return string(r)
+}
+
+// atoi reads an integer ("42", "-7", "+3"); otherwise an error (in the language of the user, see text).
+func atoi(s string) Result<int, string> {
+	if s.len() == 0 {
+		return Err(text.get("strings.empty"))
+	}
+	i := 0
+	neg := false
+	if s[0] == '-' || s[0] == '+' {
+		neg = s[0] == '-'
+		i = 1
+	}
+	if i == s.len() {
+		return Err(text.format("strings.noDigits", map<string, string>{"text": s}))
+	}
+	n := 0
+	for ; i < s.len(); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return Err(text.format("strings.notInteger", map<string, string>{"text": s}))
+		}
+		d := int(c) - 48
+		if n > (9223372036854775807 - d) / 10 {
+			if !(neg && n == 922337203685477580 && d == 8) {
+				return Err(text.format("strings.tooLarge", map<string, string>{"text": s}))
+			}
+		}
+		n = n * 10 + d
+	}
+	if neg {
+		return Ok(0 - n)
+	}
+	return Ok(n)
+}
+
+// utoa returns a uint as text: utoa(18446744073709551615) is "18446744073709551615".
+func utoa(n uint) string {
+	if n == 0 {
+		return "0"
+	}
+	var digits []char(20)
+	for n != 0 {
+		digits.append(char(48 + int(n % 10)))
+		n = n / 10
+	}
+	var r []char(20)
+	for i := digits.len() - 1; i >= 0; i-- {
+		r.append(digits[i])
+	}
+	return string(r)
+}
+
+// atou reads an unsigned integer ("42", "+3", up to 18446744073709551615); otherwise an error.
+func atou(s string) Result<uint, string> {
+	if s.len() == 0 {
+		return Err(text.get("strings.empty"))
+	}
+	i := 0
+	if s[0] == '+' {
+		i = 1
+	}
+	if i == s.len() {
+		return Err(text.format("strings.noDigits", map<string, string>{"text": s}))
+	}
+	var n uint
+	for ; i < s.len(); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return Err(text.format("strings.notInteger", map<string, string>{"text": s}))
+		}
+		d := uint(int(c) - 48)
+		if n > (^uint(0) - d) / 10 {
+			return Err(text.format("strings.tooLarge", map<string, string>{"text": s}))
+		}
+		n = n * 10 + d
+	}
+	return Ok(n)
+}
+
+// ftoa returns a float as text, the same way println does: ftoa(0.1) is "0.1", ftoa(1e21) is "1e+21". (Written in C.)
+func ftoa(f float) string
+
+// atof reads a float ("1.5", "-2e10", "3", also "inf" and "nan"); otherwise an error, also for a number too large for a
+// float (1e309).
+func atof(s string) Result<float, string> {
+	if !isFloat(s) {
+		return Err(text.format("strings.notNumber", map<string, string>{"text": s}))
+	}
+	return Ok(parseFloat(s))
+}
+
+// Written in C:
+private func isFloat(s string) bool
+private func parseFloat(s string) float

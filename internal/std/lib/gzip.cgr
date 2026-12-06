@@ -1,0 +1,47 @@
+// gzip: compressing data, in the gzip format of gzip, .gz files and HTTP (with zlib). decompress also reads the zlib
+// format.
+//
+//	packed := gzip.compress(data)                // []byte
+//	data2 := gzip.decompress(packed)?            // the original bytes again
+//	os.writeBytes("log.txt.gz", gzip.compressText(text))?
+
+// compress compresses b (gzip format, the default level).
+func compress(b []byte) []byte {
+	return compressLevel(b, 6)
+}
+
+// compressLevel compresses b with a level from 1 (fastest) to 9 (smallest); 0 stores without compressing.
+func compressLevel(b []byte, level int) []byte {
+	if level < 0 {
+		level = 0
+	}
+	if level > 9 {
+		level = 9
+	}
+	return sysCompress(b, level)
+}
+
+// decompress reverses compress (also for the zlib format); Err if b is not valid compressed data.
+func decompress(b []byte) Result<[]byte, string> {
+	out := sysDecompress(b)
+	if e := sysError(); e != "" {
+		return Err("gzip: " + e)
+	}
+	return Ok(out)
+}
+
+// compressText compresses the UTF-8 bytes of s.
+func compressText(s string) []byte {
+	return compress([]byte(s))
+}
+
+// decompressText decompresses b and reads the result as text (invalid UTF-8 becomes U+FFFD).
+func decompressText(b []byte) Result<string, string> {
+	out := decompress(b)?
+	return Ok(string(out))
+}
+
+// Written in C (with zlib).
+private func sysCompress(b []byte, level int) []byte
+private func sysDecompress(b []byte) []byte
+private func sysError() string

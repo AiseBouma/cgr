@@ -1,0 +1,94 @@
+// TLS: encrypted connections with net.listenTLS / net.dialTLS, and https with http.serveTLS / http.get.
+// cert.pem and key.pem are a self-signed test certificate for "localhost" (made with
+//	openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 36500 -subj "/CN=localhost"
+//		-addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
+// ); a real server uses a certificate of a certificate authority, which clients trust without caFile.
+
+func serve(l net.Listener, done chan bool) {
+	for {
+		c := l.accept() else {
+			done <- true
+			return
+		}
+		run echo(c)
+	}
+}
+
+func echo(c net.Conn) {
+	defer c.close()
+	for {
+		line := c.readLine() else {
+			return
+		}
+		c.writeLine("echo: " + line)
+	}
+}
+
+func hello(r http.Request) http.Response {
+	return http.reply(200, "hello over https, " + r.path)
+}
+
+// why is the reason of a failed connection (without the address, whose port differs every time).
+func why(r Result<net.Conn, string>) string {
+	switch r {
+	case Ok(c):
+		c.close()
+		return "connected"
+	case Err(e):
+		return after(e, "failed: ")
+	}
+}
+
+func after(s, sep string) string {
+	i := strings.index(s, sep)
+	if i < 0 {
+		return s
+	}
+	return strings.substr(s, i + sep.len(), s.len())
+}
+
+func main() {
+	demo() else err {
+		println("error:", err)
+	}
+}
+
+func demo() Result<bool, string> {
+	l := net.listenTLS("127.0.0.1:0", "cert.pem", "key.pem")?
+	done := make(chan bool)
+	run serve(l, done)
+	addr := "localhost:" + strings.itoa(l.port())
+	trust := net.TLSConfig{caFile: "cert.pem"} // trust our own test certificate
+
+	c := net.dialTLSConfig(addr, trust)?
+	println("TLS connection:", c.isTLS())
+	for i := 1; i <= 2; i++ {
+		c.writeLine("hello " + strings.itoa(i))?
+		println(c.readLine())
+	}
+	c.writeLine(strings.repeat("x", 100000))?
+	println("a long line comes back:", c.readLine().or("").len())
+	c.close()
+
+	// the certificate is checked: not trusted, or for another name
+	println(why(net.dialTLS(addr)))
+	println(why(net.dialTLSConfig("127.0.0.1:" + strings.itoa(l.port()), net.TLSConfig{caFile: "cert.pem", serverName: "example.com"})))
+	l.close()
+	<-done
+
+	// https
+	hl := net.listenTLS("127.0.0.1:0", "cert.pem", "key.pem")?
+	run http.serveOn(hl, http.handlerOf(hello))
+	url := "https://localhost:" + strings.itoa(hl.port()) + "/world"
+	r := http.sendTLS("GET", url, map<string, string>{}, "", 5000, trust)?
+	println(r.status, r.body)
+	switch http.get(url) { // without caFile: the test certificate is not trusted
+	case Ok(_):
+		println("trusted?")
+	case Err(e):
+		println(after(e, "failed: "))
+	}
+	hl.close()
+	yield()
+	return Ok(true)
+}

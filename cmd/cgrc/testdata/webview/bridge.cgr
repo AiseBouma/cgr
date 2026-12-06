@@ -1,0 +1,101 @@
+// Calls between the page and cgr (TestWebview): bind and eval, errors and panics in bound functions, slow calls that
+// do not hold up quick ones, a bound function that uses the window itself, binding after the page has loaded, and a
+// window of a worker with its own bindings.
+
+func index(a []int, i int) int {
+	return a[i]
+}
+
+func inWorker(out link string) {
+	w := webview.open("worker", 300, 200) else err {
+		out <- err
+		return
+	}
+	got := make(chan string)
+	w.bind("tell", func(args json.Value) Result<json.Value, string> {
+		got <- args.at(0).stringOr("?")
+		return Ok(json.str("thanks"))
+	})
+	w.setHtml("<script>tell('hello from the page of a worker').then(r => tell(r))</script>")
+	first := <-got
+	out <- first + " / " + <-got
+	w.close()
+}
+
+func main() {
+	w := webview.open("bridge", 500, 400) else err {
+		println("error:", err)
+		return
+	}
+	log := make(chan string, 20)
+	w.bind("log", func(args json.Value) Result<json.Value, string> {
+		log <- args.at(0).stringOr("?")
+		return Ok(json.null())
+	})
+	w.bind("math.add", func(args json.Value) Result<json.Value, string> {
+		return Ok(json.integer(args.at(0).intOr(0) + args.at(1).intOr(0)))
+	})
+	w.bind("fail", func(args json.Value) Result<json.Value, string> {
+		return Err("cannot do " + args.at(0).stringOr(""))
+	})
+	w.bind("crash", func(args json.Value) Result<json.Value, string> {
+		return Ok(json.integer(index([]int{1, 2}, 5)))
+	})
+	w.bind("slow", func(args json.Value) Result<json.Value, string> {
+		time.sleep(300 * time.MILLISECOND)
+		return Ok(json.str("slow done"))
+	})
+	w.bind("titleOf", func(args json.Value) Result<json.Value, string> {
+		return w.eval("document.title") // a bound function may use the window
+	})
+	w.bind("echo", func(args json.Value) Result<json.Value, string> {
+		return Ok(args)
+	})
+	page := `<title>bridge test</title><script>
+	(async () => {
+		log('sum ' + await math.add(20, 22));
+		try { await fail('that') } catch (e) { log('error: ' + e.message) }
+		try { await crash() } catch (e) { log('crash: ' + e.message) }
+		const order = [];
+		await Promise.all([slow().then(v => order.push(v)), math.add(1, 1).then(v => order.push('quick ' + v))]);
+		log('order: ' + order.join(', '));
+		log('title: ' + await titleOf());
+		const e = await echo('ünï €', 1.5, [true, null], {k: 'v'}, ' ');
+		log('echo: ' + JSON.stringify(e));
+		log('end');
+	})();
+	</script>`
+	w.setHtml(page) else err {
+		println(err)
+	}
+	for {
+		s := <-log
+		println(s)
+		if s == "end" {
+			break
+		}
+	}
+	// eval
+	println(w.eval("6 * 7"))
+	println(w.eval("[1, 'two', {three: 3}]"))
+	println(w.eval("undefined"))
+	println(w.eval("throw new Error('oops')"))
+	println(w.eval("document.querySelectorAll('script').length"))
+	// binding after the page has loaded
+	w.bind("late", func(args json.Value) Result<json.Value, string> {
+		return Ok(json.str("late " + args.at(0).stringOr("")))
+	})
+	w.eval("late('call').then(v => log(v))")
+	println(<-log)
+	println(w.bind("not valid", func(args json.Value) Result<json.Value, string> {
+		return Ok(args)
+	}))
+	// the bindings stay after another page is loaded
+	w.setHtml("<script>math.add(1, 2).then(v => log('new page ' + v))</script>")
+	println(<-log)
+	l := make(link string)
+	worker inWorker(l)
+	println("worker:", <-l)
+	w.close()
+	println(w.eval("1"))
+}

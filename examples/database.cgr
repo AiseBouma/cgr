@@ -1,0 +1,92 @@
+// A small library database with the module sqlite: a schema, rows with parameters, queries into structs, a
+// transaction that is rolled back, and the errors SQLite reports. The file is made next to the program and removed
+// at the end.
+
+type Book struct {
+	id       int
+	title    string
+	author   string
+	year     int
+	lent     bool
+	added    time.Time
+	note     Option<string>
+	keywords []string // stored as JSON text
+}
+
+const SCHEMA = """
+	CREATE TABLE book (
+		id       INTEGER PRIMARY KEY,
+		title    TEXT NOT NULL,
+		author   TEXT NOT NULL,
+		year     INTEGER,
+		lent     BOOLEAN NOT NULL DEFAULT 0,
+		added    TEXT,
+		note     TEXT,
+		keywords TEXT
+	);
+	CREATE TABLE loan (book INTEGER NOT NULL REFERENCES book(id), who TEXT NOT NULL);
+	"""
+
+func main() {
+	library() else err {
+		println("error:", err)
+	}
+}
+
+func library() Result<bool, string> {
+	file := "library-example.db"
+	os.remove(file)
+	db := sqlite.open(file)?
+	defer os.remove(file)
+	defer db.close()
+	db.script(SCHEMA)?
+
+	added := time.dateUTC(2026, 11, 22, 10, 0, 0)
+	books := []Book{
+		Book{title: "The C Programming Language", author: "Kernighan, Ritchie", year: 1978, added: added, keywords: []string{"c"}},
+		Book{title: "Structure and Interpretation of Computer Programs", author: "Abelson, Sussman", year: 1985, added: added,
+			note: Some("the wizard book"), keywords: []string{"lisp", "classic"}},
+		Book{title: "The Go Programming Language", author: "Donovan, Kernighan", year: 2015, added: added, keywords: []string{"go"}},
+	}
+	for _, b := range books { // the values follow the SQL: the compiler checks their types
+		b.id = db.insert("INSERT INTO book (title, author, year, added, note, keywords) VALUES (?, ?, ?, ?, ?, ?)",
+			b.title, b.author, b.year, b.added, b.note, json.encode(b.keywords))?
+		println("added", b.id, b.title)
+	}
+	println("changed:", db.exec("UPDATE book SET lent = ? WHERE author LIKE ?", true, "%Kernighan%")?)
+	db.insert("INSERT INTO loan (book, who) VALUES (?, ?)", 1, "Ann")?
+
+	println("\nbefore 1990:")
+	for _, r := range db.query("SELECT title, year FROM book WHERE year < ? ORDER BY year", 1990)? {
+		println(" ", r.getInt("year"), r.getString("title"))
+	}
+	println("\nas structs:")
+	for _, b := range sqlite.scan<Book>(db.query("SELECT * FROM book ORDER BY id")?)? {
+		println(" ", b.id, b.title, "|", b.lent, b.year, b.added, b.note, b.keywords)
+	}
+	switch db.queryRow("SELECT count(*) AS n, min(year) AS first FROM book")? {
+	case Some(r):
+		println("\n" + r.toString())
+	case None:
+	}
+	println(db.queryRow("SELECT title FROM book WHERE year > ?", 2020)?)
+
+	// all or nothing: the loan goes, but the book cannot (the loan refers to it), so nothing changes
+	r := db.transaction(func() Result<bool, string> {
+		db.exec("DELETE FROM loan WHERE book = ?", 2)?
+		db.exec("DELETE FROM book WHERE id = ?", 1)?
+		return Ok(true)
+	})
+	println("\ntransaction:", r)
+	println("loans:", db.query("SELECT who FROM loan")?.len())
+
+	println("\nerrors:")
+	println(db.exec("INSERT INTO book (title) VALUES (?)", "no author"))
+	println(db.query("SELECT * FROM books"))
+	println(db.exec("UPDATE book SET year = ?", 1, 2))
+	println(db.exec("DELETE FROM loan; DELETE FROM book"))
+	text := "x'); DROP TABLE book; --" // a value never becomes part of the SQL
+	db.insert("INSERT INTO book (title, author) VALUES (?, ?)", text, "nobody")?
+	println("books:", db.queryRow("SELECT count(*) AS n FROM book")?)
+	return Ok(true)
+}

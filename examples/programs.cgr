@@ -1,0 +1,52 @@
+// Running other programs: os.exec, os.shell and os.Command (with input, a working directory and environment
+// variables). The other coroutines go on while a program runs.
+
+func main() {
+	demo() else err {
+		println("error:", err)
+	}
+}
+
+func demo() Result<bool, string> {
+	o := os.exec("echo", []string{"hello", "world"})?
+	print(o.stdout)
+	println(o.code, o.ok())
+	o = os.shell("echo out; echo err >&2; exit 3")?
+	println(o.stdout.len(), strings.trim(o.stderr), o.code, o.ok())
+	o = os.Command{name: "tr", args: []string{"a-z", "A-Z"}, input: "shout this"}.output()?
+	println(o.stdout)
+	o = os.Command{name: "pwd", dir: "/tmp"}.output()?
+	print(o.stdout)
+	o = os.Command{name: "sh", args: []string{"-c", "echo $GREETING $HOME_SET"}, env: map<string, string>{"GREETING": "hi"}}.output()?
+	print(o.stdout)
+	println(os.exec("no-such-program", []string{}))
+	big := strings.repeat("x", 300000)
+	o = os.Command{name: "wc", args: []string{"-c"}, input: big}.output()?
+	print(o.stdout)
+	o = os.shell("head -c 500000 /dev/zero | tr '\\0' y; echo done >&2")?
+	println(o.stdout.len(), o.stderr)
+	o = os.shell("kill -9 $$")?
+	println(o.code)
+	// coroutines go on while a program runs
+	done := make(chan string)
+	run func() {
+		r := os.shell("sleep 0.2; echo slow")
+		switch r {
+		case Ok(out):
+			done <- strings.trim(out.stdout)
+		case Err(e):
+			done <- e
+		}
+	}()
+	ticks := 0
+	for {
+		select {
+		case s := <-done:
+			println(s, ticks > 3)
+			return Ok(true)
+		default:
+			time.sleep(20 * time.MILLISECOND)
+			ticks++
+		}
+	}
+}

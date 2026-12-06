@@ -1,0 +1,240 @@
+// == compares the content of every value (structs, arrays, maps, sets, interfaces, enums, Option, Result, tuples);
+// sameObject(a, b) asks whether two names refer to the same object. Cycles are compared without end.
+
+import "strings"
+
+type P struct {
+	x, y int
+	name string
+}
+
+type Line struct {
+	from, to P
+	tags     []string
+	extra    map<string, int>
+}
+
+type Node struct {
+	value    int
+	children []Node
+	parent   Option<Node>
+}
+
+type Shape interface {
+	area() float
+}
+
+type Circle struct {
+	r float
+}
+
+func (c Circle) area() float {
+	return c.r * c.r * 3.0
+}
+
+type Square struct {
+	s float
+}
+
+func (q Square) area() float {
+	return q.s * q.s
+}
+
+type Expr enum {
+	Num(n int)
+	Add(a Expr, b Expr)
+	Neg(x Expr)
+}
+
+type Handler struct {
+	name string
+	act  func() int
+}
+
+func one() int {
+	return 1
+}
+
+func two() int {
+	return 2
+}
+
+func tree(n int) Node {
+	root := Node{value: n}
+	for i := 0; i < 3; i++ {
+		root.children.append(Node{value: i, parent: Some(root)})
+	}
+	return root
+}
+
+func same<T: Comparable>(a, b T) bool {
+	return a == b
+}
+
+func testStructs(t testing.T) {
+	a := P{x: 1, y: 2, name: "a"}
+	b := P{x: 1, y: 2, name: "a"}
+	if a != b || !(a == b) || sameObject(a, b) || !sameObject(a, a) {
+		t.error("equal structs")
+	}
+	b.name = "b"
+	if a == b {
+		t.error("a different field")
+	}
+	l1 := Line{from: a, to: P{x: 3}, tags: {"x"}, extra: {"k": 1}}
+	l2 := Line{from: P{x: 1, y: 2, name: "a"}, to: P{x: 3}, tags: {"x"}, extra: {"k": 1}}
+	if l1 != l2 {
+		t.error("nested structs, arrays and maps")
+	}
+	l2.extra["k"] = 2
+	if l1 == l2 {
+		t.error("a value in a nested map")
+	}
+}
+
+func testCollections(t testing.T) {
+	if []int{1, 2} != []int{1, 2} || []int{1} == []int{1, 2} || []int{} != []int{} {
+		t.error("arrays")
+	}
+	if [][]string{{"a"}, {}} != [][]string{{"a"}, {}} || []float{0.1 + 0.2} == []float{0.3} {
+		t.error("nested arrays, floats")
+	}
+	if map<string, int>{"a": 1, "b": 2} != map<string, int>{"b": 2, "a": 1} || map<string, int>{"a": 1} == map<string, int>{"a": 1, "b": 2} {
+		t.error("maps in any order")
+	}
+	if set<int>{1, 2} != set<int>{2, 1} || set<int>{1} == set<int>{2} {
+		t.error("sets in any order")
+	}
+	if ![]P{{x: 1}}.contains(P{x: 1}) || []P{{x: 1}, {x: 2}}.index(P{x: 2}) != 1 || []P{{x: 1}, {x: 1}}.count(P{x: 1}) != 2 {
+		t.error("contains, index and count on structs")
+	}
+	a := []int{1}
+	b := a
+	if !sameObject(a, b) || sameObject(a, a.copy()) || a != a.copy() {
+		t.error("sameObject on arrays")
+	}
+}
+
+func testInterfacesAndEnums(t testing.T) {
+	var s1 Shape = Circle{r: 1.0}
+	var s2 Shape = Circle{r: 1.0}
+	var s3 Shape = Square{s: 1.0}
+	if s1 != s2 || s1 == s3 || s1 != Circle{r: 1.0} || Square{s: 1.0} != s3 || Square{s: 2.0} == s3 {
+		t.error("interfaces: the same type with the same content")
+	}
+	e1 := Expr.Add(Expr.Num(1), Expr.Neg(Expr.Num(2)))
+	e2 := Expr.Add(Expr.Num(1), Expr.Neg(Expr.Num(2)))
+	e3 := Expr.Add(Expr.Num(1), Expr.Num(2))
+	if e1 != e2 || e1 == e3 || Expr.Num(1) == Expr.Neg(Expr.Num(1)) {
+		t.error("enums with fields")
+	}
+}
+
+func testWrappers(t testing.T) {
+	a := P{x: 1}
+	if Some(a) != Some(P{x: 1}) || Some(a) == None || (a, 1) != (P{x: 1}, 1) {
+		t.error("Option and tuple")
+	}
+	var r1 Result<P, string> = Ok(P{x: 2})
+	var r2 Result<P, string> = Ok(P{x: 2})
+	if r1 != r2 {
+		t.error("Result")
+	}
+	if !same(P{x: 1}, P{x: 1}) || same([]int{1}, []int{2}) {
+		t.error("Comparable in a generic function")
+	}
+	h1 := Handler{name: "a", act: one}
+	h2 := Handler{name: "a", act: one}
+	h3 := Handler{name: "a", act: two}
+	if h1 != h2 || h1 == h3 {
+		t.error("a function field: the same function")
+	}
+}
+
+func testCycles(t testing.T) {
+	n1 := tree(5)
+	n2 := tree(5)
+	if n1 != n2 || n1.children[1] != n2.children[1] {
+		t.error("equal trees with parent links")
+	}
+	if n1 == tree(6) {
+		t.error("another root value")
+	}
+	n2.children[2].value = 9
+	if n1 == n2 || n1.children[0] == n2.children[0] {
+		t.error("a difference further away (through the parent)")
+	}
+	// a ring of two against a ring of one
+	a := Node{value: 1}
+	b := Node{value: 1}
+	a.children.append(b)
+	b.children.append(a)
+	c := Node{value: 1}
+	c.children.append(c)
+	if a != c || a != b {
+		t.error("rings with the same shape are equal")
+	}
+	for i := 0; i < 10000; i++ { // (the table of pairs being compared stays small)
+		if n1.children[1] != tree(5).children[1] {
+			t.fatal("repeated")
+		}
+	}
+}
+
+// Word compares without regard to case: its own equals takes the place of comparing the fields, also inside other
+// values.
+type Word struct {
+	text  string
+	count int // (not part of the equality)
+}
+
+func (w Word) equals(o Word) bool {
+	return strings.lower(w.text) == strings.lower(o.text)
+}
+
+type Sentence struct {
+	words []Word
+	first Option<Word>
+}
+
+// Tag has an equals with another signature, and Secret a private one: neither counts.
+type Tag struct {
+	name string
+}
+
+func (g Tag) equals(name string) bool {
+	return g.name == name
+}
+
+type Secret struct {
+	v int
+}
+
+private func (s Secret) equals(o Secret) bool {
+	return true
+}
+
+func testOwnEquals(t testing.T) {
+	if Word{text: "Go", count: 1} != Word{text: "go", count: 2} {
+		t.error("== uses equals")
+	}
+	if Word{text: "a"} == Word{text: "b"} {
+		t.error("different words")
+	}
+	s1 := Sentence{words: {Word{text: "Hello"}, Word{text: "World"}}, first: Some(Word{text: "HELLO"})}
+	s2 := Sentence{words: {Word{text: "hello"}, Word{text: "world"}}, first: Some(Word{text: "hello", count: 5})}
+	if s1 != s2 {
+		t.error("equals inside a struct, an array and an Option")
+	}
+	m1 := map<string, Word>{"x": Word{text: "Yes"}}
+	m2 := map<string, Word>{"x": Word{text: "yes"}}
+	if m1 != m2 || []Word{Word{text: "A"}} != []Word{Word{text: "a"}} {
+		t.error("equals in map values and arrays")
+	}
+	if Tag{name: "a"} != Tag{name: "a"} || Tag{name: "a"} == Tag{name: "b"} || !Tag{name: "a"}.equals("a") {
+		t.error("an equals with another signature does not count")
+	}
+	if Secret{v: 1} == Secret{v: 2} {
+		t.error("a private equals does not count")
+	}
+}

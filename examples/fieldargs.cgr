@@ -1,0 +1,49 @@
+// A field as an argument. The compiler analyses which functions are pure (never overwrite a reference field):
+// a field passed to a pure function does not need to be kept alive extra, one passed to an impure function does.
+type Inner struct {
+	val int
+}
+
+type N struct {
+	val   int
+	inner Inner
+	rest  Option<N>
+}
+
+// Impure: overwrites owner.inner while p (the old owner.inner) is still used. So p must stay alive.
+func clobber(p Inner, owner N) int {
+	owner.inner = Inner{val: 99}
+	return p.val
+}
+
+// Pure: only reads.
+func total(n Option<N>) int {
+	switch n {
+	case Some(m):
+		return m.val + total(m.rest)
+	case None:
+		return 0
+	}
+}
+
+// Impure and recursive: extends the list at the end.
+func append(n Option<N>, v int) N {
+	switch n {
+	case Some(m):
+		m.rest = Some(append(m.rest, v))
+		return m
+	case None:
+		return N{val: v}
+	}
+}
+
+func main() {
+	o := N{val: 1, inner: Inner{val: 42}}
+	println("old inner:", clobber(o.inner, o)) // o.inner is replaced during the call
+	println("new inner:", o.inner.val)
+
+	l := Some(N{val: 1})
+	l = Some(append(l, 2))
+	l = Some(append(l, 3))
+	println("total:", total(l))
+}

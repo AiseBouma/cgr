@@ -1,0 +1,52 @@
+// switch on plain values: int, byte and bool. There is no fallthrough; break in a switch inside a
+// loop leaves the loop, as in Rust. For int and byte a default is needed to be complete; a bool is complete
+// if both true and false occur.
+func kind(n int) string {
+	switch n {
+	case 0:
+		return "zero"
+	case 1, 2, 3:
+		return "small"
+	case 4, 5, 6, 7, 8, 9:
+		return "medium"
+	default:
+		return "large"
+	}
+}
+
+func yes(b bool) string {
+	switch b {
+	case true:
+		return "yes"
+	case false:
+		return "no"
+	}
+}
+
+func main() {
+	for i := 0; i < 12; i += 3 {
+		println(i, kind(i))
+	}
+	println(yes(true), yes(false), yes(1 < 2))
+
+	// break in a switch inside a loop leaves the loop
+	count := 0
+	for {
+		switch count {
+		case 5:
+			break
+		default:
+			count++
+			continue
+		}
+	}
+	println("count:", count)
+
+	var b byte = 3
+	switch b {
+	case 1, 2:
+		println("one or two")
+	case 3:
+		println("three")
+	}
+}

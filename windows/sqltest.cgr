@@ -1,0 +1,62 @@
+// The module sql against PostgreSQL and MariaDB on Windows (run-tests.ps1 runs it when CGR_TEST_POSTGRES or
+// CGR_TEST_MARIADB names a database): sqltest <address>, which must give sqltest.out.
+
+type Book struct {
+	id       int
+	title    string
+	year     int
+	price    float
+	lent     bool
+	added    time.Time
+	note     Option<string>
+	cover    []byte
+	keywords []string
+}
+
+func main() {
+	library() else err {
+		println("error:", err)
+	}
+}
+
+func library() Result<bool, string> {
+	db := sql.open(os.args()[1])?
+	defer db.close()
+	pg := db.driver() == "postgres"
+	db.script("DROP TABLE IF EXISTS cgr_loan; DROP TABLE IF EXISTS cgr_book")?
+	if pg {
+		db.script("CREATE TABLE cgr_book (id SERIAL PRIMARY KEY, title TEXT NOT NULL, year INT, price NUMERIC(8,2), lent BOOLEAN NOT NULL DEFAULT false, added TIMESTAMPTZ, note TEXT, cover BYTEA, keywords JSONB); CREATE TABLE cgr_loan (book INT NOT NULL REFERENCES cgr_book(id), who TEXT NOT NULL)")?
+	} else {
+		db.script("CREATE TABLE cgr_book (id INT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(200) NOT NULL, year INT, price DECIMAL(8,2), lent BOOLEAN NOT NULL DEFAULT false, added DATETIME(6), note TEXT, cover BLOB, keywords JSON) ENGINE=InnoDB; CREATE TABLE cgr_loan (book INT NOT NULL, who VARCHAR(50) NOT NULL, FOREIGN KEY (book) REFERENCES cgr_book(id)) ENGINE=InnoDB")?
+	}
+	added := time.dateUTC(2026, 11, 22, 10, 30, 15).add(123456 * time.MICROSECOND)
+	returning := ""
+	if pg {
+		returning = " RETURNING id"
+	}
+	var none Option<string>
+	id1 := db.insert("INSERT INTO cgr_book (title, year, price, added, note, cover, keywords) VALUES (?, ?, ?, ?, ?, ?, ?)" + returning,
+		"The C Programming Language", 1978, 39.95, added, Some("K&R"), []byte{0, 1, 2, 255}, json.encode([]string{"c", "classic"}))?
+	id2 := db.insert("INSERT INTO cgr_book (title, year, price, added, note, cover, keywords) VALUES (?, ?, ?, ?, ?, ?, ?)" + returning,
+		"Grüße aus 'Köln'", 2015, 12.5, added, none, []byte{}, "[]")?
+	println("ids", id1, id2)
+	println("changed", db.exec("UPDATE cgr_book SET lent = ? WHERE year < ?", true, 2000)?)
+	for _, r := range db.query("SELECT id, title, year, price, lent, added, note, cover FROM cgr_book ORDER BY id")? {
+		println(r.getInt("id"), r.getString("title"), r.getInt("year"), r.getFloat("price"), r.getBool("lent"), r.getTime("added").unixNano(),
+			r.isNull("note"), hash.hex(r.getBytes("cover")))
+	}
+	for _, b := range sql.scan<Book>(db.query("SELECT * FROM cgr_book ORDER BY id")?)? {
+		println(b.id, b.title, b.price, b.lent, b.added, b.note, b.cover.len(), b.keywords)
+	}
+	println(db.queryRow("SELECT count(*) AS n FROM cgr_book WHERE title = ?", "x'); DROP TABLE cgr_book; --")?.or(sql.Row{}).getInt("n"))
+	println(db.queryRow("SELECT title FROM cgr_book WHERE id = ?", 99)?.isNone())
+	r := db.transaction(func() Result<bool, string> {
+		db.exec("INSERT INTO cgr_loan (book, who) VALUES (?, ?)", id1, "Ann")?
+		db.exec("DELETE FROM cgr_book WHERE id = ?", id1)? // the loan refers to it: an error, and nothing changes
+		return Ok(true)
+	})
+	println("transaction failed:", r.isErr(), "loans:", db.queryRow("SELECT count(*) AS n FROM cgr_loan")?.or(sql.Row{}).getInt("n"))
+	println(db.query("SELECT * FROM cgr_nope").isErr(), db.exec("UPDATE cgr_book SET year = ? WHERE id = ?", 1).isErr(), db.ping())
+	db.script("DROP TABLE cgr_loan; DROP TABLE cgr_book")?
+	return Ok(true)
+}

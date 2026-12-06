@@ -1,0 +1,283 @@
+// A stress test of the memory manager: a graph of objects that changes at random (fields, arrays, maps, cycles,
+// objects that lose their last reference, a part that is cut off), checked against a model after every round. Run by
+// memory_test.cgr with CGR_TRACE=1, which must report that every object was freed at the end:
+//
+//	memstress <seed> <steps> [workers]
+
+type Node struct {
+	id      int
+	payload string
+	a       Option<Node>
+	kids    []Node
+	m       map<int, Node>
+	pair    (int, Option<Node>)
+}
+
+// Model: per id, its payload and its references (in the order of the slots: a, kids..., m values..., pair).
+type Model struct {
+	payload map<int, string>
+	a       map<int, int> // -1: none
+	kids    map<int, []int>
+	m       map<int, map<int, int>>
+	pair    map<int, int>
+}
+
+type World struct {
+	roots  []Option<Node>
+	mroots []int // -1 for none
+	model  Model
+	nextId int
+	rng    random.Rng
+}
+
+func newNode(w World) Node {
+	w.nextId++
+	id := w.nextId
+	p := "node " + strings.itoa(id) + strings.repeat("·", id % 5)
+	w.model.payload[id] = p
+	w.model.a[id] = -1
+	w.model.kids[id] = []int{}
+	w.model.m[id] = map<int, int>{}
+	w.model.pair[id] = -1
+	return Node{id: id, payload: p, pair: (id, None)}
+}
+
+// walk: a random node reachable from a root (by following random references), or None.
+func walk(w World) Option<Node> {
+	r := w.roots[w.rng.below(w.roots.len())]?
+	cur := r
+	for k := 0; k < w.rng.below(6); k++ {
+		opts := []Node{}
+		if x := cur.a {
+			opts.append(x)
+		}
+		opts.append(cur.kids)
+		opts.append(cur.m.values())
+		if x := cur.pair.1 {
+			opts.append(x)
+		}
+		if opts.len() == 0 {
+			break
+		}
+		cur = opts[w.rng.below(opts.len())]
+	}
+	return Some(cur)
+}
+
+func step(w World) {
+	op := w.rng.below(14)
+	slot := w.rng.below(w.roots.len())
+	switch op {
+	case 0, 1: // a new root
+		n := newNode(w)
+		w.roots[slot] = Some(n)
+		w.mroots[slot] = n.id
+	case 2: // drop a root
+		w.roots[slot] = None
+		w.mroots[slot] = -1
+	case 3, 4: // field a of some node: a new node, another node, or none
+		x := walk(w) else {
+			return
+		}
+		switch w.rng.below(3) {
+		case 0:
+			n := newNode(w)
+			x.a = Some(n)
+			w.model.a[x.id] = n.id
+		case 1:
+			if y := walk(w) {
+				x.a = Some(y)
+				w.model.a[x.id] = y.id
+			}
+		case 2:
+			x.a = None
+			w.model.a[x.id] = -1
+		}
+	case 5, 6: // append to kids (often a cycle back)
+		x := walk(w) else {
+			return
+		}
+		var y Node
+		if w.rng.below(2) == 0 {
+			y = newNode(w)
+		} else {
+			y = walk(w).or(newNode(w))
+		}
+		x.kids.append(y)
+		w.model.kids[x.id].append(y.id)
+	case 7: // pop or truncate kids
+		x := walk(w) else {
+			return
+		}
+		if w.rng.below(2) == 0 {
+			if x.kids.pop().isSome() {
+				w.model.kids[x.id].pop()
+			}
+		} else {
+			k := w.rng.below(x.kids.len() + 1)
+			x.kids.truncate(k)
+			w.model.kids[x.id].truncate(k)
+		}
+	case 8: // replace the kids array by a slice of it
+		x := walk(w) else {
+			return
+		}
+		if x.kids.len() > 1 {
+			x.kids = x.kids[1..]
+			w.model.kids[x.id] = w.model.kids[x.id][1..]
+		}
+	case 9, 10: // map entries
+		x := walk(w) else {
+			return
+		}
+		key := w.rng.below(4)
+		if w.rng.below(3) == 0 {
+			x.m.delete(key)
+			w.model.m[x.id].delete(key)
+		} else {
+			y := walk(w).or(newNode(w))
+			x.m[key] = y
+			w.model.m[x.id][key] = y.id
+		}
+	case 11: // the tuple field
+		x := walk(w) else {
+			return
+		}
+		if y := walk(w) {
+			x.pair = (x.id, Some(y))
+			w.model.pair[x.id] = y.id
+		} else {
+			x.pair = (x.id, None)
+			w.model.pair[x.id] = -1
+		}
+	case 12: // clear a map, or put a clone somewhere (new ids would be wrong: clone only plain leaves)
+		x := walk(w) else {
+			return
+		}
+		x.m.clear()
+		w.model.m[x.id].clear()
+	case 13: // swap two roots
+		other := w.rng.below(w.roots.len())
+		r := w.roots[slot]
+		w.roots[slot] = w.roots[other]
+		w.roots[other] = r
+		mr := w.mroots[slot]
+		w.mroots[slot] = w.mroots[other]
+		w.mroots[other] = mr
+	}
+}
+
+// check compares the graph reachable from the roots with the model.
+func check(w World) Result<int, string> {
+	seen := map<int, bool>{}
+	stack := []Node{}
+	for i, r := range w.roots {
+		if n := r {
+			if n.id != w.mroots[i] {
+				return Err("root " + strings.itoa(i))
+			}
+			stack.append(n)
+		} else if w.mroots[i] != -1 {
+			return Err("root " + strings.itoa(i) + " missing")
+		}
+	}
+	for n := stack.pop() {
+		if seen.has(n.id) {
+			continue
+		}
+		seen[n.id] = true
+		if n.payload != w.model.payload[n.id] || n.pair.0 != n.id {
+			return Err("payload of " + strings.itoa(n.id) + ": " + n.payload)
+		}
+		ma := -1
+		if x := n.a {
+			ma = x.id
+			stack.append(x)
+		}
+		if ma != w.model.a[n.id] {
+			return Err("a of " + strings.itoa(n.id))
+		}
+		ks := []int{}
+		for _, k := range n.kids {
+			ks.append(k.id)
+			stack.append(k)
+		}
+		if !ks.equals(w.model.kids[n.id]) {
+			return Err("kids of " + strings.itoa(n.id))
+		}
+		mm := w.model.m[n.id]
+		if n.m.len() != mm.len() {
+			return Err("map of " + strings.itoa(n.id))
+		}
+		for key, v := range n.m {
+			if mm.get(key) != Some(v.id) {
+				return Err("map entry of " + strings.itoa(n.id))
+			}
+			stack.append(v)
+		}
+		mp := -1
+		if x := n.pair.1 {
+			mp = x.id
+			stack.append(x)
+		}
+		if mp != w.model.pair[n.id] {
+			return Err("pair of " + strings.itoa(n.id))
+		}
+	}
+	return Ok(seen.len())
+}
+
+func run1(seed int, steps int) Result<int, string> {
+	w := World{rng: random.new(seed)}
+	for i := 0; i < 40; i++ {
+		w.roots.append(None)
+		w.mroots.append(-1)
+	}
+	reached := 0
+	for s := 0; s < steps; s++ {
+		step(w)
+		if s % 500 == 0 || s == steps - 1 {
+			reached = check(w)?
+		}
+	}
+	// at the end nothing is reachable any more: everything must be freed (CGR_TRACE=1 shows it)
+	return Ok(reached)
+}
+
+func inWorker(seed int, steps int) int {
+	return run1(seed, steps).or(-1)
+}
+
+func main() {
+	args := os.args()
+	seed := strings.atoi(args[1]).or(1)
+	steps := strings.atoi(args[2]).or(10000)
+	workers := 0
+	if args.len() > 3 {
+		workers = strings.atoi(args[3]).or(0)
+	}
+	dones := []link Result<int, string>{}
+	for k := 0; k < workers; k++ {
+		dones.append(worker inWorker(seed + k + 1, steps))
+	}
+	r := run1(seed, steps)
+	switch r {
+	case Ok(n):
+		println("ok", n)
+	case Err(e):
+		println("FAILED", e)
+		os.exit(1)
+	}
+	for _, d := range dones {
+		switch <-d {
+		case Ok(n):
+			if n < 0 {
+				println("FAILED in a worker")
+				os.exit(1)
+			}
+		case Err(e):
+			println("FAILED: worker panic", e)
+			os.exit(1)
+		}
+	}
+}

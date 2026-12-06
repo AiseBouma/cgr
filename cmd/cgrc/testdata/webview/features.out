@@ -1,0 +1,25 @@
+Ok(true)
+Err(singleInstance: an id has letters, digits, . - and _, not "no spaces")
+Err(theme is "light", "dark" or "" (as the system), not "blue")
+Err(background is a colour as "#rrggbb" or "#rrggbbaa", not "red")
+true true true
+true true
+1.25
+Err(the zoom factor must be more than 0)
+Err(not a colour as "#rrggbb" or "#rrggbbaa": #abc)
+Ok(true)
+tick 1
+tick 2
+tick 3
+once 1 onMultiple 2
+Ok(21)
+200 {"hello":"x=1"}
+200 POST some data
+200 text by extension
+404 no /missing
+console log: hello 42 {"a":1}
+console warn: careful
+console error: boom
+the second one said: Ok(false)
+second instance: second|x y|z true
+done

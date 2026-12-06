@@ -1,0 +1,57 @@
+// range with one or two names. With one name you get the values: the elements of an array, the characters of a
+// string, the values of a map, or what comes out of a channel. With two names first the position (or key).
+
+func main() {
+	var numbers []int
+	numbers.append(10, 20, 30)
+	for x := range numbers {
+		print(x, " ")
+	}
+	println()
+	for i, x := range numbers {
+		print(i, "=", x, " ")
+	}
+	println()
+	for i, _ := range numbers { // only the positions
+		print(i, " ")
+	}
+	println()
+
+	for c := range "cheese😀" {
+		print(c, ".")
+	}
+	println()
+
+	var price map<string, int>
+	price["bread"] = 3
+	price["cheese"] = 7
+	total := 0
+	for p := range price {
+		total += p
+	}
+	println(total)
+	for product, p := range price {
+		print(product, ":", p, " ")
+	}
+	for product, _ := range price { // only the keys (or: price.keys())
+		print(product, " ")
+	}
+	println()
+
+	var words []string
+	words.append("one", "two")
+	for w := range words {
+		w += "!" // w is a variable of its own: the array does not change
+		print(w, " ")
+	}
+	println(words)
+
+	c := make(chan int, 3)
+	c <- 1
+	c <- 2
+	c.close()
+	for v := range c {
+		print(v, " ")
+	}
+	println()
+}

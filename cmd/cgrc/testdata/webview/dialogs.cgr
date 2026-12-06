@@ -1,0 +1,22 @@
+// The dialogs (TestWebview answers them with xdotool): confirm, message, open, save and choose a folder; a dialog
+// of a closed window gives nothing.
+
+func main() {
+	w := webview.open("dialogs", 500, 400) else err {
+		println(err)
+		return
+	}
+	println("confirm:", w.confirm("Question", "Proceed?"))
+	println("confirm:", w.confirm("Question 2", "Proceed again?"))
+	w.message("Info", "Done")
+	println("open:", w.openFile("Open a note", []string{"*.txt"}))
+	println("save:", w.saveFile("Save as", "out.txt"))
+	println("folder:", w.chooseFolder("Pick"))
+	wd := os.workingDir() else {
+		return
+	}
+	println("several:", w.openFilesWith(webview.FileDialog{title: "Open several", dir: wd,
+		filters: []webview.FileFilter{webview.FileFilter{name: "Text", patterns: []string{"*.txt", "*.md"}}}}))
+	w.close()
+	println("closed:", w.openFile("x", []string{}), w.confirm("x", "y"))
+}

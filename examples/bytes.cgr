@@ -1,0 +1,25 @@
+// Byte arrays: make, indexing, len, strings and conversions.
+type Buffer struct {
+	data []byte
+	used int
+}
+
+func fill(b []byte, v byte) {
+	b[0] = v
+	b[1] = v + 1
+	b[2] = v + 2
+}
+
+func main() {
+	greeting := "Hello, world!"
+	println(greeting, greeting.len())
+	println("first byte:", []byte(greeting)[0], "first character:", greeting[0])
+
+	buf := make([]byte, 3)
+	fill(buf, 65)
+	println(buf)
+
+	b := Buffer{data: buf, used: 3}
+	b.data[1] = 88
+	println("last:", b.data[2], "int:", int(b.data[2]) * 2)
+}

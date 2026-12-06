@@ -1,0 +1,42 @@
+
+// show opens the window, with its items as they are now (or brings it to the front when it is open). It does not
+// wait: the program goes on while the window is open. An error when the GUI is not attached yet.
+func (i Window) show() Result<bool, string> {
+	return i.wgd_s.showWindow(i.wgd_name)
+}
+
+// close closes the window (nothing happens when it is not open). Its items keep their values: show opens it again
+// with them. OnClose runs only when the user closes it.
+func (i Window) close() {
+	if w := i.wgd_s.windows.get(i.wgd_name) {
+		w.close()
+	}
+}
+
+// isOpen reports whether the window is open.
+func (i Window) isOpen() bool {
+	if w := i.wgd_s.windows.get(i.wgd_name) {
+		return w.isOpen()
+	}
+	return false
+}
+
+// toast shows a short message at the bottom right of the window that goes away by itself after four seconds (as
+// toast of GUI). Nothing happens when the window is not open.
+func (i Window) toast(text, variant string) {
+	i.toastFor(text, variant, 4.0)
+}
+
+// toastFor is toast for seconds (0: until the user closes it).
+func (i Window) toastFor(text, variant string, seconds float) {
+	w := i.wgd_s.windowOf(i.wgd_name) else {
+		return
+	}
+	w.emit(`gui:toast`, json.array().add(json.str(text)).add(json.str(variant)).add(json.number(seconds))) else {
+	}
+}
+
+// window gives the window itself, while it is open: for its size, place, dialogs and the rest of webview.Window.
+func (i Window) window() Option<webview.Window> {
+	return i.wgd_s.windowOf(i.wgd_name)
+}

@@ -1,0 +1,11 @@
+config web on port 8080
+error: port too low
+error: name is missing
+error: port too high
+Some 42
+None
+Some 10
+None
+Ok([3000 4000])
+Err(lookup: an empty name)
+Err(port too high: 79000)

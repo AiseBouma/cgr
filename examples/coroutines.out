@@ -1,0 +1,32 @@
+sum of squares: 385
+task a by helper 1
+task b by helper 2
+task c by helper 3
+task d by helper 1
+task e by helper 1
+task f by helper 2
+total: 210 [0 3 2 1]
+1 square 1
+2 square 4
+3 square 9
+b 2 a 3
+read: 2 99
+used: old new
+through the old channel
+task made: 42
+a thousand coroutines: 1000
+fib(12) = 144
+received: 2 0
+done
+a0 b!0 b!1 a1 a2 
+nothing ready
+sent
+full
+discarded
+only default
+x:first
+y still: later
+counter: 10
+distributed: 210
+fair: true true 1000
+closed: false 0 0

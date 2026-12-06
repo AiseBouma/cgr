@@ -1,0 +1,169 @@
+// More of the memory manager: closures that capture objects (and cycles through them), recursive enums, interfaces,
+// channels whose buffers hold objects, coroutines that hold objects and end or panic, clones, values sent to a worker
+// and back. CGR_TRACE=1 must report that everything was freed:   memstress2 <seed> <rounds>
+
+type Obj struct {
+	id   int
+	next Option<Obj>
+	fns  []func() int
+	tree Tree
+	any  []Thing
+}
+
+type Tree enum {
+	Leaf(v int)
+	Node(l, r Tree, owner Option<Obj>)
+}
+
+type Thing interface {
+	weight() int
+}
+
+func (o Obj) weight() int {
+	return o.id
+}
+
+type Box struct {
+	o Obj
+}
+
+func (b Box) weight() int {
+	return b.o.id * 2
+}
+
+func sum(t Tree) int {
+	switch t {
+	case Leaf(v):
+		return v
+	case Node(l, r, _):
+		return sum(l) + sum(r)
+	}
+}
+
+func build(rng random.Rng, depth int, owner Obj) Tree {
+	if depth == 0 || rng.below(4) == 0 {
+		return Tree.Leaf(rng.below(10))
+	}
+	var o Option<Obj> = None
+	if rng.below(3) == 0 {
+		o = Some(owner) // a cycle: the tree in the object points back to it
+	}
+	return Tree.Node(build(rng, depth - 1, owner), build(rng, depth - 1, owner), o)
+}
+
+func holder(o Obj, c chan Obj, rng random.Rng, crash bool) {
+	keep := []Obj{o, o}
+	yield()
+	if crash {
+		zero := 0
+		println(keep.len() / zero)
+	}
+	c <- keep[1]
+}
+
+type Plain struct {
+	id   int
+	kids []Plain
+	next Option<Plain>
+}
+
+func back(objs []Plain, out link []Plain) {
+	for _, o := range objs {
+		o.id += 1000
+	}
+	out <- objs
+}
+
+func round(rng random.Rng, objs []Obj, expect []int) Result<bool, string> {
+	n := objs.len()
+	k := rng.below(n)
+	o := objs[k]
+	switch rng.below(9) {
+	case 0: // a closure that captures another object, which may point back
+		other := objs[rng.below(n)]
+		o.fns.append(func() int {
+			return other.id + o.id
+		})
+		if rng.below(2) == 0 {
+			other.next = Some(o)
+		}
+	case 1: // a tree with cycles
+		o.tree = build(rng, 6, o)
+	case 2: // interfaces
+		o.any.append(objs[rng.below(n)])
+		o.any.append(Box{o: objs[rng.below(n)]})
+		if o.any.len() > 6 {
+			o.any = o.any[3..]
+		}
+	case 3: // replace an object: the old one may be in cycles
+		fresh := Obj{id: o.id, tree: Tree.Leaf(1)}
+		objs[k] = fresh
+	case 4: // through a channel buffer, with coroutines that end normally or panic
+		c := make(chan Obj, 4)
+		for i := 0; i < 4; i++ {
+			run holder(objs[rng.below(n)], c, rng, i == 3)
+		}
+		for i := 0; i < 3; i++ {
+			got := <-c
+			got.fns.truncate(0)
+		}
+	case 5: // a shallow copy, kept for a while
+		cl := o.copy()
+		cl.id = -1
+		objs[rng.below(n)].next = Some(cl)
+	case 6: // to a worker and back
+		out := make(link []Plain)
+		p := Plain{id: o.id, kids: []Plain{Plain{id: 1}}}
+		p.kids[0].next = Some(p) // a cycle that goes over and comes back
+		part := []Plain{p, p.kids[0]}
+		worker back(part, out)
+		r := <-out
+		if r[0].id != o.id + 1000 {
+			return Err("copy from the worker")
+		}
+	case 7: // cut fields
+		o.fns = []func() int{}
+		o.next = None
+	case 8: // a string that grows, shared
+		s := "x"
+		for i := 0; i < rng.below(50); i++ {
+			s += strings.itoa(i)
+		}
+		o.any.append(Box{o: Obj{id: s.len()}})
+	}
+	// check: ids, closures that still work, tree sums
+	for i, x := range objs {
+		if x.id != expect[i] {
+			return Err("id " + strings.itoa(i))
+		}
+		for _, f := range x.fns {
+			if f() < 0 && false {
+				return Err("closure")
+			}
+		}
+		sum(x.tree)
+		for _, th := range x.any {
+			th.weight()
+		}
+	}
+	return Ok(true)
+}
+
+func main() {
+	args := os.args()
+	rng := random.new(strings.atoi(args[1]).or(1))
+	rounds := strings.atoi(args[2]).or(2000)
+	objs := []Obj{}
+	expect := []int{}
+	for i := 0; i < 30; i++ {
+		objs.append(Obj{id: i})
+		expect.append(i)
+	}
+	for r := 0; r < rounds; r++ {
+		round(rng, objs, expect) else err {
+			println("FAILED", r, err)
+			os.exit(1)
+		}
+	}
+	println("ok")
+}

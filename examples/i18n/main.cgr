@@ -1,0 +1,70 @@
+// Translating the strings of a program. The program is written with the strings that suit the programmer (here:
+// English); translations/<language>.txt has the translations. The compiler replaces every string that has a
+// translation with a lookup in the current language. Without a translation in the current language a string gets the
+// English one (translations/en.txt), otherwise it stays as it is. The English table therefore only holds strings that
+// must differ from the source, such as a word with two meanings.
+//
+// Strings used as data are not translated: compared strings, case values, map keys, arguments of the standard library,
+// and strings between backquotes (`...`).
+
+type Item struct {
+	name  string
+	price int
+}
+
+const shopName = "The Corner Shop" // a constant is not translated automatically: use text.translate
+
+func receipt(items []Item) {
+	println(text.translate(shopName))
+	total := 0
+	for it := range items {
+		println("  " + it.name + ":", it.price, "cents")
+		total += it.price
+	}
+	// a sentence with values: one string with {placeholders}, so that a translation can change the word order
+	println(text.fill("{n} items, total {total} cents", map<string, string>{"n": strings.itoa(items.len()), "total": strings.itoa(total)}))
+}
+
+// command compares with strings: those are data, so they work in every language
+func command(c string) string {
+	switch c {
+	case "add":
+		return "Added to the basket"
+	case "pay":
+		return "Thank you for your purchase"
+	}
+	return "Unknown command"
+}
+
+// shop runs in the current language. A string is translated when it is evaluated: items made before
+// text.setLanguage keep the language they were made in. Normally a program chooses its language once, at the start
+// (the environment does that: LANG=nl_NL.UTF-8); this example shows several languages one after another.
+func shop() {
+	println("---", text.language(), "---")
+	items := []Item{{name: "Bread", price: 250}, {name: "Cheese", price: 499}}
+	receipt(items)
+	println(command(`add`), "/", command(`pay`), "/", command(`fly`))
+	// one English word with two meanings: two different strings, and translations/en.txt turns both into "order"
+	println("order(verb)", "/", "order(noun)")
+	var stock map<string, int> // the keys are data: a key is never translated
+	stock["bread"] = 3
+	println("Bread in stock:", stock["bread"])
+	// messages of the standard library follow the same language (where it has a table)
+	switch strings.atoi("12x") {
+	case Ok(n):
+		println(n)
+	case Err(e):
+		println("Error:", e)
+	}
+	println(time.dateUTC(2026, 11, 19, 12, 0, 0).format("EEEE d MMMM yyyy"))
+}
+
+func main() {
+	for _, lang := range []string{`en`, `nl`, `de`, `fr`} { // language codes are data: backquotes
+		if text.setLanguage(lang) {
+			shop()
+		} else {
+			println(lang, "has no translations")
+		}
+	}
+}

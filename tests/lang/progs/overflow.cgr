@@ -1,0 +1,54 @@
+// Too deep a recursion is a panic of the coroutine or worker where it happens (run by memory_test.cgr, outside
+// AddressSanitizer, which reports a stack overflow itself and stops).
+
+func fail(msg string) {
+	println("FAILED:", msg)
+	os.exit(1)
+}
+
+type Deep struct {
+	v int
+}
+
+func recurse(n int, acc []Deep) int {
+	acc.append(Deep{v: n})
+	if n == 0 {
+		return 0
+	}
+	return recurse(n - 1, acc) + acc.len() % 2
+}
+
+func main() {
+	// too deep a recursion in a coroutine is a panic of that coroutine
+	log := make(chan string, 1)
+	done := run func() int {
+		defer func() {
+			log <- "deferred"
+		}()
+		return recurse(10000000, []Deep{})
+	}()
+	r := <-done
+	if !strings.contains(r.err().or(""), "stack overflow") || <-log != "deferred" {
+		fail("overflow: " + fmt.sprintf("%v", r))
+	}
+	// again (the rescue stack is new), and in a worker
+	for i := 0; i < 3; i++ {
+		d := run func() int {
+			return recurse(10000000, []Deep{})
+		}()
+		if !(<-d).isErr() {
+			fail("again")
+		}
+	}
+	wd := worker func() int {
+		return recurse(1000000000, []Deep{})
+	}()
+	if !strings.contains((<-wd).err().or(""), "stack overflow") {
+		fail("worker")
+	}
+	// a recursion that fits works
+	if recurse(1000, []Deep{}) != 1000 {
+		fail("1000: " + strings.itoa(recurse(1000, []Deep{})))
+	}
+	println("ok")
+}

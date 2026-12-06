@@ -1,0 +1,79 @@
+// The memory manager under stress: progs/memstress.cgr (a graph that changes at random, against a model) and
+// progs/memstress2.cgr (closures, recursive enums, interfaces, channels, coroutines that panic, workers), each in the
+// modes of the memory manager (CGR_BATCH=0: candidates at once; CGR_FASTFREE=0: no freeing at once). CGR_TRACE=1
+// must report that every object was freed. And a stack overflow (progs/overflow.cgr). Needs cgrc on the PATH and a
+// shell (not on Windows); skipped otherwise.
+
+func build(t testing.T, prog string) Option<string> {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return None
+	}
+	if os.platform() == "windows" {
+		t.skip("needs a shell")
+	}
+	exe := t.tempDir() + "/prog"
+	b := os.exec(cgrc, []string{"-o", exe, prog}) else err {
+		t.fatal(err)
+		return None
+	}
+	os.remove(strings.trimSuffix(prog, ".cgr") + ".c").or(false) // (cgrc writes the C file next to the program)
+	if !b.ok() {
+		t.fatalf("%s: %s", prog, b.stderr)
+	}
+	return Some(exe)
+}
+
+func runProg(t testing.T, exe string, prog string, args string, env string) {
+	out := os.shell(env + " CGR_TRACE=1 " + exe + " " + args) else err {
+		t.fatal(err)
+		return
+	}
+	lines := strings.lines(out.stdout + out.stderr)
+	alive := 0
+	for _, l := range lines {
+		if strings.contains(l, "still alive:") {
+			alive++
+			if !strings.contains(l, "still alive: 0 ") {
+				t.errorf("%s %s [%s]: %s", prog, args, env, l)
+			}
+		}
+	}
+	if !out.ok() || alive == 0 || !strings.contains(out.stdout, "ok") {
+		t.errorf("%s %s [%s]: exit %d\n%s", prog, args, env, out.code, (out.stdout + out.stderr)[..math.min(2000, (out.stdout + out.stderr).len())])
+	}
+}
+
+func modes() []string {
+	return []string{"", "CGR_BATCH=0", "CGR_FASTFREE=0", "CGR_BATCH=0 CGR_FASTFREE=0", "CGR_BATCH=3"}
+}
+
+func testGraph(t testing.T) {
+	exe := build(t, "progs/memstress.cgr").or("")
+	for seed := 1; seed <= 4; seed++ {
+		for _, env := range modes() {
+			runProg(t, exe, "memstress", strings.itoa(seed) + " 8000 2", env)
+		}
+	}
+}
+
+func testMixed(t testing.T) {
+	exe := build(t, "progs/memstress2.cgr").or("")
+	for seed := 1; seed <= 4; seed++ {
+		for _, env := range modes() {
+			runProg(t, exe, "memstress2", strings.itoa(seed) + " 2000", env)
+		}
+	}
+}
+
+// Too deep a recursion: a panic of the coroutine or worker (progs/overflow.cgr; built without AddressSanitizer).
+func testStackOverflow(t testing.T) {
+	exe := build(t, "progs/overflow.cgr").or("")
+	out := os.exec(exe, []string{}) else err {
+		t.fatal(err)
+		return
+	}
+	if !out.ok() || !strings.contains(out.stdout, "ok") {
+		t.errorf("exit %d\n%s\n%s", out.code, out.stdout, out.stderr)
+	}
+}

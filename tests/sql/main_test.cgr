@@ -1,0 +1,8 @@
+import "srv"
+
+func testSmoke(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		t.log(s.name + " " + db.serverVersion())
+		return Ok(true)
+	})
+}

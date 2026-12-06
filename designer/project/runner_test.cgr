@@ -1,0 +1,145 @@
+// A Recorder keeps the lines and the end of a command.
+type Recorder struct {
+	lines []string
+	exit  chan string
+}
+
+func newRecorder() Recorder {
+	return Recorder{exit: make(chan string, 1)}
+}
+
+func (r Recorder) line(s string) {
+	r.lines.append(s)
+}
+
+func (r Recorder) end(s string) {
+	r.exit <- s
+}
+
+func (r Recorder) wait(t testing.T) string {
+	timeout := make(chan bool, 1)
+	run func() {
+		time.sleep(10 * time.SECOND)
+		timeout <- true
+	}()
+	select {
+	case msg := <-r.exit:
+		return msg
+	case <-timeout:
+		t.fatal("the command did not end")
+	}
+	return ""
+}
+
+func testRunner(t testing.T) {
+	if os.platform() == "windows" || os.lookPath("sh").isNone() {
+		t.skip("needs sh")
+		return
+	}
+	var r Runner
+	rec := newRecorder()
+	r.start(".", "sh", []string{"-c", "printf 'one\\n\\033[31mtwo\\033[0m\\nthree\\rfour\\n'; echo err >&2"}, rec.line, rec.end) else err {
+		t.fatal(err)
+	}
+	if msg := rec.wait(t); msg != "Finished" {
+		t.errorf("exit = %s", msg)
+	}
+	if got := rec.lines.join("|"); got != "one|two|four|err" {
+		t.errorf("output = %s", got)
+	}
+	rec = newRecorder()
+	r.start(".", "sh", []string{"-c", "exit 3"}, rec.line, rec.end) else err {
+		t.fatal(err)
+	}
+	if msg := rec.wait(t); msg != "Failed: exit status 3" {
+		t.errorf("exit = %s", msg)
+	}
+	switch r.start(".", "no-such-command-xyz", []string{}, rec.line, rec.end) {
+	case Ok(_):
+		t.error("expected an error for a missing command")
+	case Err(_):
+	}
+	switch r.app(".", "publish", rec.line, rec.end) {
+	case Ok(_):
+		t.error("expected an error for an unknown mode")
+	case Err(_):
+	}
+}
+
+func testRunnerStopKillsChildren(t testing.T) {
+	if os.platform() == "windows" || os.lookPath("sh").isNone() {
+		t.skip("needs sh")
+		return
+	}
+	var r Runner
+	rec := newRecorder()
+	// A parent that starts a child, like cgrc app dev starting the dev server.
+	r.start(".", "sh", []string{"-c", "sleep 60 & echo started; wait"}, rec.line, rec.end) else err {
+		t.fatal(err)
+	}
+	switch r.start(".", "sh", []string{"-c", "true"}, rec.line, rec.end) {
+	case Ok(_):
+		t.error("a second start must say the runner is busy")
+	case Err(e):
+		if e != BUSY {
+			t.error(e)
+		}
+	}
+	for i := 0; i < 100 && rec.lines.len() == 0; i++ {
+		time.sleep(20 * time.MILLISECOND)
+	}
+	start := time.now()
+	r.stop()
+	if msg := rec.wait(t); msg != "Stopped" {
+		t.errorf("exit = %s", msg)
+	}
+	if d := time.since(start); d > 1500 * time.MILLISECOND {
+		t.errorf("stop took %d ms: the child was not killed with its parent", d / time.MILLISECOND)
+	}
+	if r.running() {
+		t.error("still running after stop")
+	}
+	r.stop() // nothing running: nothing happens
+}
+
+// translationTable lists the texts of a project (with cgrc on the PATH), also of one without frontend/dist.
+func testTranslationTable(t testing.T) {
+	compiler() else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	dir := path.join(os.tempDir(), "cgr-designer-strings-" + strings.itoa(time.now().unix()) + "-" + strings.itoa(random.below(1000000)))
+	project.create(dir) else err {
+		t.fatal(err)
+		return
+	}
+	project.save(dir, `{"gui":{"caption":"Shop"},"widgets":[{"type":"Button","name":"B","props":{"caption":"Buy"}}],
+		"menu":[{"kind":"menu","caption":"&File","items":[{"kind":"command","caption":"&Quit","name":"MenuQuit","handler":"MenuQuitClick"}]}]}`) else err {
+		t.fatal(err)
+		return
+	}
+	os.remove(path.join(dir, "frontend/dist/index.html")) else {
+	}
+	table := translationTable(dir, `nl`) else err {
+		t.fatal(err)
+		return
+	}
+	for _, want := range []string{"\"Shop\" = \"\"", "\"Buy\" = \"\"", "\"&File\" = \"\"", "\"&Quit\" = \"\"", "\"Please fill this in\" = \"\""} {
+		if !strings.contains(table.text, want) {
+			t.errorf("the table has no %s:\n%s", want, table.text)
+		}
+	}
+	for _, not := range []string{"\"B\"", "\"MenuQuit\"", "\"caption\"", "\"light\"", "\"Button\""} {
+		if strings.contains(table.text, not) {
+			t.errorf("the table has %s, which is not text for the user", not)
+		}
+	}
+	if table.count < 5 || table.missing != table.count {
+		t.errorf("count %d, missing %d", table.count, table.missing)
+	}
+	switch translationTable("/no/such/project", `nl`) {
+	case Ok(_):
+		t.error("a table for a project that does not exist")
+	case Err(_):
+	}
+}

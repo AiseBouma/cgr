@@ -1,0 +1,83 @@
+// A small web service: a key/value store over HTTP. The server runs in a coroutine, and the same program then talks to
+// it as a client (on a free port, so the example can always run). Every connection gets a coroutine of its own; while
+// one waits for the network, the others go on.
+
+type Store struct {
+	values map<string, string>
+	hits   int
+}
+
+// handle answers GET /get?key=k, POST /set?key=k (the value in the body) and GET /keys. With this method a Store is an
+// http.Handler; the values stay in its fields between requests.
+func (s Store) handle(r http.Request) http.Response {
+	s.hits++
+	switch r.path {
+	case "/set":
+		if r.method != "POST" {
+			return http.reply(405, "use POST")
+		}
+		switch r.param("key") {
+		case Some(k):
+			s.values[k] = r.body
+			return http.reply(201, "stored " + k)
+		case None:
+			return http.reply(400, "missing ?key=")
+		}
+	case "/get":
+		switch r.param("key") {
+		case Some(k):
+			switch s.values.get(k) {
+			case Some(v):
+				return http.reply(200, v)
+			case None:
+				return http.reply(404, "no value for " + k)
+			}
+		case None:
+			return http.reply(400, "missing ?key=")
+		}
+	case "/keys":
+		keys := s.values.keys()
+		keys.sort()
+		return http.replyType(200, "application/json", json.encode(keys))
+	}
+	return http.reply(404, "unknown path " + r.path)
+}
+
+func server(l net.Listener, store Store) {
+	switch http.serveOn(l, store) {
+	case Ok(_):
+		println("server stopped after", store.hits, "requests")
+	case Err(e):
+		println("server error:", e)
+	}
+}
+
+func show(what string, r Result<http.Response, string>) {
+	switch r {
+	case Ok(resp):
+		println(what, "->", resp.status, resp.body)
+	case Err(e):
+		println(what, "-> error:", e)
+	}
+}
+
+func main() {
+	l := net.listen("127.0.0.1:0")
+	switch l {
+	case Ok(lst):
+		store := Store{}
+		run server(lst, store)
+		base := "http://" + lst.addr()
+		show("set color", http.post(base + "/set?key=color", "text/plain", "blue"))
+		show("set city", http.post(base + "/set?key=" + http.escape("home town"), "text/plain", "Zwolle"))
+		show("get color", http.get(base + "/get?key=color"))
+		show("get home town", http.get(base + "/get?key=home+town"))
+		show("get size", http.get(base + "/get?key=size"))
+		show("keys", http.get(base + "/keys"))
+		show("set with GET", http.get(base + "/set?key=x"))
+		lst.close()
+		yield() // let the server see that it is closed
+	case Err(e):
+		println("cannot listen:", e)
+	}
+}

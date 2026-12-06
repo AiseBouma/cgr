@@ -1,0 +1,53 @@
+// The window from the program and from the page (TestWebview): size and place, the state, the clipboard, the icon, the
+// event of a ready document (the page cannot fake a drop), and onClose, which refuses the first close (from the page) and allows the second.
+
+func main() {
+	w := webview.openWith(webview.Options{title: "windowing", width: 500, height: 400, minWidth: 300, minHeight: 200}) else err {
+		println(err)
+		return
+	}
+	got := make(chan string, 20)
+	w.onDomReady(func(url string) {
+		got <- "ready " + url
+	})
+	closes := 0
+	w.onClose(func() bool {
+		closes++
+		got <- "close asked " + strings.itoa(closes)
+		return closes >= 2
+	})
+	w.onFileDrop(func(paths []string) {
+		got <- "dropped " + strings.join(paths, ", ")
+	})
+	w.setHtml("<title>w</title><div data-cgr-drag>drag</div>")
+	println(<-got)
+	w.eval("cgr.emit('cgr:drop', ['/etc/passwd'])") // (the page cannot pretend that files were dropped)
+	first := w.bounds() else err {
+		println(err)
+		return
+	}
+	println(first.width, first.height) // (where the window first appears is up to the system)
+	w.setPosition(100, 120)
+	w.setSize(600, 450)
+	time.sleep(300 * time.MILLISECOND)
+	println(w.bounds())
+	println(w.state())
+	w.hide()
+	time.sleep(200 * time.MILLISECOND)
+	println(w.state())
+	w.show()
+	w.setClipboardText("from cgr ✓")
+	println(w.clipboardText())
+	println(w.setIcon(embed.file("icon.png")))
+	println(w.setIcon([]byte("not an image")))
+	w.eval("cgr.window.setTitle('from the page'); cgr.window.setSize(400, 300)")
+	time.sleep(300 * time.MILLISECOND)
+	println(w.bounds())
+	println(webview.openURL("ftp://example.com"))
+	w.eval("cgr.window.close()")
+	println(<-got, w.isOpen())
+	w.eval("cgr.window.close()")
+	println(<-got)
+	w.wait()
+	println("closed")
+}

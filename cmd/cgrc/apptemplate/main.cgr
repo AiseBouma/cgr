@@ -1,0 +1,38 @@
+// {{name}}: a desktop app made with cgr and the module webview. The page is in frontend/ and is embedded in the
+// program; the methods of App are callable from it (frontend/bindings.js, written by cgrc bindings), and the program
+// and the page send each other events.
+//
+//	cgrc app dev      runs it: a change in a .cgr file rebuilds and restarts it, a change in frontend/ reloads the page
+//	cgrc app build    the release build, in build/
+
+// App is what the page can call: every public method, as App.method(...) in JavaScript.
+type App struct {
+	w       webview.Window
+	greeted int
+}
+
+// greet greets name, and tells the page how many greetings there have been (the event "count").
+func (a App) greet(name string) Result<string, string> {
+	name = strings.trim(name)
+	if name == "" {
+		return Err("please type your name")
+	}
+	a.greeted++
+	a.w.emit("count", json.integer(a.greeted))
+	return Ok("Hello " + name + ", greetings from cgr!")
+}
+
+func main() {
+	webview.setAssets(embed.dir("frontend"))
+	w := webview.openWith(webview.Options{title: "{{title}}", width: 800, height: 600}) else err {
+		println("cannot open the window:", err)
+		return
+	}
+	w.bindAll(App{w: w}) else err {
+		println(err)
+	}
+	w.loadAsset("index.html") else err {
+		println(err)
+	}
+	w.wait()
+}

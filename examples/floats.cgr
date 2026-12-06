@@ -1,0 +1,122 @@
+// float: a 64-bit IEEE 754 floating point number (double in C).
+
+type Point struct {
+	x, y float
+	name string
+}
+
+func average(a, b float) float {
+	return (a + b) / 2
+}
+
+func root(x float) Result<float, string> {
+	if x < 0 {
+		return Err("negative number")
+	}
+	// Newton-Raphson
+	g := x
+	if g < 1 {
+		g = 1
+	}
+	for i := 0; i < 60; i++ {
+		g = (g + x / g) / 2
+	}
+	return Ok(g)
+}
+
+func firstPositive(a, b float) Option<float> {
+	if a > 0 {
+		return Some(a)
+	}
+	if b > 0 {
+		return Some(b)
+	}
+	return None
+}
+
+func distance2(p, q Point) float {
+	dx := p.x - q.x
+	dy := p.y - q.y
+	return dx * dx + dy * dy
+}
+
+func main() {
+	// literals and printing
+	println(1.5, 0.1, 3.0, 100.0, 2.5e-3, 1e21, 1.5e-7, -0.25)
+	println(0.1 + 0.2)
+
+	// arithmetic; integer constants may take part
+	var f float = 10
+	f = f / 4
+	println(f, f * 2, f - 1, -f)
+	f += 0.5
+	f *= 2
+	f -= 1
+	f /= 4
+	f++
+	f--
+	println(f)
+	println(average(1, 2.5))
+
+	// comparing
+	println(1.5 < 2.0, 2.0 <= 2, 3.0 == 3, 0.1 + 0.2 == 0.3, 1.0 != 1.5)
+
+	// conversions
+	i := 7
+	println(float(i) / 2, i / 2)
+	println(int(3.99), int(-3.99), byte(65.7), float(byte(200)))
+	// int() rounds, half away from zero
+	println(int(.9), int(.4), int(2.5), int(-2.5), int(-.5), int(0.49999999999999994), int(1e15 + .5))
+	var b byte = 3
+	println(float(b) * 1.5)
+
+	// default value
+	var z float
+	println(z)
+
+	// division by zero gives Inf/NaN (no panic); int() of that saturates, NaN becomes 0
+	zero := 0.0
+	inf := 1 / zero
+	nan := zero / zero
+	println(inf, -inf, nan, nan == nan, inf > 1e308)
+	println(int(inf), int(-inf), int(nan), int(1e30))
+
+	// in structs, Option and Result
+	p := Point{x: 3, name: "p"}
+	var q Point
+	p.y += 4
+	println(p.name, p.x, p.y, q.x, distance2(p, q))
+
+	switch root(2) {
+	case Ok(w):
+		println(w, w * w)
+	case Err(e):
+		println(e)
+	}
+	switch root(-1) {
+	case Ok(w):
+		println(w)
+	case Err(e):
+		println(e)
+	}
+	switch firstPositive(-1, 0.5) {
+	case Some(v):
+		println(v)
+	case None:
+		println(false)
+	}
+	var o Option<float>
+	switch o {
+	case Some(v):
+		println(v)
+	case None:
+		println(true)
+	}
+
+	// a loop with a float counter
+	sum := 0.0
+	for x := 0.0; x < 1; x += 0.25 {
+		sum += x
+	}
+	println(sum)
+}

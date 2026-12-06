@@ -1,0 +1,114 @@
+// Text tools: more functions of strings, the methods of char, file paths (path, os.walk, os.glob), CSV, URLs and
+// gzip.
+
+func textFuncs() {
+	println(strings.lastIndex("a-b-c", "-"), strings.count("cheese", "e"), strings.count("abc", ""))
+	println(strings.trimPrefix("v1.2", "v"), strings.trimSuffix("x.cgr", ".cgr"), "[" + strings.trimLeft("  a ") + "]", "[" + strings.trimRight(" a  ") + "]")
+	println(strings.trimChars("--a-b--", "-"), strings.splitN("a=b=c", "=", 2), strings.cut("key=value", "="), strings.cut("x", "="))
+	println(strings.padLeft("7", 3, '0'), strings.padRight("ab", 4, '.') + "|", strings.reverse("héllo"), strings.title("hello wide-world"))
+	println(strings.fieldsFunc("a1b22c", func(c char) bool { return c.isDigit() }), strings.indexFunc("abc1", func(c char) bool { return c.isDigit() }))
+	println(strings.mapChars("abc", func(c char) char { return char(int(c) + 1) }))
+	println(strings.upper("straße élan ÿ ωμέγα привет"), strings.lower("ÀÉÎ ΣΩ ДОМ"))
+	println('a'.isLetter(), 'é'.isLetter(), '中'.isLetter(), '7'.isLetter(), '7'.isDigit(), ' '.isSpace(), '\t'.isSpace())
+	println('A'.isUpper(), 'a'.isUpper(), 'ß'.isLower(), '!'.isPunct(), 'x'.isPunct(), 'q'.upper(), 'Ж'.lower(), 'z'.digit())
+	println(strings.equalFold("Élan", "éLAN"), strings.lessFold("apple", "Banana"))
+}
+
+func rel(root, p string) string {
+	switch path.rel(root, p) {
+	case Ok(r):
+		return r
+	case Err(_):
+		return p
+	}
+}
+
+func paths() {
+	println(path.join("docs", "intro.md"), path.join("a/", "/b"), path.joinAll([]string{"/x", "", "y", "../z"}))
+	println(path.clean("a/./b/../c/"), path.clean("../../a"), path.clean("/../a"), path.clean(""), path.clean("a//b"))
+	println(path.dir("a/b/c.txt"), path.dir("c.txt"), path.dir("/c"), path.base("a/b/"), path.base("/"), path.base(""))
+	println(path.ext("a/b.tar.gz"), path.ext(".bashrc") + "|", path.stem("a/report.pdf"), path.isAbs("/a"), path.split("/a/b/c"))
+	println(path.rel("a/b", "a/c/d"), path.rel("/a", "b"), path.rel("a", "a"))
+	println(path.match("*.cgr", "main.cgr"), path.match("*.cgr", "a/main.cgr"), path.match("t?st_[0-9]*.txt", "test_42.txt"),
+		path.match("[!a]*", "abc"), path.match("\\*", "*"), path.match("[^x-z]", "w"))
+	// a small tree of files in a temporary directory, to walk through and search
+	root := "/tmp/cgr-texttools-" + strings.itoa(time.now().unixNano() % 1000000)
+	for _, f := range []string{"a.cgr", "src/b.cgr", "src/lib/c.cgr", "src/lib/d.txt", ".hidden/x.cgr"} {
+		p := path.join(root, f)
+		os.mkdirAll(path.dir(p))
+		os.writeFile(p, "")
+	}
+	var walked []string
+	if all := os.walk(root) {
+		for _, p := range all {
+			walked.append(rel(root, p))
+		}
+	}
+	println(walked)
+	for _, pattern := range []string{"*", "*/*.cgr", "src/lib/[c]*", ".*"} {
+		var found []string
+		for _, p := range os.glob(path.join(root, pattern)) {
+			found.append(rel(root, p))
+		}
+		println(pattern, found)
+	}
+	if _ := os.walk(path.join(root, "nowhere")) {
+		println("walked nowhere?")
+	} else err {
+		println(strings.hasPrefix(err, "cannot read directory"))
+	}
+	walked.reverse() // remove everything again: what is deepest first
+	for _, p := range walked {
+		os.remove(path.join(root, p))
+	}
+	os.remove(root)
+	println(os.exists(root))
+}
+
+func formats() Result<bool, string> {
+	println(csv.parse("name,age\nAnn,42\n\"Bo, Jr.\",7\n"))
+	println(csv.parse("a,\"say \"\"hi\"\"\",\"two\nlines\"\r\nb,,\n\n\"\"\n"))
+	println(csv.parse("a,\"b\"c"), csv.parse("a\n\"open"))
+	println(csv.parseWith("x;y\n1;2", ';'))
+	println(csv.records("name,age\nAnn,42\nBo\n"))
+	text := csv.format([][]string{[]string{"a", "b,c", "say \"x\""}, []string{" pad", "multi\nline"}})
+	print(text)
+	println(csv.parse(text))
+	u := url.parse("HTTPS://ann:pw@Example.com:8443/a%20b/c?q=cgr+lang&page=2&q=two#top")?
+	println(u.scheme, u.user, u.host, u.port, u.path, u.query, u.fragment)
+	println(u.param("q"), u.values("q"), u.param("x"), u.params(), u.hostPort())
+	println(u)
+	println(url.parse("/rel/path?x=1"), url.parse("http://[::1]:8080/"), url.parse("mailto:ann@example.com"))
+	println(url.parse("http://h:99999/"), url.parse("http://h:abc/"))
+	println(url.encodeQuery(map<string, string>{"q": "a b", "n": "1", "é": "&"}), url.escape("a b/c"), url.escapePath("a b/c"))
+	return Ok(true)
+}
+
+func textOf(r Result<string, string>) string {
+	switch r {
+	case Ok(s):
+		return s
+	case Err(e):
+		return "error: " + e
+	}
+}
+
+func compression() {
+	t := strings.repeat("hello gzip, ", 1000)
+	packed := gzip.compressText(t)
+	println(t.len(), packed.len(), packed[0], packed[1])
+	println(textOf(gzip.decompressText(packed)) == t)
+	fast := gzip.compressLevel([]byte(t), 1)
+	println(textOf(gzip.decompressText(fast)).len())
+	println(gzip.decompress([]byte("not compressed")), gzip.decompress(packed[..10]))
+	println(gzip.decompressText(gzip.compress([]byte{})))
+}
+
+func main() {
+	textFuncs()
+	paths()
+	formats() else err {
+		println(err)
+	}
+	compression()
+}

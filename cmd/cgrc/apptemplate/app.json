@@ -1,0 +1,8 @@
+{
+  "name": "{{name}}",
+  "title": "{{title}}",
+  "version": "1.0.0",
+  "description": "{{title}}, made with cgr",
+  "company": "",
+  "copyright": ""
+}

@@ -1,0 +1,929 @@
+// css: the CSS of the items: lengths, colours, the style and border properties, flexbox and the colour theme. The
+// same tables and checks as frontend/src/layout.ts, border.ts and theme.ts.
+
+import "codegen/design"
+
+// ---------- colours, boxes and style properties ----------
+
+// COLOR allows #hex, colour names and rgb()/hsl() forms, and nothing that could end the style attribute.
+const COLOR = regexp.mustCompile(`^(#[0-9a-fA-F]{3,8}|[a-zA-Z]+|(rgb|rgba|hsl|hsla)\([0-9.,%\s/]+\))$`)
+
+// cssBox turns a margin or padding value (one to four lengths) into CSS.
+func cssBox(v json.Value) Option<string> {
+	if s := v.asString() {
+		parts := strings.fields(s)
+		if parts.len() < 1 || parts.len() > 4 {
+			return None
+		}
+		for i, p := range parts {
+			parts[i] = design.cssLengthText(p)?
+		}
+		return Some(parts.join(" "))
+	}
+	return design.cssLength(v)
+}
+
+// cssColor checks a colour; a palette colour such as brand.primary becomes its CSS variable.
+func cssColor(v json.Value) Option<string> {
+	s := strings.trim(v.asString()?)
+	if css := themeToken(s) {
+		return Some(css)
+	}
+	if COLOR.matches(s) {
+		return Some(s)
+	}
+	return None
+}
+
+// StyleProp is a CSS-like property every item has. An empty or missing value leaves the item's own look alone.
+type StyleProp struct {
+	key  string // in the design's props
+	css  string // the CSS property
+	kind string // "box", "length", "color" or "word"
+}
+
+// STYLE_PROPS are written in this order (STYLE_PROPS in frontend/src/layout.ts).
+const STYLE_PROPS = []StyleProp{
+	StyleProp{key: "margin", css: "margin", kind: "box"},
+	StyleProp{key: "padding", css: "padding", kind: "box"},
+	// A font of the Fonts tab (body, heading, ...); the font properties after it change a part of it.
+	StyleProp{key: "font", css: "font", kind: "word"},
+	StyleProp{key: "fontSize", css: "font-size", kind: "length"},
+	StyleProp{key: "fontWeight", css: "font-weight", kind: "word"},
+	StyleProp{key: "color", css: "color", kind: "color"},
+	StyleProp{key: "background", css: "background", kind: "color"},
+	StyleProp{key: "textAlign", css: "text-align", kind: "word"},
+}
+
+const STYLE_WORDS = map<string, []string>{
+	"fontWeight": []string{"normal", "bold", "lighter", "bolder"},
+	"textAlign":  []string{"left", "center", "right"},
+	"font":       FONT_NAMES,
+}
+
+// styleValue gives the CSS of one style property of w: Some("") when it is not set, None when it is set but is not
+// valid CSS.
+func styleValue(w design.Widget, p StyleProp) Option<string> {
+	if !w.has(p.key) {
+		return Some("")
+	}
+	v := w.props.get(p.key)
+	switch p.kind {
+	case "box":
+		return cssBox(v)
+	case "length":
+		return design.cssLength(v)
+	case "color":
+		return cssColor(v)
+	}
+	s := v.asString()?
+	if STYLE_WORDS.get(p.key).or([]string{}).contains(s) {
+		return Some(s)
+	}
+	return None
+}
+
+// checkStyle gives the first style or border property of w that is not valid CSS.
+func checkStyle(w design.Widget) Result<bool, string> {
+	checkBorder(w)?
+	for _, p := range STYLE_PROPS {
+		if styleValue(w, p).isNone() {
+			return Err(fmt.sprintf("%s of \"%s\" is %s, which is not a valid CSS %s value", p.key, w.name, show(w.props.get(p.key)), p.css))
+		}
+	}
+	return Ok(true)
+}
+
+// show writes a value of the design as Go's %v did: text without quotes.
+func show(v json.Value) string {
+	if s := v.asString() {
+		return s
+	}
+	if n := v.asNumber() {
+		return design.numStr(n)
+	}
+	return v.encode()
+}
+
+// marginStyle is the margin of w, starting with ';'.
+func marginStyle(w design.Widget) string {
+	css := styleValue(w, STYLE_PROPS[0]).or("")
+	if css != "" {
+		return ";margin:" + css
+	}
+	return ""
+}
+
+// lookStyle is the CSS of the style properties of w after margin, then of its border properties, starting with ';'
+// (lookStyle() in frontend/src/layout.ts).
+func lookStyle(w design.Widget) string {
+	out := ""
+	for i, p := range STYLE_PROPS {
+		if i == 0 {
+			continue
+		}
+		css := styleValue(w, p).or("")
+		if css == "" {
+			continue
+		}
+		if p.key == "font" {
+			out += fontPropStyle(css, design.CONTAINERS.has(w.kind))
+			continue
+		}
+		if p.key == "textAlign" && w.kind == "Label" {
+			// A Label centres its text vertically with flexbox, so its horizontal alignment is justify-content.
+			out += ";justify-content:" + map<string, string>{"left": "flex-start", "center": "center", "right": "flex-end"}.get(css).or("")
+			continue
+		}
+		out += ";" + p.css + ":" + css
+	}
+	return out + borderStyle(w)
+}
+
+// ---------- flexbox ----------
+
+// FLEX_WORDS: the designer's words in CSS (start and end are flex-start and flex-end, the rest are the same).
+const FLEX_WORDS = map<string, string>{
+	"start":         "flex-start", "end": "flex-end", "center": "center", "stretch": "stretch", "baseline": "baseline",
+	"space-between": "space-between", "space-around": "space-around", "space-evenly": "space-evenly",
+}
+
+// The words each property takes, with its default first.
+const FLEX_DIRECTIONS = []string{"row", "row-reverse", "column", "column-reverse"}
+const FLEX_WRAPS = []string{"nowrap", "wrap", "wrap-reverse"}
+const FLEX_JUSTIFY = []string{"start", "center", "end", "space-between", "space-around", "space-evenly"}
+const FLEX_ALIGN = []string{"stretch", "start", "center", "end", "baseline"}
+const FLEX_CONTENT = []string{"", "start", "center", "end", "stretch", "space-between", "space-around", "space-evenly"}
+const FLEX_SELF = []string{"", "start", "center", "end", "stretch", "baseline"}
+
+private func cssWord(v string) string {
+	if FLEX_WORDS.has(v) {
+		return FLEX_WORDS[v]
+	}
+	return v
+}
+
+// flexWrap reads Wrap, which older designs store as true or false.
+private func flexWrap(w design.Widget) string {
+	if b := w.props.get("wrap").asBool() {
+		if b {
+			return "wrap"
+		}
+		return "nowrap"
+	}
+	return w.word("wrap", FLEX_WRAPS)
+}
+
+// flexContainerStyle is the layout CSS of a FlexBox, starting with ';'.
+func flexContainerStyle(w design.Widget, gap string) string {
+	s := ";flex-direction:" + w.word("direction", FLEX_DIRECTIONS) + ";flex-wrap:" + flexWrap(w) + ";justify-content:" +
+		cssWord(w.word("justify", FLEX_JUSTIFY)) + ";align-items:" + cssWord(w.word("align", FLEX_ALIGN))
+	if c := w.word("alignContent", FLEX_CONTENT); c != "" {
+		s += ";align-content:" + cssWord(c)
+	}
+	s += ";gap:" + gap
+	if w.kind == "Indicator" {
+		if bg := cssColor(w.props.get("badgeColor")) {
+			s += ";--wf-badge:" + bg
+		}
+		if fg := cssColor(w.props.get("badgeTextColor")) {
+			s += ";--wf-badge-text:" + fg
+		}
+	}
+	return s
+}
+
+// INDICATOR_PLACES: where the badge of an Indicator sits, the default first (INDICATOR_PLACES in frontend/src/widgets.ts).
+const INDICATOR_PLACES = []string{"top-end", "top-center", "top-start", "middle-end", "middle-center", "middle-start",
+	"bottom-end", "bottom-center", "bottom-start"}
+
+// LOADING_KINDS: the animations of a Loading item, the default first (LOADING in frontend/src/loading.ts).
+const LOADING_KINDS = []string{"spinner", "dots", "ring", "ball", "bars", "infinity"}
+
+// badgeClass gives the classes of the badge of Indicator w: its place, and wf-dot without text (badgeClass in
+// frontend/src/layout.ts).
+func badgeClass(w design.Widget) string {
+	parts := strings.split(w.word("position", INDICATOR_PLACES), "-")
+	out := "wf-indicator-item wf-at-" + parts[0] + " wf-at-" + parts[1]
+	if w.str("text") == "" {
+		out += " wf-dot"
+	}
+	return out
+}
+
+// flexRow reports whether the items of FlexBox box are in a row (a Splitter in it is a vertical bar).
+func flexRow(box design.Widget) bool {
+	return !strings.hasPrefix(box.word("direction", FLEX_DIRECTIONS), "column")
+}
+
+// splitterThickness is the thickness of a Splitter in pixels: 1 to 40, 6 when not set.
+func splitterThickness(w design.Widget) int {
+	t := w.num("thickness", 6.0)
+	if t < 1.0 {
+		t = 1.0
+	}
+	if t > 40.0 {
+		t = 40.0
+	}
+	return int(math.round(t))
+}
+
+// splitterPlacement: a Splitter goes from side to side of its FlexBox, and is its thickness along it (splitterPlacement
+// in frontend/src/layout.ts).
+func splitterPlacement(w, parent design.Widget) string {
+	along := "height"
+	if flexRow(parent) {
+		along = "width"
+	}
+	return along + ":" + strings.itoa(splitterThickness(w)) + "px;align-self:stretch"
+}
+
+// flexItemPlacement is the size and flex item CSS of w in FlexBox parent.
+func flexItemPlacement(w, parent design.Widget) string {
+	row := !strings.hasPrefix(parent.word("direction", FLEX_DIRECTIONS), "column")
+	align := parent.word("align", FLEX_ALIGN)
+	self := w.word("alignSelf", FLEX_SELF)
+	if self != "" {
+		align = self
+	}
+	// A stretched item gets its size across the direction from the FlexBox.
+	stretch := align == "stretch"
+	var parts []string
+	if !(stretch && !row) {
+		parts.append("width:" + design.css(w.width))
+	}
+	if !(stretch && row) {
+		parts.append("height:" + design.css(w.height))
+	}
+	if grow := w.num("grow", 0.0); grow > 0.0 {
+		parts.append("flex-grow:" + design.numStr(grow))
+	}
+	if shrink := w.num("shrink", 0.0); shrink > 0.0 {
+		parts.append("flex-shrink:" + design.numStr(shrink))
+	}
+	if w.has("basis") {
+		if basis := design.cssLength(w.props.get("basis")) {
+			parts.append("flex-basis:" + basis)
+		}
+	}
+	if self != "" {
+		parts.append("align-self:" + cssWord(self))
+	}
+	if order := w.num("order", 0.0); order != 0.0 {
+		parts.append("order:" + strings.itoa(design.px(order)))
+	}
+	return parts.join(";")
+}
+
+// cssGap is a gap: one length, or two (between rows, between columns).
+func cssGap(v json.Value) Option<string> {
+	if v.isNull() || v.stringOr("x") == "" {
+		return Some("0px")
+	}
+	css := cssBox(v)?
+	if strings.fields(css).len() > 2 {
+		return None
+	}
+	return Some(css)
+}
+
+// ---------- borders ----------
+
+// BorderProp is a CSS border property (the same table and checks as frontend/src/border.ts).
+type BorderProp struct {
+	key  string // in the design's props
+	css  string
+	kind string // side, widths, styles, colors, radius, corner, image, isource, islice, iwidth, ioutset, irepeat
+	max  int    // the most values, for widths, styles and colors
+}
+
+const BORDER_PROPS = borderProps()
+
+private func borderProps() []BorderProp {
+	var out []BorderProp
+	sides := func(prefix string, max int) {
+		out.append(borderProp(prefix, "side", 1), borderProp(prefix + "-width", "widths", max),
+			borderProp(prefix + "-style", "styles", max), borderProp(prefix + "-color", "colors", max))
+	}
+	sides("border", 4)
+	for _, s := range []string{"top", "right", "bottom", "left"} {
+		sides("border-" + s, 1)
+	}
+	out.append(borderProp("border-radius", "radius", 1))
+	for _, c := range []string{"top-left", "top-right", "bottom-right", "bottom-left"} {
+		out.append(borderProp("border-" + c + "-radius", "corner", 1))
+	}
+	out.append(borderProp("border-image", "image", 1), borderProp("border-image-source", "isource", 1),
+		borderProp("border-image-slice", "islice", 1), borderProp("border-image-width", "iwidth", 1),
+		borderProp("border-image-outset", "ioutset", 1), borderProp("border-image-repeat", "irepeat", 1))
+	for _, s := range []string{"block", "inline", "block-start", "block-end", "inline-start", "inline-end"} {
+		max := 1
+		if s == "block" || s == "inline" {
+			max = 2
+		}
+		sides("border-" + s, max)
+	}
+	for _, c := range []string{"start-start", "start-end", "end-start", "end-end"} {
+		out.append(borderProp("border-" + c + "-radius", "corner", 1))
+	}
+	return out
+}
+
+private func borderProp(css, kind string, max int) BorderProp {
+	key := camel(css)
+	if css == "border-radius" {
+		key = "radius" // the key designs already use
+	}
+	return BorderProp{key: key, css: css, kind: kind, max: max}
+}
+
+// camel: border-top-color gives borderTopColor.
+private func camel(css string) string {
+	parts := strings.split(css, "-")
+	for i := 1; i < parts.len(); i++ {
+		parts[i] = strings.upper(parts[i][..1]) + parts[i][1..]
+	}
+	return parts.join("")
+}
+
+const BORDER_STYLES = []string{"none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"}
+const WIDTH_WORDS = []string{"thin", "medium", "thick"}
+const REPEAT_WORDS = []string{"stretch", "repeat", "round", "space"}
+const NUM = regexp.mustCompile(`^\d+(\.\d+)?$`)
+const PCT = regexp.mustCompile(`^\d+(\.\d+)?%$`)
+const URL = regexp.mustCompile(`^url\(\s*(['"]?)[A-Za-z0-9._~\-/:?=&%#+,]*(['"]?)\s*\)$`)
+const GRADIENT = regexp.mustCompile(`^(repeating-)?(linear|radial|conic)-gradient\([a-zA-Z0-9#%.,\s()-]+\)$`)
+
+// borderTokens splits a value on spaces outside brackets, with / as a token of its own; None for unbalanced brackets.
+private func borderTokens(value string) Option<[]string> {
+	var out []string
+	cur := ""
+	depth := 0
+	for _, c := range strings.trim(value) {
+		if c == '(' {
+			depth++
+		} else if c == ')' {
+			depth--
+			if depth < 0 {
+				return None
+			}
+		}
+		if depth == 0 && (isSpace(c) || c == '/') {
+			if cur != "" {
+				out.append(cur)
+				cur = ""
+			}
+			if c == '/' {
+				out.append("/")
+			}
+			continue
+		}
+		cur += string(c)
+	}
+	if cur != "" {
+		out.append(cur)
+	}
+	if depth != 0 {
+		return None
+	}
+	return Some(out)
+}
+
+// isSpace: white space as Go's unicode.IsSpace sees it.
+private func isSpace(c char) bool {
+	n := int(c)
+	return n == 32 || (n >= 9 && n <= 13) || n == 0x85 || n == 0xA0 || n == 0x1680 || (n >= 0x2000 && n <= 0x200A) ||
+		n == 0x2028 || n == 0x2029 || n == 0x202F || n == 0x205F || n == 0x3000
+}
+
+private func tokLen(t string) Option<string> {
+	if t == "auto" {
+		return None
+	}
+	return design.cssLengthText(t) // numbers become px
+}
+
+private func tokWidth(t string) Option<string> {
+	if WIDTH_WORDS.contains(t) {
+		return Some(t)
+	}
+	return tokLen(t)
+}
+
+private func tokStyle(t string) Option<string> {
+	if BORDER_STYLES.contains(t) {
+		return Some(t)
+	}
+	return None
+}
+
+private func tokColor(t string) Option<string> {
+	return cssColor(json.str(t))
+}
+
+private func tokImage(t string) Option<string> {
+	if t == "none" || GRADIENT.matches(t) {
+		return Some(t)
+	}
+	if g := URL.groups(t) {
+		if g[1] == g[2] {
+			return Some(t)
+		}
+	}
+	return None
+}
+
+private func tokNum(t string) Option<string> {
+	if NUM.matches(t) || PCT.matches(t) {
+		return Some(t)
+	}
+	return None
+}
+
+// tokRawLen keeps plain numbers unitless, as border-image-width and -outset use them.
+private func tokRawLen(t string) Option<string> {
+	if NUM.matches(t) {
+		return Some(t)
+	}
+	return tokLen(t)
+}
+
+private func tokIWidth(t string) Option<string> {
+	if t == "auto" {
+		return Some(t)
+	}
+	return tokRawLen(t)
+}
+
+private func tokRepeat(t string) Option<string> {
+	if REPEAT_WORDS.contains(t) {
+		return Some(t)
+	}
+	return None
+}
+
+private func tokList(ts []string, max int, check func(string) Option<string>) Option<string> {
+	if ts.len() < 1 || ts.len() > max {
+		return None
+	}
+	var out []string
+	for _, t := range ts {
+		if t == "/" {
+			return None
+		}
+		out.append(check(t)?)
+	}
+	return Some(out.join(" "))
+}
+
+// borderValue gives the CSS of a border property value; None when it is not valid.
+func borderValue(p BorderProp, v json.Value) Option<string> {
+	s := ""
+	if t := v.asString() {
+		s = t
+	} else if n := v.asNumber() {
+		s = strings.ftoa(n)
+	} else {
+		return None
+	}
+	ts := borderTokens(s)?
+	if ts.len() == 0 {
+		return None
+	}
+	switch p.kind {
+	case "side":
+		if ts.len() > 3 {
+			return None
+		}
+		seen := map<string, bool>{}
+		var out []string
+		for _, t := range ts {
+			// A style word is also a colour name to the colour check, so styles go first.
+			kind := ""
+			css := t
+			if tokStyle(t).isSome() {
+				kind = "style"
+			} else if w := tokWidth(t) {
+				kind = "width"
+				css = w
+			} else if c := tokColor(t) {
+				kind = "color"
+				css = c
+			}
+			if kind == "" || seen.has(kind) {
+				return None
+			}
+			seen[kind] = true
+			out.append(css)
+		}
+		return Some(out.join(" "))
+	case "widths":
+		return tokList(ts, p.max, tokWidth)
+	case "styles":
+		return tokList(ts, p.max, tokStyle)
+	case "colors":
+		return tokList(ts, p.max, tokColor)
+	case "corner":
+		return tokList(ts, 2, tokLen)
+	case "radius":
+		slash := -1
+		for i, t := range ts {
+			if t == "/" {
+				slash = i
+				break
+			}
+		}
+		if slash < 0 {
+			return tokList(ts, 4, tokLen)
+		}
+		a := tokList(ts[..slash], 4, tokLen)?
+		b := tokList(ts[slash + 1..], 4, tokLen)?
+		return Some(a + " / " + b)
+	case "isource":
+		if ts.len() != 1 {
+			return None
+		}
+		return tokImage(ts[0])
+	case "islice":
+		var rest []string
+		fills := 0
+		for _, t := range ts {
+			if t == "fill" {
+				fills++
+			} else {
+				rest.append(t)
+			}
+		}
+		css := tokList(rest, 4, tokNum)?
+		if fills > 1 {
+			return None
+		}
+		if fills == 1 {
+			css += " fill"
+		}
+		return Some(css)
+	case "iwidth":
+		return tokList(ts, 4, tokIWidth)
+	case "ioutset":
+		return tokList(ts, 4, tokRawLen)
+	case "irepeat":
+		return tokList(ts, 2, tokRepeat)
+	case "image":
+		images := 0
+		var out []string
+		for _, t := range ts {
+			if css := tokImage(t) {
+				images++
+				out.append(css)
+				continue
+			}
+			if t == "/" || t == "fill" || t == "auto" || REPEAT_WORDS.contains(t) || NUM.matches(t) {
+				out.append(t)
+			} else {
+				out.append(tokLen(t)?)
+			}
+		}
+		if images > 1 {
+			return None
+		}
+		return Some(out.join(" "))
+	}
+	return None
+}
+
+// framed reports whether a container has the Frame setting (a light border). Older designs store it as border: true
+// or false.
+func framed(w design.Widget) bool {
+	if b := w.props.get("border").asBool() {
+		return b
+	}
+	return w.boolean("framed", false)
+}
+
+// borderSet reports whether w gives border property p a value (and it is not the old Frame setting).
+private func borderSet(w design.Widget, p BorderProp) bool {
+	return w.has(p.key) && !(p.key == "border" && w.props.get("border").kind() == "bool")
+}
+
+// borderStyle is the CSS of the border properties of w, starting with ';'.
+func borderStyle(w design.Widget) string {
+	out := ""
+	for _, p := range BORDER_PROPS {
+		if borderSet(w, p) {
+			if css := borderValue(p, w.props.get(p.key)) {
+				out += ";" + p.css + ":" + css
+			}
+		}
+	}
+	return out
+}
+
+// checkBorder gives the first border property of w that is not valid CSS.
+func checkBorder(w design.Widget) Result<bool, string> {
+	for _, p := range BORDER_PROPS {
+		if borderSet(w, p) && borderValue(p, w.props.get(p.key)).isNone() {
+			return Err(fmt.sprintf("%s of \"%s\" is %s, which is not a valid CSS %s value", p.key, w.name, show(w.props.get(p.key)), p.css))
+		}
+	}
+	return Ok(true)
+}
+
+// ---------- the colour theme ----------
+
+// ThemeGroup is a group of the palette and its colours, in order.
+type ThemeGroup struct {
+	group string
+	keys  []string
+}
+
+const THEME_GROUPS = []ThemeGroup{
+	ThemeGroup{group: "background", keys: []string{"primary", "secondary", "overlay"}},
+	ThemeGroup{group: "surface", keys: []string{"default", "elevated", "hover", "active"}},
+	ThemeGroup{group: "brand", keys: []string{"primary", "primaryHover", "onPrimary", "secondary", "secondaryHover", "onSecondary"}},
+	ThemeGroup{group: "text", keys: []string{"primary", "secondary", "muted", "disabled"}},
+	ThemeGroup{group: "border", keys: []string{"default", "subtle", "focus"}},
+	ThemeGroup{group: "status", keys: []string{"success", "onSuccess", "warning", "onWarning", "error", "onError", "info", "onInfo"}},
+	ThemeGroup{group: "userdefined", keys: []string{"extra1", "extra2", "extra3", "extra4", "extra5", "extra6", "extra7", "extra8", "extra9", "extra10"}},
+}
+
+const EXTRAS = map<string, string>{"extra1": "#000000", "extra2": "#000000", "extra3": "#000000", "extra4": "#000000",
+	"extra5": "#000000", "extra6": "#000000", "extra7": "#000000", "extra8": "#000000", "extra9": "#000000", "extra10": "#000000"}
+
+// DEFAULT_THEMES are the palettes a new GUI starts with.
+const DEFAULT_THEMES = map<string, map<string, map<string, string>>>{
+	"light": map<string, map<string, string>>{
+		"background":  map<string, string>{"primary": "#F8FAFC", "secondary": "#F1F5F9", "overlay": "rgba(15, 23, 42, 0.5)"},
+		"surface":     map<string, string>{"default": "#FFFFFF", "elevated": "#FFFFFF", "hover": "#F1F5F9", "active": "#E2E8F0"},
+		"brand":       map<string, string>{"primary": "#2563EB", "primaryHover": "#1D4ED8", "onPrimary": "#FFFFFF", "secondary": "#0EA5E9", "secondaryHover": "#0284C7", "onSecondary": "#FFFFFF"},
+		"text":        map<string, string>{"primary": "#0F172A", "secondary": "#475569", "muted": "#94A3B8", "disabled": "#CBD5E1"},
+		"border":      map<string, string>{"default": "#E2E8F0", "subtle": "#F1F5F9", "focus": "#2563EB"},
+		"status":      map<string, string>{"success": "#16A34A", "onSuccess": "#FFFFFF", "warning": "#D97706", "onWarning": "#FFFFFF", "error": "#DC2626", "onError": "#FFFFFF", "info": "#0284C7", "onInfo": "#FFFFFF"},
+		"userdefined": EXTRAS,
+	},
+	"dark": map<string, map<string, string>>{
+		"background":  map<string, string>{"primary": "#0B0F19", "secondary": "#111827", "overlay": "rgba(0, 0, 0, 0.75)"},
+		"surface":     map<string, string>{"default": "#1E293B", "elevated": "#334155", "hover": "#283548", "active": "#3B4B63"},
+		"brand":       map<string, string>{"primary": "#3B82F6", "primaryHover": "#60A5FA", "onPrimary": "#0B0F19", "secondary": "#38BDF8", "secondaryHover": "#7DD3FC", "onSecondary": "#0B0F19"},
+		"text":        map<string, string>{"primary": "#F8FAFC", "secondary": "#94A3B8", "muted": "#64748B", "disabled": "#475569"},
+		"border":      map<string, string>{"default": "#334155", "subtle": "#1E293B", "focus": "#3B82F6"},
+		"status":      map<string, string>{"success": "#22C55E", "onSuccess": "#052E16", "warning": "#F59E0B", "onWarning": "#451A03", "error": "#EF4444", "onError": "#450A0A", "info": "#38BDF8", "onInfo": "#082F49"},
+		"userdefined": EXTRAS,
+	},
+	"system-light": map<string, map<string, string>>{
+		"background":  map<string, string>{"primary": "#F3F3F3", "secondary": "#EBEBEB", "overlay": "rgba(0, 0, 0, 0.3)"},
+		"surface":     map<string, string>{"default": "#FFFFFF", "elevated": "#FFFFFF", "hover": "#F5F5F5", "active": "#EBEBEB"},
+		"brand":       map<string, string>{"primary": "#005FB8", "primaryHover": "#0A6CC4", "onPrimary": "#FFFFFF", "secondary": "#0067C0", "secondaryHover": "#1975C5", "onSecondary": "#FFFFFF"},
+		"text":        map<string, string>{"primary": "#1A1A1A", "secondary": "#5F5F5F", "muted": "#8A8A8A", "disabled": "#A0A0A0"},
+		"border":      map<string, string>{"default": "#E0E0E0", "subtle": "#EDEDED", "focus": "#005FB8"},
+		"status":      map<string, string>{"success": "#0F7B0F", "onSuccess": "#FFFFFF", "warning": "#9D5D00", "onWarning": "#FFFFFF", "error": "#C42B1C", "onError": "#FFFFFF", "info": "#005FB8", "onInfo": "#FFFFFF"},
+		"userdefined": EXTRAS,
+	},
+	"system-light-hc": map<string, map<string, string>>{
+		"background":  map<string, string>{"primary": "#FFFAEF", "secondary": "#FFFAEF", "overlay": "rgba(0, 0, 0, 0.6)"},
+		"surface":     map<string, string>{"default": "#FFFAEF", "elevated": "#FFFAEF", "hover": "#FFFAEF", "active": "#FFFAEF"},
+		"brand":       map<string, string>{"primary": "#903909", "primaryHover": "#903909", "onPrimary": "#FFF5E3", "secondary": "#1C5E75", "secondaryHover": "#1C5E75", "onSecondary": "#FFFAEF"},
+		"text":        map<string, string>{"primary": "#3D3D3D", "secondary": "#3D3D3D", "muted": "#676767", "disabled": "#676767"},
+		"border":      map<string, string>{"default": "#202020", "subtle": "#676767", "focus": "#903909"},
+		"status":      map<string, string>{"success": "#006400", "onSuccess": "#FFFFFF", "warning": "#7A4100", "onWarning": "#FFFFFF", "error": "#B00020", "onError": "#FFFFFF", "info": "#1C5E75", "onInfo": "#FFFFFF"},
+		"userdefined": EXTRAS,
+	},
+	"system-dark": map<string, map<string, string>>{
+		"background":  map<string, string>{"primary": "#202020", "secondary": "#1C1C1C", "overlay": "rgba(0, 0, 0, 0.5)"},
+		"surface":     map<string, string>{"default": "#2B2B2B", "elevated": "#2D2D2D", "hover": "#323232", "active": "#3A3A3A"},
+		"brand":       map<string, string>{"primary": "#60CDFF", "primaryHover": "#4CC2FF", "onPrimary": "#000000", "secondary": "#99EBFF", "secondaryHover": "#7FE2FF", "onSecondary": "#000000"},
+		"text":        map<string, string>{"primary": "#FFFFFF", "secondary": "#C5C5C5", "muted": "#9D9D9D", "disabled": "#717171"},
+		"border":      map<string, string>{"default": "#3D3D3D", "subtle": "#2B2B2B", "focus": "#60CDFF"},
+		"status":      map<string, string>{"success": "#6CCB5F", "onSuccess": "#000000", "warning": "#FCE100", "onWarning": "#000000", "error": "#FF99A4", "onError": "#000000", "info": "#60CDFF", "onInfo": "#000000"},
+		"userdefined": EXTRAS,
+	},
+	"system-dark-hc": map<string, map<string, string>>{
+		"background":  map<string, string>{"primary": "#000000", "secondary": "#000000", "overlay": "rgba(0, 0, 0, 0.7)"},
+		"surface":     map<string, string>{"default": "#000000", "elevated": "#000000", "hover": "#000000", "active": "#000000"},
+		"brand":       map<string, string>{"primary": "#D6B4FD", "primaryHover": "#D6B4FD", "onPrimary": "#2B2B2B", "secondary": "#8080FF", "secondaryHover": "#8080FF", "onSecondary": "#000000"},
+		"text":        map<string, string>{"primary": "#FFFFFF", "secondary": "#FFFFFF", "muted": "#A6A6A6", "disabled": "#A6A6A6"},
+		"border":      map<string, string>{"default": "#FFFFFF", "subtle": "#A6A6A6", "focus": "#D6B4FD"},
+		"status":      map<string, string>{"success": "#3FF23F", "onSuccess": "#000000", "warning": "#FFFF00", "onWarning": "#000000", "error": "#FF6B6B", "onError": "#000000", "info": "#8080FF", "onInfo": "#000000"},
+		"userdefined": EXTRAS,
+	},
+}
+
+const CAMEL = regexp.mustCompile(`([a-z0-9])([A-Z])`)
+
+// TOKEN is a palette colour named in a colour property: brand.primary.
+const TOKEN = regexp.mustCompile(`^([a-z]+)\.([a-zA-Z0-9]+)$`)
+
+// themeVar is the CSS variable of a palette colour: brand, primaryHover gives --wgd-brand-primary-hover.
+func themeVar(group, key string) string {
+	return "--wgd-" + group + "-" + strings.lower(CAMEL.replace(key, "$1-$2"))
+}
+
+// themeToken turns brand.primary into var(--wgd-brand-primary); None for anything that is not a palette colour.
+func themeToken(s string) Option<string> {
+	m := TOKEN.groups(s)?
+	for _, g := range THEME_GROUPS {
+		if g.group == m[1] && g.keys.contains(m[2]) {
+			return Some("var(" + themeVar(g.group, m[2]) + ")")
+		}
+	}
+	return None
+}
+
+// isToken reports whether s has the form of a palette colour (group.name), known or not.
+func isToken(s string) bool {
+	return TOKEN.matches(s)
+}
+
+// tokenParts gives the group and name of a palette colour.
+func tokenParts(s string) Option<[]string> {
+	m := TOKEN.groups(s)?
+	return Some(m[1..])
+}
+
+// themeSetting is the theme the GUI starts with: light, dark or system.
+func themeSetting(t design.Theme) string {
+	if t.mode == "dark" || t.mode == "system" {
+		return t.mode
+	}
+	return "light"
+}
+
+// mode is the palette the GUI starts with (data-theme): light, dark, or system-light until the program knows the
+// theme of the system.
+func mode(t design.Theme) string {
+	switch t.mode {
+	case "dark":
+		return "dark"
+	case "system":
+		return "system-light"
+	}
+	return "light"
+}
+
+// color gives a colour of a palette: the design's, else the default.
+func color(t design.Theme, palette, group, key string) string {
+	p := t.palettes.get(palette).or(map<string, map<string, string>>{})
+	if p.has(group) && p[group].has(key) && p[group][key] != "" {
+		return p[group][key]
+	}
+	return DEFAULT_THEMES.get(palette).or(map<string, map<string, string>>{}).get(group).or(map<string, string>{}).get(key).or("")
+}
+
+// AUTO_COLORS are the colours of a palette that follows the system that the system gives (AUTO_COLORS in
+// frontend/src/theme.ts and SYSTEM_COLORS in templates/gui.cgr.txt): the accent colour, and with high contrast nearly all.
+const AUTO_COLORS = map<string, []string>{
+	"system-light":    []string{"brand.primary", "brand.primaryHover", "brand.onPrimary", "border.focus"},
+	"system-dark":     []string{"brand.primary", "brand.primaryHover", "brand.onPrimary", "border.focus"},
+	"system-light-hc": HC_COLORS,
+	"system-dark-hc":  HC_COLORS,
+}
+const HC_COLORS = []string{"background.primary", "background.secondary", "surface.default", "surface.elevated", "surface.hover",
+	"surface.active", "brand.primary", "brand.primaryHover", "brand.onPrimary", "brand.secondary", "brand.secondaryHover",
+	"brand.onSecondary", "text.primary", "text.secondary", "text.muted", "text.disabled", "border.default", "border.subtle",
+	"border.focus"}
+
+// checkTheme gives the first colour of the theme that is not a CSS colour, or a group or colour the theme does not
+// have.
+func checkTheme(t design.Theme) Result<bool, string> {
+	if t.mode != "" && t.mode != "light" && t.mode != "dark" && t.mode != "system" {
+		return Err("theme mode \"" + t.mode + "\" must be light, dark or system")
+	}
+	for _, mode := range design.PALETTES {
+		p := t.palettes.get(mode).or(map<string, map<string, string>>{})
+		groups := p.keys()
+		groups.sort()
+		for _, g := range groups {
+			for k, c := range p[g] {
+				if !DEFAULT_THEMES[mode].has(g) || !DEFAULT_THEMES[mode][g].has(k) {
+					return Err("the " + mode + " theme has no colour " + g + "." + k)
+				}
+				if cssColor(json.str(c)).isNone() || TOKEN.matches(c) {
+					return Err(g + "." + k + " of the " + mode + " theme is \"" + c + "\", which is not a CSS colour")
+				}
+			}
+		}
+	}
+	return Ok(true)
+}
+
+// themeCSS declares the palettes as CSS variables: light on the GUI, dark when its data-theme is dark.
+// ---------- fonts ----------
+
+const SYSTEM_FONT = "\"Segoe UI\", Tahoma, \"Helvetica Neue\", Arial, sans-serif"
+const MONO_FONT = "ui-monospace, \"Cascadia Mono\", Consolas, \"DejaVu Sans Mono\", monospace"
+
+// FONTS: the fonts of the Fonts tab with their defaults, in order (FONT_ROLES in frontend/src/fonts.ts).
+const FONTS = []NamedFont{
+	NamedFont{name: "body", font: design.Font{family: SYSTEM_FONT, size: 13.0, weight: 400.0}},
+	NamedFont{name: "input", font: design.Font{size: 13.0, weight: 400.0}},
+	NamedFont{name: "button", font: design.Font{size: 13.0, weight: 400.0}},
+	NamedFont{name: "title", font: design.Font{size: 13.0, weight: 600.0}},
+	NamedFont{name: "heading", font: design.Font{size: 20.0, weight: 600.0}},
+	NamedFont{name: "note", font: design.Font{size: 11.0, weight: 400.0}},
+	NamedFont{name: "mono", font: design.Font{family: MONO_FONT, size: 12.0, weight: 400.0}},
+	NamedFont{name: "extra1", font: design.Font{size: 13.0, weight: 400.0}},
+	NamedFont{name: "extra2", font: design.Font{size: 13.0, weight: 400.0}},
+	NamedFont{name: "extra3", font: design.Font{size: 13.0, weight: 400.0}},
+}
+
+// NamedFont is a font of the Fonts tab with its default.
+type NamedFont struct {
+	name string
+	font design.Font
+}
+
+const FONT_NAMES = fontNames()
+
+private func fontNames() []string {
+	var out []string
+	for _, f := range FONTS {
+		out.append(f.name)
+	}
+	return out
+}
+
+// ROLE_FONTS: the fonts items take by role; a container with a Font of its own passes that font on to them.
+const ROLE_FONTS = []string{"input", "button", "title", "note"}
+
+// FAMILY: a font-family that is safe in CSS.
+const FAMILY = regexp.mustCompile(`^[A-Za-z0-9 ,"'\-_.]*$`)
+
+// fontOf gives font name of the design, with the default for what it does not set or sets wrongly.
+func fontOf(fonts map<string, design.Font>, name string) design.Font {
+	var def design.Font
+	for _, f := range FONTS {
+		if f.name == name {
+			def = f.font
+		}
+	}
+	f := fonts.get(name) else {
+		return def
+	}
+	out := def.copy() // (def is part of a constant)
+	if FAMILY.matches(f.family) {
+		out.family = strings.trim(f.family)
+	}
+	if f.size >= 6.0 && f.size <= 200.0 {
+		out.size = math.round(f.size)
+	}
+	if f.weight >= 100.0 && f.weight <= 900.0 {
+		out.weight = math.round(f.weight / 100.0) * 100.0
+	}
+	return out
+}
+
+// fontValue is font name as the value of the CSS font property; an empty family is the family of body (fontValue in
+// frontend/src/fonts.ts).
+func fontValue(fonts map<string, design.Font>, name string) string {
+	f := fontOf(fonts, name)
+	family := f.family
+	if family == "" {
+		family = fontOf(fonts, "body").family
+	}
+	if family == "" {
+		family = SYSTEM_FONT
+	}
+	return strings.itoa(int(f.weight)) + " " + strings.itoa(int(f.size)) + "px/1.3 " + family
+}
+
+// fontsCSS is the fonts as CSS variables of the GUI: --wgd-font-body, ...
+func fontsCSS(fonts map<string, design.Font>) string {
+	out := "\n/* The fonts of the GUI (Fonts tab of the designer). */\n.wf-gui {\n"
+	for _, name := range FONT_NAMES {
+		out += "  --wgd-font-" + name + ": " + fontValue(fonts, name) + ";\n"
+	}
+	return out + "}\n"
+}
+
+// fontPropStyle is the CSS of the Font property name of an item: the font, and for a container also the fonts its
+// items take by role, so that everything in it gets that font (fontPropStyle in frontend/src/fonts.ts).
+func fontPropStyle(name string, container bool) string {
+	out := ";font:var(--wgd-font-" + name + ")"
+	if container {
+		for _, r := range ROLE_FONTS {
+			if r != name {
+				out += ";--wgd-font-" + r + ":var(--wgd-font-" + name + ")"
+			}
+		}
+	}
+	return out
+}
+
+func themeCSS(t design.Theme) string {
+	out := "\n/* The colour theme of the GUI (Colors tab of the designer). */\n"
+	for _, mode := range design.PALETTES {
+		if mode == "light" {
+			out += ".wf-gui {\n"
+		} else {
+			out += ".wf-gui[data-theme=\"" + mode + "\"] {\n"
+		}
+		for _, g := range THEME_GROUPS {
+			for _, k := range g.keys {
+				out += "  " + themeVar(g.group, k) + ": " + color(t, mode, g.group, k) + ";\n"
+			}
+		}
+		out += "}\n"
+	}
+	// With high contrast the GUI shows the colours of the system itself: the browser engine need not force them.
+	out += ".wf-gui[data-theme$=\"-hc\"] {\n  forced-color-adjust: none;\n}\n"
+	return out
+}

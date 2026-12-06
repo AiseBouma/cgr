@@ -1,0 +1,62 @@
+// playSound: sounds play without a click first (autoplay allowed), stopSounds, a missing file (TestWebview).
+
+// wav is one second of a 440 Hz tone: 8 kHz, 8 bits, mono.
+func wav() []byte {
+	b := []byte{}
+	put := func(s string) {
+		for _, c := range s {
+			b.append(byte(int(c)))
+		}
+	}
+	put32 := func(n int) {
+		for i := 0; i < 4; i++ {
+			b.append(byte((n >> (8 * i)) & 255))
+		}
+	}
+	put16 := func(n int) {
+		b.append(byte(n & 255))
+		b.append(byte((n >> 8) & 255))
+	}
+	samples := 8000
+	put("RIFF")
+	put32(36 + samples)
+	put("WAVEfmt ")
+	put32(16)
+	put16(1)
+	put16(1)
+	put32(8000)
+	put32(8000)
+	put16(1)
+	put16(8)
+	put("data")
+	put32(samples)
+	for i := 0; i < samples; i++ {
+		b.append(byte(128 + int(60.0 * math.sin(2.0 * math.PI * 440.0 * float(i) / 8000.0))))
+	}
+	return b
+}
+
+func main() {
+	path := os.tempDir() + "/cgr-sound-test.wav"
+	os.writeBytes(path, wav()) else err {
+		println(err)
+		return
+	}
+	w := webview.open("sound", 300, 200) else err {
+		println(err)
+		return
+	}
+	w.setHtml("<html><body>sound</body></html>")
+	time.sleep(1000 * time.MILLISECOND)
+	println(w.playSound(path))
+	println(w.playSoundWith(path, 0.25, true))
+	println(w.playSound(path + ".missing").isErr())
+	time.sleep(500 * time.MILLISECOND)
+	// playing (not paused, no error), volume, loop
+	println(w.eval("window.__cgrSounds.map(function (a) { return [a.paused, a.error ? a.error.code : 0, a.volume, a.loop] })"))
+	println(w.stopSounds())
+	println(w.eval("window.__cgrSounds.length"))
+	w.close()
+	os.remove(path) else {
+	}
+}

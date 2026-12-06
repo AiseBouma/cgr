@@ -1,0 +1,255 @@
+{
+  "name": "cgr",
+  "displayName": "cgr",
+  "description": "The cgr language: colours, snippets, errors while you type, hover, go to definition, references, rename, completion, formatting (cgrc fmt), running tests (cgrc test) and debugging with gdb, through cgrc -lsp",
+  "version": "0.4.11",
+  "icon": "images/cgr.png",
+  "publisher": "cgr-lang",
+  "engines": {
+    "vscode": "^1.82.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Linters",
+    "Snippets",
+    "Formatters",
+    "Testing",
+    "Debuggers"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "languages": [
+      {
+        "id": "cgr",
+        "aliases": [
+          "cgr"
+        ],
+        "extensions": [
+          ".cgr"
+        ],
+        "icon": {
+          "light": "./images/cgr-file.png",
+          "dark": "./images/cgr-file.png"
+        },
+        "configuration": "./language-configuration.json"
+      },
+      {
+        "id": "cgr-translations",
+        "aliases": [
+          "cgr translations"
+        ],
+        "filenamePatterns": [
+          "**/translations/*.txt"
+        ],
+        "configuration": "./translations-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "cgr",
+        "scopeName": "source.cgr",
+        "path": "./syntaxes/cgr.tmLanguage.json"
+      },
+      {
+        "language": "cgr-translations",
+        "scopeName": "source.cgr-translations",
+        "path": "./syntaxes/cgr-translations.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "cgr",
+        "path": "./snippets/cgr.json"
+      }
+    ],
+    "configuration": {
+      "title": "cgr",
+      "properties": {
+        "cgr.compilerPath": {
+          "type": "string",
+          "default": "cgrc",
+          "description": "The cgr compiler (cgrc): a name in your PATH, or a full path. The extension starts it as a language server (cgrc -lsp)."
+        },
+        "cgr.formatOnSave": {
+          "type": "boolean",
+          "default": true,
+          "description": "Format a .cgr file (as cgrc fmt) when you save it. This works on its own, apart from editor.formatOnSave and editor.formatOnSaveMode; a file with syntax errors is saved as it is. Auto save after a delay does not format (it would move the text while you type)."
+        },
+        "cgr.gdbPath": {
+          "type": "string",
+          "default": "gdb",
+          "description": "The gdb the debugger uses: a name in your PATH, or a full path (on Windows MSYS2's gdb, from the package mingw-w64-ucrt-x86_64-gdb)."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "cgr.run",
+        "title": "cgr: Run this program"
+      },
+      {
+        "command": "cgr.debug",
+        "title": "cgr: Debug this program"
+      },
+      {
+        "command": "cgr.build",
+        "title": "cgr: Build this program"
+      },
+      {
+        "command": "cgr.appDev",
+        "title": "cgr: Run the app in development mode (cgrc app dev)"
+      },
+      {
+        "command": "cgr.appBuild",
+        "title": "cgr: Build the app for release (cgrc app build)"
+      },
+      {
+        "command": "cgr.bindings",
+        "title": "cgr: Write bindings.js for this program (w.bindAll)"
+      },
+      {
+        "command": "cgr.test",
+        "title": "cgr: Run the tests in this folder"
+      },
+      {
+        "command": "cgr.testFile",
+        "title": "cgr: Run the tests in this file"
+      },
+      {
+        "command": "cgr.restartServer",
+        "title": "cgr: Restart the language server"
+      }
+    ],
+    "menus": {
+      "editor/title/run": [
+        {
+          "command": "cgr.run",
+          "when": "editorLangId == cgr && !(resourceFilename =~ /_test\\.cgr$/)"
+        },
+        {
+          "command": "cgr.debug",
+          "when": "editorLangId == cgr && !(resourceFilename =~ /_test\\.cgr$/)"
+        },
+        {
+          "command": "cgr.testFile",
+          "when": "editorLangId == cgr && resourceFilename =~ /_test\\.cgr$/"
+        }
+      ]
+    },
+    "configurationDefaults": {
+      "[cgr]": {
+        "editor.defaultFormatter": "cgr-lang.cgr",
+        "editor.insertSpaces": false,
+        "editor.tabSize": 4
+      }
+    },
+    "breakpoints": [
+      {
+        "language": "cgr"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "cgr",
+        "label": "cgr (gdb)",
+        "languages": [
+          "cgr"
+        ],
+        "program": "./dist/debugAdapter.js",
+        "runtime": "node",
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .cgr file with main (built with cgrc -g).",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Command-line arguments for the program.",
+                "default": []
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The working directory (default: the folder of the program).",
+                "default": "${fileDirname}"
+              },
+              "env": {
+                "type": "object",
+                "description": "Extra environment variables.",
+                "default": {}
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Stop at the start of main.",
+                "default": false
+              },
+              "console": {
+                "type": "string",
+                "enum": [
+                  "integratedTerminal",
+                  "internalConsole",
+                  "externalTerminal"
+                ],
+                "description": "Where the program reads and writes: the integrated terminal (default on Linux), the Debug Console (output only), or its own window (Windows).",
+                "default": "integratedTerminal"
+              },
+              "gdb": {
+                "type": "string",
+                "description": "The gdb to use (default: cgr.gdbPath, else gdb).",
+                "default": "gdb"
+              },
+              "cgrc": {
+                "type": "string",
+                "description": "The compiler (default: cgr.compilerPath)."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "cgr",
+            "request": "launch",
+            "name": "Debug cgr program",
+            "program": "${file}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "cgr: Debug a program",
+            "description": "Build the program with cgrc -g and debug it with gdb",
+            "body": {
+              "type": "cgr",
+              "request": "launch",
+              "name": "Debug ${2:program}",
+              "program": "^\"\\${workspaceFolder}/${1:main.cgr}\"",
+              "args": []
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "build": "esbuild src/extension.js --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --minify && esbuild src/debugAdapter.js --bundle --platform=node --format=cjs --outfile=dist/debugAdapter.js",
+    "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license",
+    "test": "node test/grammar.test.js && node test/debug.test.js"
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.0.0",
+    "esbuild": "^0.24.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.1.0"
+  }
+}

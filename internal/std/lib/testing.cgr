@@ -1,0 +1,202 @@
+// testing: tests, as with Go's testing package, run with cgrc test.
+//
+// A test lives in a file whose name ends in _test.cgr, next to the module it tests (shapes_test.cgr tests
+// shapes.cgr, main_test.cgr the main program). A test is a function whose name starts with test and a capital, with
+// one parameter of type testing.T:
+//
+//	func testArea(t testing.T) {
+//		if got := area(2, 3); got != 6 {
+//			t.errorf("area(2, 3) = %d, want 6", got)
+//		}
+//	}
+//
+// The test file belongs to the module it tests, so it can use its private functions too. cgrc test runs every test
+// in a process of its own: a panic fails only that test. t.error and t.errorf report a failure and go on, t.fatal
+// and t.fatalf stop the test, t.skip skips it, t.log writes a line that is shown with -v or when the test fails.
+// Every message gets the place of the call (file:line). t.panics(f) and t.panicsWith(f, text) check that a function
+// panics (f is a function of its own or a function literal):
+//
+//	func testDivide(t testing.T) {
+//		t.panicsWith(func() { println(1 / zero()) }, "division by zero")
+//	}
+
+// T is the state of a running test. The fields are for the library: use the methods.
+type T struct {
+	testName string
+	bad      bool
+	ndirs    int // the folders made by tempDir
+}
+
+// start makes the T of a test (the test runner that cgrc test writes calls it).
+func start(name string) T {
+	return T{testName: name}
+}
+
+// finish ends a test: exit code 1 if it failed (the test runner calls it).
+func finish(t T) {
+	if t.bad {
+		os.exit(1)
+	}
+}
+
+// tempDir gives a new, empty folder for this test. cgrc test removes it when the test has ended, also when the test
+// panics or stops with fatal.
+func (t T) tempDir() string {
+	base := os.getenv("CGR_TEST_TMP").or("")
+	if base == "" { // (not under cgrc test)
+		d := os.makeTempDir("cgrtest-") else err {
+			panic("tempDir: " + err)
+		}
+		return d
+	}
+	t.ndirs++
+	d := path.join(base, strings.itoa(t.ndirs))
+	os.mkdirAll(d) else err {
+		panic("tempDir: " + err)
+	}
+	return d
+}
+
+// unknown is called by the test runner for a test name it does not have.
+func unknown(name string) {
+	println("no test " + name)
+	os.exit(4)
+}
+
+// name is the name of the test.
+func (t T) name() string {
+	return t.testName
+}
+
+// failed says whether the test has failed so far.
+func (t T) failed() bool {
+	return t.bad
+}
+
+// fail marks the test as failed without a message, and goes on.
+func (t T) fail() {
+	t.bad = true
+}
+
+// error reports a failure and goes on. (The compiler adds the place of the call as at.)
+func (t T) error(msg string, at string) {
+	t.bad = true
+	report(at, msg)
+}
+
+// errorf is error with a format, as fmt.sprintf: t.errorf("got %d, want %d", got, want).
+func (t T) errorf(msg string, at string) {
+	t.bad = true
+	report(at, msg)
+}
+
+// fatal reports a failure and stops the test.
+func (t T) fatal(msg string, at string) {
+	t.bad = true
+	report(at, msg)
+	os.exit(1)
+}
+
+// fatalf is fatal with a format.
+func (t T) fatalf(msg string, at string) {
+	t.bad = true
+	report(at, msg)
+	os.exit(1)
+}
+
+// log writes a line; cgrc test shows it with -v or when the test fails.
+func (t T) log(msg string, at string) {
+	report(at, msg)
+}
+
+// logf is log with a format.
+func (t T) logf(msg string, at string) {
+	report(at, msg)
+}
+
+// skip stops the test and marks it as skipped (with the reason).
+func (t T) skip(msg string, at string) {
+	report(at, msg)
+	os.exit(3)
+}
+
+// skipf is skip with a format.
+func (t T) skipf(msg string, at string) {
+	report(at, msg)
+	os.exit(3)
+}
+
+// panics checks that f panics; otherwise the test fails. f runs in a copy of the process (see catch).
+func (t T) panics(f func(), at string) {
+	switch catch(f) {
+	case Some(_):
+	case None:
+		t.bad = true
+		report(at, "the function did not panic")
+	}
+}
+
+// panicsWith checks that f panics with a message that contains text ("index out of range", "division by zero").
+func (t T) panicsWith(f func(), text string, at string) {
+	switch catch(f) {
+	case Some(msg):
+		if !strings.contains(msg, text) {
+			t.bad = true
+			report(at, "the function panicked with \"" + msg + "\", which does not contain \"" + text + "\"")
+		}
+	case None:
+		t.bad = true
+		report(at, "the function did not panic (expected a panic with \"" + text + "\")")
+	}
+}
+
+// catch runs f and gives the message of its panic ("index out of range (line 12)"), or None if f returns normally.
+// f runs in a copy of the process (fork): what it changes is not visible afterwards, what it prints is. Use it in
+// tests; f should not start workers. On Windows (no fork) f runs in a coroutine of its own instead: a panic stops only
+// that coroutine, and what f changes stays changed.
+func catch(f func()) Option<string> {
+	if !sysCanFork() { // Windows: f runs in a coroutine of its own, whose panic stops only that coroutine
+		done := make(chan bool, 1)
+		run catchRun(f, done)
+		<-done
+		msg := sysCaught()
+		if msg == "" {
+			return None
+		}
+		return Some(msg)
+	}
+	pid := sysFork()
+	if pid == 0 { // in the copy: run f and stop
+		f()
+		sysChildDone()
+	}
+	msg := sysWait(pid)
+	if msg == "" {
+		return None
+	}
+	return Some(msg)
+}
+
+private func catchRun(f func(), done chan bool) {
+	defer finished(done)
+	sysCatchHere()
+	f()
+}
+
+private func finished(done chan bool) {
+	done <- true
+}
+
+// Written in C: fork with the stderr of the copy in a pipe, the end of the copy, and waiting for it; without fork:
+// marking the running coroutine as catching and taking its panic message.
+private func sysCanFork() bool
+private func sysCatchHere()
+private func sysCaught() string
+private func sysFork() int
+private func sysChildDone()
+private func sysWait(pid int) string
+
+private func report(at string, msg string) {
+	lines := strings.split(msg, "\n")
+	println("    " + at + ": " + lines.join("\n        "))
+}

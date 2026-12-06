@@ -1,0 +1,35 @@
+// The standard library: strings and math can be used without an import. An import with a name of your own is fine too.
+import s2 "strings"
+
+func main() {
+	println("value: " + strings.itoa(42) + ", " + strings.itoa(0 - 9223372036854775807 - 1) + ", " + strings.ftoa(0.1 + 0.2))
+	switch strings.atoi("-123") {
+	case Ok(n):
+		println(n * 2)
+	case Err(e):
+		println(e)
+	}
+	switch strings.atoi("12a") {
+	case Ok(n):
+		println(n)
+	case Err(e):
+		println(e)
+	}
+	switch strings.atof("2.5e3") {
+	case Ok(f):
+		println(f)
+	case Err(e):
+		println(e)
+	}
+	switch strings.atof("abc") {
+	case Ok(f):
+		println(f)
+	case Err(e):
+		println(e)
+	}
+	println(strings.split("a,b,,c", ","), strings.join(strings.split("x-y-z", "-"), "+"))
+	println(strings.contains("héllo world", "wor"), strings.index("héllo", "llo"), strings.index("abc", "x"))
+	println(strings.hasPrefix("prefix", "pre"), s2.hasSuffix("suffix", "fix"), strings.trim("  \t hi  \n"))
+	println(strings.upper("Hello é"), strings.lower("HELLO"), strings.repeat("ab", 3), strings.replace("a.b.c", ".", "::"))
+	println(math.sqrt(2.0), math.abs(0 - 5), math.max(3, 7), math.pow(2.0, 10.0), math.floor(2.7), math.PI)
+}

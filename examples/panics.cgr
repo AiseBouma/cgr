@@ -1,0 +1,55 @@
+// A panic stops only the coroutine (or worker) where it happens: its deferred calls run, its variables are
+// released, and the rest of the program goes on. A panic in main stops the program, as in Go
+// (CGR_PANIC=exit makes every panic do that).
+
+type Job struct {
+	id    int
+	input []int
+}
+
+func process(j Job, results chan string) {
+	defer report(j.id, results)
+	// a bug for some inputs: index out of range
+	println("job", j.id, "->", j.input[j.input.len() - 1] + j.input[2])
+}
+
+func report(id int, results chan string) {
+	results <- "job " + strings.itoa(id) + " finished"
+}
+
+// panic(message) stops the coroutine on purpose; after it no return is needed
+func checked(n int) int {
+	if n <= 2 {
+		return n * 10
+	}
+	panic("worker: n is too big")
+}
+
+func risky(n int, out link string) {
+	defer finish(n, out)
+	out <- "worker: ok " + strings.itoa(checked(n))
+}
+
+func finish(n int, out link string) {
+	out <- "worker " + strings.itoa(n) + ": cleaned up"
+}
+
+func main() {
+	jobs := []Job{Job{id: 1, input: []int{1, 2, 3}}, Job{id: 2, input: []int{4}}, Job{id: 3, input: []int{5, 6, 7, 8}}}
+	results := make(chan string, jobs.len())
+	for _, j := range jobs {
+		run process(j, results)
+	}
+	// every job reports, also the one that panicked (through its deferred call)
+	for i := 0; i < jobs.len(); i++ {
+		println(<-results)
+	}
+
+	out := make(link string, 1)
+	worker risky(1, out)
+	println(<-out)
+	println(<-out)
+	worker risky(5, out) // panics: only its deferred call sends something
+	println(<-out)
+	println("main is still running")
+}

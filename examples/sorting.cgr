@@ -1,0 +1,144 @@
+// Sorting: a.sort() with the natural order (<, or the method less of a struct), a.sort(f) with a comparison of
+// your own, and a.sort(..., true) stable (equal elements keep their order). Without true: introsort (faster,
+// without extra memory, not stable).
+
+type Person struct {
+	name string
+	age  int
+}
+
+// the natural order of a Person: by name
+func (p Person) less(q Person) bool { return p.name < q.name }
+
+func byAge(a, b Person) bool    { return a.age < b.age }
+func descending(a, b int) bool  { return a > b }
+func byLength(a, b string) bool { return a.len() < b.len() }
+
+func isSorted(a []int) bool {
+	for i := 1; i < a.len(); i++ {
+		if a[i - 1] > a[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func sum(a []int) int {
+	s := 0
+	for x := range a {
+		s += x
+	}
+	return s
+}
+
+// pattern makes tricky input for quicksort
+func pattern(kind string, n int) []int {
+	a := []int{}
+	x := 42
+	for i := 0; i < n; i++ {
+		switch kind {
+		case "ascending":
+			a.append(i)
+		case "descending":
+			a.append(n - i)
+		case "equal":
+			a.append(7)
+		case "sawtooth":
+			a.append(i % 17)
+		case "organpipe":
+			if i < n / 2 {
+				a.append(i)
+			} else {
+				a.append(n - i)
+			}
+		default:
+			x = (x * 1103515245 + 12345) % 2147483648
+			a.append(x % 1000)
+		}
+	}
+	return a
+}
+
+func main() {
+	a := []int{5, 3, 9, 1, 5, 7, 2, 8, 0, 6}
+	a.sort()
+	println(a)
+	a.sort(descending)
+	println(a)
+
+	f := []float{2.5, -1, 3.25, 0, 1e3}
+	f.sort()
+	println(f)
+	chars := []char{'z', 'é', 'a', 'B'}
+	chars.sort()
+	println(chars)
+
+	// strings: a.sort() ignores case (if that is the only difference: capital first); by code point with strings.less
+	w := []string{"pear", "apple", "banana", "Apple", "Lemon", "ape", "Ape"}
+	w.sort()
+	println(w)
+	w.sort(strings.less)
+	println(w)
+	w.sort(strings.lessFold, true) // stable and only case-insensitive: "Ape" stays before "ape" (the order from before)
+	println(w)
+	w.sort(byLength, true)
+	println(w)
+	println(strings.equalFold("Apple", "aPPLE"), strings.lessFold("apple", "Banana"), "apple" < "Banana")
+
+	// structs: with less (by name), or by age (stable: with equal ages the order by name stays)
+	people := []Person{
+		{name: "Dirk", age: 30},
+		{name: "Ann", age: 25},
+		{name: "Eva", age: 25},
+		{name: "Cas", age: 30},
+		{name: "Bob", age: 41},
+	}
+	people.sort()
+	for p := range people {
+		print(p.name, " ")
+	}
+	println()
+	people.sort(byAge, true)
+	for p := range people {
+		print(p.name, ":", p.age, " ")
+	}
+	println()
+
+	// sorted keys of a map
+	stock := map<string, int>{"pear": 3, "apple": 10, "kiwi": 0}
+	keys := stock.keys()
+	keys.sort()
+	for k := range keys {
+		print(k, "=", stock[k], " ")
+	}
+	println()
+
+	// tricky input, stable and not stable; the sum checks that nothing was lost or duplicated
+	for kind := range []string{"random", "ascending", "descending", "equal", "sawtooth", "organpipe"} {
+		x := pattern(kind, 3000)
+		y := []int{}
+		y.append(x)
+		s := sum(x)
+		x.sort()
+		y.sort(true)
+		same := true
+		for i := 0; i < x.len(); i++ {
+			same = same && x[i] == y[i]
+		}
+		println(kind, isSorted(x), same, sum(x) == s, x[0], x[2999])
+	}
+
+	// stability with many equal keys
+	var many []Person
+	for i := 0; i < 500; i++ {
+		many.append(Person{name: strings.itoa(1000 + i), age: i % 5})
+	}
+	many.sort(byAge, true)
+	stable := true
+	for i := 1; i < many.len(); i++ {
+		if many[i - 1].age == many[i].age && many[i - 1].name > many[i].name {
+			stable = false
+		}
+	}
+	println("stable:", stable, many[0].name, many[99].name, many[100].name)
+}

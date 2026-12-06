@@ -1,0 +1,197 @@
+// Results: many rows, many columns, no rows, names of columns, the getters on every kind of value, and scan.
+import "srv"
+
+func same<T>(t testing.T, s srv.Server, what string, got T, want string) {
+	g := fmt.sprintf("%v", got)
+	if g != want {
+		t.errorf("%s: %s = %s, want %s", s.name, what, g, want)
+	}
+}
+
+func testManyRows(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_many", "n INTEGER, name VARCHAR(40), x DOUBLE")
+		defer srv.drop(db, "cgrt_many")
+		start := time.now()
+		total := 0
+		for batch := 0; batch < 50; batch++ {
+			text := "INSERT INTO cgrt_many (n, name, x) VALUES "
+			vals := []sql.Value{}
+			for i := 0; i < 1000; i++ {
+				n := batch * 1000 + i
+				if i > 0 {
+					text += ", "
+				}
+				text += "(?, ?, ?)"
+				vals.append(sql.Value.Int(n), sql.Value.Text("name " + strings.itoa(n)), sql.Value.Real(float(n) / 4.0))
+				total += n
+			}
+			same(t, s, "batch", db.execValues(text, vals)?, "1000")
+		}
+		t.logf("%s: 50000 rows in %s", s.name, time.formatDuration(time.since(start)))
+		start = time.now()
+		rs := db.query("SELECT n, name, x FROM cgrt_many ORDER BY n")?
+		t.logf("%s: read 50000 rows in %s", s.name, time.formatDuration(time.since(start)))
+		same(t, s, "rows", rs.len(), "50000")
+		sum := 0
+		for i, r := range rs {
+			if r.getInt("n") != i || r.getString("name") != "name " + strings.itoa(i) || r.getFloat("x") != float(i) / 4.0 {
+				t.errorf("%s: row %d is %v", s.name, i, r)
+				break
+			}
+			sum += r.getInt("n")
+		}
+		same(t, s, "sum", sum, strings.itoa(total))
+		same(t, s, "count in the database", db.queryRow("SELECT count(*) AS c, sum(n) AS s FROM cgrt_many")?.or(sql.Row{}).getInt("s"), strings.itoa(total))
+		// one row of a large result
+		same(t, s, "queryRow of many", db.queryRow("SELECT n FROM cgrt_many ORDER BY n DESC")?.or(sql.Row{}).getInt("n"), "49999")
+		// many small queries after each other (prepared statements are closed: MariaDB allows 16382 at a time)
+		start = time.now()
+		for i := 0; i < 20000; i++ {
+			r := db.queryRow("SELECT name FROM cgrt_many WHERE id = ?", i % 50000 + 1)?.or(sql.Row{})
+			if r.getString("name") != "name " + strings.itoa(i % 50000) {
+				t.errorf("%s: query %d gave %v", s.name, i, r)
+				break
+			}
+		}
+		t.logf("%s: 20000 queries in %s", s.name, time.formatDuration(time.since(start)))
+		return Ok(true)
+	})
+}
+
+func testManyColumns(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		text := "SELECT "
+		for i := 0; i < 500; i++ {
+			if i > 0 {
+				text += ", "
+			}
+			text += strings.itoa(i) + " AS c" + strings.itoa(i)
+		}
+		r := srv.one(t, s, db, text)
+		same(t, s, "columns", r.columnsOf().len(), "500")
+		same(t, s, "c499", r.getInt("c499"), "499")
+		same(t, s, "c250", r.getInt("c250"), "250")
+		return Ok(true)
+	})
+}
+
+func testNoRows(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_empty", "n INTEGER")
+		defer srv.drop(db, "cgrt_empty")
+		same(t, s, "query", db.query("SELECT n FROM cgrt_empty")?.len(), "0")
+		same(t, s, "queryRow", db.queryRow("SELECT n FROM cgrt_empty WHERE n = ?", 1)?.isNone(), "true")
+		same(t, s, "scan", sql.scan<Small>(db.query("SELECT n FROM cgrt_empty")?)?.len(), "0")
+		same(t, s, "exec of nothing", db.exec("UPDATE cgrt_empty SET n = ? WHERE n = ?", 1, 2)?, "0")
+		same(t, s, "DELETE of nothing", db.exec("DELETE FROM cgrt_empty")?, "0")
+		// statements without a result through query: an empty list
+		same(t, s, "query of an INSERT", db.query("INSERT INTO cgrt_empty (n) VALUES (?)", 5)?.len(), "0")
+		same(t, s, "it happened", db.query("SELECT n FROM cgrt_empty")?.len(), "1")
+		return Ok(true)
+	})
+}
+
+type Small struct {
+	n int
+}
+
+func testColumnNames(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		q := "SELECT 1 AS \"MixedCase\", 2 AS lower_case, 3 AS \"with space\", 4 AS \"ünïcode\", 5 AS a, 6 AS a"
+		if s.name == "mariadb" {
+			q = "SELECT 1 AS `MixedCase`, 2 AS lower_case, 3 AS `with space`, 4 AS `ünïcode`, 5 AS a, 6 AS a"
+		}
+		r := srv.one(t, s, db, q)
+		same(t, s, "columns", r.columnsOf(), "[MixedCase lower_case with space ünïcode a a]")
+		same(t, s, "MixedCase", r.getInt("MixedCase"), "1")
+		same(t, s, "with space", r.getInt("with space"), "3")
+		same(t, s, "ünïcode", r.getInt("ünïcode"), "4")
+		same(t, s, "the first of two a", r.getInt("a"), "5")
+		same(t, s, "has", []bool{r.has("a"), r.has("A"), r.has("mixedcase")}, "[true false false]")
+		// unnamed columns get the name the database gives them
+		r = srv.one(t, s, db, "SELECT 1 + 1, 'x'")
+		same(t, s, "unnamed", r.columnsOf().len(), "2")
+		// a column that is not there is a panic
+		t.panicsWith(func() {
+			println(r.getInt("nope"))
+		}, "no column nope")
+		return Ok(true)
+	})
+}
+
+// What each getter makes of each kind of value.
+func testGetters(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		q := "SELECT 12 AS i, 2.75 AS d, '42' AS ti, ' 2.5 ' AS tf, 'true' AS tb, 't' AS tt, 'no' AS tn, '2026-11-22 10:30:15' AS ts, 0 AS zero, 'abc' AS txt"
+		r := srv.one(t, s, db, q)
+		same(t, s, "getString of an int", r.getString("i"), "12")
+		same(t, s, "getFloat of an int", r.getFloat("i"), "12")
+		same(t, s, "getInt of 2.75", r.getInt("d"), "3")
+		same(t, s, "getString of 2.75", r.getString("d"), "2.75")
+		same(t, s, "getInt of text", r.getInt("ti"), "42")
+		same(t, s, "getFloat of text", r.getFloat("tf"), "2.5")
+		same(t, s, "getBool of texts", []bool{r.getBool("tb"), r.getBool("tt"), r.getBool("tn"), r.getBool("zero"), r.getBool("i")}, "[true true false false true]")
+		same(t, s, "getTime of text", r.getTime("ts"), "2026-11-22 10:30:15 +00:00")
+		same(t, s, "getInt of other text", r.getInt("txt"), "0")
+		same(t, s, "getBytes of text", string(r.getBytes("txt")), "abc")
+		same(t, s, "getTime of other text", r.getTime("txt").unixNano(), "0")
+		same(t, s, "toString", r.toString().len() > 0, "true")
+		return Ok(true)
+	})
+}
+
+type Everything struct {
+	id      int
+	name    string
+	score   float
+	price   float // NUMERIC
+	count   int   // NUMERIC without a fraction
+	active  bool
+	created time.Time
+	photo   []byte
+	note    Option<string>
+	age     Option<int>
+	seen    Option<time.Time>
+	tags    []string // JSON text
+	meta    Meta     // JSON text
+	raw     json.Value
+	missing string // not in the result
+}
+
+type Meta struct {
+	color string
+	size  int
+}
+
+func testScan(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_scan", "name TEXT, score DOUBLE, price NUMERIC(10,2), count NUMERIC(10,0), active BOOLEAN, created STAMP, photo BLOB, note TEXT, age INTEGER, seen STAMP, tags TEXT, meta TEXT, raw TEXT, extra INTEGER")
+		defer srv.drop(db, "cgrt_scan")
+		when := time.dateUTC(2026, 3, 4, 5, 6, 7).add(890 * time.MICROSECOND)
+		db.exec("INSERT INTO cgrt_scan (name, score, price, count, active, created, photo, note, age, seen, tags, meta, raw, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			"Ann", 9.5, "19.99", "7", true, when, []byte{1, 2, 3}, Some("hi"), Some(31), Some(when), `["a","b"]`, `{"color":"red","size":3}`, `{"any":[1]}`, 5)?
+		db.exec("INSERT INTO cgrt_scan (name) VALUES (?)", "Bob")?
+		list := sql.scan<Everything>(db.query("SELECT * FROM cgrt_scan ORDER BY id")?)?
+		same(t, s, "rows", list.len(), "2")
+		a := list[0]
+		same(t, s, "Ann", fmt.sprintf("%v %v %v %v %v %v %v %v %v %v %v %v %v %v %q", a.id, a.name, a.score, a.price, a.count, a.active, a.created, a.photo, a.note, a.age,
+			a.seen, a.tags, a.meta, json.encode(a.raw), a.missing),
+		`1 Ann 9.5 19.99 7 true 2026-03-04 05:06:07 +00:00 [1 2 3] Some(hi) Some(31) Some(2026-03-04 05:06:07 +00:00) [a b] {red 3} {"any":[1]} ""`)
+		same(t, s, "microseconds", a.created.nanosecond(), "890000")
+		b := list[1]
+		same(t, s, "Bob (NULLs)", fmt.sprintf("%v %v %v %v %v %v %v %v %v %v %v", b.id, b.name, b.score, b.active, b.created.unix(), b.photo.len(), b.note, b.age, b.seen, b.tags,
+			b.meta), "2 Bob 0 false 0 0 None None None [] { 0}")
+		one := sql.scanRow<Small2>(srv.one(t, s, db, "SELECT name, 5 AS n FROM cgrt_scan WHERE id = 1"))?
+		same(t, s, "scanRow", one, "{Ann 5}")
+		// a value that does not fit the field is an error
+		bad := sql.scan<Small>(db.query("SELECT name AS n FROM cgrt_scan")?)
+		same(t, s, "text into an int field is an error", bad.isErr(), "true")
+		return Ok(true)
+	})
+}
+
+type Small2 struct {
+	name string
+	n    int
+}

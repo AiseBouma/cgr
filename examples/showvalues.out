@@ -1,0 +1,12 @@
+{ann 31 [a b] {1 2} Some({bob 0 [] {0 0} None})}
+{ann 31 [a b] {1 2} Some({bob 0 [] {0 0} None})}
+{x:3 y:4}
+Some(3) None Ok(12) Err(not an integer: "x")
+map[a:{1 0} b:{0 2}] [{1 0} {2 0}]
+[{1} {2}]
+€12.34 [€0.05]
+{1 Some({2 Some({3 None})})}
+[{7 Some({7 Some({7 Some({7 Some({7 Some(]
+1180591620717411303424 2026
+[[1 2] [3]] {1 2}
+[               {1 0}] [Some(3)     ]

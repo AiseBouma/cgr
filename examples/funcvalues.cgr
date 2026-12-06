@@ -1,0 +1,125 @@
+// Function values: a named function as a value, in a variable, field, array or map, as an argument and as a
+// result. The type is written as func(int, int) int (or func(string) without a result).
+// There are no anonymous functions; a function value has no default value (there is no nil): use Option<func(...)>.
+
+func double(x int) int { return x * 2 }
+func square(x int) int { return x * x }
+func negate(x int) int { return 0 - x }
+
+func plus(a, b int) int  { return a + b }
+func min(a, b int) int   { return a - b }
+func times(a, b int) int { return a * b }
+
+// a function as a parameter
+func applyTo(a []int, f func(int) int) []int {
+	r := []int{}
+	for x := range a {
+		r.append(f(x))
+	}
+	return r
+}
+
+func filter(a []int, keep func(int) bool) []int {
+	r := []int{}
+	for x := range a {
+		if keep(x) {
+			r.append(x)
+		}
+	}
+	return r
+}
+
+func even(x int) bool { return x % 2 == 0 }
+
+func fold(a []int, begin int, f func(int, int) int) int {
+	t := begin
+	for x := range a {
+		t = f(t, x)
+	}
+	return t
+}
+
+// a function as a result
+func choose(name string) Option<func(int) int> {
+	switch name {
+	case "double":
+		return Some(double)
+	case "square":
+		return Some(square)
+	}
+	return None
+}
+
+// a function in a struct field
+type Button struct {
+	label  string
+	action func(string) string
+}
+
+func shout(s string) string { return strings.upper(s) + "!" }
+
+// a calculator with a table of operations
+func compute(a int, op string, b int, ops map<string, func(int, int) int>) string {
+	switch ops.get(op) {
+	case Some(f):
+		return strings.itoa(a) + " " + op + " " + strings.itoa(b) + " = " + strings.itoa(f(a, b))
+	case None:
+		return "unknown operation " + op
+	}
+}
+
+// A function that is called through a value and overwrites a field that held its argument: the caller
+// must pass the argument (a field) rooted. The compiler knows that, because the call through a func(Box, Thing) string
+// is impure as soon as one of the functions that are used as such a value is.
+type Thing struct {
+	name string
+}
+
+type Box struct {
+	contents Thing
+}
+
+func replace(d Box, old Thing) string {
+	d.contents = Thing{name: "new"}
+	return old.name + " -> " + d.contents.name
+}
+
+func main() {
+	numbers := []int{1, 2, 3, 4, 5, 6}
+	println(applyTo(numbers, double), applyTo(numbers, square))
+	println(filter(numbers, even), fold(numbers, 0, plus), fold(numbers, 1, times))
+
+	var f func(int) int = negate
+	println(f(5))
+	steps := []func(int) int{double, square, negate}
+	x := 3
+	for step := range steps {
+		x = step(x)
+	}
+	println(x)
+
+	for name := range []string{"double", "square", "root"} {
+		switch choose(name) {
+		case Some(g):
+			println(name, g(7))
+		case None:
+			println(name, "does not exist")
+		}
+	}
+
+	buttons := []Button{{label: "loud", action: shout}, {label: "short", action: strings.trim}}
+	for k := range buttons {
+		println(k.label, "[" + k.action("  hello ") + "]")
+	}
+
+	ops := map<string, func(int, int) int>{"+": plus, "-": min, "*": times}
+	println(compute(6, "*", 7, ops))
+	println(compute(6, "-", 7, ops))
+	println(compute(6, "/", 7, ops))
+	ops["/"] = math.max // a function of the standard library
+	println(compute(6, "/", 7, ops))
+
+	d := Box{contents: Thing{name: "old"}}
+	var v func(Box, Thing) string = replace
+	println(v(d, d.contents))
+}

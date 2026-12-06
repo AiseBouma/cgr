@@ -1,0 +1,99 @@
+// Booleans, comparisons, if/else, the three forms of for, break and continue.
+func isPrime(n int) bool {
+	if n < 2 {
+		return false
+	}
+	for d := 2; d * d <= n; d++ {
+		if n % d == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func gcd(a, b int) int {
+	for b != 0 {
+		t := b
+		b = a % b
+		a = t
+	}
+	return a
+}
+
+func noisy(label int, result bool) bool {
+	println("  noisy", label)
+	return result
+}
+
+func classify(n int) int {
+	if n < 0 {
+		return -1
+	} else if n == 0 {
+		return 0
+	}
+	return 1
+}
+
+func main() {
+	// for with init; cond; post
+	print("primes:")
+	for i := 0; i < 30; i++ {
+		if isPrime(i) {
+			print(" ", i)
+		}
+	}
+	println("")
+
+	// for with only a condition, += and compound operators
+	n := 27
+	steps := 0
+	for n != 1 {
+		if n % 2 == 0 {
+			n /= 2
+		} else {
+			n = 3 * n + 1
+		}
+		steps++
+	}
+	println("collatz(27) steps:", steps, "gcd(84, 36):", gcd(84, 36))
+
+	// endless for with break and continue
+	sum := 0
+	i := 0
+	for {
+		i++
+		if i % 2 == 1 {
+			continue
+		}
+		if i > 20 {
+			break
+		}
+		sum += i
+	}
+	println("sum of even numbers up to 20:", sum)
+
+	// booleans and short-circuit evaluation: the right side is only evaluated when needed
+	ok := true
+	var no bool
+	println("bool:", ok, no, !ok, ok && !no, no || ok)
+	println("short-circuit:")
+	if noisy(1, false) && noisy(2, true) {
+		println("never")
+	}
+	if noisy(3, true) || noisy(4, true) {
+		println("  right side skipped")
+	}
+	println(classify(-5), classify(0), classify(9))
+
+	// nested loops with break/continue and variables with their own scope
+	count := 0
+	for a := 1; a < 10; a++ {
+		for b := a; b < 10; b++ {
+			if a * b == 24 {
+				count++
+				break
+			}
+		}
+	}
+	println("number of a for which a b >= a exists with a*b = 24:", count)
+}

@@ -1,0 +1,31 @@
+// Sets: set<T> holds every element once, in the order they were added. has, add and delete take constant time.
+type Pos struct {
+	x, y int
+}
+
+func main() {
+	seen := set<string>{"apple", "pear"}
+	for _, fruit := range []string{"fig", "apple", "kiwi", "fig"} {
+		if !seen.add(fruit) { // add says whether the element was new
+			println("again:", fruit)
+		}
+	}
+	println(seen, seen.len(), seen.has("kiwi"))
+	seen.delete("pear")
+	println(seen.sorted(), seen)
+
+	a := set<int>{1, 2, 3, 4}
+	b := []int{3, 4, 5, 4}.toSet()
+	println(a.union(b), a.intersect(b), a.difference(b))
+	println(set<int>{2, 3}.isSubset(a), a.equals(set<int>{4, 3, 2, 1}))
+
+	// struct elements count by content
+	var visited set<Pos>
+	visited.add(Pos{x: 0, y: 0})
+	visited.add(Pos{x: 1, y: 0})
+	println(visited.has(Pos{x: 1, y: 0}), visited.add(Pos{x: 0, y: 0}), visited.len())
+	for p := range visited {
+		println(p.x, p.y)
+	}
+	println(json.encode(a))
+}

@@ -1,0 +1,13 @@
+# German translations of main.cgr (the standard library has no German table: its messages stay English)
+"The Corner Shop" = "Der Laden an der Ecke"
+"Bread" = "Brot"
+"Cheese" = "Käse"
+"cents" = "Cent"
+"{n} items, total {total} cents" = "Gesamt {total} Cent für {n} Artikel"
+"Added to the basket" = "In den Warenkorb gelegt"
+"Thank you for your purchase" = "Vielen Dank für Ihren Einkauf"
+"Unknown command" = "Unbekannter Befehl"
+"Bread in stock:" = "Brot auf Lager:"
+"Error:" = "Fehler:"
+"order(verb)" = "bestellen"
+"order(noun)" = "Bestellung"

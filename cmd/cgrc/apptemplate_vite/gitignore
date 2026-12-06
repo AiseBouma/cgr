@@ -1,0 +1,6 @@
+build/
+*.c
+/{{name}}
+/{{name}}.exe
+frontend/node_modules/
+frontend/dist/

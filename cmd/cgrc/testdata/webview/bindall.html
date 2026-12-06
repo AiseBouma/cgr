@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>bindAll</title>
+  <script src="bindings.js"></script>
+</head>
+<body>
+<script>
+(async () => {
+		log(await App.greet('Ann'));
+		log(JSON.stringify(await App.add('first', ['a', 'b'])));
+		await App.add('second', []);
+		log(JSON.stringify(await App.list()));
+		log(JSON.stringify(await App.find(2)));
+		try { await App.find(9) } catch (e) { log('error: ' + e.message) }
+		try { await App.greet(5) } catch (e) { log('error: ' + e.message) }
+		try { await App.add('x', [1]) } catch (e) { log('error: ' + e.message) }
+		try { await App.greet() } catch (e) { log('error: ' + e.message) }
+		log('secret: ' + typeof App.secret);
+		log(String(await App.reset()));
+		log('same object: ' + (await Notes.list()).length);
+		log('end');
+	})()
+</script>
+</body>
+</html>

@@ -1,0 +1,86 @@
+// Random numbers (the module random). Normally every run gives other numbers; random.seed(n) and random.new(n)
+// make them repeatable, which is what this example does (so that its output can be checked).
+
+type Card struct {
+	suit string
+	rank int
+}
+
+// throw throws n dice and returns how often each total of two dice came up (index 2 .. 12)
+func throw(r random.Rng, n int) []int {
+	counts := make([]int, 13)
+	for i := 0; i < n; i++ {
+		counts[r.between(1, 6) + r.between(1, 6)]++
+	}
+	return counts
+}
+
+// estimatePi: the share of random points in the unit square that fall inside the quarter circle is pi/4
+func estimatePi(r random.Rng, n int) float {
+	inside := 0
+	for i := 0; i < n; i++ {
+		x := r.fraction()
+		y := r.fraction()
+		if x * x + y * y < 1.0 {
+			inside++
+		}
+	}
+	return 4.0 * float(inside) / float(n)
+}
+
+// a worker with a generator of its own: the same seed gives the same numbers in every worker and every run
+func simulate(seed int, result link float) {
+	result <- estimatePi(random.new(seed), 100000)
+}
+
+func main() {
+	random.seed(2026) // the generator of this worker: repeatable from here on
+	println("a die:", random.between(1, 6), random.between(1, 6), random.between(1, 6))
+	println("below 100:", random.below(100), "fraction:", random.fraction() < 1.0, "chance 0.5:", random.chance(0.5))
+
+	// a deck of cards, shuffled; the cards are objects, shuffle only changes their order
+	var deck []Card
+	for suit := range []string{"hearts", "spades"} {
+		for rank := 1; rank <= 5; rank++ {
+			deck.append(Card{suit: suit, rank: rank})
+		}
+	}
+	deck.shuffle()
+	for c := range deck {
+		print(c.suit, " ", c.rank, ", ")
+	}
+	println()
+	println("a permutation:", random.perm(10))
+
+	// two dice: 7 is the most common total
+	r := random.new(1)
+	counts := throw(r, 36000)
+	most := 2
+	for total := 3; total <= 12; total++ {
+		if counts[total] > counts[most] {
+			most = total
+		}
+	}
+	println("most common total:", most, "(about", counts[7] / 360, "% of the throws)")
+
+	// normally distributed: about 68% within one standard deviation
+	within := 0
+	for i := 0; i < 10000; i++ {
+		h := r.normal(175.0, 7.0)
+		if h > 168.0 && h < 182.0 {
+			within++
+		}
+	}
+	println("within one standard deviation:", within / 100, "%")
+
+	// pi in two workers, each with its own repeatable generator
+	result := make(link float, 2)
+	worker simulate(1, result)
+	worker simulate(1, result)
+	a := <-result
+	b := <-result
+	println("pi is about", int(a * 100.0), "/ 100, the same in both workers:", a == b)
+
+	// for secrets: random numbers of the operating system (different every run, so only the length is printed)
+	println("a key of", random.secureBytes(32).len(), "bytes")
+}

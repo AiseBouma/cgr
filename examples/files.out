@@ -1,0 +1,10 @@
+bytes written: 41
+1. buy bread (2026-11-19)
+2. call Ann (2026-11-20)
+3. water the plants (2026-11-21)
+notes.txt 69 bytes, directory: false
+[archive] [notes.txt]
+3 lines, 69 bytes
+error: not a note: no separator here
+exists after cleaning: false
+cannot open "<dir>/notes.txt": the file or directory does not exist

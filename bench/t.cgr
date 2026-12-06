@@ -1,0 +1,37 @@
+// t: walk the lasting list REPS times with a cursor
+type Node struct {
+	val  int
+	next Option<Node>
+	link Option<Node>
+}
+
+func valOf(o Option<Node>) int {
+	switch o {
+	case Some(n):
+		return n.val
+	case None:
+		return -1
+	}
+}
+
+func main() {
+	var h Option<Node>
+	for i := 0; i < LIVE; i++ {
+		h = Some(Node{val: i, next: h})
+	}
+
+	total := 0
+	for r := 0; r < REPS; r++ {
+		cur := h
+		for {
+			switch cur {
+			case Some(n):
+				total += n.val
+				cur = n.next
+			case None:
+				break
+			}
+		}
+	}
+	println("done", total)
+}

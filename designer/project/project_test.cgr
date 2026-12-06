@@ -1,0 +1,385 @@
+import "codegen/design"
+import "codegen/generate"
+
+func tempDir(t testing.T) string {
+	base := os.getenv("TMPDIR").or(os.getenv("TEMP").or("/tmp"))
+	dir := path.join(base, "cgr-designer-" + t.name() + "-" + strings.itoa(time.now().unix()) + "-" + strings.itoa(random.below(1000000)))
+	os.mkdirAll(dir) else err {
+		t.fatal(err)
+	}
+	return dir
+}
+
+func cleanUp(dir string) {
+	files := os.walk(dir) else {
+		return
+	}
+	for i := files.len() - 1; i >= 0; i-- {
+		os.remove(files[i]) else {
+		}
+	}
+	os.remove(dir) else {
+	}
+}
+
+func write(t testing.T, root, rel, content string) {
+	p := path.join(root, rel)
+	os.mkdirAll(path.dir(p)) else err {
+		t.fatal(err)
+	}
+	os.writeFile(p, content) else err {
+		t.fatal(err)
+	}
+}
+
+func testName(t testing.T) {
+	dir := tempDir(t)
+	defer cleanUp(dir)
+	if name(dir).isOk() {
+		t.error("a folder without app.json is not a project")
+	}
+	write(t, dir, "app.json", `{"name":"demo"}`)
+	if name(dir) != Ok("demo") {
+		t.errorf("name = %v", name(dir))
+	}
+	write(t, dir, "app.json", `{"name":"demo","title":"Demo App"}`)
+	if name(dir) != Ok("Demo App") {
+		t.errorf("name = %v", name(dir))
+	}
+}
+
+func testCreateLoadSave(t testing.T) {
+	root := tempDir(t)
+	defer cleanUp(root)
+	dir := path.join(root, "My App")
+	if create(dir) != Ok("My App") {
+		t.fatalf("create = %v", create(dir))
+	}
+	for _, rel := range []string{"app.json", "main.cgr", ".gitignore", "README.md", "appicon.png", "frontend/package.json",
+		"frontend/vite.config.js", "frontend/index.html", "frontend/src/main.js", "frontend/dist/index.html"} {
+		if !os.exists(path.join(dir, rel)) {
+			t.errorf("missing %s", rel)
+		}
+	}
+	app := os.readFile(path.join(dir, "app.json")) else {
+		return
+	}
+	if !strings.contains(app, "\"name\": \"my-app\"") || !strings.contains(app, "\"title\": \"My App\"") {
+		t.errorf("app.json = %s", app)
+	}
+	if create(dir).isOk() {
+		t.error("create must not write into a folder that has files")
+	}
+	if create(path.join(root, "bad:name?")).isOk() {
+		t.error("expected an error for an unusable name")
+	}
+	if loadGUI(dir) != Ok("") {
+		t.errorf("loadGUI of a new project = %v", loadGUI(dir))
+	}
+	content := embed.text("../examples/login.json")
+	files := save(dir, content) else err {
+		t.fatal(err)
+		return
+	}
+	want := []string{"My App.gui", "frontend/src/gui.js", "frontend/src/gui.css", "gui/gui.cgr", "gui/handlers.cgr (created, 5 handlers)"}
+	if files.join("|") != want.join("|") {
+		t.errorf("save wrote %v, want %v", files, want)
+	}
+	// The .gui file is a zip archive with the JSON inside.
+	packed := os.readBytes(path.join(dir, "My App.gui")) else {
+		return
+	}
+	inside := zip.read(packed) else err {
+		t.fatal(err)
+		return
+	}
+	if inside.len() != 1 || inside[0].name != "gui.json" {
+		t.error("not a zip with gui.json")
+	}
+	if packed.len() >= content.size() {
+		t.errorf("the file is not compressed: %d bytes for %d of JSON", packed.len(), content.size())
+	}
+	if loadGUI(dir) != Ok(content) {
+		t.error("loadGUI did not give what save stored")
+	}
+	// A design that cannot become code is still stored.
+	bad := `{"gui":{"color":"nope"},"widgets":[]}`
+	switch save(dir, bad) {
+	case Ok(_):
+		t.error("save of an invalid design must fail")
+	case Err(e):
+		if !strings.contains(e, "the design is saved") {
+			t.errorf("save of an invalid design: %s", e)
+		}
+	}
+	if loadGUI(dir) != Ok(bad) {
+		t.error("the invalid design was not stored")
+	}
+	other := tempDir(t)
+	defer cleanUp(other)
+	if save(other, content).isOk() {
+		t.error("save must refuse a folder that is not a cgr app project")
+	}
+}
+
+func testGUIPath(t testing.T) {
+	dir := tempDir(t)
+	defer cleanUp(dir)
+	write(t, dir, "app.json", `{"name":"shop","title":"shop: admin"}`)
+	if guiPath(dir) != Ok(path.join(dir, "shop- admin.gui")) {
+		t.errorf("guiPath = %v", guiPath(dir))
+	}
+	// The project was renamed after its design was saved: keep using the file.
+	write(t, dir, "old.gui", "")
+	if guiPath(dir) != Ok(path.join(dir, "old.gui")) {
+		t.errorf("guiPath = %v, want old.gui", guiPath(dir))
+	}
+	write(t, dir, "shop- admin.gui", "")
+	if guiPath(dir) != Ok(path.join(dir, "shop- admin.gui")) {
+		t.errorf("guiPath = %v, want the file named after the project", guiPath(dir))
+	}
+}
+
+func testLoadGUIRejectsOtherFiles(t testing.T) {
+	dir := tempDir(t)
+	defer cleanUp(dir)
+	write(t, dir, "app.json", `{"name":"demo"}`)
+	write(t, dir, "demo.gui", `{"gui":{}}`) // plain JSON, not zipped
+	switch loadGUI(dir) {
+	case Ok(_):
+		t.error("plain JSON is not a .gui file")
+	case Err(e):
+		if !strings.contains(e, "not a zip archive") {
+			t.errorf("loadGUI = %s", e)
+		}
+	}
+	os.writeBytes(path.join(dir, "demo.gui"), zip.write([]zip.File{zip.File{name: "other.txt"}})) else err {
+		t.fatal(err)
+	}
+	switch loadGUI(dir) {
+	case Ok(_):
+		t.error("a zip without gui.json is not a .gui file")
+	case Err(e):
+		if !strings.contains(e, "no gui.json") {
+			t.errorf("loadGUI = %s", e)
+		}
+	}
+}
+
+func testFindHandler(t testing.T) {
+	dir := tempDir(t)
+	defer cleanUp(dir)
+	if findHandler(dir, "ButtonOKClick").isOk() {
+		t.error("expected an error without a handlers file")
+	}
+	write(t, dir, "gui/handlers.cgr", "type App struct {\n}\n// ButtonOKClick handles OnClick.\nfunc (g GUI) ButtonOKClick(values map<string, json.Value>) Result<bool, string> {\n\treturn Ok(true)\n}\n\nfunc (g GUI) ButtonOKClickTwice() {}\n")
+	switch findHandler(dir, "ButtonOKClick") {
+	case Ok(at):
+		if at.line != 4 || path.base(at.file) != "handlers.cgr" {
+			t.errorf("findHandler = %s %d", at.file, at.line)
+		}
+	case Err(e):
+		t.error(e)
+	}
+	switch findHandler(dir, "ButtonOKClickTwice") {
+	case Ok(at):
+		if at.line != 8 {
+			t.errorf("line = %d, want 8", at.line)
+		}
+	case Err(e):
+		t.error(e)
+	}
+	if findHandler(dir, "Missing").isOk() {
+		t.error("expected an error for a missing method")
+	}
+}
+
+func testCodeArgsAndURL(t testing.T) {
+	if codeArgs("/p", "/p/a.cgr", 12).join("|") != "/p|--goto|/p/a.cgr:12:1" {
+		t.errorf("codeArgs = %v", codeArgs("/p", "/p/a.cgr", 12))
+	}
+	if codeArgs("/p", "", 0).join("|") != "/p" {
+		t.errorf("codeArgs = %v", codeArgs("/p", "", 0))
+	}
+	if codeURL("/home/a b/x.cgr", 7) != "vscode://file/home/a%20b/x.cgr:7:1" {
+		t.errorf("codeURL = %s", codeURL("/home/a b/x.cgr", 7))
+	}
+	if codeURL("C:/proj/x.cgr", 0) != "vscode://file/C:/proj/x.cgr" {
+		t.errorf("codeURL = %s", codeURL("C:/proj/x.cgr", 0))
+	}
+}
+
+func testStripANSI(t testing.T) {
+	if s := stripANSI("\x1b[32mDone\x1b[0m in \x1b[1;4m2s\x1b[m"); s != "Done in 2s" {
+		t.errorf("stripANSI = %s", s)
+	}
+}
+
+// The designer saves a GUI and then opens one of its handlers: the two must agree on where that handler is.
+func testFindHandlerAfterSave(t testing.T) {
+	content := embed.text("../examples/login.json")
+	d := design.parse(content) else err {
+		t.fatal(err)
+		return
+	}
+	dir := tempDir(t)
+	defer cleanUp(dir)
+	write(t, dir, "app.json", `{"name":"demo"}`)
+	save(dir, content) else err {
+		t.fatal(err)
+	}
+	for _, h := range d.handlers() {
+		switch findHandler(dir, h.method) {
+		case Ok(at):
+			if at.line < 1 {
+				t.errorf("%s: line %d", h.method, at.line)
+			}
+		case Err(e):
+			t.errorf("%s: %s", h.method, e)
+		}
+	}
+}
+
+// A new project with a design of every item type compiles (with cgrc on the PATH), also after a second save that
+// appends a handler.
+func testGeneratedProjectCompiles(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	root := tempDir(t)
+	defer cleanUp(root)
+	dir := path.join(root, "all")
+	create(dir) else err {
+		t.fatal(err)
+	}
+	for _, doc := range []string{embed.text("../examples/login.json"), embed.text("../examples/all-items.json")} {
+		save(dir, doc) else err {
+			t.fatal(err)
+		}
+		o := (os.Command{name: cgrc, args: []string{"-check", "main.cgr"}, dir: dir}).output() else err {
+			t.fatal(err)
+			return
+		}
+		if o.code != 0 {
+			t.errorf("the generated project does not compile:\n%s%s", o.stdout, o.stderr)
+		}
+	}
+	if !strings.contains(os.readFile(path.join(dir, generate.HANDLERS_FILE)).or(""), "func (g GUI) ButtonOKClick(") {
+		t.error("the handlers of the first design were lost")
+	}
+}
+
+func testCopyAs(t testing.T) {
+	root := tempDir(t)
+	defer cleanUp(root)
+	from := path.join(root, "My App")
+	create(from) else err {
+		t.fatal(err)
+		return
+	}
+	content := embed.text("../examples/login.json")
+	save(from, content) else err {
+		t.fatal(err)
+		return
+	}
+	// What the user wrote is copied, what is made again is not.
+	write(t, from, "gui/handlers.cgr", "// mine\n")
+	write(t, from, "frontend/node_modules/x/index.js", "x")
+	write(t, from, "build/my-app", "binary")
+	write(t, from, "my-app", "binary")
+	write(t, from, ".git/HEAD", "ref")
+
+	if copyAs(from, path.join(from, "inner")).isOk() {
+		t.error("a copy inside the project itself must be refused")
+	}
+	if copyAs(from, from).isOk() {
+		t.error("a copy onto the project itself must be refused")
+	}
+	dir := path.join(root, "Other App")
+	if copyAs(from, dir) != Ok("Other App") {
+		t.fatalf("copyAs = %v", copyAs(from, dir))
+	}
+	if copyAs(from, dir).isOk() {
+		t.error("copyAs must not write into a folder that has files")
+	}
+	for _, rel := range []string{"frontend/node_modules", "build", "my-app", ".git", "My App.gui"} {
+		if os.exists(path.join(dir, rel)) {
+			t.errorf("%s was copied", rel)
+		}
+	}
+	if os.readFile(path.join(dir, "gui/handlers.cgr")) != Ok("// mine\n") {
+		t.error("the handlers were not copied")
+	}
+	if name(dir) != Ok("Other App") || loadGUI(dir) != Ok(content) {
+		t.errorf("the copy: name %v, design found %v", name(dir), loadGUI(dir).isOk())
+	}
+	if !os.exists(path.join(dir, "Other App.gui")) {
+		t.error("the design file was not renamed")
+	}
+	app := os.readFile(path.join(dir, "app.json")) else {
+		return
+	}
+	for _, want := range []string{"\"name\": \"other-app\"", "\"title\": \"Other App\"", "\"Other App, made with", "\"frontend\": {"} {
+		if !strings.contains(app, want) {
+			t.errorf("app.json has no %s: %s", want, app)
+		}
+	}
+	checks := map<string, []string>{
+		"frontend/package.json": []string{"\"other-app-frontend\""},
+		"frontend/index.html":   []string{"<title>Other App</title>"},
+		".gitignore":            []string{"/other-app\n", "/other-app.exe\n"},
+		"README.md":             []string{"# Other App\n", "`Other App.gui`"},
+		"main.cgr":              []string{"// Other App: ", "designed in Other App.gui."},
+	}
+	for rel, wants := range checks {
+		text := os.readFile(path.join(dir, rel)) else {
+			t.errorf("missing %s", rel)
+			continue
+		}
+		for _, want := range wants {
+			if !strings.contains(text, want) {
+				t.errorf("%s has no %q", rel, want)
+			}
+		}
+		if strings.contains(text, "My App") || strings.contains(text, "my-app") {
+			t.errorf("%s still has the old name", rel)
+		}
+	}
+	// The original is untouched.
+	if name(from) != Ok("My App") || !os.exists(path.join(from, "My App.gui")) {
+		t.error("the original changed")
+	}
+}
+
+func testIcon(t testing.T) {
+	dir := tempDir(t)
+	defer cleanUp(dir)
+	if iconURL(dir) != "" {
+		t.error("a project without appicon.png has no icon")
+	}
+	write(t, dir, "not.png", "GIF89a...")
+	if setIcon(dir, path.join(dir, "not.png")).isOk() {
+		t.error("only a PNG can be the icon")
+	}
+	png := []byte{137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3}
+	os.writeBytes(path.join(dir, "mine.png"), png) else err {
+		t.fatal(err)
+	}
+	if setIcon(dir, path.join(dir, "mine.png")) != Ok("") {
+		t.errorf("setIcon = %v", setIcon(dir, path.join(dir, "mine.png")))
+	}
+	if iconURL(dir) != "data:image/png;base64," + base64.encode(png) {
+		t.error("appicon.png is not the chosen image")
+	}
+	// An appicon.ico would win in cgrc app build: it is put aside.
+	write(t, dir, "appicon.ico", "old icon")
+	switch setIcon(dir, path.join(dir, "mine.png")) {
+	case Ok(note):
+		if !strings.contains(note, "appicon.ico.old") || os.exists(path.join(dir, "appicon.ico")) || !os.exists(path.join(dir, "appicon.ico.old")) {
+			t.errorf("appicon.ico: note %q", note)
+		}
+	case Err(e):
+		t.error(e)
+	}
+}

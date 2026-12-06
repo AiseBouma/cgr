@@ -1,0 +1,470 @@
+// Values of every kind to the database and back: integers at their limits, real numbers, NUMERIC, text, bytes,
+// booleans, times, dates, JSON, NULL, and the types that come back as text.
+import "srv"
+
+const MAXINT = 9223372036854775807
+const MININT = -9223372036854775807 - 1
+
+// same fails the test when got, shown with %v, is not want.
+func same<T>(t testing.T, s srv.Server, what string, got T, want string) {
+	g := fmt.sprintf("%v", got)
+	if g != want {
+		t.errorf("%s: %s = %s, want %s", s.name, what, g, want)
+	}
+}
+
+// kind gives the name of the variant of a value.
+func kind(v sql.Value) string {
+	switch v {
+	case Null:
+		return "Null"
+	case Int(_):
+		return "Int"
+	case Real(_):
+		return "Real"
+	case Text(_):
+		return "Text"
+	case Blob(_):
+		return "Blob"
+	case Bool(_):
+		return "Bool"
+	case Time(_):
+		return "Time"
+	}
+}
+
+func valueOf(r sql.Row, col string) sql.Value {
+	return r.get(col).or(sql.Value.Text("(no such column)"))
+}
+
+func testIntegers(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_int", "a SMALLINT, b INTEGER, c BIGINT")
+		defer srv.drop(db, "cgrt_int")
+		cases := [][]int{
+			[]int{0, 0, 0},
+			[]int{1, -1, 1},
+			[]int{-32768, -2147483648, MININT},
+			[]int{32767, 2147483647, MAXINT},
+			[]int{-1, 123456789, -1234567890123456789},
+		}
+		for _, c := range cases {
+			db.exec("INSERT INTO cgrt_int (a, b, c) VALUES (?, ?, ?)", c[0], c[1], c[2]) else err {
+				t.errorf("%s: insert %v: %s", s.name, c, err)
+			}
+		}
+		rs := srv.rows(t, s, db, "SELECT a, b, c FROM cgrt_int ORDER BY id")
+		same(t, s, "rows", rs.len(), "5")
+		for i, r := range rs {
+			if i >= cases.len() {
+				break
+			}
+			same(t, s, "row " + strings.itoa(i), []int{r.getInt("a"), r.getInt("b"), r.getInt("c")}, fmt.sprintf("%v", cases[i]))
+			same(t, s, "kind", kind(valueOf(r, "c")), "Int")
+		}
+		// the other ways to give an integer: byte, uint, char (as text), and an Option
+		var none Option<int>
+		db.exec("DELETE FROM cgrt_int")?
+		db.exec("INSERT INTO cgrt_int (a, b, c) VALUES (?, ?, ?)", byte(255), uint(2000000000), Some(7))?
+		db.exec("INSERT INTO cgrt_int (a, b, c) VALUES (?, ?, ?)", none, none, uint(MAXINT))?
+		rs = srv.rows(t, s, db, "SELECT a, b, c FROM cgrt_int ORDER BY id")
+		same(t, s, "byte uint Some", []int{rs[0].getInt("a"), rs[0].getInt("b"), rs[0].getInt("c")}, "[255 2000000000 7]")
+		same(t, s, "None", []bool{rs[1].isNull("a"), rs[1].isNull("b")}, "[true true]")
+		same(t, s, "uint max", rs[1].getInt("c"), strings.itoa(MAXINT))
+		// aggregates and arithmetic in the database
+		r := srv.one(t, s, db, "SELECT count(*) AS n, sum(c) AS total, 2 * 21 AS x FROM cgrt_int")
+		same(t, s, "count", r.getInt("n"), "2")
+		same(t, s, "sum", r.getInt("total"), strings.itoa(MAXINT))
+		same(t, s, "2 * 21", r.getInt("x"), "42")
+		return Ok(true)
+	})
+}
+
+// MariaDB has smaller and unsigned integers, and YEAR.
+func testMariaIntegers(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		if s.name != "mariadb" {
+			return Ok(true)
+		}
+		srv.table(t, s, db, "cgrt_myint", "t TINYINT, tu TINYINT UNSIGNED, s SMALLINT UNSIGNED, m MEDIUMINT, mu MEDIUMINT UNSIGNED, i INT UNSIGNED, b BIGINT UNSIGNED, y YEAR, bit1 BIT(1)")
+		defer srv.drop(db, "cgrt_myint")
+		db.exec("INSERT INTO cgrt_myint (t, tu, s, m, mu, i, b, y) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", -128, 255, 65535, -8388608, 16777215, 4294967295, MAXINT, 2155)?
+		db.exec("INSERT INTO cgrt_myint (t, tu, s, m, mu, i, b, y) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", 127, 0, 0, 8388607, 0, 0, 0, 1901)?
+		rs := srv.rows(t, s, db, "SELECT * FROM cgrt_myint ORDER BY id")
+		row := func(r sql.Row) []int {
+			return []int{r.getInt("t"), r.getInt("tu"), r.getInt("s"), r.getInt("m"), r.getInt("mu"), r.getInt("i"), r.getInt("b"), r.getInt("y")}
+		}
+		same(t, s, "limits", row(rs[0]), "[-128 255 65535 -8388608 16777215 4294967295 9223372036854775807 2155]")
+		same(t, s, "others", row(rs[1]), "[127 0 0 8388607 0 0 0 1901]")
+		// in the text protocol of script and in a plain SELECT too
+		r := srv.one(t, s, db, "SELECT CAST(18446744073709551615 AS UNSIGNED) AS big, -5 AS neg, 255 AS tiny")
+		same(t, s, "unsigned max (wraps, as documented)", r.getInt("big"), "-1")
+		same(t, s, "neg", r.getInt("neg"), "-5")
+		return Ok(true)
+	})
+}
+
+func testReals(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_real", "d DOUBLE, f REAL, n NUMERIC(30,10)")
+		defer srv.drop(db, "cgrt_real")
+		values := []float{0.0, 0.1, -2.5, 3.141592653589793, 1e300, -1e-300, 123456789.125, 2.2250738585072014e-308}
+		for _, v := range values {
+			db.exec("INSERT INTO cgrt_real (d, f, n) VALUES (?, ?, ?)", v, 1.5, 0.5)?
+		}
+		rs := srv.rows(t, s, db, "SELECT d, f, n FROM cgrt_real ORDER BY id")
+		same(t, s, "rows", rs.len(), strings.itoa(values.len()))
+		for i, r := range rs {
+			if r.getFloat("d") != values[i] {
+				t.errorf("%s: double %v came back as %v", s.name, values[i], r.getFloat("d"))
+			}
+			same(t, s, "real", r.getFloat("f"), "1.5")
+			same(t, s, "numeric", r.getFloat("n"), "0.5")
+		}
+		same(t, s, "kind of a double", kind(valueOf(rs[1], "d")), "Real")
+		// NUMERIC is exact: it comes back as text
+		db.exec("DELETE FROM cgrt_real")?
+		db.exec("INSERT INTO cgrt_real (d, f, n) VALUES (?, ?, ?)", 1.0, 1.0, "12345678901234567890.0123456789")?
+		r := srv.one(t, s, db, "SELECT n, n * 2 AS twice FROM cgrt_real")
+		same(t, s, "numeric text", r.getString("n"), "12345678901234567890.0123456789")
+		same(t, s, "numeric kind", kind(valueOf(r, "n")), "Text")
+		same(t, s, "numeric float", r.getFloat("n"), "1.2345678901234567e+19")
+		same(t, s, "numeric * 2", r.getString("twice"), "24691357802469135780.0246913578")
+		r = srv.one(t, s, db, "SELECT CAST(2.5 AS DECIMAL(5,2)) AS a, CAST(-2.5 AS DECIMAL(5,2)) AS b")
+		same(t, s, "getInt rounds", []int{r.getInt("a"), r.getInt("b")}, "[3 -3]")
+		return Ok(true)
+	})
+}
+
+// PostgreSQL knows infinity and NaN.
+func testPostgresSpecialFloats(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		if s.name != "postgres" {
+			return Ok(true)
+		}
+		r := srv.one(t, s, db, "SELECT 'Infinity'::float8 AS inf, '-Infinity'::float8 AS ninf, 'NaN'::float8 AS nan")
+		inf := r.getFloat("inf")
+		same(t, s, "inf", inf > 1e308, "true")
+		same(t, s, "-inf", r.getFloat("ninf") < -1e308, "true")
+		nan := r.getFloat("nan")
+		same(t, s, "nan", nan != nan, "true")
+		back := db.queryRow("SELECT ?::float8 AS x", inf)?
+		same(t, s, "inf back", back.or(sql.Row{}).getFloat("x") > 1e308, "true")
+		return Ok(true)
+	})
+}
+
+func testText(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_text", "t TEXT, v VARCHAR(100), c CHAR(3)")
+		defer srv.drop(db, "cgrt_text")
+		values := []string{"", "a", "Grüße aus Köln", "日本語のテキスト", "emoji 🎉🚀 and 👩‍👩‍👧", "it's \"quoted\"", "back\\slash \\n \\0",
+			"tab\tnew\nline\r\n", "?", "$1", "--", "/* */", "'); DROP TABLE cgrt_text; --", "%_%", strings.repeat("x", 100)}
+		for _, v := range values {
+			db.exec("INSERT INTO cgrt_text (t, v, c) VALUES (?, ?, ?)", v, v[..math.min(v.len(), 50)], 'é')?
+		}
+		rs := srv.rows(t, s, db, "SELECT t, c FROM cgrt_text ORDER BY id")
+		same(t, s, "rows", rs.len(), strings.itoa(values.len()))
+		for i, r := range rs {
+			if r.getString("t") != values[i] {
+				t.errorf("%s: %q came back as %q", s.name, values[i], r.getString("t"))
+			}
+			same(t, s, "char", strings.trim(r.getString("c")), "é")
+		}
+		// the value finds itself back: comparison in the database
+		for _, v := range values {
+			n := db.queryRow("SELECT count(*) AS n FROM cgrt_text WHERE t = ?", v)?.or(sql.Row{}).getInt("n")
+			if n != 1 {
+				t.errorf("%s: WHERE t = %q finds %d rows", s.name, v, n)
+			}
+		}
+		// length in characters, not bytes
+		n := db.queryRow("SELECT char_length(t) AS n FROM cgrt_text WHERE t = ?", "日本語のテキスト")?.or(sql.Row{}).getInt("n")
+		same(t, s, "char_length of 日本語のテキスト", n, "8")
+		// a value that is too long for VARCHAR(100) is an error (strict mode)
+		long := strings.repeat("y", 101)
+		if s.name == "postgres" {
+			srv.failsWith(t, s, "too long", db.exec("INSERT INTO cgrt_text (v) VALUES (?)", long), "too long")
+		}
+		return Ok(true)
+	})
+}
+
+func testLongText(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_long", "t TEXT")
+		defer srv.drop(db, "cgrt_long")
+		for _, size := range []int{1000, 65535, 65536, 70000, 1000000, 5000000} {
+			v := strings.repeat("abcdéfg🎉", size / 11 + 1)
+			db.exec("DELETE FROM cgrt_long")?
+			db.exec("INSERT INTO cgrt_long (t) VALUES (?)", v)?
+			r := srv.one(t, s, db, "SELECT t, length(t) AS n FROM cgrt_long")
+			if r.getString("t") != v {
+				t.errorf("%s: %d bytes of text came back as %d bytes", s.name, v.len(), r.getString("t").len())
+			}
+		}
+		return Ok(true)
+	})
+}
+
+func testBytes(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_bytes", "b BLOB")
+		defer srv.drop(db, "cgrt_bytes")
+		all := []byte{}
+		for i := 0; i < 256; i++ {
+			all.append(byte(i))
+		}
+		rng := random.new(42)
+		big := []byte{}
+		for i := 0; i < 3000000; i++ {
+			big.append(byte(rng.below(256)))
+		}
+		var none Option<[]byte>
+		values := [][]byte{[]byte{}, []byte{0}, []byte{0, 0, 0}, all, []byte("text as bytes"), big}
+		for _, v := range values {
+			db.exec("INSERT INTO cgrt_bytes (b) VALUES (?)", v)?
+		}
+		db.exec("INSERT INTO cgrt_bytes (b) VALUES (?)", none)?
+		db.exec("INSERT INTO cgrt_bytes (b) VALUES (?)", Some([]byte{1, 2}))?
+		rs := srv.rows(t, s, db, "SELECT b FROM cgrt_bytes ORDER BY id")
+		same(t, s, "rows", rs.len(), strings.itoa(values.len() + 2))
+		for i, v := range values {
+			got := rs[i].getBytes("b")
+			if hash.hex(hash.sha256Bytes(got)) != hash.hex(hash.sha256Bytes(v)) {
+				t.errorf("%s: %d bytes came back as %d different bytes", s.name, v.len(), got.len())
+			}
+			same(t, s, "empty is not NULL", rs[i].isNull("b"), "false")
+		}
+		same(t, s, "kind", kind(valueOf(rs[3], "b")), "Blob")
+		same(t, s, "None is NULL", rs[values.len()].isNull("b"), "true")
+		same(t, s, "Some", rs[values.len() + 1].getBytes("b"), "[1 2]")
+		// the bytes in the database are the bytes (not text or hex)
+		r := srv.one(t, s, db, "SELECT length(b) AS n FROM cgrt_bytes WHERE id = (SELECT min(id) FROM cgrt_bytes) + 3")
+		same(t, s, "length of 256 bytes", r.getInt("n"), "256")
+		found := db.queryRow("SELECT count(*) AS n FROM cgrt_bytes WHERE b = ?", all)?.or(sql.Row{}).getInt("n")
+		same(t, s, "WHERE b = ?", found, "1")
+		return Ok(true)
+	})
+}
+
+func testBooleans(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_bool", "b BOOLEAN")
+		defer srv.drop(db, "cgrt_bool")
+		var none Option<bool>
+		db.exec("INSERT INTO cgrt_bool (b) VALUES (?)", true)?
+		db.exec("INSERT INTO cgrt_bool (b) VALUES (?)", false)?
+		db.exec("INSERT INTO cgrt_bool (b) VALUES (?)", none)?
+		db.exec("INSERT INTO cgrt_bool (b) VALUES (?)", Some(true))?
+		rs := srv.rows(t, s, db, "SELECT b FROM cgrt_bool ORDER BY id")
+		same(t, s, "getBool", []bool{rs[0].getBool("b"), rs[1].getBool("b"), rs[2].getBool("b"), rs[3].getBool("b")}, "[true false false true]")
+		same(t, s, "NULL", rs[2].isNull("b"), "true")
+		same(t, s, "WHERE b = ?", db.query("SELECT id FROM cgrt_bool WHERE b = ?", true)?.len(), "2")
+		same(t, s, "NOT b", db.query("SELECT id FROM cgrt_bool WHERE NOT b")?.len(), "1")
+		r := srv.one(t, s, db, "SELECT 1 = 1 AS yes, 1 = 2 AS no")
+		same(t, s, "comparisons", []bool{r.getBool("yes"), r.getBool("no")}, "[true false]")
+		return Ok(true)
+	})
+}
+
+func testTimes(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_time", "t STAMP, d DATE")
+		defer srv.drop(db, "cgrt_time")
+		values := []time.Time{
+			time.unix(0).utc(),
+			time.dateUTC(2026, 11, 22, 10, 30, 15).add(123456 * time.MICROSECOND),
+			time.dateUTC(1969, 12, 31, 23, 59, 59).add(999999 * time.MICROSECOND),
+			time.dateUTC(1950, 6, 15, 8, 0, 0).add(1 * time.MICROSECOND),
+			time.dateUTC(2038, 1, 19, 3, 14, 8),
+			time.dateUTC(2200, 2, 28, 23, 59, 59).add(500000 * time.MICROSECOND),
+			time.dateUTC(1800, 1, 1, 0, 0, 0),
+			time.dateUTC(2024, 2, 29, 12, 0, 0),
+		}
+		for _, v := range values {
+			// (the date as a time at midnight: MySQL rounds 23:59:59.5 up to the next day, MariaDB cuts the time off)
+			day := time.dateUTC(v.year(), v.month(), v.day(), 0, 0, 0)
+			db.exec("INSERT INTO cgrt_time (t, d) VALUES (?, ?)", v, day)?
+		}
+		rs := srv.rows(t, s, db, "SELECT t, d FROM cgrt_time ORDER BY id")
+		same(t, s, "rows", rs.len(), strings.itoa(values.len()))
+		for i, r := range rs {
+			got := r.getTime("t")
+			if got.unixNano() != values[i].unixNano() {
+				t.errorf("%s: %v came back as %v", s.name, values[i], got)
+			}
+			if !got.isUTC() {
+				t.errorf("%s: %v is not in UTC", s.name, got)
+			}
+			day := time.dateUTC(values[i].year(), values[i].month(), values[i].day(), 0, 0, 0)
+			if r.getTime("d").unixNano() != day.unixNano() {
+				t.errorf("%s: the date of %v came back as %v", s.name, values[i], r.getTime("d"))
+			}
+		}
+		same(t, s, "kind", kind(valueOf(rs[1], "t")), "Time")
+		// a time in another zone is the same moment
+		local := time.parse("yyyy-MM-dd HH:mm:ss ZZ", "2026-06-01 12:00:00 +02:00") else err {
+			t.fatal(err)
+			return Ok(true)
+		}
+		db.exec("DELETE FROM cgrt_time")?
+		db.exec("INSERT INTO cgrt_time (t) VALUES (?)", local)?
+		r := srv.one(t, s, db, "SELECT t FROM cgrt_time")
+		same(t, s, "+02:00 is stored in UTC", r.getTime("t"), "2026-06-01 10:00:00 +00:00")
+		// comparisons in the database
+		db.exec("INSERT INTO cgrt_time (t) VALUES (?)", time.dateUTC(2026, 6, 1, 11, 0, 0))?
+		same(t, s, "WHERE t < ?", db.query("SELECT id FROM cgrt_time WHERE t < ?", time.dateUTC(2026, 6, 1, 10, 30, 0))?.len(), "1")
+		// NULL and None
+		var none Option<time.Time>
+		db.exec("INSERT INTO cgrt_time (t) VALUES (?)", none)?
+		r = srv.one(t, s, db, "SELECT t FROM cgrt_time WHERE t IS NULL")
+		same(t, s, "NULL time", r.getTime("t").unixNano(), "0")
+		return Ok(true)
+	})
+}
+
+// The session is in UTC: NOW() of the database is the time of this computer, in UTC.
+func testTimeZoneOfSession(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		q := "SELECT NOW() AS now, CURRENT_TIMESTAMP AS ts"
+		if s.name == "mariadb" {
+			q = "SELECT NOW(6) AS now, @@session.time_zone AS ts"
+		}
+		r := srv.one(t, s, db, q)
+		d := time.since(r.getTime("now"))
+		if d < -5 * time.SECOND || d > 5 * time.SECOND {
+			t.errorf("%s: NOW() is %v, %v from here", s.name, r.getTime("now"), time.formatDuration(d))
+		}
+		if s.name == "mariadb" {
+			same(t, s, "time_zone", r.getString("ts"), "+00:00")
+		} else {
+			same(t, s, "TimeZone", srv.one(t, s, db, "SHOW TimeZone").getString("TimeZone"), "UTC")
+		}
+		return Ok(true)
+	})
+}
+
+// Other types arrive as text.
+func testOtherTypes(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		if s.name == "postgres" {
+			r := srv.one(t, s, db, "SELECT '1 day 2 hours'::interval AS i, ARRAY[1,2,3] AS a, '550e8400-e29b-41d4-a716-446655440000'::uuid AS u, '12:34:56'::time AS tm, '192.168.0.1'::inet AS ip, int4range(1, 5) AS rg, 'x'::char AS ch, 42::oid AS o")
+			same(t, s, "interval", r.getString("i"), "1 day 02:00:00")
+			same(t, s, "array", r.getString("a"), "{1,2,3}")
+			same(t, s, "uuid", r.getString("u"), "550e8400-e29b-41d4-a716-446655440000")
+			same(t, s, "time", r.getString("tm"), "12:34:56")
+			same(t, s, "inet", r.getString("ip"), "192.168.0.1")
+			same(t, s, "range", r.getString("rg"), "[1,5)")
+			same(t, s, "oid", r.getInt("o"), "42")
+			r = db.queryRow("SELECT ?::uuid AS u, ?::int[] AS a", "550e8400-e29b-41d4-a716-446655440000", "{4,5}")?.or(sql.Row{})
+			same(t, s, "uuid param", r.getString("u"), "550e8400-e29b-41d4-a716-446655440000")
+			same(t, s, "array param", r.getString("a"), "{4,5}")
+		} else {
+			srv.table(t, s, db, "cgrt_other", "e ENUM('red','green'), st SET('a','b','c'), tm TIME, tm6 TIME(6), bits BIT(8), dc DECIMAL(6,3), fl FLOAT")
+			defer srv.drop(db, "cgrt_other")
+			db.exec("INSERT INTO cgrt_other (e, st, tm, tm6, bits, dc, fl) VALUES (?, ?, ?, ?, b'101', ?, ?)", "green", "a,c", "-838:59:59", "12:34:56.5", "123.456", 0.25)?
+			r := srv.one(t, s, db, "SELECT e, st, tm, tm6, bits, dc, fl FROM cgrt_other")
+			same(t, s, "enum", r.getString("e"), "green")
+			same(t, s, "set", r.getString("st"), "a,c")
+			same(t, s, "time", r.getString("tm"), "-838:59:59")
+			same(t, s, "time(6)", r.getString("tm6"), "12:34:56.500000")
+			z := srv.one(t, s, db, "SELECT CAST('00:00:00' AS TIME(6)) AS z, CAST('-01:02:03.25' AS TIME(2)) AS m, CAST('100:00:00' AS TIME) AS h")
+			same(t, s, "zero time(6)", z.getString("z"), "00:00:00.000000")
+			same(t, s, "time(2)", z.getString("m"), "-01:02:03.25")
+			same(t, s, "100 hours", z.getString("h"), "100:00:00")
+			same(t, s, "bit", r.getBytes("bits"), "[5]")
+			same(t, s, "decimal", r.getString("dc"), "123.456")
+			same(t, s, "float", r.getFloat("fl"), "0.25")
+		}
+		return Ok(true)
+	})
+}
+
+type Person struct {
+	name   string
+	tags   []string
+	age    int
+	nested Nested
+}
+
+type Nested struct {
+	x []json.Value
+}
+
+type Wrapped struct {
+	id int
+	j  Person
+}
+
+func testJSON(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		typ := "JSON"
+		if s.name == "postgres" {
+			typ = "JSONB"
+		}
+		srv.table(t, s, db, "cgrt_json", "j " + typ)
+		defer srv.drop(db, "cgrt_json")
+		doc := `{"name": "Ann", "tags": ["a", "b"], "age": 31, "nested": {"x": [1, 2.5, null, true]}}`
+		db.exec("INSERT INTO cgrt_json (j) VALUES (?)", doc)?
+		r := srv.one(t, s, db, "SELECT j FROM cgrt_json")
+		p := json.decode<Person>(r.getString("j")) else err {
+			t.fatalf("%s: %s: %s", s.name, err, r.getString("j"))
+			return Ok(true)
+		}
+		same(t, s, "json", p, "{Ann [a b] 31 {[1 2.5 null true]}}")
+		// in a struct that scan fills
+		for _, w := range sql.scan<Wrapped>(db.query("SELECT id, j FROM cgrt_json")?)? {
+			same(t, s, "scan", w.j, "{Ann [a b] 31 {[1 2.5 null true]}}")
+		}
+		q := "SELECT j->>'name' AS name FROM cgrt_json"
+		if s.name == "mariadb" {
+			q = "SELECT JSON_VALUE(j, '$.name') AS name FROM cgrt_json"
+		}
+		same(t, s, "a field", srv.one(t, s, db, q).getString("name"), "Ann")
+		return Ok(true)
+	})
+}
+
+// NULL of every kind, and what the getters give for it.
+func testNulls(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_null", "i INTEGER, d DOUBLE, t TEXT, b BLOB, o BOOLEAN, s STAMP, n NUMERIC(5,2)")
+		defer srv.drop(db, "cgrt_null")
+		db.exec("INSERT INTO cgrt_null (i) VALUES (NULL)")?
+		r := srv.one(t, s, db, "SELECT i, d, t, b, o, s, n FROM cgrt_null")
+		for _, c := range []string{"i", "d", "t", "b", "o", "s", "n"} {
+			same(t, s, c + " is NULL", r.isNull(c), "true")
+			same(t, s, c + " kind", kind(valueOf(r, c)), "Null")
+		}
+		same(t, s, "getters", fmt.sprintf("%v %v %q %v %v %v", r.getInt("i"), r.getFloat("d"), r.getString("t"), r.getBytes("b").len(), r.getBool("o"),
+			r.getTime("s").unixNano()), `0 0 "" 0 false 0`)
+		same(t, s, "a NULL value", db.queryRow("SELECT ? AS x", sql.Value.Null)?.or(sql.Row{}).isNull("x"), "true")
+		return Ok(true)
+	})
+}
+
+// sql.Value as a value, and the ...Values methods.
+func testValues(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_values", "i BIGINT, d DOUBLE, t TEXT, b BLOB, o BOOLEAN, s STAMP")
+		defer srv.drop(db, "cgrt_values")
+		when := time.dateUTC(2026, 1, 2, 3, 4, 5)
+		vals := []sql.Value{sql.Value.Int(-7), sql.Value.Real(2.5), sql.Value.Text("x"), sql.Value.Blob([]byte{9}), sql.Value.Bool(true), sql.Value.Time(when)}
+		n := db.execValues("INSERT INTO cgrt_values (i, d, t, b, o, s) VALUES (?, ?, ?, ?, ?, ?)", vals)?
+		same(t, s, "changed", n, "1")
+		id := db.insertValues("INSERT INTO cgrt_values (i, d, t, b, o, s) VALUES (?, ?, ?, ?, ?, ?)" + srv.returning(s), vals)?
+		same(t, s, "id", id, "2")
+		db.exec("INSERT INTO cgrt_values (i, t) VALUES (?, ?)", sql.Value.Int(5), sql.Value.Null)?
+		rs := db.queryValues("SELECT i, d, t, b, o, s FROM cgrt_values WHERE i = ? ORDER BY id", []sql.Value{sql.Value.Int(-7)})?
+		same(t, s, "rows", rs.len(), "2")
+		r := rs[1]
+		same(t, s, "values", fmt.sprintf("%v %v %v %v %v %v", r.getInt("i"), r.getFloat("d"), r.getString("t"), r.getBytes("b"), r.getBool("o"), r.getTime("s")),
+			"-7 2.5 x [9] true 2026-01-02 03:04:05 +00:00")
+		one := db.queryRowValues("SELECT t FROM cgrt_values WHERE i = ?", []sql.Value{sql.Value.Int(5)})?
+		same(t, s, "queryRowValues", one.or(sql.Row{}).isNull("t"), "true")
+		same(t, s, "none", db.queryRowValues("SELECT t FROM cgrt_values WHERE i = ?", []sql.Value{sql.Value.Int(99)})?.isNone(), "true")
+		same(t, s, "toString", fmt.sprintf("%s %s %s", sql.Value.Int(3).toString(), sql.Value.Text("a").toString(), sql.Value.Null.toString()), `3 "a" NULL`)
+		return Ok(true)
+	})
+}

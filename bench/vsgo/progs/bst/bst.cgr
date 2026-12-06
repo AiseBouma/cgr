@@ -1,0 +1,52 @@
+type Tree struct {
+	key   int
+	left  Option<Tree>
+	right Option<Tree>
+}
+
+func insert(t Option<Tree>, k int) Tree {
+	switch t {
+	case Some(n):
+		if k < n.key {
+			n.left = Some(insert(n.left, k))
+		} else if k > n.key {
+			n.right = Some(insert(n.right, k))
+		}
+		return n
+	case None:
+		return Tree{key: k}
+	}
+}
+
+func height(t Option<Tree>) int {
+	switch t {
+	case Some(n):
+		l := height(n.left)
+		r := height(n.right)
+		if l > r {
+			return l + 1
+		}
+		return r + 1
+	case None:
+		return 0
+	}
+}
+
+func sum(t Option<Tree>) int {
+	switch t {
+	case Some(n):
+		return sum(n.left) + n.key + sum(n.right)
+	case None:
+		return 0
+	}
+}
+
+func main() {
+	x := 12345
+	var root Option<Tree>
+	for i := 0; i < 500000; i++ {
+		x = (x*1103515245 + 12345) % 2147483648
+		root = Some(insert(root, x))
+	}
+	println(height(root), sum(root))
+}

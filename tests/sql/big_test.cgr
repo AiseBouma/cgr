@@ -1,0 +1,114 @@
+// Large values: text and bytes of many megabytes, and on MariaDB values around 16 MB, where a packet of the protocol
+// is split (MariaDB allows such values when max_allowed_packet is larger: e.g. max_allowed_packet=128M).
+import "srv"
+
+func same<T>(t testing.T, s srv.Server, what string, got T, want string) {
+	g := fmt.sprintf("%v", got)
+	if g != want {
+		t.errorf("%s: %s = %s, want %s", s.name, what, g, want)
+	}
+}
+
+const PACKET = 16777215 // the largest packet of MariaDB: larger ones are split
+
+// pattern gives n bytes that differ from place to place (so that a shift or a lost piece shows).
+func pattern(n int, seed int) []byte {
+	b := []byte{}
+	x := seed
+	for i := 0; i < n; i++ {
+		x = (x * 1103515245 + 12345) & 0x7fffffff
+		b.append(byte(x >> 16))
+	}
+	return b
+}
+
+// limit gives the largest value the server takes (MariaDB: max_allowed_packet).
+func limit(t testing.T, s srv.Server, db sql.DB) int {
+	if s.name == "postgres" {
+		return 1 << 30
+	}
+	return srv.one(t, s, db, "SELECT @@max_allowed_packet AS m").getInt("m")
+}
+
+// roundTrip stores b and reads it back, as bytes and as text.
+func roundTrip(t testing.T, s srv.Server, db sql.DB, b []byte) Result<bool, string> {
+	db.exec("DELETE FROM cgrt_big")?
+	db.exec("INSERT INTO cgrt_big (b) VALUES (?)", b)?
+	r := db.queryRow("SELECT b, length(b) AS n FROM cgrt_big")?.or(sql.Row{})
+	got := r.getBytes("b")
+	same(t, s, "length in the database of " + strings.itoa(b.len()), r.getInt("n"), strings.itoa(b.len()))
+	if hash.hex(hash.sha256Bytes(got)) != hash.hex(hash.sha256Bytes(b)) {
+		t.errorf("%s: %d bytes came back as %d other bytes", s.name, b.len(), got.len())
+	}
+	return Ok(true)
+}
+
+func testLargeBytes(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_big", "b BLOB")
+		defer srv.drop(db, "cgrt_big")
+		max := limit(t, s, db)
+		for _, n := range []int{1 << 20, 10 << 20, 40 << 20} {
+			if n + 1024 > max {
+				t.logf("%s: %d bytes skipped (max_allowed_packet is %d)", s.name, n, max)
+				continue
+			}
+			start := time.now()
+			roundTrip(t, s, db, pattern(n, n))?
+			t.logf("%s: %d MB there and back in %s", s.name, n >> 20, time.formatDuration(time.since(start)))
+		}
+		return Ok(true)
+	})
+}
+
+// Values whose packet is just below, at and just above 16 MB, in both directions.
+func testPacketBoundaries(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		if s.name != "mariadb" {
+			return Ok(true)
+		}
+		srv.table(t, s, db, "cgrt_big", "b BLOB")
+		defer srv.drop(db, "cgrt_big")
+		if limit(t, s, db) < 2 * PACKET {
+			t.skip("set max_allowed_packet to 64M or more on the server for this test")
+		}
+		// sending: COM_STMT_EXECUTE with one blob has 18 bytes before the value (with a 4-byte length)
+		// reading: a row of one blob has 6 bytes before the value
+		for _, n := range []int{PACKET - 19, PACKET - 18, PACKET - 17, PACKET - 7, PACKET - 6, PACKET - 5, PACKET, PACKET + 1, 2 * PACKET - 30, 2 * PACKET + 5} {
+			roundTrip(t, s, db, pattern(n, n))?
+		}
+		// and as text with the text protocol of script? no values there: a long statement instead
+		long := "SELECT '" + strings.repeat("x", PACKET) + "' AS x"
+		same(t, s, "a statement of 16 MB", db.queryRow(long)?.or(sql.Row{}).getString("x").len(), strings.itoa(PACKET))
+		db.script("INSERT INTO cgrt_big (b) VALUES ('" + strings.repeat("y", PACKET + 10) + "')")?
+		same(t, s, "a script of 16 MB", db.query("SELECT b FROM cgrt_big")?.len(), "2")
+		return Ok(true)
+	})
+}
+
+func testLargeText(t testing.T) {
+	srv.each(t, func(s srv.Server, db sql.DB) Result<bool, string> {
+		srv.table(t, s, db, "cgrt_bigtext", "t TEXT")
+		defer srv.drop(db, "cgrt_bigtext")
+		max := limit(t, s, db)
+		for _, n := range []int{1 << 20, 20 << 20} {
+			if n + 1024 > max {
+				continue
+			}
+			v := strings.repeat("ab€🎉\n", n / 10)
+			db.exec("DELETE FROM cgrt_bigtext")?
+			db.exec("INSERT INTO cgrt_bigtext (t) VALUES (?)", v)?
+			got := db.queryRow("SELECT t FROM cgrt_bigtext")?.or(sql.Row{}).getString("t")
+			if got != v {
+				t.errorf("%s: %d bytes of text came back as %d", s.name, v.len(), got.len())
+			}
+		}
+		// many medium rows in one result (several MB)
+		for i := 0; i < 200; i++ {
+			db.exec("INSERT INTO cgrt_bigtext (t) VALUES (?)", strings.repeat(strings.itoa(i % 10), 50000))?
+		}
+		rs := db.query("SELECT t FROM cgrt_bigtext WHERE length(t) = ?", 50000)?
+		same(t, s, "200 rows of 50 KB", rs.len(), "200")
+		return Ok(true)
+	})
+}

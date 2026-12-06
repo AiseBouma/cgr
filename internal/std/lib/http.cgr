@@ -1,0 +1,1340 @@
+// http: a simple HTTP/1.1 client and server, on top of net, for http:// and https:// (TLS, see net.dialTLS). Bodies
+// are text (invalid UTF-8 becomes U+FFFD).
+//
+// Client:
+//
+//	r := http.get("http://localhost:8080/hello")?
+//	println(r.status, r.body)
+//
+// Server: a handler is anything with a method handle(r Request) Response (a struct can keep state in its fields), or a
+// function made into one with handlerOf. Every connection gets a coroutine of its own:
+//
+//	func hello(r http.Request) http.Response {
+//		return http.reply(200, "hello " + r.path)
+//	}
+//	http.serve(":8080", http.handlerOf(hello))?
+//	http.serveTLS(":8443", "cert.pem", "key.pem", http.handlerOf(hello))?   // https
+
+// Request is a request: what a server receives (and what the handler gets).
+type Request struct {
+	method   string              // "GET", "POST", ...
+	path     string              // "/search", without the query
+	query    string              // "q=cgr&page=2", without "?" (see param)
+	headers  map<string, string> // the names in lower case ("content-type")
+	body     string
+	remote   string   // the address of the client
+	proto    string   // "HTTP/1.1"
+	conn     net.Conn // the connection (for upgrade)
+	upgraded bool     // upgrade took over the connection: the server leaves it alone
+}
+
+// Response is an answer: what the handler returns and what get, post and send give.
+type Response struct {
+	status  int                 // 200, 404, ...
+	headers map<string, string> // the names in lower case; several Set-Cookie headers are joined with "\n"
+	body    string
+	url     string // the URL it came from (after redirects of a Client)
+}
+
+// ---------- client ----------
+
+// get fetches url ("http://host[:port]/path?query", or https://...), with a time limit of 30 seconds.
+func get(url string) Result<Response, string> {
+	return send("GET", url, map<string, string>{}, "", 30000)
+}
+
+// post sends body with this content type ("application/json", "text/plain", ...) to url.
+func post(url, contentType, body string) Result<Response, string> {
+	return send("POST", url, map<string, string>{"content-type": contentType}, body, 30000)
+}
+
+// send makes a request with any method and headers; ms is the time limit for connecting and for every read and write
+// (0: none). A Response with status 404 or 500 is no error: that is an answer too. Redirects (301, 302) are not
+// followed: the new address is in r.header("location").
+func send(method, url string, headers map<string, string>, body string, ms int) Result<Response, string> {
+	return sendTLS(method, url, headers, body, ms, net.TLSConfig{})
+}
+
+// sendTLS is send with settings for https:// (for example the certificate of a test server in caFile); for http://
+// they do not matter.
+func sendTLS(method, url string, headers map<string, string>, body string, ms int, tls net.TLSConfig) Result<Response, string> {
+	st := start(method, url, headers, body, ms, tls)?
+	return st.response()
+}
+
+// stream sends a request like send, but returns as soon as the status and headers have arrived: the body is read piece
+// by piece as it comes (next, readLine), for large downloads and for answers that go on (server-sent events, logs).
+// Close the Stream when you are done.
+//
+//	s := http.stream("GET", url, map<string, string>{}, "", 30000)?
+//	defer s.close()
+//	for line in s.readLine() ... (see Stream)
+func stream(method, url string, headers map<string, string>, body string, ms int) Result<Stream, string> {
+	return start(method, url, headers, body, ms, net.TLSConfig{})
+}
+
+// Stream is an answer whose body is still coming (see stream).
+type Stream struct {
+	status  int
+	headers map<string, string> // the names in lower case
+	url     string
+	conn    net.Conn
+	addr    string
+	chunked bool
+	left    int // bytes left of this chunk (chunked) or of the body; -1: until the connection ends
+	done    bool
+	buf     []byte
+	err     string
+}
+
+// header gives a header of the answer.
+func (s Stream) header(name string) Option<string> {
+	return s.headers.get(strings.lower(name))
+}
+
+// next gives the next piece of the body as it arrives (at most 64 KB); None at the end, or on an error (see error).
+func (s Stream) next() Option<[]byte> {
+	if s.buf.len() > 0 {
+		b := s.buf
+		s.buf = []byte{}
+		return Some(b)
+	}
+	return s.piece()
+}
+
+// readLine gives the next line of the body (without "\n" or "\r\n"); None at the end or on an error (see error).
+// With this method a Stream is an os.Reader.
+func (s Stream) readLine() Option<string> {
+	from := 0
+	for {
+		for i := from; i < s.buf.len(); i++ {
+			if s.buf[i] == 10 { // \n
+				end := i
+				if end > 0 && s.buf[end - 1] == 13 {
+					end--
+				}
+				line := string(s.buf[..end])
+				s.buf = s.buf[i + 1..]
+				return Some(line)
+			}
+		}
+		from = s.buf.len()
+		piece := s.piece() else {
+			if s.buf.len() == 0 {
+				return None
+			}
+			line := string(s.buf)
+			s.buf = []byte{}
+			return Some(line)
+		}
+		s.buf.append(piece)
+	}
+	return None
+}
+
+// readAll reads the rest of the body, as text.
+func (s Stream) readAll() Result<string, string> {
+	var all []byte
+	for {
+		b := s.next() else {
+			break
+		}
+		all.append(b)
+	}
+	if e := s.error() {
+		return Err(e)
+	}
+	return Ok(string(all))
+}
+
+// error gives the error that ended next or readLine; None if the body simply ended.
+func (s Stream) error() Option<string> {
+	if s.err == "" {
+		return None
+	}
+	return Some(s.err)
+}
+
+// close closes the connection (also halfway through the body).
+func (s Stream) close() {
+	s.done = true
+	if s.conn.isOpen() {
+		s.conn.close()
+	}
+}
+
+private func (s Stream) piece() Option<[]byte> {
+	if s.done {
+		return None
+	}
+	if s.chunked {
+		if s.left == 0 {
+			line := s.conn.readLine() else {
+				return s.fail(lineError(s.conn, s.addr))
+			}
+			if i := strings.index(line, ";"); i >= 0 {
+				line = strings.substr(line, 0, i)
+			}
+			size := parseHex(strings.trim(line))
+			if size < 0 {
+				return s.fail(bad(s.addr, "invalid chunk size"))
+			}
+			if size == 0 {
+				for { // trailer headers up to the empty line
+					l := s.conn.readLine() else {
+						break
+					}
+					if l == "" {
+						break
+					}
+				}
+				s.close()
+				return None
+			}
+			s.left = size
+		}
+		n := s.left
+		if n > 65536 {
+			n = 65536
+		}
+		b := s.conn.read(n) else e {
+			return s.fail(e)
+		}
+		if b.len() == 0 {
+			return s.fail(bad(s.addr, "the connection ended too early"))
+		}
+		s.left -= b.len()
+		if s.left == 0 {
+			s.conn.readLine()
+		}
+		return Some(b)
+	}
+	if s.left == 0 {
+		s.close()
+		return None
+	}
+	n := 65536
+	if s.left > 0 && s.left < n {
+		n = s.left
+	}
+	b := s.conn.read(n) else e {
+		return s.fail(e)
+	}
+	if b.len() == 0 {
+		if s.left > 0 {
+			return s.fail(bad(s.addr, "the connection ended too early"))
+		}
+		s.close()
+		return None
+	}
+	if s.left > 0 {
+		s.left -= b.len()
+	}
+	return Some(b)
+}
+
+private func (s Stream) fail(e string) Option<[]byte> {
+	s.err = e
+	s.close()
+	return None
+}
+
+// response reads the whole body into a Response and closes the stream.
+private func (s Stream) response() Result<Response, string> {
+	r := Response{status: s.status, headers: s.headers, url: s.url}
+	r.body = s.readAll()?
+	return Ok(r)
+}
+
+// start connects, sends the request and reads the status and headers.
+private func start(method, url string, headers map<string, string>, body string, ms int, tls net.TLSConfig) Result<Stream, string> {
+	u := parseURL(url)?
+	for k, v := range headers { // a line break in a header would make another header (or request) of it
+		if strings.contains(k, "\n") || strings.contains(k, "\r") || strings.contains(v, "\n") || strings.contains(v, "\r") ||
+			strings.contains(k, ":") || k == "" {
+			return Err("http: invalid header " + fmt.sprintf("%q: %q", k, v))
+		}
+	}
+	if method == "" || strings.contains(method, " ") || strings.contains(method, "\r") || strings.contains(method, "\n") {
+		return Err("http: invalid method " + fmt.sprintf("%q", method))
+	}
+	// spaces and control characters in the path or query as %XX (they would end the request line)
+	target := ""
+	for _, b := range []byte(u.target) {
+		if b <= byte(32) || b == byte(127) {
+			target += "%" + strings.upper(hash.hex([]byte{b}))
+		} else {
+			target += string([]byte{b})
+		}
+	}
+	c := connect(u, ms, tls)?
+	req := method + " " + target + " HTTP/1.1\r\nHost: " + u.host + "\r\nConnection: close\r\n"
+	if !hasHeader(headers, "user-agent") {
+		req += "User-Agent: cgr\r\n"
+	}
+	for k, v := range headers {
+		switch strings.lower(k) {
+		case "host", "connection", "content-length", "transfer-encoding":
+		default:
+			req += canonical(k) + ": " + v + "\r\n"
+		}
+	}
+	if body != "" || method == "POST" || method == "PUT" || method == "PATCH" {
+		req += "Content-Length: " + strings.itoa(body.size()) + "\r\n"
+	}
+	if e := c.write(req + "\r\n" + body).err() {
+		c.close()
+		return Err(e)
+	}
+	status := 0
+	var h map<string, string>
+	for {
+		status = readStatus(c, u.addr) else e {
+			c.close()
+			return Err(e)
+		}
+		h = readHeaders(c, u.addr) else e {
+			c.close()
+			return Err(e)
+		}
+		if status < 100 || status >= 200 || status == 101 {
+			break
+		}
+		// 100 Continue, 103 Early Hints: an interim answer, the real one follows
+	}
+	s := Stream{status: status, headers: h, url: url, conn: c, addr: u.addr, left: -1}
+	if method == "HEAD" || status == 204 || status == 304 || status < 200 {
+		s.left = 0
+	} else if hasHeader(h, "transfer-encoding") && strings.contains(strings.lower(h["transfer-encoding"]), "chunked") {
+		s.chunked = true
+		s.left = 0
+	} else if hasHeader(h, "content-length") {
+		n := strings.atoi(h["content-length"]).or(-1)
+		if n < 0 {
+			c.close()
+			return Err(bad(u.addr, "invalid Content-Length"))
+		}
+		s.left = n
+	}
+	return Ok(s)
+}
+
+private func connect(u URL, ms int, tls net.TLSConfig) Result<net.Conn, string> {
+	var c net.Conn
+	if u.tls {
+		tls.timeout = ms
+		c = net.dialTLSConfig(u.addr, tls)?
+	} else {
+		c = net.dialTimeout(u.addr, ms)?
+	}
+	c.setTimeout(ms)
+	return Ok(c)
+}
+
+private func readStatus(c net.Conn, addr string) Result<int, string> {
+	line := c.readLine() else {
+		return Err(lineError(c, addr))
+	}
+	parts := strings.split(line, " ")
+	if parts.len() < 2 || !strings.hasPrefix(parts[0], "HTTP/1.") {
+		return Err(bad(addr, "no HTTP status line"))
+	}
+	n := strings.atoi(parts[1]) else {
+		return Err(bad(addr, "no status code"))
+	}
+	return Ok(n)
+}
+
+// ---------- Client: cookies and redirects ----------
+
+// Client sends requests like send, but keeps the cookies servers set (and sends them back) and follows redirects. Make
+// one with newClient and use it for all requests to a site:
+//
+//	c := http.newClient()
+//	c.post("https://example.com/login", "application/x-www-form-urlencoded", "user=ann&pw=secret")?
+//	r := c.get("https://example.com/account")?     // with the cookie of the login
+//
+// The cookies are kept per host (with the port); Domain, Path and Expires are not looked at; Max-Age=0 deletes one.
+type Client struct {
+	timeout   int                              // milliseconds per request
+	redirects int                              // the most redirects to follow (0: none)
+	headers   map<string, string>              // sent with every request (for example authorization)
+	tls       net.TLSConfig                    // for https://
+	cookies   map<string, map<string, string>> // host → name → value
+}
+
+// newClient makes a Client: 30 seconds per request, at most 10 redirects.
+func newClient() Client {
+	return Client{timeout: 30000, redirects: 10, headers: map<string, string>{}, cookies: map<string, map<string, string>>{}}
+}
+
+// get fetches url.
+func (c Client) get(url string) Result<Response, string> {
+	return c.send("GET", url, map<string, string>{}, "")
+}
+
+// post sends body with this Content-Type.
+func (c Client) post(url, contentType, body string) Result<Response, string> {
+	return c.send("POST", url, map<string, string>{"content-type": contentType}, body)
+}
+
+// send sends a request with the client's headers and cookies and follows redirects: after 301, 302 and 303 with GET
+// (without the body; HEAD stays HEAD), after 307 and 308 with the same method and body. The Response has the final url.
+func (c Client) send(method, url string, headers map<string, string>, body string) Result<Response, string> {
+	st := c.stream(method, url, headers, body)?
+	return st.response()
+}
+
+// stream is send that returns a Stream (see http.stream).
+func (c Client) stream(method, url string, headers map<string, string>, body string) Result<Stream, string> {
+	first := parseURL(url)?
+	for n := 0; ; n++ {
+		u := parseURL(url)?
+		h := map<string, string>{}
+		for k, v := range c.headers {
+			h[strings.lower(k)] = v
+		}
+		for k, v := range headers {
+			h[strings.lower(k)] = v
+		}
+		if u.host != first.host { // no credentials to another host
+			h.delete("authorization")
+			h.delete("cookie")
+		}
+		if jar := c.cookies.get(u.host) {
+			var parts []string
+			for k, v := range jar {
+				parts.append(k + "=" + v)
+			}
+			if parts.len() > 0 {
+				parts.sort()
+				h["cookie"] = parts.join("; ")
+			}
+		}
+		st := start(method, url, h, body, c.timeout, c.tls)?
+		if sc := st.headers.get("set-cookie") {
+			c.keepCookies(u.host, sc)
+		}
+		loc := st.headers.get("location").or("")
+		if !isRedirect(st.status) || loc == "" || n >= c.redirects {
+			return Ok(st)
+		}
+		st.close()
+		if st.status == 303 || ((st.status == 301 || st.status == 302) && method != "GET" && method != "HEAD") {
+			if method != "HEAD" {
+				method = "GET"
+			}
+			body = ""
+			headers = without(headers, "content-type")
+		}
+		url = resolve(url, loc)
+	}
+	return Err("unreachable")
+}
+
+// cookie gives the value of a cookie the client keeps for the host of url.
+func (c Client) cookie(url, name string) Option<string> {
+	u := parseURL(url) else {
+		return None
+	}
+	jar := c.cookies.get(u.host) else {
+		return None
+	}
+	return jar.get(name)
+}
+
+// setCookie sets a cookie for the host of url (an empty value deletes it).
+func (c Client) setCookie(url, name, value string) {
+	u := parseURL(url) else {
+		return
+	}
+	if !c.cookies.has(u.host) {
+		c.cookies[u.host] = map<string, string>{}
+	}
+	if value == "" {
+		c.cookies[u.host].delete(name)
+	} else {
+		c.cookies[u.host][name] = value
+	}
+}
+
+private func (c Client) keepCookies(host, header string) {
+	if !c.cookies.has(host) {
+		c.cookies[host] = map<string, string>{}
+	}
+	jar := c.cookies[host]
+	for _, line := range strings.split(header, "\n") {
+		attrs := strings.split(line, ";")
+		eq := strings.index(attrs[0], "=")
+		if eq <= 0 {
+			continue
+		}
+		name := strings.trim(attrs[0][..eq])
+		value := strings.trim(attrs[0][eq + 1..])
+		gone := value == ""
+		for _, a := range attrs[1..] {
+			a = strings.lower(strings.trim(a))
+			if strings.hasPrefix(a, "max-age=") && strings.atoi(a[8..]).or(1) <= 0 {
+				gone = true
+			}
+		}
+		if gone {
+			jar.delete(name)
+		} else {
+			jar[name] = value
+		}
+	}
+}
+
+private func isRedirect(status int) bool {
+	return status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+}
+
+private func without(h map<string, string>, name string) map<string, string> {
+	out := map<string, string>{}
+	for k, v := range h {
+		if strings.lower(k) != name {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// resolve makes the Location of a redirect an absolute URL.
+private func resolve(base, loc string) string {
+	lower := strings.lower(loc)
+	if strings.hasPrefix(lower, "http://") || strings.hasPrefix(lower, "https://") {
+		return loc
+	}
+	scheme := "http:"
+	if strings.hasPrefix(strings.lower(base), "https:") {
+		scheme = "https:"
+	}
+	if strings.hasPrefix(loc, "//") {
+		return scheme + loc
+	}
+	rest := base[scheme.len() + 2..]
+	hostEnd := rest.len()
+	for i, ch := range rest {
+		if ch == '/' || ch == '?' || ch == '#' {
+			hostEnd = i
+			break
+		}
+	}
+	origin := scheme + "//" + rest[..hostEnd]
+	if strings.hasPrefix(loc, "/") {
+		return origin + loc
+	}
+	path := rest[hostEnd..]
+	if q := strings.index(path, "?"); q >= 0 {
+		path = path[..q]
+	}
+	if q := strings.index(path, "#"); q >= 0 {
+		path = path[..q]
+	}
+	dir := "/"
+	if i := strings.lastIndex(path, "/"); i >= 0 {
+		dir = path[..i + 1]
+	}
+	return origin + dir + loc
+}
+
+// ---------- WebSockets ----------
+
+// WebSocket is a WebSocket connection (RFC 6455): messages both ways, text or binary. A client opens one with
+// websocket, a server handler takes over its request with upgrade:
+//
+//	ws := http.websocket("ws://localhost:8080/chat")?
+//	ws.send("hello")?
+//	msg := ws.receive() else { ... }      // None: closed (ws.error() says why, if not normally)
+//	println(msg.text())
+//
+//	func (s Server) handle(r http.Request) http.Response {
+//		ws := http.upgrade(r) else e { return http.reply(400, e) }
+//		for { m := ws.receive() else { break }; ws.send(m.text()) }   // echo
+//		return http.reply(200, "")                                   // (not sent: the connection is the WebSocket's)
+//	}
+//
+// Pings are answered by receive. One coroutine can receive while another sends.
+type WebSocket struct {
+	conn   net.Conn
+	client bool // masks what it sends (a client must, a server must not)
+	err    string
+}
+
+// Message is a received WebSocket message.
+type Message struct {
+	binary bool // sent as binary, not text
+	data   []byte
+}
+
+// text gives the message as text.
+func (m Message) text() string {
+	return string(m.data)
+}
+
+// MAX_MESSAGE is the largest message receive accepts (64 MB).
+const MAX_MESSAGE = 64 << 20
+
+// websocket opens a WebSocket to url (ws://, wss://, or http:// and https:// for the same).
+func websocket(url string) Result<WebSocket, string> {
+	return websocketWith(url, map<string, string>{}, 30000, net.TLSConfig{})
+}
+
+// websocketWith is websocket with headers of your own (for example authorization or origin), a time limit for the
+// handshake, and TLS settings.
+func websocketWith(url string, headers map<string, string>, ms int, tls net.TLSConfig) Result<WebSocket, string> {
+	lower := strings.lower(url)
+	if strings.hasPrefix(lower, "ws://") {
+		url = "http://" + url[5..]
+	} else if strings.hasPrefix(lower, "wss://") {
+		url = "https://" + url[6..]
+	}
+	u := parseURL(url)?
+	c := connect(u, ms, tls)?
+	key := base64.encode(random.secureBytes(16))
+	req := "GET " + u.target + " HTTP/1.1\r\nHost: " + u.host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n"
+	for k, v := range headers {
+		switch strings.lower(k) {
+		case "host", "upgrade", "connection", "sec-websocket-key", "sec-websocket-version":
+		default:
+			req += canonical(k) + ": " + v + "\r\n"
+		}
+	}
+	ws := WebSocket{conn: c, client: true}
+	if e := c.write(req + "\r\n").err() {
+		c.close()
+		return Err(e)
+	}
+	status := readStatus(c, u.addr) else e {
+		c.close()
+		return Err(e)
+	}
+	h := readHeaders(c, u.addr) else e {
+		c.close()
+		return Err(e)
+	}
+	if status != 101 {
+		c.close()
+		return Err("websocket: " + u.addr + " answered " + strings.itoa(status) + " " + statusText(status) + ", not 101")
+	}
+	if h.get("sec-websocket-accept").or("") != acceptKey(key) {
+		c.close()
+		return Err("websocket: " + u.addr + " sent a wrong Sec-WebSocket-Accept")
+	}
+	c.setTimeout(0)
+	return Ok(ws)
+}
+
+// upgrade turns the request of a server handler into a WebSocket (it answers 101 Switching Protocols). The server then
+// leaves the connection to the WebSocket: what the handler returns is not sent, and the handler may also give the
+// WebSocket to a coroutine of its own and return. An error if the request does not ask for a WebSocket.
+func upgrade(r Request) Result<WebSocket, string> {
+	if !r.conn.isOpen() || r.upgraded {
+		return Err("websocket: not a request of http.serve (or already upgraded)")
+	}
+	if r.method != "GET" || !strings.contains(strings.lower(r.header("upgrade").or("")), "websocket") {
+		return Err("websocket: the request does not ask for a WebSocket (Upgrade: websocket)")
+	}
+	key := r.header("sec-websocket-key") else {
+		return Err("websocket: Sec-WebSocket-Key is missing")
+	}
+	r.conn.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+		acceptKey(key) + "\r\n\r\n")?
+	r.upgraded = true
+	r.conn.setTimeout(0)
+	return Ok(WebSocket{conn: r.conn})
+}
+
+// isUpgrade says whether a request asks for a WebSocket.
+func (r Request) isUpgrade() bool {
+	return strings.contains(strings.lower(r.header("upgrade").or("")), "websocket")
+}
+
+// send sends a text message.
+func (w WebSocket) send(s string) Result<bool, string> {
+	return w.frame(1, []byte(s))
+}
+
+// sendBytes sends a binary message.
+func (w WebSocket) sendBytes(b []byte) Result<bool, string> {
+	return w.frame(2, b)
+}
+
+// ping sends a ping (the other side answers with a pong, which receive skips).
+func (w WebSocket) ping() Result<bool, string> {
+	return w.frame(9, []byte{})
+}
+
+// receive waits for the next message. None when the connection is closed: by the other side (then error() is None),
+// by close, or on an error (error() says what).
+func (w WebSocket) receive() Option<Message> {
+	var msg []byte
+	op := -1
+	for {
+		f := w.readFrame() else e {
+			if w.conn.isOpen() {
+				w.err = e
+				w.conn.close()
+			}
+			return None
+		}
+		switch f.op {
+		case 8: // close: answer it and close
+			code := []byte{}
+			if f.data.len() >= 2 {
+				code = f.data[..2]
+			}
+			w.frame(8, code)
+			w.conn.close()
+			return None
+		case 9:
+			w.frame(10, f.data)
+			continue
+		case 10:
+			continue
+		case 0:
+			if op < 0 {
+				return w.protocol("a continuation without a message")
+			}
+			msg.append(f.data)
+			if msg.len() > MAX_MESSAGE {
+				return w.protocol("a message larger than 64 MB")
+			}
+		case 1, 2:
+			if op >= 0 {
+				return w.protocol("a new message inside a message")
+			}
+			op = f.op
+			msg = f.data
+		default:
+			return w.protocol("unknown frame type " + strings.itoa(f.op))
+		}
+		if f.fin {
+			return Some(Message{binary: op == 2, data: msg})
+		}
+	}
+	return None
+}
+
+// error gives the error that ended receive; None if the connection was closed normally.
+func (w WebSocket) error() Option<string> {
+	if w.err == "" {
+		return None
+	}
+	return Some(w.err)
+}
+
+// isOpen says whether the WebSocket is still open.
+func (w WebSocket) isOpen() bool {
+	return w.conn.isOpen()
+}
+
+// close closes the WebSocket (it sends a close frame first). A coroutine waiting in receive gets None.
+func (w WebSocket) close() Result<bool, string> {
+	if !w.conn.isOpen() {
+		return Ok(true)
+	}
+	w.frame(8, []byte{3, 232}) // 1000: normal closure
+	return w.conn.close()
+}
+
+// setTimeout sets a time limit in milliseconds for every following receive and send (0: none).
+func (w WebSocket) setTimeout(ms int) {
+	w.conn.setTimeout(ms)
+}
+
+private type Frame struct {
+	fin  bool
+	op   int
+	data []byte
+}
+
+private func (w WebSocket) readFrame() Result<Frame, string> {
+	h := w.conn.readFull(2)?
+	f := Frame{fin: (h[0] & 128) != 0, op: int(h[0] & 15)}
+	masked := (h[1] & 128) != 0
+	n := int(h[1] & 127)
+	if n == 126 {
+		e := w.conn.readFull(2)?
+		n = int(e[0]) << 8 | int(e[1])
+	} else if n == 127 {
+		e := w.conn.readFull(8)?
+		n = 0
+		for _, b := range e {
+			n = n << 8 | int(b)
+		}
+	}
+	if n < 0 || n > MAX_MESSAGE {
+		return Err("websocket: a frame larger than 64 MB")
+	}
+	if masked == w.client {
+		return Err("websocket: a frame with the wrong masking")
+	}
+	var key []byte
+	if masked {
+		key = w.conn.readFull(4)?
+	}
+	if n > 0 {
+		f.data = w.conn.readFull(n)?
+		if masked {
+			for i := 0; i < n; i++ {
+				f.data[i] = f.data[i] ^ key[i % 4]
+			}
+		}
+	}
+	return Ok(f)
+}
+
+private func (w WebSocket) frame(op int, payload []byte) Result<bool, string> {
+	var b []byte
+	b.append(byte(128 | op))
+	mask := 0
+	if w.client {
+		mask = 128
+	}
+	n := payload.len()
+	if n < 126 {
+		b.append(byte(mask | n))
+	} else if n < 65536 {
+		b.append(byte(mask | 126))
+		b.append(byte(n >> 8))
+		b.append(byte(n & 255))
+	} else {
+		b.append(byte(mask | 127))
+		for i := 7; i >= 0; i-- {
+			b.append(byte((n >> (i * 8)) & 255))
+		}
+	}
+	if w.client {
+		key := random.secureBytes(4)
+		b.append(key)
+		for i, x := range payload {
+			b.append(x ^ key[i % 4])
+		}
+	} else {
+		b.append(payload)
+	}
+	w.conn.writeBytes(b)?
+	return Ok(true)
+}
+
+private func (w WebSocket) protocol(what string) Option<Message> {
+	w.err = "websocket: " + what
+	w.frame(8, []byte{3, 234}) // 1002: protocol error
+	w.conn.close()
+	return None
+}
+
+private func acceptKey(key string) string {
+	return base64.encode(hash.sha1Bytes([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")))
+}
+
+// ---------- server ----------
+
+// Handler answers requests: a struct of your own with this method (with the state of the server in its fields), or a
+// function through handlerOf.
+type Handler interface {
+	handle(r Request) Response
+}
+
+// handlerOf makes a Handler of a function.
+func handlerOf(f func(Request) Response) Handler {
+	return FuncHandler{f: f}
+}
+
+// FuncHandler is the Handler that handlerOf makes.
+type FuncHandler struct {
+	f func(Request) Response
+}
+
+// handle calls the function.
+func (h FuncHandler) handle(r Request) Response {
+	return h.f(r)
+}
+
+// serve answers requests on addr (":8080") with handler, until an error. Every connection gets a coroutine of its own;
+// a connection stays open for following requests (keep-alive) until the client closes it or is quiet for a minute.
+func serve(addr string, handler Handler) Result<bool, string> {
+	l := net.listen(addr)?
+	return serveOn(l, handler)
+}
+
+// serveTLS is serve for https: TLS with the certificate (chain) and private key in these PEM files.
+func serveTLS(addr, certFile, keyFile string, handler Handler) Result<bool, string> {
+	l := net.listenTLS(addr, certFile, keyFile)?
+	return serveOn(l, handler)
+}
+
+// serveOn is serve with a listener of your own (for example on port 0, or net.listenShared in several workers). It
+// returns Ok(true) when the listener is closed (l.close() in another coroutine).
+func serveOn(l net.Listener, handler Handler) Result<bool, string> {
+	for {
+		switch l.accept() {
+		case Ok(c):
+			run serveConn(c, handler)
+		case Err(e):
+			if !l.isOpen() {
+				return Ok(true)
+			}
+			return Err(e)
+		}
+	}
+}
+
+// reply makes a Response with a text body (text/plain; charset=utf-8).
+func reply(status int, body string) Response {
+	return replyType(status, "text/plain; charset=utf-8", body)
+}
+
+// replyType makes a Response with a body of this content type ("text/html; charset=utf-8", "application/json").
+func replyType(status int, contentType, body string) Response {
+	return Response{status: status, headers: map<string, string>{"content-type": contentType}, body: body}
+}
+
+// header returns a header of the request (the name in any case).
+func (r Request) header(name string) Option<string> {
+	return r.headers.get(strings.lower(name))
+}
+
+// header returns a header of the answer (the name in any case).
+func (r Response) header(name string) Option<string> {
+	return r.headers.get(strings.lower(name))
+}
+
+// param returns a parameter from the query (?name=value) or, for a form (application/x-www-form-urlencoded), from the
+// body; decoded (%20 and + become a space).
+func (r Request) param(name string) Option<string> {
+	switch findParam(r.query, name) {
+	case Some(v):
+		return Some(v)
+	case None:
+	}
+	switch r.header("content-type") {
+	case Some(t):
+		if strings.hasPrefix(strings.lower(t), "application/x-www-form-urlencoded") {
+			return findParam(r.body, name)
+		}
+	case None:
+	}
+	return None
+}
+
+// statusText is the standard text of a status code ("Not Found" for 404), or "" for an unknown one.
+func statusText(code int) string {
+	switch code {
+	case 100:
+		return "Continue"
+	case 200:
+		return "OK"
+	case 201:
+		return "Created"
+	case 202:
+		return "Accepted"
+	case 204:
+		return "No Content"
+	case 301:
+		return "Moved Permanently"
+	case 302:
+		return "Found"
+	case 303:
+		return "See Other"
+	case 304:
+		return "Not Modified"
+	case 307:
+		return "Temporary Redirect"
+	case 308:
+		return "Permanent Redirect"
+	case 400:
+		return "Bad Request"
+	case 401:
+		return "Unauthorized"
+	case 403:
+		return "Forbidden"
+	case 404:
+		return "Not Found"
+	case 405:
+		return "Method Not Allowed"
+	case 409:
+		return "Conflict"
+	case 413:
+		return "Content Too Large"
+	case 429:
+		return "Too Many Requests"
+	case 500:
+		return "Internal Server Error"
+	case 501:
+		return "Not Implemented"
+	case 502:
+		return "Bad Gateway"
+	case 503:
+		return "Service Unavailable"
+	}
+	return ""
+}
+
+// escape encodes s for a URL or a form: everything except letters, digits and - _ . ~ becomes %XX.
+func escape(s string) string {
+	var out []byte
+	for _, b := range []byte(s) {
+		// letters, digits and - _ . ~ (ASCII codes)
+		if (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 45 || b == 95 || b == 46 || b == 126 {
+			out.append(b)
+		} else {
+			out.append(37, hexDigit(int(b) >> 4), hexDigit(int(b) & 15)) // %XX
+		}
+	}
+	return string(out)
+}
+
+// unescape decodes %XX and + (a space); an invalid % stays as it is.
+func unescape(s string) string {
+	b := []byte(s)
+	var out []byte
+	for i := 0; i < b.len(); i++ {
+		if b[i] == 43 { // + is a space
+			out.append(32)
+		} else if b[i] == 37 && i + 2 < b.len() && hexValue(b[i + 1]) >= 0 && hexValue(b[i + 2]) >= 0 {
+			out.append(byte(hexValue(b[i + 1]) * 16 + hexValue(b[i + 2])))
+			i += 2
+		} else {
+			out.append(b[i])
+		}
+	}
+	return string(out)
+}
+
+// ---------- helpers ----------
+
+private type URL struct {
+	tls    bool   // https://
+	addr   string // host:port to connect to
+	host   string // for the Host header
+	target string // path and query
+}
+
+private func parseURL(url string) Result<URL, string> {
+	lower := strings.lower(url)
+	tls := strings.hasPrefix(lower, "https://")
+	if !tls && !strings.hasPrefix(lower, "http://") {
+		return Err(text.format("http.badUrl", map<string, string>{"url": url}))
+	}
+	rest := strings.substr(url, 7, url.len())
+	if tls {
+		rest = strings.substr(url, 8, url.len())
+	}
+	if i := strings.index(rest, "#"); i >= 0 {
+		rest = strings.substr(rest, 0, i)
+	}
+	end := rest.len()
+	for i, ch := range rest {
+		if ch == '/' || ch == '?' {
+			end = i
+			break
+		}
+	}
+	host := strings.substr(rest, 0, end)
+	target := strings.substr(rest, end, rest.len())
+	if target == "" {
+		target = "/"
+	} else if target[0] == '?' {
+		target = "/" + target
+	}
+	if host == "" {
+		return Err(text.format("http.badUrl", map<string, string>{"url": url}))
+	}
+	addr := host
+	if strings.hasSuffix(host, "]") || !strings.contains(host, ":") { // no port: 80 (https: 443)
+		addr = host + ":80"
+		if tls {
+			addr = host + ":443"
+		}
+	}
+	switch net.splitHostPort(addr) {
+	case Ok(_):
+	case Err(_):
+		return Err(text.format("http.badUrl", map<string, string>{"url": url}))
+	}
+	return Ok(URL{tls: tls, addr: addr, host: host, target: target})
+}
+
+private func serveConn(c net.Conn, handler Handler) {
+	c.setTimeout(60000)
+	for {
+		switch readRequest(c) {
+		case Ok(req):
+			// the handler in a coroutine of its own, so that a panic in it is an answer 500 and the server goes on
+			var resp Response
+			done := run handler.handle(req)
+			switch <-done {
+			case Ok(r):
+				resp = r
+			case Err(e):
+				os.stderr().writeLine("http: panic in the handler of " + req.method + " " + req.path + ": " + e)
+				resp = reply(500, "500 Internal Server Error")
+				req.headers["connection"] = "close"
+			}
+			if req.upgraded { // the connection belongs to a WebSocket now
+				return
+			}
+			keep := keepAlive(req)
+			if !c.isOpen() || !writeResponse(c, req, resp, keep) || !keep {
+				break
+			}
+			continue
+		case Err(e):
+			if e != "" {
+				c.write("HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: " +
+					strings.itoa(e.size()) + "\r\nConnection: close\r\n\r\n" + e)
+			}
+		}
+		break
+	}
+	if c.isOpen() {
+		c.close()
+	}
+}
+
+// readRequest reads the next request; Err("") if the client closed the connection (or is quiet too long) before it.
+private func readRequest(c net.Conn) Result<Request, string> {
+	line := ""
+	switch c.readLine() {
+	case Some(s):
+		line = s
+	case None:
+		return Err("")
+	}
+	parts := strings.split(line, " ")
+	if parts.len() != 3 || !strings.hasPrefix(parts[2], "HTTP/1.") || parts[0] == "" || parts[1] == "" {
+		return Err("invalid request line")
+	}
+	req := Request{method: parts[0], remote: c.remoteAddr(), proto: parts[2], conn: c}
+	target := parts[1]
+	if q := strings.index(target, "?"); q >= 0 {
+		req.path = strings.substr(target, 0, q)
+		req.query = strings.substr(target, q + 1, target.len())
+	} else {
+		req.path = target
+	}
+	req.headers = readHeaders(c, req.remote)?
+	req.body = readBody(c, req.headers, true, req.remote)?
+	return Ok(req)
+}
+
+private func keepAlive(r Request) bool {
+	conn := ""
+	switch r.header("connection") {
+	case Some(v):
+		conn = strings.lower(v)
+	case None:
+	}
+	if r.proto == "HTTP/1.0" {
+		return conn == "keep-alive"
+	}
+	return conn != "close"
+}
+
+private func writeResponse(c net.Conn, req Request, r Response, keep bool) bool {
+	status := r.status
+	if status < 100 || status > 999 {
+		status = 500
+	}
+	head := "HTTP/1.1 " + strings.itoa(status) + " " + statusText(status) + "\r\n"
+	for k, v := range r.headers {
+		switch strings.lower(k) {
+		case "content-length", "connection", "transfer-encoding":
+		default: // (one line per value: several Set-Cookie are joined with "\n"; a line break never gets into the head)
+			for _, line := range strings.split(v, "\n") {
+				head += canonical(k) + ": " + strings.replace(line, "\r", "") + "\r\n"
+			}
+		}
+	}
+	if !hasHeader(r.headers, "content-type") && r.body != "" {
+		head += "Content-Type: text/plain; charset=utf-8\r\n"
+	}
+	head += "Content-Length: " + strings.itoa(r.body.size()) + "\r\n"
+	if !keep {
+		head += "Connection: close\r\n"
+	}
+	head += "\r\n"
+	if req.method != "HEAD" {
+		head += r.body
+	}
+	switch c.write(head) {
+	case Ok(_):
+		return true
+	case Err(_):
+		return false
+	}
+}
+
+private func readHeaders(c net.Conn, addr string) Result<map<string, string>, string> {
+	h := map<string, string>{}
+	for n := 0; ; n++ {
+		if n > 100 {
+			return Err(bad(addr, "more than 100 headers"))
+		}
+		switch c.readLine() {
+		case Some(line):
+			if line == "" {
+				return Ok(h)
+			}
+			i := strings.index(line, ":")
+			if i <= 0 {
+				return Err(bad(addr, "invalid header line"))
+			}
+			k := strings.lower(strings.trim(strings.substr(line, 0, i)))
+			v := strings.trim(strings.substr(line, i + 1, line.len()))
+			if h.has(k) && k == "set-cookie" { // (its dates have commas)
+				h[k] = h[k] + "\n" + v
+			} else if h.has(k) {
+				h[k] = h[k] + ", " + v
+			} else {
+				h[k] = v
+			}
+		case None:
+			return Err(lineError(c, addr))
+		}
+	}
+}
+
+// readBody reads the body after the headers: chunked, with Content-Length, or (an answer without length) up to the end.
+private func readBody(c net.Conn, h map<string, string>, isRequest bool, addr string) Result<string, string> {
+	if hasHeader(h, "transfer-encoding") && strings.contains(strings.lower(h["transfer-encoding"]), "chunked") {
+		return readChunked(c, addr)
+	}
+	if hasHeader(h, "content-length") {
+		switch strings.atoi(h["content-length"]) {
+		case Ok(n):
+			if n < 0 {
+				return Err(bad(addr, "invalid Content-Length"))
+			}
+			b := c.readFull(n)?
+			return Ok(string(b))
+		case Err(_):
+			return Err(bad(addr, "invalid Content-Length"))
+		}
+	}
+	if isRequest {
+		return Ok("")
+	}
+	return c.readAll()
+}
+
+private func readChunked(c net.Conn, addr string) Result<string, string> {
+	var all []byte
+	for {
+		size := -1
+		switch c.readLine() {
+		case Some(line):
+			if i := strings.index(line, ";"); i >= 0 {
+				line = strings.substr(line, 0, i)
+			}
+			size = parseHex(strings.trim(line))
+		case None:
+			return Err(lineError(c, addr))
+		}
+		if size < 0 {
+			return Err(bad(addr, "invalid chunk size"))
+		}
+		if size == 0 {
+			for { // trailer headers up to the empty line
+				switch c.readLine() {
+				case Some(line):
+					if line == "" {
+						return Ok(string(all))
+					}
+				case None:
+					return Ok(string(all))
+				}
+			}
+		}
+		all.append(c.readFull(size)?)
+		c.readLine()
+	}
+}
+
+private func lineError(c net.Conn, addr string) string {
+	switch c.error() {
+	case Some(e):
+		return e
+	case None:
+		return bad(addr, "the connection ended too early")
+	}
+}
+
+private func bad(addr, what string) string {
+	return text.format("http.badResponse", map<string, string>{"addr": addr, "what": what})
+}
+
+private func hasHeader(h map<string, string>, name string) bool {
+	for k, _ := range h {
+		if strings.lower(k) == name {
+			return true
+		}
+	}
+	return false
+}
+
+// canonical writes a header name as Content-Type.
+private func canonical(k string) string {
+	parts := strings.split(strings.lower(k), "-")
+	for i, p := range parts {
+		if p != "" {
+			parts[i] = strings.upper(strings.substr(p, 0, 1)) + strings.substr(p, 1, p.len())
+		}
+	}
+	return parts.join("-")
+}
+
+private func findParam(query, name string) Option<string> {
+	if query == "" {
+		return None
+	}
+	for _, kv := range strings.split(query, "&") {
+		i := strings.index(kv, "=")
+		k := kv
+		v := ""
+		if i >= 0 {
+			k = strings.substr(kv, 0, i)
+			v = strings.substr(kv, i + 1, kv.len())
+		}
+		if unescape(k) == name {
+			return Some(unescape(v))
+		}
+	}
+	return None
+}
+
+private func parseHex(s string) int {
+	if s == "" || s.len() > 15 {
+		return -1
+	}
+	n := 0
+	for _, b := range []byte(s) {
+		d := hexValue(b)
+		if d < 0 {
+			return -1
+		}
+		n = n * 16 + d
+	}
+	return n
+}
+
+private func hexValue(b byte) int {
+	if b >= 48 && b <= 57 { // 0-9
+		return int(b) - 48
+	}
+	if b >= 97 && b <= 102 { // a-f
+		return int(b) - 87
+	}
+	if b >= 65 && b <= 70 { // A-F
+		return int(b) - 55
+	}
+	return -1
+}
+
+private func hexDigit(n int) byte {
+	return byte("0123456789ABCDEF"[n])
+}

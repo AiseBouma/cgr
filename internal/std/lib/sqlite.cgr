@@ -1,0 +1,468 @@
+// sqlite: databases in a file (or in memory) with SQL, through SQLite, which is part of cgr: a program that uses this
+// module needs no database library on the system. (cgrc compiles SQLite once per C compiler and keeps it in its
+// cache, so the first build with sqlite takes a little longer.)
+//
+//	db := sqlite.open("notes.db")?   // made when it does not exist; ":memory:" for one in memory
+//	defer db.close()
+//	db.script("CREATE TABLE IF NOT EXISTS note (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done BOOLEAN)")?
+//	id := db.insert("INSERT INTO note (title, done) VALUES (?, ?)", "milk", false)?
+//	db.exec("UPDATE note SET done = ? WHERE id = ?", true, id)?          // the number of rows changed
+//	for _, r := range db.query("SELECT id, title FROM note WHERE done = ?", false)? {
+//		println(r.getInt("id"), r.getString("title"))
+//	}
+//	notes := sqlite.scan<Note>(db.query("SELECT * FROM note")?)?       // rows as structs, by column name
+//
+// The values for the ? in the SQL follow it as arguments (as many as there are ?): int, byte, uint, float, string,
+// char, bool (stored as 1 and 0), []byte, time.Time (as text in RFC 3339, UTC), an Option of int, float, string,
+// bool, []byte or time.Time (None is NULL), or a sqlite.Value. The compiler checks them, as for fmt.printf. A value
+// never becomes part of the SQL text itself, so it cannot change the statement (no SQL injection).
+//
+// A database is used by one coroutine at a time; a call waits until SQLite is done (other coroutines of the worker
+// wait too: give long work to a worker of its own, with its own connection). Several connections to one file are
+// fine: a write waits up to 5 seconds for another one (busy timeout).
+
+// DB is an open database. The fields are for the library: use the methods.
+type DB struct {
+	handle int
+	path   string
+}
+
+// Value is a value as SQLite stores it.
+type Value enum {
+	Null
+	Int(n int)
+	Real(f float)
+	Text(s string)
+	Blob(b []byte)
+}
+
+// Row is a row of a result: its values by the names of the columns.
+type Row struct {
+	columns []string // the names of the columns (shared by the rows of a result)
+	decls   []string // their declared types in the table, upper case ("INTEGER", "BOOLEAN", ""), for scan
+	values  []Value
+}
+
+// open opens the database in the file path, and makes it (empty) when it does not exist. ":memory:" is a database in
+// memory, gone when it is closed. Foreign keys are enforced.
+func open(path string) Result<DB, string> {
+	return openWith(path, false)
+}
+
+// openReadOnly opens an existing database for reading only.
+func openReadOnly(path string) Result<DB, string> {
+	return openWith(path, true)
+}
+
+private func openWith(path string, readOnly bool) Result<DB, string> {
+	h := sysOpen(path, readOnly)
+	if h == 0 {
+		return Err("sqlite: " + path + ": " + sysLastError())
+	}
+	return Ok(DB{handle: h, path: path})
+}
+
+// close closes the database (nothing happens when it is closed already).
+func (db DB) close() {
+	if db.handle != 0 {
+		sysClose(db.handle)
+		db.handle = 0
+	}
+}
+
+// isOpen reports whether the database is open.
+func (db DB) isOpen() bool {
+	return db.handle != 0
+}
+
+// script runs SQL with one or more statements separated by ; and no parameters: a schema, a migration.
+func (db DB) script(sql string) Result<bool, string> {
+	check(db)?
+	if !sysExec(db.handle, sql) {
+		return Err(failed())
+	}
+	return Ok(true)
+}
+
+private func failed() string {
+	return "sqlite: " + sysLastError()
+}
+
+private func check(db DB) Result<bool, string> {
+	if db.handle == 0 {
+		return Err("sqlite: the database is closed")
+	}
+	return Ok(true)
+}
+
+// execValues runs one statement with params as the values of its ? and gives the number of rows it changed.
+// db.exec(sql, values...) is the same with the values as arguments.
+func (db DB) execValues(sql string, params []Value) Result<int, string> {
+	st := prepare(db, sql, params)?
+	defer sysFinalize(st)
+	for {
+		switch sysStep(st) {
+		case 1:
+		case 0:
+			return Ok(sysChanges(db.handle))
+		default:
+			return Err(failed())
+		}
+	}
+}
+
+// insertValues runs an INSERT and gives the rowid of the new row. db.insert(sql, values...) is the same with the
+// values as arguments.
+func (db DB) insertValues(sql string, params []Value) Result<int, string> {
+	db.execValues(sql, params)?
+	return Ok(sysLastId(db.handle))
+}
+
+// queryValues runs a query and gives all its rows. db.query(sql, values...) is the same with the values as
+// arguments.
+func (db DB) queryValues(sql string, params []Value) Result<[]Row, string> {
+	st := prepare(db, sql, params)?
+	defer sysFinalize(st)
+	var columns []string
+	var decls []string
+	n := sysColumnCount(st)
+	for i := 0; i < n; i++ {
+		columns.append(sysColumnName(st, i))
+		decls.append(strings.upper(sysColumnDecl(st, i)))
+	}
+	var rows []Row
+	for {
+		switch sysStep(st) {
+		case 1:
+			var values []Value
+			for i := 0; i < n; i++ {
+				switch sysColumnType(st, i) {
+				case 1:
+					values.append(Value.Int(sysColumnInt(st, i)))
+				case 2:
+					values.append(Value.Real(sysColumnFloat(st, i)))
+				case 3:
+					values.append(Value.Text(sysColumnText(st, i)))
+				case 4:
+					values.append(Value.Blob(sysColumnBlob(st, i)))
+				default:
+					values.append(Value.Null)
+				}
+			}
+			rows.append(Row{columns: columns, decls: decls, values: values})
+		case 0:
+			return Ok(rows)
+		default:
+			return Err(failed())
+		}
+	}
+}
+
+// queryRowValues gives the first row of a query, or None. db.queryRow(sql, values...) is the same with the values
+// as arguments.
+func (db DB) queryRowValues(sql string, params []Value) Result<Option<Row>, string> {
+	rows := db.queryValues(sql, params)?
+	if rows.len() == 0 {
+		return Ok(None)
+	}
+	return Ok(Some(rows[0]))
+}
+
+// prepare compiles one statement and binds its parameters.
+private func prepare(db DB, sql string, params []Value) Result<int, string> {
+	check(db)?
+	st := sysPrepare(db.handle, sql)
+	if st == 0 {
+		return Err(failed())
+	}
+	want := sysParamCount(st)
+	if want != params.len() {
+		sysFinalize(st)
+		return Err("sqlite: the statement has " + strings.itoa(want) + " parameter(s), but " + strings.itoa(params.len()) + " value(s) were given")
+	}
+	for i, p := range params {
+		ok := true
+		switch p {
+		case Null:
+			ok = sysBindNull(st, i + 1)
+		case Int(n):
+			ok = sysBindInt(st, i + 1, n)
+		case Real(f):
+			ok = sysBindFloat(st, i + 1, f)
+		case Text(s):
+			ok = sysBindText(st, i + 1, s)
+		case Blob(b):
+			ok = sysBindBlob(st, i + 1, b)
+		}
+		if !ok {
+			sysFinalize(st)
+			return Err(failed())
+		}
+	}
+	return Ok(st)
+}
+
+// transaction runs f in a transaction: everything f changes is saved when f gives Ok (COMMIT), and nothing when it
+// gives Err (ROLLBACK). f uses db itself.
+//
+//	db.transaction(func() Result<bool, string> {
+//		db.exec("UPDATE account SET balance = balance - ? WHERE id = ?", 10, from)?
+//		db.exec("UPDATE account SET balance = balance + ? WHERE id = ?", 10, to)?
+//		return Ok(true)
+//	})?
+func (db DB) transaction(f func() Result<bool, string>) Result<bool, string> {
+	db.script("BEGIN")?
+	switch f() {
+	case Ok(_):
+		if !sysExec(db.handle, "COMMIT") {
+			e := failed()
+			sysExec(db.handle, "ROLLBACK")
+			return Err(e)
+		}
+		return Ok(true)
+	case Err(e):
+		sysExec(db.handle, "ROLLBACK")
+		return Err(e)
+	}
+}
+
+// ---------- rows ----------
+
+// columnsOf gives the names of the columns of r.
+func (r Row) columnsOf() []string {
+	return r.columns
+}
+
+// has reports whether r has a column col.
+func (r Row) has(col string) bool {
+	return r.columns.contains(col)
+}
+
+// get gives the value of column col (None when there is no such column).
+func (r Row) get(col string) Option<Value> {
+	for i, c := range r.columns {
+		if c == col {
+			return Some(r.values[i])
+		}
+	}
+	return None
+}
+
+private func at(r Row, col string) Value {
+	switch r.get(col) {
+	case Some(v):
+		return v
+	case None:
+		panic("sqlite: the row has no column " + col + " (it has " + strings.join(r.columns, ", ") + ")")
+	}
+}
+
+// isNull reports whether column col is NULL. A column that is not there is a panic, also for the getters below.
+func (r Row) isNull(col string) bool {
+	switch at(r, col) {
+	case Null:
+		return true
+	default:
+		return false
+	}
+}
+
+// getInt gives column col as a number (a REAL is rounded down, TEXT is read as a number, NULL is 0).
+func (r Row) getInt(col string) int {
+	switch at(r, col) {
+	case Int(n):
+		return n
+	case Real(f):
+		return int(f)
+	case Text(s):
+		if n := strings.atoi(strings.trim(s)) {
+			return n
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
+// getFloat gives column col as a float (NULL is 0).
+func (r Row) getFloat(col string) float {
+	switch at(r, col) {
+	case Int(n):
+		return float(n)
+	case Real(f):
+		return f
+	case Text(s):
+		if f := strings.atof(strings.trim(s)) {
+			return f
+		}
+		return 0.0
+	default:
+		return 0.0
+	}
+}
+
+// getString gives column col as text (numbers as text, NULL is "").
+func (r Row) getString(col string) string {
+	switch at(r, col) {
+	case Int(n):
+		return strings.itoa(n)
+	case Real(f):
+		return strings.ftoa(f)
+	case Text(s):
+		return s
+	case Blob(b):
+		return string(b)
+	case Null:
+		return ""
+	}
+}
+
+// getBool gives column col as a bool: a number other than 0 is true.
+func (r Row) getBool(col string) bool {
+	switch at(r, col) {
+	case Int(n):
+		return n != 0
+	case Real(f):
+		return f != 0.0
+	case Text(s):
+		return s == "1" || strings.lower(s) == "true"
+	default:
+		return false
+	}
+}
+
+// getBytes gives column col as bytes (text as its UTF-8, NULL is empty).
+func (r Row) getBytes(col string) []byte {
+	switch at(r, col) {
+	case Blob(b):
+		return b
+	case Text(s):
+		return []byte(s)
+	default:
+		var none []byte
+		return none
+	}
+}
+
+// toString shows the row as {column: value, ...} (text quoted, NULL as NULL), for println.
+func (r Row) toString() string {
+	s := "{"
+	for i, c := range r.columns {
+		if i > 0 {
+			s += ", "
+		}
+		s += c + ": " + r.values[i].toString()
+	}
+	return s + "}"
+}
+
+// toString shows the value as SQL would: 42, 2.5, "text" (quoted), NULL, or the size of a blob.
+func (v Value) toString() string {
+	switch v {
+	case Null:
+		return "NULL"
+	case Int(n):
+		return strings.itoa(n)
+	case Real(f):
+		return strings.ftoa(f)
+	case Text(s):
+		return json.encode(s)
+	case Blob(b):
+		return "<" + strings.itoa(b.len()) + " bytes>"
+	}
+}
+
+// ---------- rows as structs ----------
+
+// scan turns rows into structs of type T: every field gets the column with its name (a missing column or NULL
+// leaves the default value; other columns are ignored). Fields may be int, float, string, bool, []byte, time.Time,
+// an Option of those, json.Value, and structs and arrays stored as JSON text. A column declared BOOLEAN gives a bool.
+func scan<T>(rows []Row) Result<[]T, string> {
+	list := json.array()
+	for _, r := range rows {
+		list.add(rowValue(r))
+	}
+	return json.fromValue<[]T>(list)
+}
+
+// scanRow turns one row into a T (see scan).
+func scanRow<T>(r Row) Result<T, string> {
+	return json.fromValue<T>(rowValue(r))
+}
+
+// rowValue: the row as a JSON object for json.fromValue (a BLOB as base64, as json reads []byte; text that looks
+// like a JSON array or object as that, for fields of such types).
+private func rowValue(r Row) json.Value {
+	o := json.object()
+	for i, c := range r.columns {
+		v := json.null()
+		switch r.values[i] {
+		case Null:
+		case Int(n):
+			v = json.integer(n)
+			if r.decls[i] == "BOOLEAN" || r.decls[i] == "BOOL" {
+				v = json.boolean(n != 0)
+			}
+		case Real(f):
+			v = json.number(f)
+		case Text(s):
+			v = json.str(s)
+			t := strings.trim(s)
+			if strings.hasPrefix(t, "[") || strings.hasPrefix(t, "{") {
+				if j := json.parse(t) {
+					v = j
+				}
+			}
+		case Blob(b):
+			v = json.str(base64.encode(b))
+		}
+		o.set(c, v)
+	}
+	return o
+}
+
+// version gives the version of SQLite.
+func version() string {
+	return sysVersion()
+}
+
+// ---------- the values of parameters (used by the compiler for exec, insert, query and queryRow) ----------
+
+// paramBool is a bool as SQLite stores it: 1 or 0.
+func paramBool(b bool) Value {
+	if b {
+		return Value.Int(1)
+	}
+	return Value.Int(0)
+}
+
+// paramTime is a moment as text in RFC 3339, in UTC (as json writes it, so scan reads it back).
+func paramTime(t time.Time) Value {
+	return Value.Text(t.utc().format("yyyy-MM-dd'T'HH:mm:ss.SSSSSSSSSZZ"))
+}
+
+// Written in C (see runtime.h): SQLite itself.
+private func sysOpen(path string, readOnly bool) int
+private func sysClose(h int)
+private func sysExec(h int, sql string) bool
+private func sysPrepare(h int, sql string) int
+private func sysParamCount(st int) int
+private func sysBindNull(st int, i int) bool
+private func sysBindInt(st int, i int, n int) bool
+private func sysBindFloat(st int, i int, f float) bool
+private func sysBindText(st int, i int, s string) bool
+private func sysBindBlob(st int, i int, b []byte) bool
+private func sysStep(st int) int
+private func sysColumnCount(st int) int
+private func sysColumnName(st int, i int) string
+private func sysColumnDecl(st int, i int) string
+private func sysColumnType(st int, i int) int
+private func sysColumnInt(st int, i int) int
+private func sysColumnFloat(st int, i int) float
+private func sysColumnText(st int, i int) string
+private func sysColumnBlob(st int, i int) []byte
+private func sysFinalize(st int)
+private func sysChanges(h int) int
+private func sysLastId(h int) int
+private func sysLastError() string
+private func sysVersion() string

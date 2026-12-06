@@ -1,0 +1,34 @@
+
+// getCell gives the cell at row and column of getRows (0 is the first), "" when there is none.
+func (i DataGrid) getCell(row, column int) string {
+	rows := i.getRows()
+	if row < 0 || row >= rows.len() || column < 0 || column >= rows[row].len() {
+		return ""
+	}
+	return rows[row][column]
+}
+
+// setCell changes the cell at row and column of getRows (0 is the first); a row or column that is not there is left
+// alone.
+func (i DataGrid) setCell(row, column int, value string) {
+	rows := i.getRows()
+	if row < 0 || row >= rows.len() || column < 0 {
+		return
+	}
+	for rows[row].len() <= column {
+		rows[row].append("")
+	}
+	rows[row][column] = value
+	i.setRows(rows)
+}
+
+// getEditedRow gives the row (in getRows) of the cell the user changed last, -1 before the first change. In an
+// OnEdit handler it is the row just changed.
+func (i DataGrid) getEditedRow() int {
+	return i.wgd_s.get(i.wgd_name, `edited`).at(0).intOr(-1)
+}
+
+// getEditedColumn gives the column of the cell the user changed last (0 is the first), -1 before the first change.
+func (i DataGrid) getEditedColumn() int {
+	return i.wgd_s.get(i.wgd_name, `edited`).at(1).intOr(-1)
+}

@@ -1,0 +1,77 @@
+// Event handlers of the GUI.
+//
+// This file is yours. cgr GUI Designer creates it once; later saves only append handlers that are not in here yet and
+// never change your code. It is part of the module gui, with gui.cgr: every handler is a method of GUI, and changes
+// items through the fields of g, for example
+//
+//	g.Label1.setCaption("Hello")
+//	g.Button1.setEnabled(false)
+//
+// values holds the current value of every input item, keyed by item name. An Err is shown in the console of the page.
+
+// App holds what your program keeps between events (cgr has no global variables): main.cgr makes it, the handlers
+// reach it as g.app.
+type App struct {
+	w webview.Window // the window of the GUI
+}
+
+// The password this example accepts.
+const EXAMPLE_PASSWORD = "cgr"
+
+// EditUserChange handles OnChange of EditUser: typing clears the message.
+func (g GUI) EditUserChange(values map<string, json.Value>) Result<bool, string> {
+	g.LabelMessage.setCaption("")
+	return Ok(true)
+}
+
+// EditPasswordChange handles OnChange of EditPassword.
+func (g GUI) EditPasswordChange(values map<string, json.Value>) Result<bool, string> {
+	g.LabelMessage.setCaption("")
+	return Ok(true)
+}
+
+// CheckRememberChange handles OnChange of CheckRemember.
+func (g GUI) CheckRememberChange(values map<string, json.Value>) Result<bool, string> {
+	return Ok(true)
+}
+
+// ButtonOKClick handles OnClick of ButtonOK, and File > Sign in (Ctrl+Enter): it checks the password and says so in
+// LabelMessage, in a colour of the theme. Both fields are Required: ButtonOK has Check input, and from the menu
+// validate checks them.
+func (g GUI) ButtonOKClick(values map<string, json.Value>) Result<bool, string> {
+	if !g.validate() || !g.ButtonOK.getEnabled() {
+		return Ok(true)
+	}
+	user := strings.trim(g.EditUser.getText())
+	password := g.EditPassword.getText()
+	if password != EXAMPLE_PASSWORD {
+		// (a sentence with a value: one text with {placeholders}, so that a translation can put it elsewhere)
+		g.showMessage(text.fill("Wrong password. (It is \"{password}\".)", map<string, string>{`password`: EXAMPLE_PASSWORD}), `status-error`)
+		g.EditPassword.setText("")
+	} else {
+		welcome := text.fill("Welcome, {user}!", map<string, string>{`user`: user})
+		if g.CheckRemember.getChecked() {
+			welcome = text.fill("Welcome, {user}! You will stay signed in.", map<string, string>{`user`: user})
+		}
+		g.showMessage(welcome, `status-success`)
+		// Signed in: the form is done.
+		g.GroupBox1.setEnabled(false)
+		g.ButtonOK.setEnabled(false)
+		g.MenuSignIn.setEnabled(false)
+		g.ButtonCancel.setCaption("Close")
+	}
+	return Ok(true)
+}
+
+// ButtonCancelClick handles OnClick of ButtonCancel, and File > Quit (Ctrl+Q): it closes the app.
+func (g GUI) ButtonCancelClick(values map<string, json.Value>) Result<bool, string> {
+	g.app.w.close()
+	return Ok(true)
+}
+
+// showMessage shows text in LabelMessage in a colour of the theme (status-error is the theme's status.error), so it
+// suits light and dark. (A method of GUI of your own: this file is part of the module.)
+private func (g GUI) showMessage(text, color string) {
+	g.LabelMessage.setStyle(`color`, `var(--wgd-` + color + `)`)
+	g.LabelMessage.setCaption(text)
+}

@@ -1,0 +1,204 @@
+// Module srv: the database servers of the tests of the module sql, and helpers to use them. The servers come from the
+// environment (CGR_TEST_POSTGRES, CGR_TEST_MARIADB: an address such as postgres://cgr:secret@localhost/cgrtest, with a
+// user that may create and drop tables in that database); a test on the servers is skipped when neither is set.
+
+// Server is one database to test against.
+type Server struct {
+	name    string // "postgres" or "mariadb"
+	address string
+	ca      string // CGR_TEST_POSTGRES_CA, CGR_TEST_MARIADB_CA: a PEM file that the certificate of the server verifies against
+}
+
+// servers gives the servers that the environment names.
+func servers() []Server {
+	out := []Server{}
+	if a := os.getenv("CGR_TEST_POSTGRES") {
+		if a != "" {
+			out.append(Server{name: "postgres", address: a, ca: os.getenv("CGR_TEST_POSTGRES_CA").or("")})
+		}
+	}
+	if a := os.getenv("CGR_TEST_MARIADB") {
+		if a != "" {
+			out.append(Server{name: "mariadb", address: a, ca: os.getenv("CGR_TEST_MARIADB_CA").or("")})
+		}
+	}
+	return out
+}
+
+// each runs f for every server with a connection of its own (closed afterwards); an Err of f fails the test. The test
+// is skipped without servers.
+func each(t testing.T, f func(Server, sql.DB) Result<bool, string>) {
+	all := servers()
+	if all.len() == 0 {
+		t.skip("set CGR_TEST_POSTGRES and/or CGR_TEST_MARIADB to run this test")
+	}
+	for _, s := range all {
+		db := sql.open(s.address) else err {
+			t.fatalf("%s: open: %s", s.name, err)
+			return
+		}
+		if e := f(s, db).err() {
+			t.errorf("%s: %s", s.name, e)
+		}
+		db.close()
+	}
+}
+
+// connect opens one more connection to s.
+func connect(t testing.T, s Server) sql.DB {
+	db := sql.open(s.address) else err {
+		t.fatalf("%s: open: %s", s.name, err)
+		return sql.DB{}
+	}
+	return db
+}
+
+// with gives the address of s with settings (key=value&key=value) after the ?, in place of those with the same keys.
+func with(s Server, settings string) string {
+	parts := strings.split(s.address, "?")
+	kept := []string{}
+	if parts.len() > 1 {
+		kept = strings.split(parts[1], "&")
+	}
+	for _, setting := range strings.split(settings, "&") {
+		key := strings.split(setting, "=")[0]
+		same := []string{key}
+		if key == "tls" {
+			same.append("sslmode")
+		} else if key == "ca" {
+			same.append("sslrootcert")
+		} else if key == "timeout" {
+			same.append("connect_timeout")
+		}
+		rest := []string{}
+		for _, p := range kept {
+			if !same.contains(strings.split(p, "=")[0]) {
+				rest.append(p)
+			}
+		}
+		rest.append(setting)
+		kept = rest
+	}
+	return parts[0] + "?" + strings.join(kept, "&")
+}
+
+// options gives the Options of the address of s.
+func options(t testing.T, s Server) sql.Options {
+	o := sql.parseAddress(s.address) else err {
+		t.fatalf("%s: %s", s.name, err)
+		return sql.Options{}
+	}
+	return o
+}
+
+// script runs SQL that must work.
+func script(t testing.T, s Server, db sql.DB, text string) {
+	if e := db.script(text).err() {
+		t.fatalf("%s: %s\n%s", s.name, e, text)
+	}
+}
+
+// table makes a new table (dropped first when it is there) with an id column of its own kind for each database and
+// the columns in cols, in which these words become the types of the server: BLOB, TEXT, STAMP (a time with
+// microseconds), DOUBLE.
+func table(t testing.T, s Server, db sql.DB, name string, cols string) {
+	script(t, s, db, "DROP TABLE IF EXISTS " + name)
+	script(t, s, db, "CREATE TABLE " + name + " (" + idColumn(s) + ", " + types(s, cols) + ")" + engine(s))
+}
+
+// drop removes a table.
+func drop(db sql.DB, name string) {
+	db.script("DROP TABLE IF EXISTS " + name) else {
+	}
+}
+
+// idColumn is an id that the database counts.
+func idColumn(s Server) string {
+	if s.name == "postgres" {
+		return "id SERIAL PRIMARY KEY"
+	}
+	return "id BIGINT AUTO_INCREMENT PRIMARY KEY"
+}
+
+// engine is what follows CREATE TABLE (...) on the server: InnoDB on MariaDB, for transactions and foreign keys.
+func engine(s Server) string {
+	if s.name == "postgres" {
+		return ""
+	}
+	return " ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+}
+
+// types puts the types of the server in a list of columns.
+func types(s Server, cols string) string {
+	pg := s.name == "postgres"
+	out := ""
+	for _, w := range strings.split(cols, " ") {
+		if out != "" {
+			out += " "
+		}
+		trail := ""
+		word := w
+		if strings.hasSuffix(w, ",") {
+			word = w[..w.len() - 1]
+			trail = ","
+		}
+		switch word {
+		case "BLOB":
+			word = pick(pg, "BYTEA", "LONGBLOB")
+		case "TEXT":
+			word = pick(pg, "TEXT", "LONGTEXT")
+		case "STAMP":
+			word = pick(pg, "TIMESTAMP(6)", "DATETIME(6)")
+		case "DOUBLE":
+			word = pick(pg, "DOUBLE PRECISION", "DOUBLE")
+		}
+		out += word + trail
+	}
+	return out
+}
+
+// returning is what an INSERT needs to give the id: RETURNING id on PostgreSQL.
+func returning(s Server) string {
+	if s.name == "postgres" {
+		return " RETURNING id"
+	}
+	return ""
+}
+
+// rows runs a query that must work.
+func rows(t testing.T, s Server, db sql.DB, text string) []sql.Row {
+	r := db.queryValues(text, []sql.Value{}) else err {
+		t.fatalf("%s: %s\n%s", s.name, err, text)
+		return []sql.Row{}
+	}
+	return r
+}
+
+// one runs a query that must give one row.
+func one(t testing.T, s Server, db sql.DB, text string) sql.Row {
+	rs := rows(t, s, db, text)
+	if rs.len() != 1 {
+		t.fatalf("%s: %d rows from %s", s.name, rs.len(), text)
+	}
+	return rs[0]
+}
+
+// failsWith checks that r is an error that contains text.
+func failsWith<T>(t testing.T, s Server, what string, r Result<T, string>, text string) {
+	switch r {
+	case Ok(v):
+		t.errorf("%s: %s worked (%v), expected an error with %q", s.name, what, v, text)
+	case Err(e):
+		if !strings.contains(e, text) {
+			t.errorf("%s: %s: error %q does not contain %q", s.name, what, e, text)
+		}
+	}
+}
+
+// pick gives a when pg, else b.
+func pick(pg bool, a string, b string) string {
+	if pg {
+		return a
+	}
+	return b
+}

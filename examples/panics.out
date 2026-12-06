@@ -1,0 +1,9 @@
+job 1 -> 6
+job 3 -> 15
+job 1 finished
+job 2 finished
+job 3 finished
+worker: ok 10
+worker 1: cleaned up
+worker 5: cleaned up
+main is still running

@@ -1,0 +1,18 @@
+// Module report: uses another module of the project (geometry/shape) and the standard library.
+import "geometry/shape"
+
+func line(name string, ar float) string {
+	return strings.upper(name) + ": " + strings.ftoa(rounded(ar))
+}
+
+func rectangles(rs []shape.Rectangle) string {
+	var parts []string
+	for _, r := range rs {
+		parts.append(strings.ftoa(r.area()))
+	}
+	return strings.join(parts, " + ")
+}
+
+private func rounded(x float) float {
+	return float(int(x * 100)) / 100
+}

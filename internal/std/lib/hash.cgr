@@ -1,0 +1,174 @@
+// hash: checksums and cryptographic hash functions.
+//
+// Each hash function exists in two forms: for a string, with the result as hexadecimal text (sha256("abc") is
+// "ba7816bf..."), and for bytes, with the result as bytes (sha256Bytes). A string is hashed as its UTF-8 bytes.
+//
+// MD5 and SHA-1 are broken as protection against deliberate changes: use them only to stay compatible with existing
+// data. For passwords, a plain hash is not enough (use a slow, salted method); to check that a message comes from
+// someone who knows a key, use hmacSha256.
+
+// md5 returns the MD5 hash (16 bytes) of s as hexadecimal text.
+func md5(s string) string {
+	return hex(md5Bytes([]byte(s)))
+}
+
+// sha1 returns the SHA-1 hash (20 bytes) of s as hexadecimal text.
+func sha1(s string) string {
+	return hex(sha1Bytes([]byte(s)))
+}
+
+// sha256 returns the SHA-256 hash (32 bytes) of s as hexadecimal text.
+func sha256(s string) string {
+	return hex(sha256Bytes([]byte(s)))
+}
+
+// sha512 returns the SHA-512 hash (64 bytes) of s as hexadecimal text.
+func sha512(s string) string {
+	return hex(sha512Bytes([]byte(s)))
+}
+
+// md5Bytes returns the MD5 hash of b as 16 bytes.
+func md5Bytes(b []byte) []byte {
+	return digest(0, b)
+}
+
+// sha1Bytes returns the SHA-1 hash of b as 20 bytes.
+func sha1Bytes(b []byte) []byte {
+	return digest(1, b)
+}
+
+// sha256Bytes returns the SHA-256 hash of b as 32 bytes.
+func sha256Bytes(b []byte) []byte {
+	return digest(2, b)
+}
+
+// sha512Bytes returns the SHA-512 hash of b as 64 bytes.
+func sha512Bytes(b []byte) []byte {
+	return digest(3, b)
+}
+
+// hmacSha256 returns the HMAC-SHA-256 (RFC 2104) of msg with key, as hexadecimal text: a signature that only someone
+// who knows the key can make. Compare signatures with hash.equal.
+func hmacSha256(key, msg string) string {
+	return hex(hmac(2, 64, []byte(key), []byte(msg)))
+}
+
+// hmacSha512 is hmacSha256 with SHA-512.
+func hmacSha512(key, msg string) string {
+	return hex(hmac(3, 128, []byte(key), []byte(msg)))
+}
+
+// hmacSha256Bytes returns the HMAC-SHA-256 of msg with key as 32 bytes.
+func hmacSha256Bytes(key, msg []byte) []byte {
+	return hmac(2, 64, key, msg)
+}
+
+// hmacSha512Bytes returns the HMAC-SHA-512 of msg with key as 64 bytes.
+func hmacSha512Bytes(key, msg []byte) []byte {
+	return hmac(3, 128, key, msg)
+}
+
+// crc32 returns the CRC-32 checksum (IEEE, as in zip, gzip and PNG) of s: a number in 0 .. 2^32-1. A checksum finds
+// accidental changes; it does not protect against deliberate ones.
+func crc32(s string) int {
+	return crc32Bytes([]byte(s))
+}
+
+// crc32Bytes returns the CRC-32 checksum (IEEE) of b: a number in 0 .. 2^32-1.
+func crc32Bytes(b []byte) int
+
+// fnv1a returns the 64-bit FNV-1a hash of s: fast and simple, for hash tables and the like (not cryptographic).
+func fnv1a(s string) int {
+	return fnv1aBytes([]byte(s))
+}
+
+// fnv1aBytes returns the 64-bit FNV-1a hash of b.
+func fnv1aBytes(b []byte) int {
+	h := -3750763034362895579 // 14695981039346656037 as an int
+	for c := range b {
+		h ^= int(c)
+		h *= 1099511628211
+	}
+	return h
+}
+
+// hex returns bytes as hexadecimal text, two lowercase digits per byte.
+func hex(b []byte) string {
+	digits := "0123456789abcdef"
+	var cs []char(b.len() * 2)
+	for c := range b {
+		cs.append(digits[int(c) >> 4], digits[int(c) & 15])
+	}
+	return string(cs)
+}
+
+// fromHex reads hexadecimal text (upper or lower case) back into bytes.
+func fromHex(s string) Result<[]byte, string> {
+	if s.len() % 2 != 0 {
+		return Err(text.format("hash.oddHex", map<string, string>{"text": s}))
+	}
+	var b []byte(s.len() / 2)
+	for i := 0; i < s.len(); i += 2 {
+		hi := hexDigit(s[i])
+		lo := hexDigit(s[i + 1])
+		if hi < 0 || lo < 0 {
+			return Err(text.format("hash.badHex", map<string, string>{"text": s}))
+		}
+		b.append(byte(hi * 16 + lo))
+	}
+	return Ok(b)
+}
+
+// equal compares two strings (such as signatures) in a time that does not depend on where they differ, so that an
+// attacker cannot find out from the time how much of a guess was right.
+func equal(a, b string) bool {
+	x := []byte(a)
+	y := []byte(b)
+	if x.len() != y.len() {
+		return false
+	}
+	d := 0
+	for i := 0; i < x.len(); i++ {
+		d |= int(x[i] ^ y[i])
+	}
+	return d == 0
+}
+
+// ---------- helpers ----------
+
+private func hexDigit(c char) int {
+	if c >= '0' && c <= '9' {
+		return int(c) - 48
+	}
+	if c >= 'a' && c <= 'f' {
+		return int(c) - 87
+	}
+	if c >= 'A' && c <= 'F' {
+		return int(c) - 55
+	}
+	return -1
+}
+
+// hmac: H((key ^ opad) || H((key ^ ipad) || msg)), with block the block size of the hash function in bytes.
+private func hmac(alg, block int, key, msg []byte) []byte {
+	k := key
+	if k.len() > block {
+		k = digest(alg, k)
+	}
+	var inner []byte(block + msg.len())
+	var outer []byte(block + 64)
+	for i := 0; i < block; i++ {
+		var c byte
+		if i < k.len() {
+			c = k[i]
+		}
+		inner.append(c ^ 54) // 0x36
+		outer.append(c ^ 92) // 0x5c
+	}
+	inner.append(msg)
+	outer.append(digest(alg, inner))
+	return digest(alg, outer)
+}
+
+// Written in C: MD5 (0), SHA-1 (1), SHA-256 (2) or SHA-512 (3) of b.
+private func digest(alg int, b []byte) []byte

@@ -1,0 +1,12 @@
+Ok(49) Err(negative: -1 (line 10))
+Ok(item 2)
+Err(index out of range (line 17))
+quiet ran
+Ok(true)
+Ok(Ok([a b]))
+Err(division by zero (line 41))
+ok 9
+failed: negative: -2 (line 10)
+ok 16
+failed: negative: -9 (line 10)
+2 failed; main goes on

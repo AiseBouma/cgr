@@ -1,0 +1,87 @@
+// e2e: an end-to-end test of the designer (run by TestDesigner in cmd/cgrc, on a virtual display): the page of the
+// designer with its backend opens a project with the login design, shows it, saves it with Ctrl+S, and with
+// CGR_E2E_BUILD=1 builds the project with Ctrl+B (cgrc app build, which needs cgrc on the PATH and npm).
+//
+//	cgrc -run e2e.cgr
+
+import "backend"
+import "project/project"
+
+func js(w webview.Window, s string) json.Value {
+	return w.eval(s) else err {
+		println("eval:", err)
+		return json.null()
+	}
+}
+
+// waitFor evaluates cond until it is true, for at most seconds.
+func waitFor(w webview.Window, cond string, seconds int) bool {
+	for i := 0; i < seconds * 10; i++ {
+		if js(w, cond).boolOr(false) {
+			return true
+		}
+		time.sleep(100 * time.MILLISECOND)
+	}
+	return false
+}
+
+func key(w webview.Window, k string) {
+	js(w, "window.dispatchEvent(new KeyboardEvent('keydown', {key: '" + k + "', ctrlKey: true, bubbles: true}))")
+}
+
+func main() {
+	root := path.join(os.getenv("TMPDIR").or("/tmp"), "cgr-designer-e2e-" + strings.itoa(time.now().unix()))
+	dir := path.join(root, "E2E App")
+	project.create(dir) else err {
+		println("create:", err)
+		return
+	}
+	project.save(dir, embed.text("examples/login.json")) else err {
+		println("save:", err)
+		return
+	}
+	webview.setAssets(embed.dir("frontend/dist"))
+	w := webview.openWith(webview.Options{title: "cgr GUI Designer", width: 1280, height: 800}) else err {
+		println("cannot open the window:", err)
+		return
+	}
+	w.onConsole(func(level, text string) {
+		if level == "error" {
+			println("[page error]", text)
+		}
+	})
+	app := backend.App{w: w}
+	w.bindAll(app) else err {
+		println(err)
+		return
+	}
+	w.loadAsset("index.html") else err {
+		println(err)
+	}
+	println("designer:", waitFor(w, "!!document.querySelector('.ribbon')", 10))
+	// The designer opens the project of the last session.
+	js(w, "localStorage.setItem('wfd.lastProject', " + json.encode(dir) + "); location.reload()")
+	time.sleep(500 * time.MILLISECOND)
+	println("project shown:", waitFor(w, "!!document.querySelector('[data-testid=surface] [data-name=ButtonOK]') && document.querySelector('.ribbon .title').textContent.includes('E2E App')", 10))
+	println("items:", js(w, "document.querySelectorAll('[data-testid=surface] [data-name]').length"))
+	key(w, "s")
+	println("saved:", waitFor(w, "document.querySelector('[data-testid=status]').textContent.startsWith('Saved E2E App.gui')", 10))
+	println("handlers.cgr:", strings.count(os.readFile(path.join(dir, "gui/handlers.cgr")).or(""), "func (g GUI) "))
+	if os.getenv("CGR_E2E_BUILD").or("") == "1" {
+		key(w, "b")
+		done := waitFor(w, "/^> (Finished|Failed|Stopped)/m.test(document.querySelector('[data-testid=output]').textContent)", 600)
+		out := js(w, "document.querySelector('[data-testid=output] pre').textContent").stringOr("")
+		ok := done && strings.contains(out, "> Finished")
+		println("build:", ok)
+		if !ok {
+			println(out)
+		}
+		exe := path.join(dir, "build/e2e-app")
+		if os.platform() == "windows" {
+			exe += ".exe"
+		}
+		println("program:", os.exists(exe))
+	}
+	w.close()
+	w.wait()
+}

@@ -1,0 +1,109 @@
+// The short forms for Option and Result: if x := e { }, x := e else { } and for x := e { }.
+import "strings"
+
+type Node struct {
+	value int
+	next  Option<Node>
+}
+
+type Config struct {
+	values map<string, string>
+}
+
+// port reads a port from the configuration: x := e else { ... } stops when there is no value.
+func port(cfg Config) Result<int, string> {
+	text := cfg.values.get("port") else {
+		return Err("no port configured")
+	}
+	n := strings.atoi(text) else err {
+		return Err("port: " + err)
+	}
+	return Ok(n)
+}
+
+// sum adds the numbers in text, skips words that are not numbers and stops at a negative number.
+func sum(text string) int {
+	total := 0
+	for _, w := range strings.fields(text) {
+		n := strings.atoi(w) else {
+			continue
+		}
+		if n < 0 {
+			break
+		}
+		total += n
+	}
+	return total
+}
+
+func at(a []string, i int) Option<string> {
+	if i < a.len() {
+		return Some(a[i])
+	}
+	return None
+}
+
+func main() {
+	cfg := Config{values: map<string, string>{"port": "8080", "host": "example.org", "bad": "x1"}}
+
+	// if x := e { ... } else { ... }
+	if host := cfg.values.get("host") {
+		println("host:", host)
+	} else {
+		println("no host")
+	}
+	if user := cfg.values.get("user") {
+		println("user:", user)
+	} else if host := cfg.values.get("host") {
+		println("no user, host is", host)
+	}
+	// with a Result: else err names the error
+	if n := strings.atoi(cfg.values.get("bad").or("")) {
+		println(n)
+	} else err {
+		println("error:", err)
+	}
+	if p := port(cfg) {
+		println("port:", p)
+	}
+	if p := port(Config{}) {
+		println("port:", p)
+	} else err {
+		println("error:", err)
+	}
+	if v := cfg.values.get("port"); v.isSome() { // the old form with a condition still works
+		println("still fine")
+	}
+
+	println("sum:", sum("1 2 x 3 -1 100"))
+
+	// for x := e { ... }: walking a list
+	var list Option<Node> = Some(Node{value: 1, next: Some(Node{value: 2, next: Some(Node{value: 3})})})
+	cur := list
+	for n := cur {
+		print(n.value, " ")
+		cur = n.next
+	}
+	println()
+
+	words := []string{"alpha", "beta", "gamma"}
+	i := 0
+	for w := at(words, i) {
+		i++
+		if w == "beta" {
+			continue
+		}
+		println(i, w)
+	}
+	// x := e else in a branch of a switch
+	switch strings.atoi("9") {
+	case Ok(v):
+		other := cfg.values.get("nothing") else {
+			println("no value for nothing, v =", v)
+			return
+		}
+		println(other)
+	case Err(_):
+	}
+	println("not reached")
+}

@@ -1,0 +1,37 @@
+// bigint: integers of any size.
+import "bigint"
+
+func main() {
+	a := bigint.of(9223372036854775807)
+	b := a.mul(a).add(bigint.of(1))
+	println(b.toString())
+	println(bigint.of(-9223372036854775807 - 1).toString(), bigint.of(0).toString(), bigint.of(-5).toString())
+	n := big("123456789012345678901234567890")
+	m := big("-987654321")
+	println(n.mul(m).toString())
+	println(n.div(m).toString(), n.rem(m).toString(), n.neg().mod(m).toString())
+	println(bigint.of(2).pow(256).toString())
+	println(bigint.of(2).pow(256).sub(bigint.of(1)).div(bigint.of(3).pow(40)).toString())
+	if _ := bigint.parse("x1") {
+		println("wrong")
+	} else e {
+		println(e)
+	}
+	println(n.cmp(m), m.cmp(n), n.equals(big("123456789012345678901234567890")))
+	println(bigint.of(48).gcd(bigint.of(-180)).toString(), b.toInt().isNone(), bigint.of(-42).toInt().or(0))
+	println(bigint.of(-9223372036854775807 - 1).toInt().or(0))
+	println(big("-000").toString(), big("+0001000000000").toString())
+	f := bigint.of(1)
+	for i := 1; i <= 50; i++ {
+		f = f.mul(bigint.of(i))
+	}
+	println(f.toString())
+	println(f.div(bigint.of(1)).equals(f), f.div(f).toString(), f.rem(f).isZero())
+}
+
+func big(s string) bigint.Int {
+	x := bigint.parse(s) else {
+		return bigint.zero()
+	}
+	return x
+}
