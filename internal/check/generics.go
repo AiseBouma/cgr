@@ -219,7 +219,7 @@ func (c *checker) instStruct(pos diag.Pos, g *genStruct, args []*types.Type) *ty
 		return si.Type
 	}
 	c.satisfies(pos, g.decl.Name, g.decl.TypeParams, c.constraints(&g.cons, g.decl.TypeParams, g.decl.Constraints, g.mod), args)
-	if len(g.inst) >= maxInstances {
+	if len(g.inst) >= maxInstances && !g.mod.Map { // (map and set: one instance per type, as many as there are)
 		c.fail(pos, "more than %d instances of %s: does it use itself with an ever larger type?", maxInstances, g.decl.Name)
 	}
 	sd := ast.Clone(g.decl)

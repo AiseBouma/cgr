@@ -44,6 +44,8 @@ type instances struct {
 	mainMod  *ast.Module                       // the main program (it keeps what bindAll binds)
 	shows    map[*types.Type]*ast.Module       // the text form per type, for println and %v (see show.go)
 	hashes   map[*types.Type]*ast.FuncDecl     // hashOf per type (see hash.go)
+	copies   map[*types.Type]*ast.FuncDecl     // keyCopy per type (see hash.go)
+	colls    *ast.Module                       // the module with Map<K, V> and Set<K> (see collections)
 	all      []*ast.Module                     // the modules of the program
 	genQueue []genQueued                       // instances of generics whose body still has to be checked (see generics.go)
 	unions   map[*types.IfaceInfo]*unionDecl   // constraints `type Number interface { int | float }` (see constraints.go)
@@ -67,6 +69,13 @@ func (c *checker) mapType(pos diag.Pos, k, v *types.Type) *types.Type {
 		c.fail(pos, "map<%s, %s> is not possible: m.get(k) returns an Option<V>, and an Option inside an Option does not exist", k, v)
 	}
 	if si := c.inst.byTypes[[2]*types.Type{k, v}]; si != nil {
+		return si.Type
+	}
+	if os.Getenv("CGR_OLDMAPS") == "" { // the generic struct Map<K, V>
+		si := c.instStruct(pos, scopeOf(c.collections()).genStructs["Map"], []*types.Type{k, v}).Struct
+		si.MapKey, si.MapVal = k, v
+		si.Shown = si.Type.String()
+		c.inst.byTypes[[2]*types.Type{k, v}] = si
 		return si.Type
 	}
 	src := c.keyCode(std.MapTemplate(), k)
@@ -93,6 +102,13 @@ func (c *checker) setType(pos diag.Pos, t *types.Type) *types.Type {
 		c.inst.sets = map[*types.Type]*types.StructInfo{}
 	}
 	if si := c.inst.sets[t]; si != nil {
+		return si.Type
+	}
+	if os.Getenv("CGR_OLDMAPS") == "" { // the generic struct Set<K>
+		si := c.instStruct(pos, scopeOf(c.collections()).genStructs["Set"], []*types.Type{t}).Struct
+		si.SetElem = t
+		si.Shown = si.Type.String()
+		c.inst.sets[t] = si
 		return si.Type
 	}
 	src := c.keyCode(std.SetTemplate(), t)

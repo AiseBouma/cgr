@@ -20,6 +20,7 @@ import (
 
 	"cgr/internal/ast"
 	"cgr/internal/diag"
+	"cgr/internal/std"
 	"cgr/internal/types"
 )
 
@@ -249,4 +250,61 @@ func (c *checker) keyCode(src string, k *types.Type) string {
 	src = strings.Replace(src, "\t// HASH\n", hash, 1)
 	src = strings.Replace(src, "\t// SAME\n", same, 1)
 	return strings.Replace(src, "\t// COPY\n", cp, 1)
+}
+
+// collections gives the module with the generic structs Map<K, V> and Set<K> (made the first time): map<K, V> and
+// set<T> are their instances.
+func (c *checker) collections() *ast.Module {
+	if c.inst.colls == nil {
+		c.inst.colls = c.instantiate("map", std.CollectionsTemplate(), map[string]*types.Type{}, true, nil)
+	}
+	return c.inst.colls
+}
+
+// keyCopyCall checks keyCopy(k) (in Map and Set): the copy of a key that the map keeps.
+func (c *checker) keyCopyCall(e *ast.Call) *types.Type {
+	if len(e.Args) != 1 {
+		c.fail(e.Pos, "keyCopy expects 1 argument")
+	}
+	t := c.value(e.Args[0])
+	fn := c.keyCopyFunc(t)
+	e.Func = fn
+	if c.fn != nil {
+		c.fn.Calls = append(c.fn.Calls, fn)
+	}
+	return t
+}
+
+// keyCopyFunc gives the function copyKey(x T) T for key type t: the value itself for a number, bool, char or string
+// (a string never changes), a new struct with the same fields for a struct of those, otherwise a clone.
+func (c *checker) keyCopyFunc(t *types.Type) *ast.FuncDecl {
+	if c.inst.copies == nil {
+		c.inst.copies = map[*types.Type]*ast.FuncDecl{}
+	}
+	if fn := c.inst.copies[t]; fn != nil {
+		return fn
+	}
+	body := "\treturn x.clone()\n"
+	switch {
+	case !t.IsHeap() || t.Kind == types.String:
+		body = "\treturn x\n"
+	case simpleFields(t):
+		var lit func(t *types.Type, path string) string
+		lit = func(t *types.Type, path string) string {
+			var fs []string
+			for _, f := range t.Struct.Fields {
+				v := path + "." + f.Name
+				if f.Type.Kind == types.Struct {
+					v = lit(f.Type, v)
+				}
+				fs = append(fs, f.Name+": "+v)
+			}
+			return "{" + strings.Join(fs, ", ") + "}"
+		}
+		body = "\treturn T0" + lit(t, "x") + "\n"
+	}
+	m := c.instantiate("keycopy", "func copyKey(x T0) T0 {\n"+body+"}\n", map[string]*types.Type{"T0": t}, false, nil)
+	fn := scopeOf(m).funcs["copyKey"]
+	c.inst.copies[t] = fn
+	return fn
 }

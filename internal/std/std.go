@@ -22,6 +22,13 @@ var mapTemplate string
 //go:embed templates/set.cgr
 var setTemplate string
 
+//go:embed templates/collections.cgr
+var collectionsTemplate string
+
+// CollectionsTemplate returns the generic structs Map<K, V> and Set<K> behind map<K, V> and set<T> (see
+// templates/collections.cgr).
+func CollectionsTemplate() string { return collectionsTemplate }
+
 //go:embed templates/sort.cgr
 var sortTemplate string
 

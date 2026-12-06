@@ -224,7 +224,7 @@ func checkWith(mods []*ast.Module, library bool, info *Info) (all []*ast.Module,
 			m := c.inst.mods[i]
 			c.enter(m)
 			for _, fn := range m.File.Funcs {
-				if !fn.Extern {
+				if !fn.Extern && fn.TypeArgs == nil { // (the instances of generics are checked from the queue)
 					c.try(func() { c.funcBody(fn) })
 				}
 			}
@@ -2194,6 +2194,11 @@ func (c *checker) call(e *ast.Call, hint *types.Type) *types.Type {
 		return types.TBool
 	case "hashOf": // the hash of a value that can be a map key (see hash.go)
 		return c.hashOfCall(e)
+	case "keyCopy": // (only in Map and Set: the copy of a key that the map keeps, see hash.go)
+		if !c.mod.Std {
+			break
+		}
+		return c.keyCopyCall(e)
 	case "eqEnter", "eqLeave": // (only in the generated == functions, see equal.go: a pair of objects being compared)
 		if !c.mod.Std {
 			break

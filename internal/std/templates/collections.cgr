@@ -1,0 +1,372 @@
+// map<K, V> and set<T>: generic structs whose methods are ordinary cgr code. map<K, V> is the struct Map<K, V> of
+// this module (an instance per K and V, made by the checker like that of any generic struct), set<T> the struct
+// Set<T>. Memory management, copying to workers and cleaning up work as for any struct.
+//
+// The entries are in insertion order in ks and vs (range, keys() and values() follow that order). slots is
+// a hash table with open addressing: per slot 0 (empty), -1 (deleted) or the index in ks plus 1. A deleted
+// entry stays (marked in dead) until the table is rebuilt; that happens when growing, or when more than half
+// of the entries have been deleted.
+//
+// A key is hashed with hashOf(k), compared with == and kept as keyCopy(k): a copy that is not changed with the
+// original (the key itself for a number or a string, a copy of the fields for a simple struct, otherwise a clone; see
+// check/hash.go). For keys of the simple kinds these are short and the C compiler inlines them.
+
+type Map<K, V> struct {
+	ks    []K
+	vs    []V
+	dead  []bool
+	slots []int
+	n     int
+}
+
+// len returns the number of keys.
+func (m Map<K, V>) len() int {
+	return m.n
+}
+
+// has: is k in the map?
+func (m Map<K, V>) has(k K) bool {
+	return m.find(k) >= 0
+}
+
+// get returns the value for k, or None.
+func (m Map<K, V>) get(k K) Option<V> {
+	i := m.find(k)
+	if i < 0 {
+		return None
+	}
+	return Some(m.vs[i])
+}
+
+// set gives k the value v (m[k] = v): a new key goes to the end, an existing one keeps its place.
+func (m Map<K, V>) set(k K, v V) {
+	i := m.find(k)
+	if i >= 0 {
+		m.vs[i] = v
+		return
+	}
+	if (m.ks.len() + 1) * 4 > m.slots.len() * 3 {
+		m.rebuild()
+	}
+	m.ks.append(keyCopy(k))
+	m.vs.append(v)
+	m.dead.append(false)
+	m.n++
+	m.place(m.ks.len() - 1)
+}
+
+// delete removes k; the result tells whether k was there.
+func (m Map<K, V>) delete(k K) bool {
+	i := m.find(k)
+	if i < 0 {
+		return false
+	}
+	mask := m.slots.len() - 1
+	j := hashOf(k) & mask
+	for m.slots[j] != i + 1 {
+		j = (j + 1) & mask
+	}
+	m.slots[j] = -1
+	m.dead[i] = true
+	m.n--
+	if m.ks.len() >= 16 && m.n * 2 < m.ks.len() {
+		m.rebuild()
+	}
+	return true
+}
+
+// keys returns the keys in insertion order (a new array; struct keys are copies, so that changing them does not
+// change the map).
+func (m Map<K, V>) keys() []K {
+	var r []K(m.n)
+	for i := 0; i < m.ks.len(); i++ {
+		if !m.dead[i] {
+			r.append(keyCopy(m.ks[i]))
+		}
+	}
+	return r
+}
+
+// values returns the values in the same order as keys().
+func (m Map<K, V>) values() []V {
+	var r []V(m.n)
+	for i := 0; i < m.ks.len(); i++ {
+		if !m.dead[i] {
+			r.append(m.vs[i])
+		}
+	}
+	return r
+}
+
+// clear makes the map empty.
+func (m Map<K, V>) clear() {
+	var ks []K
+	var vs []V
+	var dead []bool
+	var slots []int
+	m.ks = ks
+	m.vs = vs
+	m.dead = dead
+	m.slots = slots
+	m.n = 0
+}
+
+// at is m[k]: the value, or a panic (with the line of m[k]) if k is missing.
+private func (m Map<K, V>) at(k K, line int) V {
+	i := m.find(k)
+	if i < 0 {
+		missing(line)
+	}
+	return m.vs[i]
+}
+
+// find returns the index of k in ks, or -1.
+private func (m Map<K, V>) find(k K) int {
+	if m.slots.len() == 0 {
+		return -1
+	}
+	mask := m.slots.len() - 1
+	i := hashOf(k) & mask
+	for {
+		s := m.slots[i]
+		if s == 0 {
+			return -1
+		}
+		if s > 0 && m.ks[s - 1] == k {
+			return s - 1
+		}
+		i = (i + 1) & mask
+	}
+}
+
+// place puts entry e in the table (at the first empty or deleted slot).
+private func (m Map<K, V>) place(e int) {
+	mask := m.slots.len() - 1
+	i := hashOf(m.ks[e]) & mask
+	for m.slots[i] > 0 {
+		i = (i + 1) & mask
+	}
+	m.slots[i] = e + 1
+}
+
+// rebuild leaves out the deleted entries and makes a new table (afterwards at most 3/8 full).
+private func (m Map<K, V>) rebuild() {
+	if m.n < m.ks.len() {
+		var ks []K(m.n)
+		var vs []V(m.n)
+		var dead []bool(m.n)
+		for i := 0; i < m.ks.len(); i++ {
+			if !m.dead[i] {
+				ks.append(m.ks[i])
+				vs.append(m.vs[i])
+				dead.append(false)
+			}
+		}
+		m.ks = ks
+		m.vs = vs
+		m.dead = dead
+	}
+	size := 8
+	for size * 3 < (m.n + 1) * 8 {
+		size *= 2
+	}
+	m.slots = make([]int, size)
+	for i := 0; i < m.ks.len(); i++ {
+		m.place(i)
+	}
+}
+
+type Set<K> struct {
+	ks    []K
+	dead  []bool
+	slots []int
+	n     int
+}
+
+// len returns the number of elements.
+func (s Set<K>) len() int {
+	return s.n
+}
+
+// has: is x in the set?
+func (s Set<K>) has(x K) bool {
+	return s.find(x) >= 0
+}
+
+// add puts x in the set (at the end of the order); the result tells whether it was new.
+func (s Set<K>) add(x K) bool {
+	if s.find(x) >= 0 {
+		return false
+	}
+	if (s.ks.len() + 1) * 4 > s.slots.len() * 3 {
+		s.rebuild()
+	}
+	s.ks.append(keyCopy(x))
+	s.dead.append(false)
+	s.n++
+	s.place(s.ks.len() - 1)
+	return true
+}
+
+// addAll puts every element of xs in the set (those that are new at the end, in the order of xs). It gives s back.
+func (s Set<K>) addAll(xs []K) Set<K> {
+	for _, x := range xs {
+		s.add(x)
+	}
+	return s
+}
+
+// delete removes x; the result tells whether x was there.
+func (s Set<K>) delete(x K) bool {
+	i := s.find(x)
+	if i < 0 {
+		return false
+	}
+	mask := s.slots.len() - 1
+	j := hashOf(x) & mask
+	for s.slots[j] != i + 1 {
+		j = (j + 1) & mask
+	}
+	s.slots[j] = -1
+	s.dead[i] = true
+	s.n--
+	if s.ks.len() >= 16 && s.n * 2 < s.ks.len() {
+		s.rebuild()
+	}
+	return true
+}
+
+// values returns the elements in insertion order (a new array; struct elements are copies, so that changing them does
+// not change the set).
+func (s Set<K>) values() []K {
+	var r []K(s.n)
+	for i := 0; i < s.ks.len(); i++ {
+		if !s.dead[i] {
+			r.append(keyCopy(s.ks[i]))
+		}
+	}
+	return r
+}
+
+// clear makes the set empty.
+func (s Set<K>) clear() {
+	var ks []K
+	var dead []bool
+	var slots []int
+	s.ks = ks
+	s.dead = dead
+	s.slots = slots
+	s.n = 0
+}
+
+// union gives a new set with the elements of s and then those of o that s does not have.
+func (s Set<K>) union(o Set<K>) Set<K> {
+	r := Set<K>{}
+	for i := 0; i < s.ks.len(); i++ {
+		if !s.dead[i] {
+			r.add(s.ks[i])
+		}
+	}
+	for i := 0; i < o.ks.len(); i++ {
+		if !o.dead[i] {
+			r.add(o.ks[i])
+		}
+	}
+	return r
+}
+
+// intersect gives a new set with the elements of s that o has too (in the order of s).
+func (s Set<K>) intersect(o Set<K>) Set<K> {
+	r := Set<K>{}
+	for i := 0; i < s.ks.len(); i++ {
+		if !s.dead[i] && o.has(s.ks[i]) {
+			r.add(s.ks[i])
+		}
+	}
+	return r
+}
+
+// difference gives a new set with the elements of s that o does not have (in the order of s).
+func (s Set<K>) difference(o Set<K>) Set<K> {
+	r := Set<K>{}
+	for i := 0; i < s.ks.len(); i++ {
+		if !s.dead[i] && !o.has(s.ks[i]) {
+			r.add(s.ks[i])
+		}
+	}
+	return r
+}
+
+// isSubset: is every element of s also in o?
+func (s Set<K>) isSubset(o Set<K>) bool {
+	if s.n > o.n {
+		return false
+	}
+	for i := 0; i < s.ks.len(); i++ {
+		if !s.dead[i] && !o.has(s.ks[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// equals: do s and o have the same elements (in any order)? (== compares identity: whether they are the same set.)
+func (s Set<K>) equals(o Set<K>) bool {
+	return s.n == o.n && s.isSubset(o)
+}
+
+// find returns the index of x in ks, or -1.
+private func (s Set<K>) find(x K) int {
+	if s.slots.len() == 0 {
+		return -1
+	}
+	mask := s.slots.len() - 1
+	i := hashOf(x) & mask
+	for {
+		v := s.slots[i]
+		if v == 0 {
+			return -1
+		}
+		if v > 0 && s.ks[v - 1] == x {
+			return v - 1
+		}
+		i = (i + 1) & mask
+	}
+}
+
+// place puts element e in the table (at the first empty or deleted slot).
+private func (s Set<K>) place(e int) {
+	mask := s.slots.len() - 1
+	i := hashOf(s.ks[e]) & mask
+	for s.slots[i] > 0 {
+		i = (i + 1) & mask
+	}
+	s.slots[i] = e + 1
+}
+
+// rebuild leaves out the deleted elements and makes a new table (afterwards at most 3/8 full).
+private func (s Set<K>) rebuild() {
+	if s.n < s.ks.len() {
+		var ks []K(s.n)
+		var dead []bool(s.n)
+		for i := 0; i < s.ks.len(); i++ {
+			if !s.dead[i] {
+				ks.append(s.ks[i])
+				dead.append(false)
+			}
+		}
+		s.ks = ks
+		s.dead = dead
+	}
+	size := 8
+	for size * 3 < (s.n + 1) * 8 {
+		size *= 2
+	}
+	s.slots = make([]int, size)
+	for i := 0; i < s.ks.len(); i++ {
+		s.place(i)
+	}
+}
+
+// Written in C: panic "key not found in map" at the line of m[k].
+private func missing(line int)
