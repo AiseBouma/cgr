@@ -1,8 +1,9 @@
 // math: arithmetic with numbers. The functions without a body (the float functions) are written in C, in the runtime.
 
-// abs returns the absolute value of x.
-func abs(x int) int {
-	if x < 0 {
+// abs returns the absolute value of x: an int, a float or any other number type (bigint.Int). For the smallest int,
+// MIN_INT, it is MIN_INT itself (there is no positive int that large).
+func abs<T: Number>(x T) T {
+	if x <= 0 { // (<=: abs(-0.0) is 0, not -0)
 		return 0 - x
 	}
 	return x
