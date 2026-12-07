@@ -7,8 +7,11 @@
 //	}
 //	seen := grid.new(g.width(), g.height(), false)    // a Grid<bool> of the same size
 //
-// x runs from left to right (0 .. width-1), y from top to bottom (0 .. height-1); up is y - 1. A Point is a struct, so
-// p == q compares identity: compare points with p.equals(q). As a map key a Point is compared by content.
+// x runs from left to right (0 .. width-1), y from top to bottom (0 .. height-1); up is y - 1. Points compare by
+// content (p == q), also as map keys and set elements.
+//
+// A Point is a struct, so every new Point is an object on the heap. In a hot loop the methods with x and y
+// (insideXY, getXY, setXY) avoid making Points: g.getXY(x, y) instead of g.get(grid.pt(x, y)).
 import "strings"
 
 // Point is a position (or a direction) on a grid.
@@ -184,6 +187,27 @@ func (g Grid<T>) inside(p Point) bool {
 	return p.x >= 0 && p.y >= 0 && p.x < g.w && p.y < g.h
 }
 
+// insideXY says whether (x, y) lies on the grid (inside without a Point).
+func (g Grid<T>) insideXY(x, y int) bool {
+	return x >= 0 && y >= 0 && x < g.w && y < g.h
+}
+
+// getXY gives the cell at (x, y); outside the grid that is a panic (get without a Point).
+func (g Grid<T>) getXY(x, y int) T {
+	if x < 0 || y < 0 || x >= g.w || y >= g.h {
+		g.outsideXY("get", x, y)
+	}
+	return g.cells[y * g.w + x]
+}
+
+// setXY changes the cell at (x, y); outside the grid that is a panic (set without a Point).
+func (g Grid<T>) setXY(x, y int, v T) {
+	if x < 0 || y < 0 || x >= g.w || y >= g.h {
+		g.outsideXY("set", x, y)
+	}
+	g.cells[y * g.w + x] = v
+}
+
 // at gives the cell at p, or None outside the grid.
 func (g Grid<T>) at(p Point) Option<T> {
 	if !g.inside(p) {
@@ -194,40 +218,46 @@ func (g Grid<T>) at(p Point) Option<T> {
 
 // get gives the cell at p; outside the grid that is a panic.
 func (g Grid<T>) get(p Point) T {
-	if !g.inside(p) {
-		g.outside("get", p)
+	if p.x < 0 || p.y < 0 || p.x >= g.w || p.y >= g.h {
+		g.outsideXY("get", p.x, p.y)
 	}
 	return g.cells[p.y * g.w + p.x]
 }
 
 // set changes the cell at p; outside the grid that is a panic.
 func (g Grid<T>) set(p Point, v T) {
-	if !g.inside(p) {
-		g.outside("set", p)
+	if p.x < 0 || p.y < 0 || p.x >= g.w || p.y >= g.h {
+		g.outsideXY("set", p.x, p.y)
 	}
 	g.cells[p.y * g.w + p.x] = v
 }
 
-private func (g Grid<T>) outside(what string, p Point) {
-	fail("grid." + what + ": point (" + itoa(p.x) + ", " + itoa(p.y) + ") is outside the grid of " + itoa(g.w) + " x " + itoa(g.h))
+private func (g Grid<T>) outsideXY(what string, x, y int) {
+	fail("grid." + what + ": point (" + itoa(x) + ", " + itoa(y) + ") is outside the grid of " + itoa(g.w) + " x " + itoa(g.h))
 }
 
 // neighbors4 gives the neighbours of p up, right, down and left that lie on the grid.
 func (g Grid<T>) neighbors4(p Point) []Point {
-	return g.around(p, dirs4())
+	return g.around(p, DX8, DY8, 2) // (every second one of the eight: up, right, down, left)
 }
 
 // neighbors8 gives the neighbours of p in all eight directions that lie on the grid.
 func (g Grid<T>) neighbors8(p Point) []Point {
-	return g.around(p, dirs8())
+	return g.around(p, DX8, DY8, 1)
 }
 
-private func (g Grid<T>) around(p Point, dirs []Point) []Point {
-	var out []Point(dirs.len())
-	for _, d := range dirs {
-		n := p.add(d)
-		if g.inside(n) {
-			out.append(n)
+// The eight directions clockwise from up, as steps in x and y (the order of dirs8; the even ones are dirs4).
+private const DX8 = []int{0, 1, 1, 1, 0, -1, -1, -1}
+private const DY8 = []int{-1, -1, 0, 1, 1, 1, 0, -1}
+
+// around gives the points p + (dx[i], dy[i]) on the grid, for i = 0, step, 2*step, ... (only those become Points).
+private func (g Grid<T>) around(p Point, dx, dy []int, step int) []Point {
+	var out []Point(8 / step)
+	for i := 0; i < 8; i += step {
+		x := p.x + dx[i]
+		y := p.y + dy[i]
+		if x >= 0 && y >= 0 && x < g.w && y < g.h {
+			out.append(Point{x: x, y: y})
 		}
 	}
 	return out

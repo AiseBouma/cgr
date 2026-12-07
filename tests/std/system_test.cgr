@@ -361,6 +361,26 @@ func testGrid(t testing.T) {
 	if g.neighbors4(grid.pt(0, 0)).len() != 2 || g.neighbors8(grid.pt(1, 1)).len() != 8 || g.neighbors8(grid.pt(3, 2)).len() != 3 {
 		t.error("neighbors at the border")
 	}
+	mid := grid.pt(1, 1)
+	n4, n8 := g.neighbors4(mid), g.neighbors8(mid)
+	same := n4.len() == 4 && n8.len() == 8
+	for i, d := range grid.dirs4() {
+		same = same && n4[i] == mid.add(d)
+	}
+	for i, d := range grid.dirs8() {
+		same = same && n8[i] == mid.add(d)
+	}
+	if !same {
+		t.error("neighbors in the order of dirs4 and dirs8")
+	}
+	if !g.insideXY(3, 2) || g.insideXY(4, 0) || g.insideXY(0, -1) || g.getXY(1, 1) != '#' {
+		t.error("insideXY, getXY")
+	}
+	g.setXY(2, 0, 'x')
+	if g.get(grid.pt(2, 0)) != 'x' {
+		t.error("setXY")
+	}
+	g.setXY(2, 0, '.')
 	c := g.copy()
 	c.set(grid.pt(0, 0), 'x')
 	if g.get(grid.pt(0, 0)) != '#' {
