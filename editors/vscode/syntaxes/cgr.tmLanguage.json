@@ -178,6 +178,10 @@
           "match": "\\bprivate\\b"
         },
         {
+          "name": "storage.type.primitive.cgr",
+          "match": "(?<=\\w )primitive(?= *\\{)"
+        },
+        {
           "name": "storage.type.extern.cgr",
           "match": "^\\s*extern\\b(?=\\s*(\"|\\{))"
         },

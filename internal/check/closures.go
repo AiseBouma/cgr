@@ -96,6 +96,15 @@ func (b *boxer) use(id *ast.Ident, level int) {
 }
 
 func (b *boxer) assigned(e ast.Expr) {
+	// p.x = v changes p itself if p is a primitive (a value); the types are not known yet, so every variable whose
+	// field is assigned counts (for a struct that only costs a cell)
+	for {
+		sel, ok := e.(*ast.Selector)
+		if !ok {
+			break
+		}
+		e = sel.X
+	}
 	if id, ok := e.(*ast.Ident); ok {
 		if x := b.resolve(id.Name); x != nil {
 			x.assigned = true

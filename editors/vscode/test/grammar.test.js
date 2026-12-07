@@ -23,6 +23,7 @@ const registry = new vsctm.Registry({
 
 // cases: [line, token text, expected scope (the innermost)]
 const cgr = [
+    ['type Point primitive {', 'primitive', 'storage.type.primitive.cgr'],
     ['extern "z" {', 'extern', 'storage.type.extern.cgr'],
     ['\theader "zlib.h"', 'header', 'keyword.other.extern.cgr'],
     ['\ttype DB handle "sqlite3 *" free "sqlite3_close"', 'handle', 'keyword.other.extern.cgr'],

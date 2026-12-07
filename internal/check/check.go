@@ -439,11 +439,7 @@ func (c *checker) declare(f *ast.File) {
 		})
 	}
 	c.checkDefaultCycles(f)
-	for _, s := range f.Structs {
-		if s.Primitive && s.Info != nil {
-			c.try(func() { c.checkPrimitiveCycles(s) })
-		}
-	}
+
 	for _, d := range f.Ifaces {
 		c.try(func() {
 			c.declareIface(d)
@@ -655,6 +651,9 @@ func (c *checker) checkDefaultCycles(f *ast.File) {
 					}
 					c.fail(c.structPos(f, s), "the first variant of an enum is its default value, so its fields get default values; "+
 						"%s.%s cannot contain %s (that default would be infinitely large): %s", s.Display(), v.Name, d.Display(), fix)
+				}
+				if state[d] == 1 && d.Primitive {
+					c.fail(c.structPos(f, s), "primitive %s contains itself (through field '%s'): a primitive is stored inline, so it cannot; make it a struct", d.Display(), fld.Name)
 				}
 				if state[d] == 1 {
 					c.fail(c.structPos(f, s), "type %s contains itself through field '%s' without an Option: its default value would be infinitely large; "+

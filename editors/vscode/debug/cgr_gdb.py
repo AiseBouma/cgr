@@ -207,8 +207,15 @@ def describe(expr, v, depth=0):
                 return "None", "Option", False, expr
             inner, it, exp, _ = describe("(%s).v" % expr, v["v"], depth + 1)
             return "Some(%s)" % inner, "Option<%s>" % it, False, expr
-        if "f_ok" in names:  # a Result as a value
+        if "f_ok" in names and not tag.startswith("cgr_S_"):  # a Result as a value
             return describe_result(expr, v, depth, ".")
+        if tag.startswith("cgr_S_") and depth < 4:  # a primitive (a struct as a value): its fields
+            parts = []
+            for n in names:
+                if n.startswith("f_"):
+                    fs, _, _, _ = describe("(%s).%s" % (expr, n), v[n], depth + 1)
+                    parts.append("%s:%s" % (n[2:], fs))
+            return "{%s}" % " ".join(parts), tag.split("__")[-1].replace("cgr_S_", ""), False, expr
         return "{...}", tag, False, expr
     if t.code != gdb.TYPE_CODE_PTR:
         return str(v), "", False, expr

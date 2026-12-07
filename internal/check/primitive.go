@@ -34,25 +34,6 @@ func (c *checker) declarePrimitive(s *ast.StructDecl) {
 	}
 }
 
-// checkPrimitiveCycles: a primitive cannot contain itself (it would be infinitely large).
-func (c *checker) checkPrimitiveCycles(s *ast.StructDecl) {
-	var walk func(t *types.Type, path []string)
-	walk = func(t *types.Type, path []string) {
-		for _, f := range t.Struct.Fields {
-			if !f.Type.IsPrimitive() {
-				continue
-			}
-			if f.Type.Struct == s.Info {
-				c.fail(s.NamePos, "primitive %s contains itself (field %s): a primitive is stored inline, so it cannot", s.Name, f.Name)
-			}
-			if len(path) < 50 {
-				walk(f.Type, append(path, f.Name))
-			}
-		}
-	}
-	walk(s.Info.Type, nil)
-}
-
 // addressable: can a field of the primitive e be changed in place? A variable, a field of an object, an element of
 // an array, or a field of such a primitive again.
 func (c *checker) addressable(e ast.Expr) bool {

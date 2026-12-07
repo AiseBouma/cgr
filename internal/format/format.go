@@ -336,7 +336,7 @@ func (f *formatter) tupleType(a, b int) bool {
 					d++
 				case lexer.LBRACE:
 					if d == 0 {
-						return e > 0 && f.toks[c[e-1]].Kind == lexer.STRUCT
+						return e > 0 && (f.toks[c[e-1]].Kind == lexer.STRUCT || f.isPrimitiveKw(c[e-1]))
 					}
 					d--
 				}
@@ -823,7 +823,7 @@ func (f *formatter) format() []byte {
 				switch {
 				case t.Kind == lexer.LBRACE && f.lit[ti]:
 					b.role = "lit"
-				case t.Kind == lexer.LBRACE && ti > 0 && f.toks[ti-1].Kind == lexer.STRUCT:
+				case t.Kind == lexer.LBRACE && ti > 0 && (f.toks[ti-1].Kind == lexer.STRUCT || f.isPrimitiveKw(ti-1)):
 					b.role = "struct"
 				case t.Kind == lexer.LBRACE && (f.headerKw[ti] == lexer.SWITCH || f.headerKw[ti] == lexer.SELECT):
 					b.role = "switch"
@@ -1071,4 +1071,10 @@ func sameTokens(src, out []byte) error {
 		}
 	}
 	return nil
+}
+
+// isPrimitiveKw: is token i the word primitive of type P primitive { ... }?
+func (f *formatter) isPrimitiveKw(i int) bool {
+	return i >= 2 && f.toks[i].Kind == lexer.IDENT && f.toks[i].Text == "primitive" && f.toks[i-1].Kind == lexer.IDENT &&
+		f.toks[i-2].Kind == lexer.TYPE
 }
