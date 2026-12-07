@@ -305,8 +305,9 @@ func (c *checker) members(t *types.Type) []Member {
 	case types.String:
 		add("len", "size")
 	case types.Array:
-		add("len", "size", "append", "pop", "truncate", "sort", "shuffle", "contains", "index", "count", "equals", "reverse",
-			"sum", "min", "max", "unique", "toSet", "copy", "clone")
+		add("len", "size", "append", "pop", "truncate", "sort", "shuffle")
+		add(c.arrayMethods()...)
+		add("copy", "clone")
 		if t.Elem == types.TString {
 			add("join")
 		}

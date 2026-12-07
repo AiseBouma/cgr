@@ -12,12 +12,12 @@
 //	seen.sorted()                 // the elements of a set, sorted (also seen.sort(), seen.sort(less))
 //	nums.toSet()                  // a set with the elements of an array
 //
-// contains, index, count and equals compare with ==, so they work on numbers, bool, char and string (on structs ==
-// would compare identity: use unique, a map or a set of their own for those). unique works on every type that can be
-// a map key, structs by content.
+// Every public function here whose first parameter is an array is also a method of arrays: the constraints say on
+// which elements (contains, index, count and equals compare with ==, by content; sum needs numbers, min and max an
+// order; unique and toSet elements that can be in a set).
 
 // contains says whether x is in a.
-func contains<T>(a []T, x T) bool {
+func contains<T: Comparable>(a []T, x T) bool {
 	for _, e := range a {
 		if e == x {
 			return true
@@ -27,7 +27,7 @@ func contains<T>(a []T, x T) bool {
 }
 
 // index gives the position of the first x in a, or -1.
-func index<T>(a []T, x T) int {
+func index<T: Comparable>(a []T, x T) int {
 	for i, e := range a {
 		if e == x {
 			return i
@@ -37,7 +37,7 @@ func index<T>(a []T, x T) int {
 }
 
 // count gives the number of times x is in a.
-func count<T>(a []T, x T) int {
+func count<T: Comparable>(a []T, x T) int {
 	n := 0
 	for _, e := range a {
 		if e == x {
@@ -48,7 +48,7 @@ func count<T>(a []T, x T) int {
 }
 
 // equals says whether a and b have the same elements in the same order (a == b compares identity).
-func equals<T>(a, b []T) bool {
+func equals<T: Comparable>(a, b []T) bool {
 	if a.len() != b.len() {
 		return false
 	}
@@ -76,7 +76,7 @@ func reverse<T>(a []T) []T {
 }
 
 // sum adds the elements (numbers); 0 for an empty array.
-func sum<T>(a []T) T {
+func sum<T: Number>(a []T) T {
 	var s T
 	for _, e := range a {
 		s += e
@@ -85,7 +85,7 @@ func sum<T>(a []T) T {
 }
 
 // min gives the smallest element, or None for an empty array (numbers, char and string).
-func min<T>(a []T) Option<T> {
+func min<T: Ordered>(a []T) Option<T> {
 	if a.len() == 0 {
 		return None
 	}
@@ -99,7 +99,7 @@ func min<T>(a []T) Option<T> {
 }
 
 // max gives the largest element, or None for an empty array.
-func max<T>(a []T) Option<T> {
+func max<T: Ordered>(a []T) Option<T> {
 	if a.len() == 0 {
 		return None
 	}
@@ -114,7 +114,7 @@ func max<T>(a []T) Option<T> {
 
 // unique gives the elements of a without repeats, in the order of their first appearance (a new array). Structs are
 // compared by content, as map keys.
-func unique<T>(a []T) []T {
+func unique<T: Key>(a []T) []T {
 	seen := map<T, bool>{}
 	out := []T{}
 	for _, e := range a {
@@ -162,7 +162,7 @@ func sortMapByValue<K, V>(m map<K, V>, less func(V, V) bool) map<K, V> {
 }
 
 // toSet gives a new set with the elements of a (each once, in the order they first occur). a.toSet() is toSet(a).
-func toSet<T>(a []T) set<T> {
+func toSet<T: Key>(a []T) set<T> {
 	var s set<T>
 	s.addAll(a)
 	return s

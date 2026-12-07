@@ -113,6 +113,7 @@ func (c *checker) collectGenerics(f *ast.File) {
 		}
 		c.checkFreeName(fn.Pos, fn.Name)
 		sc.genFuncs[fn.Name] = &genFunc{decl: fn, mod: c.mod, inst: map[string]*ast.FuncDecl{}}
+		sc.genOrder = append(sc.genOrder, fn.Name)
 	}
 	f.Funcs = funcs
 }

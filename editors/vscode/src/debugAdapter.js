@@ -198,7 +198,7 @@ function cgrFunction(c, module) {
   if ((m = /^cgr_fn_(.+)$/.exec(c))) return q(m[1]);
   if ((m = /^cgr_m(\d+)_(.+)$/.exec(c))) { // method: the length of the type's C name, the type, _, the method
     const n = Number(m[1]);
-    const type = untag(m[2].slice(0, n));
+    const type = untag(m[2].slice(0, n)).replace(/_g[0-9a-f]{10}$/, ''); // (an instance of a generic struct: Map_g<hash>)
     return q(type + '.' + m[2].slice(n + 1));
   }
   if ((m = /^cgr_g_(?:[a-z]_.*?__)?(.+)_[0-9a-f]{10}$/.exec(c))) return q(m[1]);

@@ -7,15 +7,32 @@ import (
 
 // ---------- a.contains(x), a.sum(), m.sortedKeys(), ... ----------
 //
-// These methods of arrays (and sortedKeys of maps) are the generic functions of the module slices
-// (internal/std/lib/slices.cgr), with the array as the first argument: a.contains(x) is slices.contains(a, x). The
-// type of the elements is known, so the instance is made directly; first the element type is checked here, so that a
-// mistake gets a message about the method instead of one from inside the generic function.
+// The methods of arrays are the public generic functions of the module slices (internal/std/lib/slices.cgr) whose
+// first parameter is an array: a.contains(x) is slices.contains(a, x). What the elements must be is the constraint of
+// the function (contains<T: Comparable>, sum<T: Number>, ...), so a new function there is a new method of every
+// array. The sorting methods of maps and sets are functions of slices as well (sortedKeys, sortMap, ...): they need an
+// order of the keys only when they are used, which a method of Map<K, V> could not wait for.
 
-// sliceMethods: the methods, with what the elements must be ("eq": == (on content), "num": numbers, "ord": < and >, "key": a map
-// key, "any").
-var sliceMethods = map[string]string{"contains": "eq", "index": "eq", "count": "eq", "equals": "eq", "reverse": "any",
-	"sum": "num", "min": "ord", "max": "ord", "unique": "key", "sortedKeys": "any", "toSet": "key"}
+// arrayMethods: the names of the methods of arrays that are functions of slices, in the order of slices.cgr.
+func (c *checker) arrayMethods() []string {
+	var out []string
+	sc := scopeOf(c.std["slices"])
+	for _, name := range sc.genOrder {
+		if c.arrayMethod(name) != nil {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// arrayMethod: the function of slices that a.name(...) calls, or nil.
+func (c *checker) arrayMethod(name string) *genFunc {
+	g := scopeOf(c.std["slices"]).genFuncs[name]
+	if g == nil || g.decl.Private || len(g.decl.Params) == 0 || g.decl.Params[0].Type.Name != "[]" {
+		return nil
+	}
+	return g
+}
 
 // mapMethods: the methods of maps that are functions of the module slices: m.sortedKeys(), m.sort() (sortMap),
 // m.sort(less) (sortMapBy) and m.sortByValue(less) (sortMapByValue).
@@ -40,25 +57,6 @@ func (c *checker) sliceMethod(e *ast.Call, sel *ast.Selector, xt *types.Type) *t
 		targs = []*types.Type{elem}
 	} else {
 		targs = []*types.Type{xt.Elem}
-	}
-	k := elem.Kind
-	switch sliceMethods[name] {
-	case "eq":
-		if !c.equalable(elem) {
-			c.fail(sel.Pos, "%s compares the elements with ==, which %s does not have", name, elem)
-		}
-	case "key":
-		if name == "toSet" {
-			c.setType(sel.Pos, elem) // (with a message about sets for an element that cannot be in one)
-		}
-	case "num":
-		if !elem.IsNumeric() {
-			c.fail(sel.Pos, "sum works on arrays of numbers, not on %s", xt)
-		}
-	case "ord":
-		if !(elem.IsNumeric() || k == types.Char || k == types.String) {
-			c.fail(sel.Pos, "%s works on arrays of numbers, char or string, not on %s (sort with a function of your own and take the first element)", name, xt)
-		}
 	}
 	// The keys or values in their natural order: with a message about the method rather than about slices.cgr.
 	var natural *ast.FuncDecl

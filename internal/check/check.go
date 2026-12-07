@@ -34,6 +34,7 @@ type modScope struct {
 	// the generic structs and functions of the module (see generics.go)
 	genStructs map[string]*genStruct
 	genFuncs   map[string]*genFunc
+	genOrder   []string // the names of the generic functions, in the order of the source
 }
 
 type checker struct {
@@ -1844,7 +1845,7 @@ func (c *checker) expr0(e ast.Expr, hint *types.Type) *types.Type {
 			c.fail(e.Pos, "an interface has no fields: %s only has methods (get the concrete type with a type switch or x.(T))", xt)
 		}
 		if xt.Kind != types.Struct {
-			for _, m := range builtinMethods[xt.Kind] {
+			for _, m := range c.methodNames(xt.Kind) {
 				if m == e.Name {
 					c.fail(e.Pos, "'%s' is a method of %s: call it with %s()", e.Name, xt, e.Name)
 				}
@@ -2329,7 +2330,7 @@ func (c *checker) methodCall(e *ast.Call, sel *ast.Selector) *types.Type {
 	if xt.IsSet() && setChanges[sel.Name] {
 		c.noChange(sel.X)
 	}
-	if xt.Kind == types.Array && sliceMethods[sel.Name] != "" && sel.Name != "sortedKeys" {
+	if xt.Kind == types.Array && c.arrayMethod(sel.Name) != nil { // a function of slices.cgr on arrays
 		return c.sliceMethod(e, sel, xt)
 	}
 	if xt.IsMap() && mapMethods[sel.Name] {
@@ -2469,9 +2470,18 @@ func (c *checker) copyCall(e *ast.Call, sel *ast.Selector, xt *types.Type) *type
 }
 
 // builtinMethods are the methods of strings and arrays (you cannot define methods on those yourself).
-var builtinMethods = map[types.Kind][]string{types.String: {"len", "size"}, types.Array: {"len", "size", "append", "pop", "truncate", "sort", "shuffle", "join",
-	"contains", "index", "count", "equals", "reverse", "sum", "min", "max", "unique"},
+// For arrays there are also the functions of slices (see arrayMethods).
+var builtinMethods = map[types.Kind][]string{types.String: {"len", "size"}, types.Array: {"len", "size", "append", "pop", "truncate", "sort", "shuffle", "join"},
 	types.Chan: {"len", "close"}, types.Link: {"len", "close"}}
+
+// methodNames: the methods of a value of kind k (for messages).
+func (c *checker) methodNames(k types.Kind) []string {
+	ns := builtinMethods[k]
+	if k == types.Array {
+		ns = append(append([]string{}, ns...), c.arrayMethods()...)
+	}
+	return ns
+}
 
 // builtinMethod checks s.len(), s.size(), a.len(), a.size() and a.append(x, ...). Afterwards it is a builtin
 // call with the receiver as the first argument (e.Builtin, e.Args), as codegen expects.
@@ -2548,7 +2558,7 @@ func (c *checker) builtinMethod(e *ast.Call, sel *ast.Selector, xt *types.Type) 
 	case sel.Name == "sort" && xt.Kind == types.Array:
 		return c.sortCall(e, sel, xt)
 	default:
-		c.fail(sel.Pos, "%s has no method '%s' (available: %s)", what, sel.Name, strings.Join(builtinMethods[xt.Kind], ", "))
+		c.fail(sel.Pos, "%s has no method '%s' (available: %s)", what, sel.Name, strings.Join(c.methodNames(xt.Kind), ", "))
 	}
 	e.Builtin = sel.Name
 	e.Args = append([]ast.Expr{sel.X}, e.Args...)
