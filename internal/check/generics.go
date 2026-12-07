@@ -41,9 +41,10 @@ type genFunc struct {
 
 // genQueued: the body of an instance, to be checked after the functions of all modules (see checkInstances).
 type genQueued struct {
-	fn    *ast.FuncDecl
-	site  diag.Pos // where the instance was first needed
-	probe *probe   // the instance checks a constraint (see constraints.go)
+	fn     *ast.FuncDecl
+	site   diag.Pos      // where the instance was first needed
+	probe  *probe        // the instance checks a constraint (see constraints.go)
+	caller *ast.FuncDecl // a method checked when it was used: a function that calls it (for messages)
 }
 
 const maxInstances = 100
@@ -244,8 +245,19 @@ func (c *checker) instStruct(pos diag.Pos, g *genStruct, args []*types.Type) *ty
 			c.aliases = fn.TypeArgs // the method may name the parameters differently from the struct
 			c.declareMethod(fn)
 			c.declareSignature(fn)
-			g.mod.File.Funcs = append(g.mod.File.Funcs, fn)
-			c.inst.genQueue = append(c.inst.genQueue, genQueued{fn, pos, c.inst.probing})
+			q := genQueued{fn: fn, site: pos, probe: c.inst.probing}
+			if c.inst.probing != nil { // checking a constraint: every method (see constraints.go)
+				g.mod.File.Funcs = append(g.mod.File.Funcs, fn)
+				c.inst.genQueue = append(c.inst.genQueue, q)
+				continue
+			}
+			// The body is checked (and the method generated) only when it is used (see useMethods): a method that the
+			// type arguments do not allow (sortedKeys of a map whose keys have no order) is no error until it is called.
+			if c.inst.pending == nil {
+				c.inst.pending = map[*ast.FuncDecl]pendingMethod{}
+			}
+			c.inst.pending[fn] = pendingMethod{q, g.mod, si}
+			c.inst.pendingOrder = append(c.inst.pendingOrder, fn)
 		}
 	})
 	return si.Type
@@ -270,7 +282,7 @@ func (c *checker) instFunc(pos diag.Pos, g *genFunc, args []*types.Type) *ast.Fu
 		c.declareSignature(fn)
 	})
 	g.mod.File.Funcs = append(g.mod.File.Funcs, fn)
-	c.inst.genQueue = append(c.inst.genQueue, genQueued{fn, pos, c.inst.probing})
+	c.inst.genQueue = append(c.inst.genQueue, genQueued{fn: fn, site: pos, probe: c.inst.probing})
 	return fn
 }
 
@@ -297,6 +309,9 @@ func (c *checker) checkInstance(q genQueued) {
 		in = in[:57] + "..."
 	}
 	errCtx := fmt.Sprintf(" (in %s, used at %s)", in, q.site)
+	if q.caller != nil && q.caller.Display() != "" {
+		errCtx = fmt.Sprintf(" (in %s, called in %s at %s)", in, q.caller.Display(), q.caller.NamePos)
+	}
 	if q.probe != nil {
 		errCtx = fmt.Sprintf(" (in %s: %s)", in, q.probe.why)
 	}
@@ -497,4 +512,72 @@ func (c *checker) unify(pos diag.Pos, tr *ast.TypeRef, t *types.Type, isParam ma
 			}
 		}
 	}
+}
+
+// pendingMethod: a method of an instance of a generic struct whose body has not been checked yet.
+type pendingMethod struct {
+	q   genQueued
+	mod *ast.Module
+	si  *types.StructInfo
+}
+
+// useMethods queues the bodies of the pending methods that are used: called by a function that has been checked (or by
+// a constant), or needed for an interface that the instance implements (a call through the interface may reach it).
+// It reports whether it queued any; their bodies can use more methods, so the caller repeats until none is left.
+func (c *checker) useMethods(mods []*ast.Module) bool {
+	if len(c.inst.pending) == 0 {
+		return false
+	}
+	used := map[*ast.FuncDecl]*ast.FuncDecl{} // a used method and a function that calls it
+	var mark func(fns []*ast.FuncDecl)
+	mark = func(fns []*ast.FuncDecl) {
+		for _, fn := range fns {
+			for _, callee := range fn.Calls {
+				if used[callee] == nil {
+					used[callee] = fn
+				}
+			}
+			for _, d := range fn.Consts {
+				if d.InitFn != nil {
+					mark([]*ast.FuncDecl{d.InitFn})
+				}
+			}
+		}
+	}
+	var ifaces []*types.IfaceInfo
+	for _, m := range append(append([]*ast.Module{}, mods...), c.inst.mods...) {
+		mark(m.File.Funcs)
+		for _, d := range m.File.Consts {
+			if d.InitFn != nil {
+				mark([]*ast.FuncDecl{d.InitFn})
+			}
+		}
+		if sc, ok := m.Scope.(*modScope); ok {
+			for _, i := range sc.ifaces {
+				ifaces = append(ifaces, i)
+			}
+		}
+	}
+	queued := false
+	left := c.inst.pendingOrder[:0]
+	for _, fn := range c.inst.pendingOrder { // (in the order they were made: the same program every time)
+		p := c.inst.pending[fn]
+		p.q.caller = used[fn]
+		need := used[fn] != nil
+		for _, i := range ifaces {
+			if !need && i.Method(fn.Name) != nil && c.implements(p.si, i) == "" {
+				need = true
+			}
+		}
+		if need {
+			delete(c.inst.pending, fn)
+			p.mod.File.Funcs = append(p.mod.File.Funcs, fn)
+			c.inst.genQueue = append(c.inst.genQueue, p.q)
+			queued = true
+		} else {
+			left = append(left, fn)
+		}
+	}
+	c.inst.pendingOrder = left
+	return queued
 }

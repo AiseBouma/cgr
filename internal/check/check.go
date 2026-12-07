@@ -219,6 +219,9 @@ func checkWith(mods []*ast.Module, library bool, info *Info) (all []*ast.Module,
 	for i := 0; ; {
 		c.checkInstances()
 		if i == len(c.inst.mods) {
+			if c.useMethods(mods) { // methods of generic structs that the code checked so far uses
+				continue
+			}
 			break
 		}
 		for ; i < len(c.inst.mods); i++ {
