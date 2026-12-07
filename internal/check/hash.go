@@ -3,9 +3,9 @@ package check
 // ---------- map keys and set elements: hashing ----------
 //
 // A map key (or a set element) needs a hash, a test for the same key and a copy that the map keeps (so that changing
-// the original afterwards does not change the key in the map). For the simple keys (numbers, bool, char, string, and
-// structs of those) the map template gets that code inline (hashBody, structKeyCode in maps.go): the fast path. For
-// every other key the template calls hashOf(k), k == k2 and k.clone():
+// the original afterwards does not change the key in the map). Map<K, V> and Set<K> (std/templates/collections.cgr)
+// use hashOf(k), k == k2 and keyCopy(k); for the simple keys (numbers, bool, char, string, and structs of those)
+// these are short functions that the C compiler inlines:
 //
 //   - arrays, Options, tuples, enums and structs whose contents can be keys: hashOf and == are derived from the
 //     contents (as == itself, see derive.go);
@@ -80,17 +80,6 @@ func (c *checker) keyWhyIn(t *types.Type, seen []*types.Type) string {
 		return in.NoKey
 	}
 	return "no"
-}
-
-// simpleKey: does t use the inline code of the map template (a number, bool, char or string, or a struct of those
-// without methods hash and equals)?
-func (c *checker) simpleKey(t *types.Type) bool {
-	if t.Kind == types.Struct {
-		if h, e := c.ownKeyMethods(t); h != nil || e != nil {
-			return false
-		}
-	}
-	return simpleFields(t)
 }
 
 // simpleFields: is t a number, bool, char or string, or a struct (or enum) of those? Then a copy of its fields is a
@@ -228,28 +217,6 @@ func (c *checker) keyHint(t *types.Type, what string) string {
 		return ""
 	}
 	return " (" + what + " that is a struct, enum or tuple must consist of values that can be keys, or have the methods hash() int and equals(o T) bool)"
-}
-
-// keyCode fills in hashKey, sameKey and copyKey of the map or set template src for key type k: inline for a simple
-// key, otherwise hashOf, == and clone.
-func (c *checker) keyCode(src string, k *types.Type) string {
-	hash, same, cp := "\treturn hashOf(k)\n", "\treturn a == b\n", "\treturn k.clone()\n"
-	if h, e := c.ownKeyMethods(k); h != nil && e != nil { // its own methods, directly
-		hash, same = "\treturn k.hash()\n", "\treturn a.equals(b)\n"
-		if simpleFields(k) { // (a copy of the fields is enough)
-			_, cp = structKeyCode(k)
-		}
-	}
-	switch {
-	case k.Kind == types.Struct && c.simpleKey(k):
-		hash = hashBody(k)
-		same, cp = structKeyCode(k)
-	case c.simpleKey(k):
-		hash, cp = hashBody(k), "\treturn k\n"
-	}
-	src = strings.Replace(src, "\t// HASH\n", hash, 1)
-	src = strings.Replace(src, "\t// SAME\n", same, 1)
-	return strings.Replace(src, "\t// COPY\n", cp, 1)
 }
 
 // collections gives the module with the generic structs Map<K, V> and Set<K> (made the first time): map<K, V> and

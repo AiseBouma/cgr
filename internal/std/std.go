@@ -16,12 +16,6 @@ import (
 //go:embed lib
 var lib embed.FS
 
-//go:embed templates/map.cgr
-var mapTemplate string
-
-//go:embed templates/set.cgr
-var setTemplate string
-
 //go:embed templates/collections.cgr
 var collectionsTemplate string
 
@@ -34,13 +28,6 @@ var sortTemplate string
 
 // SortTemplate returns the template for a.sort(...) (see templates/sort.cgr).
 func SortTemplate() string { return sortTemplate }
-
-// MapTemplate returns the template for map<K, V> (see templates/map.cgr). The line "\t// HASH" marks the place of
-// the hash function, which depends on the key type.
-func MapTemplate() string { return mapTemplate }
-
-// SetTemplate returns the template for set<T> (see templates/set.cgr), with the same marks as MapTemplate.
-func SetTemplate() string { return setTemplate }
 
 // Read returns the source code of the module with this import path, or false if it does not exist.
 func Read(path string) ([]byte, bool) { return ReadWith(path, nil) }

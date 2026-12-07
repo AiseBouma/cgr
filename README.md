@@ -822,9 +822,10 @@ for name, y := range age {           // in insertion order
   `m[k] += v` reads the old value (a panic if `k` is missing) and writes the new one; `m` and `k` are evaluated only once.
 * **The map may change during `range`**: the loop goes over the keys of the start; a key that has been deleted in the meantime
   is skipped, a new one is not visited, and a changed value is seen.
-* **How it works**: for every combination of `K` and `V` the compiler makes a struct from a template that is written in cgr itself
-  (`internal/std/templates/map.cgr`): keys and values are in arrays in insertion order, with a hash table (open addressing)
-  next to them. Memory management, workers and the checks therefore work without anything special. Adding, looking up and deleting cost
+* **How it works**: `map<K, V>` is the generic struct `Map<K, V>`, written in cgr itself with ordinary methods
+  (`internal/std/templates/collections.cgr`); the compiler makes an instance per `K` and `V`, as for any generic struct.
+  Keys and values are in arrays in insertion order, with a hash table (open addressing) next to them; a key is hashed
+  with `hashOf`, compared with `==` and kept as a copy, which for simple keys are short functions the C compiler inlines. Memory management, workers and the checks therefore work without anything special. Adding, looking up and deleting cost
   O(1) on average; adding and looking up 2 million int keys and deleting half of them, plus 300 000 string keys, takes about as
   long as in Go (0.5 s).
 * `map` is a reserved name. You cannot define your own methods on a map. `println(m)` shows `map[a:1 b:2]`.
@@ -855,7 +856,7 @@ words := []string{"b", "a", "b"}.toSet() // set[b a]
 | `for x := range s` | the elements, in insertion order |
 
 * **Elements** are what a map key can be, structs by content (the set keeps a copy).
-* It is the map template without values: `internal/std/templates/set.cgr`. Adding, looking up and deleting cost O(1) on
+* It is the map without values: the generic struct `Set<K>` in `internal/std/templates/collections.cgr`. Adding, looking up and deleting cost O(1) on
   average; the order is the insertion order, as with maps.
 * `s[x]` is not possible (use `s.has(x)`). `println(s)` shows `set[1 2 3]`; JSON writes a set as an array.
 * `set` is a reserved name (a method may still be called `set`, as `m.set(k, v)`).
@@ -3277,7 +3278,7 @@ internal/load/        finding and loading modules
 internal/lsp/         the language server (cgrc -lsp): errors while you type, hover, definition, references, rename, completion, outline, formatting, test lenses
 internal/format/      the formatter (cgrc fmt)
 cmd/cgrc/tools.go     cgrc test and cgrc fmt
-internal/std/         the standard library: lib/*.cgr (modules), templates/ (map and sort in cgr), lang/*.txt (message tables)
+internal/std/         the standard library: lib/*.cgr (modules), templates/ (map, set and sort in cgr), lang/*.txt (message tables)
 bench/                benchmark templates (a, b, d, t), runner and ab.sh (alternating A/B comparison of two compiler versions)
 bench/vsgo/           comparison with Go (the same algorithms in both languages)
 tests/                fuzz test of the runtime (in C) and the ThreadSanitizer program

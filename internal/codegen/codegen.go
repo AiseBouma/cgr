@@ -657,7 +657,7 @@ func unitOf(m *ast.Module) string {
 }
 
 // templateNames are the templates the checker makes modules from (std/<name>.cgr in messages; see check.instantiate).
-var templateNames = []string{"bindall", "embedded", "equal", "hashof", "jsoncodec", "keycopy", "map", "natural", "resultops", "set", "show",
+var templateNames = []string{"bindall", "embedded", "equal", "hashof", "jsoncodec", "keycopy", "map", "natural", "resultops", "show",
 	"sort", "sqliteparams", "tuple"}
 
 // stdFiles: the file names of the standard library and its templates, sorted.

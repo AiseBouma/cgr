@@ -7,22 +7,19 @@ import (
 	"io"
 	"os"
 	"sort"
-	"strings"
 
 	"cgr/internal/ast"
 	"cgr/internal/diag"
 	"cgr/internal/lexer"
 	"cgr/internal/parser"
-	"cgr/internal/std"
 	"cgr/internal/types"
 )
 
 // ---------- map<K, V> ----------
 //
-// A map type is made from the template std/templates/map.cgr: one module per combination of K and V (Map is
-// true there), with K and V as names (aliases) for the types. map<K, V> is then the struct Map of that module: an
-// ordinary heap object, so memory management, the analysis of impure functions and copying to workers need nothing
-// special for it. m[k] and m[k] = v become calls of the (private) methods at and set (Index.MapAt/MapSet);
+// A map type is an instance of the generic struct Map<K, V> of std/templates/collections.cgr (that module has Map
+// true, so it may use the fields of maps and sets): an ordinary heap object, so memory management, the analysis of
+// impure functions and copying to workers need nothing special for it. m[k] and m[k] = v become calls of the (private) methods at and set (Index.MapAt/MapSet);
 // for k, v := range m is lowered by rangeMap into a loop over m.keys().
 
 // instances keeps track of the map modules; shared by all copies of the checker (see topConst).
@@ -56,7 +53,7 @@ type instances struct {
 	inner    map[string]int                    // the functions made inside a function, per function (see innerName)
 }
 
-// mapType returns map<k, v>, and creates its module the first time.
+// mapType returns map<k, v>: the instance of Map<K, V> of std/templates/collections.cgr.
 func (c *checker) mapType(pos diag.Pos, k, v *types.Type) *types.Type {
 	switch why, isStruct := c.keyWhy(k); {
 	case why == "":
@@ -71,24 +68,14 @@ func (c *checker) mapType(pos diag.Pos, k, v *types.Type) *types.Type {
 	if si := c.inst.byTypes[[2]*types.Type{k, v}]; si != nil {
 		return si.Type
 	}
-	if os.Getenv("CGR_OLDMAPS") == "" { // the generic struct Map<K, V>
-		si := c.instStruct(pos, scopeOf(c.collections()).genStructs["Map"], []*types.Type{k, v}).Struct
-		si.MapKey, si.MapVal = k, v
-		si.Shown = si.Type.String()
-		c.inst.byTypes[[2]*types.Type{k, v}] = si
-		return si.Type
-	}
-	src := c.keyCode(std.MapTemplate(), k)
-	var si *types.StructInfo
-	c.instantiate("map", src, map[string]*types.Type{"K": k, "V": v}, true, func() {
-		si = c.structs["Map"]
-		si.MapKey, si.MapVal = k, v
-		c.inst.byTypes[[2]*types.Type{k, v}] = si
-	})
+	si := c.instStruct(pos, scopeOf(c.collections()).genStructs["Map"], []*types.Type{k, v}).Struct
+	si.MapKey, si.MapVal = k, v
+	si.Shown = si.Type.String()
+	c.inst.byTypes[[2]*types.Type{k, v}] = si
 	return si.Type
 }
 
-// setType returns set<t>, and creates its module (from std/templates/set.cgr) the first time. The elements are
+// setType returns set<t>: the instance of Set<K> of std/templates/collections.cgr. The elements are
 // what a map key can be.
 func (c *checker) setType(pos diag.Pos, t *types.Type) *types.Type {
 	switch why, isStruct := c.keyWhy(t); {
@@ -104,20 +91,10 @@ func (c *checker) setType(pos diag.Pos, t *types.Type) *types.Type {
 	if si := c.inst.sets[t]; si != nil {
 		return si.Type
 	}
-	if os.Getenv("CGR_OLDMAPS") == "" { // the generic struct Set<K>
-		si := c.instStruct(pos, scopeOf(c.collections()).genStructs["Set"], []*types.Type{t}).Struct
-		si.SetElem = t
-		si.Shown = si.Type.String()
-		c.inst.sets[t] = si
-		return si.Type
-	}
-	src := c.keyCode(std.SetTemplate(), t)
-	var si *types.StructInfo
-	c.instantiate("set", src, map[string]*types.Type{"K": t}, true, func() {
-		si = c.structs["Set"]
-		si.SetElem = t
-		c.inst.sets[t] = si
-	})
+	si := c.instStruct(pos, scopeOf(c.collections()).genStructs["Set"], []*types.Type{t}).Struct
+	si.SetElem = t
+	si.Shown = si.Type.String()
+	c.inst.sets[t] = si
 	return si.Type
 }
 
@@ -194,33 +171,6 @@ func instanceTag(name, src string, aliases map[string]*types.Type) string {
 	return "i_" + ast.CTag(name) + "_" + hex.EncodeToString(h.Sum(nil))[:10]
 }
 
-// hashBody is the body of hashKey(k K) int in the template, for key type k.
-func hashBody(k *types.Type) string {
-	if k.Kind == types.Struct { // a combination of the hashes of all fields
-		var b strings.Builder
-		b.WriteString("\th := 17\n")
-		for _, l := range keyLeaves(k, "k") {
-			switch l.t.Kind {
-			case types.String:
-				fmt.Fprintf(&b, "\tfor _, c := range %s {\n\t\th = (h ^ int(c)) * 1099511628211\n\t}\n\th = h * 31 + 7\n", l.path)
-			case types.Bool:
-				fmt.Fprintf(&b, "\th = h * 31\n\tif %s {\n\t\th += 1\n\t}\n", l.path)
-			default:
-				fmt.Fprintf(&b, "\th = (h ^ mix(int(%s))) * 1099511628211\n", l.path)
-			}
-		}
-		b.WriteString("\treturn mix(h)\n")
-		return b.String()
-	}
-	switch k.Kind {
-	case types.String: // FNV-1a over the characters
-		return "\th := -3750763034362895579\n\tfor _, c := range k {\n\t\th = (h ^ int(c)) * 1099511628211\n\t}\n\treturn mix(h)\n"
-	case types.Bool:
-		return "\tif k {\n\t\treturn 1\n\t}\n\treturn 2\n"
-	}
-	return "\treturn mix(int(k))\n"
-}
-
 // rangeMap lowers `for k, v := range m { body }` into a loop over a copy of the keys (in insertion order):
 //
 //	{
@@ -280,46 +230,4 @@ func (c *checker) rangeMap(s *ast.RangeFor, rx *ast.VarDecl) {
 	c.stmt(loop)
 	c.pop()
 	s.Lowered = &ast.Block{StmtBase: sb(), Stmts: []ast.Stmt{rx, rk, rn, loop}}
-}
-
-type keyLeaf struct {
-	path string
-	t    *types.Type
-}
-
-// keyLeaves: the simple fields of a struct key, as paths (k.pos.x).
-func keyLeaves(t *types.Type, path string) []keyLeaf {
-	if t.Kind != types.Struct {
-		return []keyLeaf{{path, t}}
-	}
-	var out []keyLeaf
-	for _, f := range t.Struct.Fields {
-		out = append(out, keyLeaves(f.Type, path+"."+f.Name)...)
-	}
-	return out
-}
-
-// structKeyCode: the bodies of sameKey (all fields equal) and copyKey (a new struct with the same fields) for a
-// struct key.
-func structKeyCode(k *types.Type) (same, cp string) {
-	var conds []string
-	for _, l := range keyLeaves(k, "") {
-		conds = append(conds, "a"+l.path+" == b"+l.path)
-	}
-	if len(conds) == 0 {
-		conds = []string{"true"}
-	}
-	var lit func(t *types.Type, path string) string
-	lit = func(t *types.Type, path string) string {
-		var fs []string
-		for _, f := range t.Struct.Fields {
-			v := path + "." + f.Name
-			if f.Type.Kind == types.Struct {
-				v = lit(f.Type, v)
-			}
-			fs = append(fs, f.Name+": "+v)
-		}
-		return "{" + strings.Join(fs, ", ") + "}"
-	}
-	return "\treturn " + strings.Join(conds, " && ") + "\n", "\treturn K" + lit(k, "k") + "\n"
 }
