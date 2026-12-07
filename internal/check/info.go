@@ -341,14 +341,8 @@ func (c *checker) members(t *types.Type) []Member {
 			}
 			ms = append(ms, Member{Name: name, Kind: "method", Detail: funcDetail(fn)})
 		}
-		if t.IsMap() {
-			add("sortedKeys")
-			add("sort")
+		if t.IsMap() { // (sortedKeys and sort are methods of Map; sortByValue is two private ones, see sortWith)
 			add("sortByValue")
-		}
-		if t.IsSet() {
-			add("sorted")
-			add("sort")
 		}
 		for _, n := range []string{"copy", "clone"} {
 			if c.builtinCopy(t, n) && (n == "copy" && t.Info().NoCopy == "" || n == "clone" && c.notSendable(t) == "") {

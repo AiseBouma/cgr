@@ -246,7 +246,9 @@ func (c *checker) instStruct(pos diag.Pos, g *genStruct, args []*types.Type) *ty
 			c.declareMethod(fn)
 			c.declareSignature(fn)
 			q := genQueued{fn: fn, site: pos, probe: c.inst.probing}
-			if c.inst.probing != nil { // checking a constraint: every method (see constraints.go)
+			if g.mod.Map { // a method of map or set: also while checking a constraint, only when it is used
+				q.probe = nil
+			} else if c.inst.probing != nil { // checking a constraint: every method (see constraints.go)
 				g.mod.File.Funcs = append(g.mod.File.Funcs, fn)
 				c.inst.genQueue = append(c.inst.genQueue, q)
 				continue
