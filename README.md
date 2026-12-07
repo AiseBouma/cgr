@@ -105,7 +105,7 @@ in VS Code (F5) builds the program with `cgrc -g` and runs it under gdb, through
 breakpoints (also with conditions in cgr), stepping that skips the runtime, panics as exceptions, the call stack with
 cgr names and variables as cgr values (`Point{x: 3, name: "ann"}`, `Some(5)`, `{"one": 1}`). Run Without Debugging
 (Ctrl+F5) needs no gdb: it builds the program next to its source and runs it in the terminal. Install the
-extension with `code --install-extension cgr-0.4.12.vsix` and put `cgrc` in your `PATH` (or set `cgr.compilerPath`); see
+extension with `code --install-extension cgr-0.4.13.vsix` and put `cgrc` in your `PATH` (or set `cgr.compilerPath`); see
 `editors/vscode/README.md`.
 
 **Windows.** cgr also runs on Windows (64-bit): `cgrc.exe` (`GOOS=windows go build -o cgrc.exe ./cmd/cgrc`) uses the
@@ -331,6 +331,24 @@ func read(name string) Result<int, string> {
   `main` is done do not run their defers anymore (as in Go).
 * In memory a deferred call is a record with the arguments on a defer stack per coroutine. Heap arguments in those
   records are roots: they live until the call happens, even if the block in which `defer` appeared is already closed.
+
+### Primitives: structs that are values
+
+```cgr
+type Point primitive {
+	x, y int
+}
+```
+
+* A primitive is stored inline, as a C struct: in variables, fields, array elements and maps, passed and returned by
+  value. No allocation, no header, no memory management; `b := a` is a copy, `==` compares the fields (a generated
+  `_eq` function in C). Fields: numbers, `bool`, `char` and other primitives.
+* `p.x = v` changes the primitive in a variable, a field or an array element (`a[i].x = v` writes in the array); in a
+  map value or a function result that would change a copy and is an error. A variable whose field is assigned in a
+  closure is moved into a cell, as for any assigned captured variable.
+* Methods, operators, `toString`, `equals`/`hash`, map keys, JSON, `println`, workers and links work as for structs;
+  interface values, `sameObject`, `copy`/`clone` and type parameters do not. `grid.Point` is a primitive: a BFS over
+  a 1000x1000 grid went from 245 ms to 63 ms, `g.get(grid.pt(x, y))` from 28 to 3 ns.
 
 ### Operators through methods
 
