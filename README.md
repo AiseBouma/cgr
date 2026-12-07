@@ -508,6 +508,12 @@ var m map<string, Stack<int>>
   (`Pair<int, string>{...}`), except for `{...}` without a type, which takes the type from its place.
 * **Methods** of a generic struct name the type parameters in the receiver: `func (s Stack<T>) push(x T)`. A method
   has no type parameters of its own.
+* **A method is checked when it is used.** The body of a method of an instance is checked (and compiled) only when
+  the program calls it, so a generic struct can have methods that only some type arguments allow:
+  `func (b Box<T>) total() T` with `s = s + x` is fine for `Box<P>` as long as `total` is not called on it; a call
+  gives the error, with the call: `operator + cannot be applied to P and P (in Box<P>.total, called at main.cgr:19:11)`.
+  Maps and sets use this too: `m.sortedKeys()` and `s.sorted()` need keys with an order only when they are called.
+  (With a constraint whose types are known, every method is still checked for each of those types.)
 * **How it works**: for every combination of type arguments the compiler makes a copy (an *instance*) of the struct or
   function, in the module where it is declared, and checks it with the types filled in. `Stack<int>` and
   `Stack<string>` are then two ordinary, unrelated types; an instance can be used everywhere: in arrays and maps, in an
