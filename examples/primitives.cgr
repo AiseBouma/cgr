@@ -1,0 +1,53 @@
+// Primitives: small structs that are values, like an int. A primitive is stored where it is used (a variable, a field,
+// an array element) instead of as an object on the heap, so making one costs nothing, and b := a is a copy.
+
+type Vec primitive {
+	x, y float
+}
+
+type Cell primitive {
+	r, c int
+}
+
+type Particle primitive {
+	pos, vel Vec
+	alive    bool
+}
+
+func (a Vec) add(b Vec) Vec { // operators through methods work for primitives too
+	return Vec{x: a.x + b.x, y: a.y + b.y}
+}
+
+func (a Vec) mul(k float) Vec {
+	return Vec{x: a.x * k, y: a.y * k}
+}
+
+func main() {
+	a := Vec{x: 1, y: 2}
+	b := a // a copy
+	b.x = 10
+	println(a, b, a == Vec{x: 1, y: 2})
+
+	// an array of 100000 particles is one block of memory, without an object per particle
+	ps := []Particle{}
+	for i := 0; i < 100000; i++ {
+		ps.append(Particle{pos: Vec{x: float(i)}, vel: Vec{x: 1, y: 0.5}, alive: i % 3 != 0})
+	}
+	for step := 0; step < 10; step++ {
+		for i := 0; i < ps.len(); i++ {
+			if ps[i].alive {
+				ps[i].pos = ps[i].pos + ps[i].vel * 0.1 // changes the element in the array
+			}
+		}
+	}
+	sum := Vec{}
+	for _, p := range ps {
+		sum = sum + p.pos
+	}
+	println(sum.x, sum.y)
+
+	// as map keys and set elements: by their fields (here ints: a float cannot be a key)
+	grid := map<Cell, string>{}
+	grid[Cell{r: 0, c: 0}] = "origin"
+	println(grid[Cell{}], grid.has(Cell{r: 1}))
+}

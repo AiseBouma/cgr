@@ -825,3 +825,135 @@ func main() {
 	v := Vec{}
 	println(v + 1)
 }
+=== primitive as an interface value
+--- main.cgr:18:16: Point is a primitive, a value: it cannot be an interface value (an interface refers to an object; make Point a struct)
+type Point primitive {
+	x, y int
+}
+
+type Shape interface {
+	area() int
+}
+
+func (p Point) area() int {
+	return 1
+}
+
+func f() Point {
+	return Point{}
+}
+
+func main() {
+	var s Shape = Point{}
+}
+=== primitive and sameObject
+--- main.cgr:19:20: sameObject compares two structs, arrays, maps, sets, channels, functions or interface values of the same type, not Point and Point
+type Point primitive {
+	x, y int
+}
+
+type Shape interface {
+	area() int
+}
+
+func (p Point) area() int {
+	return 1
+}
+
+func f() Point {
+	return Point{}
+}
+
+func main() {
+	p := Point{}
+	println(sameObject(p, p))
+}
+=== primitive clone
+--- main.cgr:19:8: Point is a primitive, a value: b := a already is a copy
+type Point primitive {
+	x, y int
+}
+
+type Shape interface {
+	area() int
+}
+
+func (p Point) area() int {
+	return 1
+}
+
+func f() Point {
+	return Point{}
+}
+
+func main() {
+	p := Point{}
+	q := p.clone()
+}
+=== primitive field of a call result
+--- main.cgr:18:5: Point is a primitive, a value: this changes a copy that is thrown away; assign a new Point instead
+type Point primitive {
+	x, y int
+}
+
+type Shape interface {
+	area() int
+}
+
+func (p Point) area() int {
+	return 1
+}
+
+func f() Point {
+	return Point{}
+}
+
+func main() {
+	f().x = 1
+}
+=== primitive field of a map value
+--- main.cgr:19:6: Point is a primitive, a value: this changes a copy that is thrown away; assign a new Point instead
+type Point primitive {
+	x, y int
+}
+
+type Shape interface {
+	area() int
+}
+
+func (p Point) area() int {
+	return 1
+}
+
+func f() Point {
+	return Point{}
+}
+
+func main() {
+	m := map<int, Point>{}
+	m[1].x = 2
+}
+=== primitive with a string field
+--- main.cgr:2:2: field 's' of primitive P is a string: a primitive has fields of type int, uint, byte, float, bool, char or another primitive
+type P primitive {
+	s string
+}
+
+func main() {
+}
+=== primitive that contains itself
+--- main.cgr:1:1: primitive P contains itself (through field 'q'): a primitive is stored inline, so it cannot; make it a struct
+type P primitive {
+	q P
+}
+
+func main() {
+}
+=== generic primitive
+--- main.cgr:1:11: a primitive has no type parameters
+type P<T> primitive {
+	x T
+}
+
+func main() {
+}

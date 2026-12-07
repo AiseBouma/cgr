@@ -10,12 +10,12 @@
 // x runs from left to right (0 .. width-1), y from top to bottom (0 .. height-1); up is y - 1. Points compare by
 // content (p == q), also as map keys and set elements.
 //
-// A Point is a struct, so every new Point is an object on the heap. In a hot loop the methods with x and y
-// (insideXY, getXY, setXY) avoid making Points: g.getXY(x, y) instead of g.get(grid.pt(x, y)).
+// A Point is a primitive: a value like an int, so making one costs nothing (no object on the heap), and q := p is a
+// copy. getXY, setXY and insideXY do the same as get, set and inside with x and y.
 import "strings"
 
-// Point is a position (or a direction) on a grid.
-type Point struct {
+// Point is a position (or a direction) on a grid: a primitive (a value, see the top of this module).
+type Point primitive {
 	x, y int
 }
 

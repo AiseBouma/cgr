@@ -1,0 +1,118 @@
+// Primitives: structs that are values (type P primitive { ... }), stored inline like an int.
+
+import "json"
+
+type Point primitive {
+	x, y int
+}
+
+type Box primitive {
+	min, max Point
+	filled   bool
+	weight   float
+	mark     char
+}
+
+type Shape struct {
+	at      Point
+	corners []Point
+	where   Option<Point>
+}
+
+func (p Point) add(q Point) Point {
+	return Point{x: p.x + q.x, y: p.y + q.y}
+}
+
+func (p Point) moved() Point {
+	p.x++ // (the receiver is a copy)
+	return p
+}
+
+func area(b Box) int {
+	return (b.max.x - b.min.x) * (b.max.y - b.min.y)
+}
+
+func testCopies(t testing.T) {
+	a := Point{x: 1, y: 2}
+	b := a
+	b.x = 10
+	if a.x != 1 || b.x != 10 {
+		t.error("b := a copies")
+	}
+	m := a.moved()
+	if a.x != 1 || m.x != 2 {
+		t.error("a method gets a copy")
+	}
+	var z Point
+	if z != Point{} || z.x != 0 {
+		t.error("the default value is all zeros")
+	}
+	bx := Box{max: Point{x: 3, y: 4}}
+	bx.min.x = 1
+	bx.max.y += 1
+	if area(bx) != 10 || bx.filled || bx.mark != char(0) {
+		t.errorf("nested primitives: %v", bx)
+	}
+}
+
+func testInObjects(t testing.T) {
+	s := Shape{at: Point{x: 5}}
+	s.at.y = 7
+	s.corners.append(s.at)
+	s.corners[0].x = 9
+	s.corners[3].y = 1 // (writing past the end extends the array, with zeros)
+	if s.at != Point{x: 5, y: 7} || s.corners[0] != Point{x: 9, y: 7} || s.corners.len() != 4 || s.corners[3].y != 1 {
+		t.errorf("fields and elements: %v", s)
+	}
+	s.where = Some(s.at)
+	switch s.where {
+	case Some(p):
+		if p.y != 7 {
+			t.error("Option")
+		}
+	case None:
+		t.error("None")
+	}
+}
+
+func testEqualityAndKeys(t testing.T) {
+	if Point{x: 1, y: 2} != Point{x: 1, y: 2} || Point{x: 1} == Point{y: 1} {
+		t.error("== compares the fields")
+	}
+	seen := map<Point, int>{}
+	for i := 0; i < 1000; i++ {
+		seen[Point{x: i % 10, y: i % 7}] = seen.get(Point{x: i % 10, y: i % 7}).or(0) + 1
+	}
+	if seen.len() != 70 || seen[Point{x: 3, y: 3}] != 15 {
+		t.errorf("map keys: %d", seen.len())
+	}
+	s := set<Point>{}
+	s.add(Point{x: 1})
+	if !s.has(Point{x: 1}) || s.has(Point{}) {
+		t.error("set elements")
+	}
+	if []Point{Point{x: 1}}.index(Point{x: 1}) != 0 {
+		t.error("index")
+	}
+}
+
+func testClosuresAndJSON(t testing.T) {
+	p := Point{}
+	step := func() {
+		p.x += 1
+	}
+	step()
+	step()
+	if p.x != 2 {
+		t.errorf("a captured primitive is shared: %d", p.x)
+	}
+	text := json.encode(Shape{at: Point{x: 1, y: 2}, corners: {Point{x: 3}}})
+	switch json.decode<Shape>(text) {
+	case Ok(s):
+		if s.at != Point{x: 1, y: 2} || s.corners[0].x != 3 {
+			t.error("JSON round trip")
+		}
+	case Err(e):
+		t.error(e)
+	}
+}
