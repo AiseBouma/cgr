@@ -128,37 +128,26 @@ func unique<T: Key>(a []T) []T {
 
 // sortedKeys gives the keys of m sorted (m.keys() gives them in the order they were added).
 func sortedKeys<K, V>(m map<K, V>) []K {
-	k := m.keys()
-	k.sort()
-	return k
+	return m.sortedKeys()
 }
 
 // sortMap puts the entries of m in the order of their keys (as sortedKeys): range, keys and values follow it. A key
 // added later goes at the end, as always. m.sort() is sortMap(m). It gives m back.
 func sortMap<K, V>(m map<K, V>) map<K, V> {
-	reorderMap(m, sortedKeys(m))
-	return m
+	return m.sort()
 }
 
 // sortMapBy puts the entries of m in the order of their keys that less(a, b) gives (a before b when less(a, b));
 // keys that are equal to less keep the order they had (a stable sort). m.sort(less) is sortMapBy(m, less).
 func sortMapBy<K, V>(m map<K, V>, less func(K, K) bool) map<K, V> {
-	k := m.keys()
-	k.sort(less, true)
-	reorderMap(m, k)
-	return m
+	return m.sort(less)
 }
 
 // sortMapByValue puts the entries of m in the order of their values that less(a, b) gives; entries with equal values
 // keep the order they had (a stable sort). m.sortByValue(less) is sortMapByValue(m, less); m.sortByValue() is
 // sortMapByValue with the natural order of the values (as a.sort()).
 func sortMapByValue<K, V>(m map<K, V>, less func(V, V) bool) map<K, V> {
-	k := m.keys()
-	k.sort(func(a, b K) bool {
-		return less(m[a], m[b])
-	}, true)
-	reorderMap(m, k)
-	return m
+	return m.sortByValue(less)
 }
 
 // toSet gives a new set with the elements of a (each once, in the order they first occur). a.toSet() is toSet(a).
@@ -171,38 +160,17 @@ func toSet<T: Key>(a []T) set<T> {
 // sortedSet gives the elements of s sorted (s.values() gives them in the order they were added). s.sorted() is
 // sortedSet(s).
 func sortedSet<T>(s set<T>) []T {
-	v := s.values()
-	v.sort()
-	return v
+	return s.sorted()
 }
 
 // sortSet puts the elements of s in their natural order: range and values follow it. An element added later goes at
 // the end, as always. s.sort() is sortSet(s). It gives s back.
 func sortSet<T>(s set<T>) set<T> {
-	v := sortedSet(s)
-	s.clear()
-	s.addAll(v)
-	return s
+	return s.sort()
 }
 
 // sortSetBy puts the elements of s in the order that less(a, b) gives (a before b when less(a, b)); elements that
 // are equal to less keep the order they had (a stable sort). s.sort(less) is sortSetBy(s, less).
 func sortSetBy<T>(s set<T>, less func(T, T) bool) set<T> {
-	v := s.values()
-	v.sort(less, true)
-	s.clear()
-	s.addAll(v)
-	return s
-}
-
-// reorderMap gives m the order of keys (all keys of m, each once).
-private func reorderMap<K, V>(m map<K, V>, keys []K) {
-	var values []V
-	for _, k := range keys {
-		values.append(m[k])
-	}
-	m.clear()
-	for i, k := range keys {
-		m[k] = values[i]
-	}
+	return s.sort(less)
 }

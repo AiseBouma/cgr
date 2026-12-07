@@ -45,6 +45,7 @@ type instances struct {
 	colls        *ast.Module                       // the module with Map<K, V> and Set<K> (see collections)
 	pending      map[*ast.FuncDecl]pendingMethod   // methods of instances of generic structs not checked yet (see useMethods)
 	pendingOrder []*ast.FuncDecl                   // the same, in the order they were made
+	usedAt       map[*ast.FuncDecl]methodUse       // where such a method is first called (for messages)
 	all          []*ast.Module                     // the modules of the program
 	genQueue     []genQueued                       // instances of generics whose body still has to be checked (see generics.go)
 	unions       map[*types.IfaceInfo]*unionDecl   // constraints `type Number interface { int | float }` (see constraints.go)

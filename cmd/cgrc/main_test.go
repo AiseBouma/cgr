@@ -190,7 +190,7 @@ func TestCompileErrors(t *testing.T) {
 		// the module conv is gone: its functions are in strings
 		{"func main() { println(conv.itoa(3)) }", "the module conv is no more: itoa, atoi, utoa, atou, ftoa and atof are in strings now (strings.itoa(n), strings.atoi(s))"},
 		// sorting a map
-		{"type P struct { x int }\nfunc main() { m := map<P, int>{}\nm.sort() }", "the keys of map<P, int> have no natural order: use m.sort(f) with f a func(a, b P) bool, or give P a method less(other P) bool"},
+		{"type P struct { x int }\nfunc main() { m := map<P, int>{}\nm.sort() }", "P has no natural order: pass a comparison, a.sort(f) with f a func(a, b P) bool, or give P a method less(other P) bool (in map<P, int>.sort)"},
 		{"func main() { m := map<string, int>{}\nm.sort(1, 2) }", "sort of a map takes no argument (the order of the keys) or one: a function less(a, b K) bool"},
 		{"func main() { m := map<string, int>{}\nm.sort(func(a, b int) bool { return a < b }) }", "cannot use a value of type func(int, int) bool as func(string, string) bool"},
 		{"func main() { m := map<string, int>{}\nm.sortByValue(1, 2) }", "sortByValue of a map takes no argument (the order of the values) or one: a function less(a, b V) bool"},

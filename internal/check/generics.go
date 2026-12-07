@@ -309,8 +309,18 @@ func (c *checker) checkInstance(q genQueued) {
 		in = in[:57] + "..."
 	}
 	errCtx := fmt.Sprintf(" (in %s, used at %s)", in, q.site)
-	if q.caller != nil && q.caller.Display() != "" {
-		errCtx = fmt.Sprintf(" (in %s, called in %s at %s)", in, q.caller.Display(), q.caller.NamePos)
+	var errAt diag.Pos
+	errIn := in
+	if u, ok := c.inst.usedAt[q.fn]; ok {
+		errCtx = fmt.Sprintf(" (in %s, called at %s)", in, u.pos)
+		if q.fn.Module.Map { // a method of map or set: the error belongs to the call, not to collections.cgr
+			if u.in != "" { // (called by another method of a map that the program calls)
+				errIn = u.in
+			}
+			errCtx, errAt = fmt.Sprintf(" (in %s)", errIn), u.pos
+		}
+	} else if q.caller != nil && q.caller.Display() != "" {
+		errCtx = fmt.Sprintf(" (in %s, called in %s)", in, q.caller.Display())
 	}
 	if q.probe != nil {
 		errCtx = fmt.Sprintf(" (in %s: %s)", in, q.probe.why)
@@ -322,12 +332,16 @@ func (c *checker) checkInstance(q genQueued) {
 		c.nvar = nvar
 		if r := recover(); r != nil {
 			if e, ok := r.(*diag.Error); ok && errCtx != "" { // not caught by a statement: say for which instance
-				panic(&diag.Error{Pos: e.Pos, Msg: e.Msg + errCtx})
+				pos := e.Pos
+				if errAt.Line > 0 {
+					pos = errAt
+				}
+				panic(&diag.Error{Pos: pos, Msg: e.Msg + errCtx})
 			}
 			panic(r)
 		}
 	}()
-	c.errCtx = errCtx
+	c.errCtx, c.errAt, c.errIn = errCtx, errAt, errIn
 	c.enter(q.fn.Module)
 	c.aliases = q.fn.TypeArgs
 	c.scopes, c.fn, c.loops, c.hint, c.inConst = nil, nil, 0, nil, false
@@ -580,4 +594,27 @@ func (c *checker) useMethods(mods []*ast.Module) bool {
 	}
 	c.inst.pendingOrder = left
 	return queued
+}
+
+// methodUsedAt records where a method of an instance of a generic struct that is not checked yet is first called.
+func (c *checker) methodUsedAt(fn *ast.FuncDecl, pos diag.Pos) {
+	if fn == nil || c.inst.pending[fn].q.fn == nil {
+		return
+	}
+	if c.inst.usedAt == nil {
+		c.inst.usedAt = map[*ast.FuncDecl]methodUse{}
+	}
+	if _, ok := c.inst.usedAt[fn]; !ok {
+		u := methodUse{pos: pos}
+		if c.errAt.Line > 0 { // in the body of a method of a map: the call in the program counts
+			u = methodUse{c.errAt, c.errIn}
+		}
+		c.inst.usedAt[fn] = u
+	}
+}
+
+// methodUse: where a method is first called (in: the method of a map that the program calls there, if another)
+type methodUse struct {
+	pos diag.Pos
+	in  string
 }

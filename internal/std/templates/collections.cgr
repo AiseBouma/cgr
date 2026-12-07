@@ -176,6 +176,52 @@ private func (m Map<K, V>) rebuild() {
 	}
 }
 
+// sortedKeys gives the keys sorted (keys() gives them in the order they were added). Only for keys with a natural
+// order: the body is checked when the method is used.
+func (m Map<K, V>) sortedKeys() []K {
+	k := m.keys()
+	k.sort()
+	return k
+}
+
+// sort puts the entries in the order of their keys: range, keys and values follow it. A key added later goes at the
+// end, as always. It gives m back. (m.sort(less) is sortWith.)
+func (m Map<K, V>) sort() Map<K, V> {
+	m.reorder(m.sortedKeys())
+	return m
+}
+
+// sortWith is m.sort(less): the order of the keys that less(a, b) gives (a stable sort).
+private func (m Map<K, V>) sortWith(less func(K, K) bool) Map<K, V> {
+	k := m.keys()
+	k.sort(less, true)
+	m.reorder(k)
+	return m
+}
+
+// sortByValueWith is m.sortByValue(less) (and m.sortByValue() with the natural order of the values): the order of
+// the values that less gives (a stable sort).
+private func (m Map<K, V>) sortByValueWith(less func(V, V) bool) Map<K, V> {
+	k := m.keys()
+	k.sort(func(a, b K) bool {
+		return less(m.at(a, 0), m.at(b, 0))
+	}, true)
+	m.reorder(k)
+	return m
+}
+
+// reorder gives m the order of keys (all keys of m, each once).
+private func (m Map<K, V>) reorder(keys []K) {
+	var values []V(keys.len())
+	for _, k := range keys {
+		values.append(m.at(k, 0))
+	}
+	m.clear()
+	for i, k := range keys {
+		m.set(k, values[i])
+	}
+}
+
 type Set<K> struct {
 	ks    []K
 	dead  []bool
@@ -366,6 +412,32 @@ private func (s Set<K>) rebuild() {
 	for i := 0; i < s.ks.len(); i++ {
 		s.place(i)
 	}
+}
+
+// sorted gives the elements sorted (values() gives them in the order they were added). Only for elements with a
+// natural order: the body is checked when the method is used.
+func (s Set<K>) sorted() []K {
+	v := s.values()
+	v.sort()
+	return v
+}
+
+// sort puts the elements in their natural order: range and values follow it. An element added later goes at the end,
+// as always. It gives s back. (s.sort(less) is sortWith.)
+func (s Set<K>) sort() Set<K> {
+	v := s.sorted()
+	s.clear()
+	s.addAll(v)
+	return s
+}
+
+// sortWith is s.sort(less): the order that less(a, b) gives (a stable sort).
+private func (s Set<K>) sortWith(less func(K, K) bool) Set<K> {
+	v := s.values()
+	v.sort(less, true)
+	s.clear()
+	s.addAll(v)
+	return s
 }
 
 // Written in C: panic "key not found in map" at the line of m[k].

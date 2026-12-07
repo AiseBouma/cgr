@@ -64,6 +64,8 @@ type checker struct {
 	text    *textState // the strings of the program and their translations (see translate.go)
 	errs    *diag.List // the errors found so far (shared by all copies of the checker)
 	errCtx  string     // added to an error: for which instance of a generic, and where it is used
+	errAt   diag.Pos   // if set: the place of such an error (a method of a map or set: where the program calls it)
+	errIn   string     // ... and the method the program calls there
 	library bool       // CheckLibrary: the last module needs no main
 	info    *Info      // CheckInfo: what the names are, for an editor (see info.go); nil otherwise
 }
@@ -89,7 +91,11 @@ func (c *checker) try(f func()) (ok bool) {
 			switch e := r.(type) {
 			case *diag.Error:
 				if c.errCtx != "" {
-					e = &diag.Error{Pos: e.Pos, Msg: e.Msg + c.errCtx}
+					pos := e.Pos
+					if c.errAt.Line > 0 {
+						pos = c.errAt
+					}
+					e = &diag.Error{Pos: pos, Msg: e.Msg + c.errCtx}
 				}
 				c.errs.Add(e)
 			case silent:
@@ -2336,11 +2342,8 @@ func (c *checker) methodCall(e *ast.Call, sel *ast.Selector) *types.Type {
 	if xt.Kind == types.Array && c.arrayMethod(sel.Name) != nil { // a function of slices.cgr on arrays
 		return c.sliceMethod(e, sel, xt)
 	}
-	if xt.IsMap() && mapMethods[sel.Name] {
-		return c.sliceMethod(e, sel, xt)
-	}
-	if xt.IsSet() && setMethods[sel.Name] {
-		return c.sliceMethod(e, sel, xt)
+	if xt.IsMapOrSet() && (sel.Name == "sort" && len(e.Args) > 0 || xt.IsMap() && sel.Name == "sortByValue") {
+		return c.sortWith(e, sel, xt) // (one name for two methods: with and without a function)
 	}
 	if xt.Kind == types.String || xt.Kind == types.Array || xt.IsChanLike() {
 		return c.builtinMethod(e, sel, xt)
@@ -2387,6 +2390,7 @@ func (c *checker) methodCall(e *ast.Call, sel *ast.Selector) *types.Type {
 		c.fail(sel.Pos, "type %s has no methods", xt)
 	}
 	fn := c.methods[xt.Struct][sel.Name]
+	c.methodUsedAt(fn, sel.Pos)
 	if xt.IsMap() && (fn == nil || (fn.Private && !c.mod.Map)) {
 		c.fail(sel.Pos, "%s has no method '%s' (available: len, has, get, set, delete, keys, values, clear)", xt, sel.Name)
 	}
