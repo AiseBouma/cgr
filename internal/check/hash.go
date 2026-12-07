@@ -56,7 +56,7 @@ func (c *checker) keyWhyIn(t *types.Type, seen []*types.Type) string {
 	}
 	in := t.Info()
 	switch t.Shape() {
-	case types.ShStruct, types.ShTuple, types.ShEnum, types.ShArray, types.ShOption:
+	case types.ShStruct, types.ShTuple, types.ShEnum, types.ShArray, types.ShOption, types.ShPrimitive:
 		for _, p := range c.contents(nil, t, false) {
 			if p.t.Info().Key == types.KeyValue {
 				continue
@@ -65,7 +65,7 @@ func (c *checker) keyWhyIn(t *types.Type, seen []*types.Type) string {
 				if p.t.Kind == types.Struct || p.t.Kind == types.Array || p.t.Kind == types.Option {
 					return why
 				}
-				if t.Shape() == types.ShStruct {
+				if t.Shape() == types.ShStruct || t.Shape() == types.ShPrimitive {
 					return "field '" + strings.TrimPrefix(strings.TrimSuffix(p.where, " of "+t.String()), "field ") + "' is a " + p.t.String()
 				}
 				return p.where + " is a " + p.t.String()
@@ -88,7 +88,7 @@ func simpleFields(t *types.Type) bool {
 	if t.Kind != types.Struct {
 		return t.Info().Key == types.KeyValue
 	}
-	if sh := t.Shape(); sh != types.ShStruct && sh != types.ShEnum { // (an enum: the tag and the fields of its struct)
+	if sh := t.Shape(); sh != types.ShStruct && sh != types.ShEnum && sh != types.ShPrimitive { // (an enum: the tag and the fields of its struct)
 		return false
 	}
 	for _, f := range t.Struct.Fields {
@@ -167,7 +167,7 @@ private func mix(x int) int {
 			w("if x {\n\t\treturn 1\n\t}\n\treturn 2")
 		case types.ShString: // FNV-1a over the characters
 			w("h := -3750763034362895579\n\tfor _, c := range x {\n\t\th = (h ^ int(c)) * 1099511628211\n\t}\n\treturn mix(h)")
-		case types.ShStruct, types.ShTuple:
+		case types.ShStruct, types.ShTuple, types.ShPrimitive:
 			w("h := 17")
 			for _, f := range t.Struct.Fields {
 				combine(sub(f.Type, "x."+f.Name))

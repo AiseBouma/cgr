@@ -650,9 +650,18 @@ func (p *parser) structDecl() *ast.StructDecl {
 	pos := p.expect(lexer.TYPE).Pos
 	name := p.expect(lexer.IDENT)
 	tps, cons := p.typeParams()
-	p.expect(lexer.STRUCT)
+	prim := false
+	if t := p.tok(); t.Kind == lexer.IDENT && t.Text == "primitive" { // type P primitive { x, y int }: a value
+		if tps != nil {
+			p.fail("a primitive has no type parameters")
+		}
+		p.next()
+		prim = true
+	} else {
+		p.expect(lexer.STRUCT)
+	}
 	p.expect(lexer.LBRACE)
-	d := &ast.StructDecl{Pos: pos, NamePos: name.Pos, Name: name.Text, TypeParams: tps, Constraints: cons}
+	d := &ast.StructDecl{Pos: pos, NamePos: name.Pos, Name: name.Text, TypeParams: tps, Constraints: cons, Primitive: prim}
 	for p.tok().Kind != lexer.RBRACE {
 		if p.accept(lexer.SEMI) {
 			continue

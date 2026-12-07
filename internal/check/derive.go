@@ -116,7 +116,7 @@ func (c *checker) contents(d *derivation, t *types.Type, enumFields bool) []part
 				}
 			}
 		}
-	case types.ShStruct:
+	case types.ShStruct, types.ShPrimitive:
 		for _, f := range t.Struct.Fields {
 			ps = append(ps, part{t: f.Type, where: "field " + f.Name + " of " + t.String()})
 		}
@@ -139,7 +139,7 @@ func (c *checker) contents(d *derivation, t *types.Type, enumFields bool) []part
 // with withArg, func (x T) name() ret without; nil if t has no such method (a private method does not count: the
 // derived module could not call it).
 func (c *checker) ownMethod(t *types.Type, name string, withArg bool, ret *types.Type) *ast.FuncDecl {
-	if sh := t.Shape(); sh != types.ShStruct && sh != types.ShEnum { // (maps and sets have methods of the template)
+	if sh := t.Shape(); sh != types.ShStruct && sh != types.ShEnum && sh != types.ShPrimitive { // (maps and sets have methods of the template)
 		return nil
 	}
 	fn := c.methods[t.Struct][name]

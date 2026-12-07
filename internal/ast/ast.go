@@ -579,6 +579,9 @@ type StructDecl struct {
 	Enum []*EnumVariant
 	// Handle: a handle type of an extern block (no fields of its own; see Handle).
 	Handle *Handle
+	// Primitive: `type P primitive { x, y int }`: a value like an int (no heap object), with fields of the number
+	// types, bool, char and other primitives.
+	Primitive bool
 }
 
 // EnumVariant is one variant of an enum: Circle(r float).

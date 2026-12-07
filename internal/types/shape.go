@@ -31,6 +31,7 @@ const (
 	ShEnum
 	ShHandle
 	ShStruct
+	ShPrimitive // a struct that is a value (type P primitive {...})
 	NumShapes
 )
 
@@ -74,6 +75,8 @@ func (t *Type) Shape() Shape {
 			return ShEnum
 		case s.Handle != nil:
 			return ShHandle
+		case s.Primitive:
+			return ShPrimitive
 		}
 		return ShStruct
 	}
@@ -147,6 +150,8 @@ var Shapes = [NumShapes]ShapeInfo{
 		NoJSON: true, JSONWhy: "it is a handle of a C object", Eq: EqIdentity, Opaque: true,
 		NoLiteral: "%s is a handle: only the C functions of its extern block make one"},
 	ShStruct: {Name: "a struct", Key: KeyFields, Eq: EqContent},
+	ShPrimitive: {Name: "a primitive", NoCopy: "%s is a primitive, a value: b := a already is a copy", Key: KeyFields, Eq: EqValue,
+		NoLiteral: ""},
 }
 
 // Info gives the rules for the shape of t.

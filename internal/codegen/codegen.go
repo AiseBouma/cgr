@@ -149,6 +149,9 @@ func ctype(t *types.Type) string {
 	case types.Array:
 		return "cgr_arr *"
 	case types.Struct:
+		if t.Struct.Primitive {
+			return structC(t.Struct) + " " // a value
+		}
 		return structC(t.Struct) + " *"
 	case types.Interface:
 		return "void *" // a struct object of one of the types that implement the interface
@@ -206,7 +209,7 @@ func discardResult(rt *types.Type, call string) string {
 
 // needsObject: the default value of this type is a new heap object (instead of 0 or NULL).
 func needsObject(t *types.Type) bool {
-	return t.Kind == types.Array || t.Kind == types.Struct || t.Kind == types.Result || t.Kind == types.String || t.Kind == types.Chan || t.Kind == types.Link
+	return t.Kind == types.Array || t.Kind == types.Struct && !t.Struct.Primitive || t.Kind == types.Result || t.Kind == types.String || t.Kind == types.Chan || t.Kind == types.Link
 }
 
 // elemC is the C type of the elements of an array (without a trailing space, for casts).
@@ -334,8 +337,15 @@ func Generate(mods []*ast.Module) string {
 	g.out.WriteString(runtimeC)
 	g.out.WriteString("\n" + secDecls + "\n")
 	f := &ast.File{}
+	var prims []*types.StructInfo // primitives: C structs as values, without a type number (see primDefs)
 	for _, m := range mods {
-		f.Structs = append(f.Structs, m.File.Structs...)
+		for _, s := range m.File.Structs {
+			if s.Primitive {
+				prims = append(prims, s.Info)
+			} else {
+				f.Structs = append(f.Structs, s)
+			}
+		}
 		for _, fn := range m.File.Funcs {
 			if fn.Reached && (!fn.Extern || fn.Foreign != nil) { // external functions are in the runtime (C functions get a wrapper)
 				f.Funcs = append(f.Funcs, fn)
@@ -360,6 +370,7 @@ func Generate(mods []*ast.Module) string {
 	for _, s := range f.Structs {
 		g.line("typedef struct %s %s;", structC(s.Info), structC(s.Info))
 	}
+	g.primDefs(prims)
 	for _, r := range types.Results {
 		g.line("typedef struct %s %s;", resC(r), resC(r))
 		g.line("typedef struct %s_v %s_v;", resC(r), resC(r)) // the value form (see retC): defined with the struct
@@ -817,6 +828,9 @@ func (g *gen) defaultExpr(t *types.Type) string {
 	case types.Array:
 		return fmt.Sprintf("cgr_arr_new(%s, 0, 0, 0)", tidName(t))
 	case types.Struct:
+		if t.Struct.Primitive {
+			return "((" + structC(t.Struct) + "){0})"
+		}
 		return structC(t.Struct) + "_default()"
 	case types.Result:
 		return resC(t) + "_default()"
@@ -1473,6 +1487,12 @@ func (g *gen) assign(s *ast.Assign) {
 			v := g.arith(s.Op, l.Var.CName, rhs, l.Type(), line)
 			g.flush(false, g.store(l.Var.CName, l.Var.Type, v))
 		case *ast.Selector:
+			if l.X.Type().IsPrimitive() { // p.x += v: in the primitive itself
+				rv := g.rhsFirst(rhs, s.RHS.Type(), true)
+				target := g.plvalue(l.X) + "." + l.Field.CName
+				g.flush(false, fmt.Sprintf("{ %s*pt_ = &%s; *pt_ = %s; }", ctype(l.Type()), target, g.arith(s.Op, "*pt_", rv, l.Type(), line)))
+				break
+			}
 			owner, ext := g.lowner(l)
 			rhs = g.rhsFirst(rhs, s.RHS.Type(), ext)
 			v := g.arith(s.Op, owner+"->"+l.Field.CName, rhs, l.Type(), line)
@@ -1492,6 +1512,11 @@ func (g *gen) assign(s *ast.Assign) {
 	case *ast.Ident:
 		g.flush(false, g.store(l.Var.CName, l.Var.Type, rhs))
 	case *ast.Selector:
+		if l.X.Type().IsPrimitive() { // p.x = v: in the primitive itself (the right side first)
+			rv := g.rhsFirst(rhs, s.RHS.Type(), true)
+			g.flush(false, fmt.Sprintf("%s.%s = %s;", g.plvalue(l.X), l.Field.CName, rv))
+			break
+		}
 		owner, ext := g.lowner(l)
 		rhs = g.rhsFirst(rhs, s.RHS.Type(), ext)
 		g.flush(false, g.fstore(owner, l.Field, rhs))
@@ -1693,6 +1718,9 @@ func wrapByte(t *types.Type, s string) string {
 // empty, so no nil check is needed.
 func (g *gen) fieldOwner(e *ast.Selector) string {
 	x := g.expr(e.X)
+	if e.X.Type().IsPrimitive() { // (a value: x.f is written as (x).f, see expr)
+		return "(" + x + ")"
+	}
 	return fmt.Sprintf("((%s *)%s)", structC(e.X.Type().Struct), x)
 }
 
@@ -2264,6 +2292,9 @@ func (g *gen) expr(e ast.Expr) string {
 			if e.X.Type().Kind == types.String { // strings: compare the contents
 				return fmt.Sprintf("(cgr_str_eq(%s, %s) %s true)", x, y, op)
 			}
+			if e.X.Type().IsPrimitive() { // a primitive: its fields
+				return fmt.Sprintf("(%s_eq(%s, %s) %s true)", structC(e.X.Type().Struct), x, y, op)
+			}
 			if e.X.Type().IsHeap() || e.Y.Type().IsHeap() {
 				return fmt.Sprintf("((void *)(%s) %s (void *)(%s))", x, op, y)
 			}
@@ -2288,6 +2319,9 @@ func (g *gen) expr(e ast.Expr) string {
 		}
 		if e.Bound != nil { // x.method as a value: a closure
 			return g.expr(e.Bound)
+		}
+		if e.X.Type().IsPrimitive() {
+			return g.fieldOwner(e) + "." + e.Field.CName
 		}
 		return g.fieldOwner(e) + "->" + e.Field.CName
 
@@ -2340,6 +2374,16 @@ func (g *gen) expr(e ast.Expr) string {
 		return g.expr(e.Lit)
 
 	case *ast.Composite:
+		if e.Struct.Primitive { // a C compound literal (fields not given are 0)
+			var fs []string
+			for _, kv := range e.Elems {
+				fs = append(fs, "."+kv.Field.CName+" = "+g.expr(kv.Value))
+			}
+			if len(fs) == 0 {
+				fs = []string{"0"}
+			}
+			return "((" + structC(e.Struct) + "){ " + strings.Join(fs, ", ") + " })"
+		}
 		c := structC(e.Struct)
 		t := g.newTemp(e.Struct.Type, c+"_new()", false)
 		given := map[*types.Field]bool{}

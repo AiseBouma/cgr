@@ -95,6 +95,9 @@ func (c *checker) toIface(i *types.IfaceInfo, src *types.Type, e ast.Expr) {
 	d := c.ds()
 	switch src.Kind {
 	case types.Struct:
+		if src.Struct.Primitive {
+			c.fail(e.Position(), "%s is a primitive, a value: it cannot be an interface value (an interface refers to an object; make %s a struct)", src, src)
+		}
 		if why := c.implements(src.Struct, i); why != "" {
 			c.fail(e.Position(), "%s does not implement interface %s: %s", src, i.Type, why)
 		}

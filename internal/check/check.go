@@ -439,6 +439,11 @@ func (c *checker) declare(f *ast.File) {
 		})
 	}
 	c.checkDefaultCycles(f)
+	for _, s := range f.Structs {
+		if s.Primitive && s.Info != nil {
+			c.try(func() { c.checkPrimitiveCycles(s) })
+		}
+	}
 	for _, d := range f.Ifaces {
 		c.try(func() {
 			c.declareIface(d)
@@ -516,6 +521,10 @@ func (c *checker) declareSignature(fn *ast.FuncDecl) {
 
 // declareFields resolves the field types of struct s.
 func (c *checker) declareFields(s *ast.StructDecl) {
+	if s.Primitive {
+		c.declarePrimitive(s)
+		return
+	}
 	if s.Handle != nil { // one hidden field: the C pointer (0 = closed or empty)
 		s.Info.Handle = &types.HandleInfo{CType: s.Handle.CType, Free: s.Handle.Free}
 		s.Info.Fields = []*types.Field{{Pos: s.NamePos, Name: "#p", Type: types.TInt, CName: "f_p", HeapIdx: -1}}
@@ -851,6 +860,9 @@ func (c *checker) assignTarget(lhs ast.Expr) *types.Type {
 		}
 	}
 	c.noChange(lhs)
+	if sel, ok := lhs.(*ast.Selector); ok && sel.X.Type().IsPrimitive() && !c.addressable(sel.X) {
+		c.fail(lhs.Position(), "%s is a primitive, a value: this changes a copy that is thrown away; assign a new %s instead", sel.X.Type(), sel.X.Type())
+	}
 	if sel, ok := lhs.(*ast.Selector); ok && sel.Field.Type.IsHeap() {
 		c.fn.Impure = true // overwrites a reference field
 	}
@@ -1591,6 +1603,13 @@ func (c *checker) comparable(pos diag.Pos, op lexer.Kind, x, y ast.Expr, lt, rt 
 			}
 			c.contentEqual(bin, lt, pos)
 		case types.EqIdentity: // a channel, a handle: the same object
+		case types.EqValue: // a primitive: its fields (in C), or its own equals
+			if c.ownMethod(lt, "equals", true, types.TBool) != nil {
+				if own := c.ownMethod(lt, "equals", true, types.TBool); own == c.fn {
+					c.fail(pos, "%s inside %s.equals would call equals itself (== on %s uses it); compare the fields", op, lt, lt)
+				}
+				c.contentEqual(bin, lt, pos)
+			}
 		}
 	case lt.Kind == types.Interface || rt.Kind == types.Interface: // the same type with the same content
 		if !c.sameObjectKind(lt, rt) {
@@ -2197,7 +2216,7 @@ func (c *checker) call(e *ast.Call, hint *types.Type) *types.Type {
 		lt, rt := c.value(e.Args[0]), c.value(e.Args[1])
 		ok := lt == rt && (lt.Kind == types.Struct || lt.Kind == types.Array || lt.Kind == types.Chan || lt.Kind == types.Func) ||
 			(lt.Kind == types.Interface || rt.Kind == types.Interface) && c.sameObjectKind(lt, rt)
-		if !ok || lt.IsTuple() {
+		if !ok || lt.IsTuple() || lt.IsPrimitive() {
 			c.fail(e.Pos, "sameObject compares two structs, arrays, maps, sets, channels, functions or interface values of the same type, not %s and %s", lt, rt)
 		}
 		e.Builtin = "sameObject"
@@ -2467,6 +2486,9 @@ func (c *checker) copyCall(e *ast.Call, sel *ast.Selector, xt *types.Type) *type
 		}
 	} else {
 		c.ref(sel.NamePos, sel.Name, diag.Pos{}, "method", xt.String()+".clone() "+xt.String()+": a deep copy (everything it refers to; shared objects and cycles are kept)")
+		if xt.IsPrimitive() {
+			c.fail(sel.Pos, "%s is a primitive, a value: b := a already is a copy", xt)
+		}
 		if why := c.notSendable(xt); why != "" {
 			c.fail(sel.Pos, "%s cannot be cloned: %s", xt, why)
 		}

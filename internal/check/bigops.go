@@ -29,7 +29,7 @@ var opMethods = map[lexer.Kind]string{lexer.ADD: "add", lexer.SUB: "sub", lexer.
 
 // opMethod: the method name of t that gives an operator (with nparams parameters including the receiver), or nil.
 func (c *checker) opMethod(t *types.Type, name string, nparams int) *ast.FuncDecl {
-	if t == nil || (t.Shape() != types.ShStruct && t.Shape() != types.ShEnum) {
+	if t == nil || (t.Shape() != types.ShStruct && t.Shape() != types.ShEnum && t.Shape() != types.ShPrimitive) {
 		return nil
 	}
 	fn := c.methods[t.Struct][name]

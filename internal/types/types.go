@@ -179,7 +179,12 @@ type StructInfo struct {
 	Variants []*Variant
 	// Handle: a handle type of an extern block: one hidden field #p with the C pointer.
 	Handle *HandleInfo
+	// Primitive: a value type (type P primitive {...}): stored inline as a C struct, not on the heap.
+	Primitive bool
 }
+
+// IsPrimitive: is t a primitive (a struct that is a value)?
+func (t *Type) IsPrimitive() bool { return t.Kind == Struct && t.Struct.Primitive }
 
 // HandleInfo: the C type of the pointer a handle holds and the C function that releases it ("" = none).
 type HandleInfo struct {
@@ -354,7 +359,9 @@ func NewResult(ok, err *Type) *Type {
 // itself a reference as well (NULL for None); an Option<int> is a plain value.
 func (t *Type) IsHeap() bool {
 	switch t.Kind {
-	case Array, Struct, Result, String, Chan, Link, Interface, Func:
+	case Struct:
+		return !t.Struct.Primitive
+	case Array, Result, String, Chan, Link, Interface, Func:
 		return true
 	case Option:
 		return t.Elem.IsHeap()

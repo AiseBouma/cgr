@@ -65,7 +65,7 @@ func (c *checker) implementers(i *types.IfaceInfo) []*types.StructInfo {
 	var out []*types.StructInfo
 	seen := map[*types.StructInfo]bool{}
 	add := func(s *types.StructInfo) {
-		if s != nil && !seen[s] && s.Type != nil && !s.Type.IsMapOrSet() && c.implements(s, i) == "" {
+		if s != nil && !seen[s] && s.Type != nil && !s.Type.IsMapOrSet() && !s.Primitive && c.implements(s, i) == "" {
 			seen[s] = true
 			out = append(out, s)
 		}
@@ -96,7 +96,7 @@ func (c *checker) showModule(pos diag.Pos, t *types.Type) *ast.Module {
 	}
 	d := c.deriveTypes(t, func(d *derivation, t *types.Type) []part {
 		switch t.Shape() {
-		case types.ShEnum, types.ShStruct, types.ShTuple:
+		case types.ShEnum, types.ShStruct, types.ShTuple, types.ShPrimitive:
 			if c.stringer(t.Struct) != nil { // its own toString: not looked into
 				return nil
 			}

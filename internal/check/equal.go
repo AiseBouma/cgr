@@ -56,6 +56,9 @@ func (c *checker) eqFunc(pos diag.Pos, t *types.Type) *ast.FuncDecl {
 	b.WriteString("func eq(a, b T0) bool {\n\treturn eq0(a, b)\n}\n")
 	// cmp: the comparison of two values of type e (x and y are expressions)
 	cmp := func(e *types.Type, x, y string) string {
+		if c.ownMethod(e, "equals", true, types.TBool) != nil {
+			return fmt.Sprintf("eq%d(%s, %s)", index[e], x, y)
+		}
 		switch types.EqOf(e) {
 		case types.EqIdentity:
 			return fmt.Sprintf("sameObject(%s, %s)", x, y) // (no content to compare)
@@ -66,7 +69,7 @@ func (c *checker) eqFunc(pos diag.Pos, t *types.Type) *ast.FuncDecl {
 	}
 	for i, t := range list {
 		w := func(format string, args ...any) { fmt.Fprintf(&b, "\t"+format+"\n", args...) }
-		if r := types.EqOf(t); r == types.EqValue || r == types.EqIdentity {
+		if r := types.EqOf(t); (r == types.EqValue || r == types.EqIdentity) && c.ownMethod(t, "equals", true, types.TBool) == nil {
 			continue // compared directly (see cmp)
 		}
 		fmt.Fprintf(&b, "\nprivate func eq%d(a, b T%d) bool {\n", i, i)
