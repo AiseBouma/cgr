@@ -870,6 +870,9 @@ func (g *gen) noneValue(t *types.Type) string {
 	if t.IsNullable() {
 		return "NULL"
 	}
+	if t.Elem.IsPrimitive() { // (v is a struct: no 0 for it)
+		return fmt.Sprintf("((cgr_%s){ .has = false })", t.Mangle())
+	}
 	return fmt.Sprintf("((cgr_%s){ false, 0 })", t.Mangle())
 }
 

@@ -426,3 +426,20 @@ func testInterfaces(t testing.T) {
 		t.error("interfaces in a map")
 	}
 }
+
+// Two captured variables in cells, the one declared with the other in its initial value (both assigned in a closure).
+func testCellInCellInit(t testing.T) {
+	xs := []int{1, 2}
+	f := func(i int) int {
+		v := xs[i]
+		g := func() {
+			v = v * 10
+			xs = []int{}
+		}
+		g()
+		return v + xs.len()
+	}
+	if f(1) != 20 {
+		t.error("cells")
+	}
+}

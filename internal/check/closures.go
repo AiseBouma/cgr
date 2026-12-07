@@ -345,6 +345,18 @@ func boxCaptured(fn *ast.FuncDecl, counter *int) {
 	if len(uses) == 0 && len(decls) == 0 {
 		return
 	}
+	// The new declarations take over the initial value of the old ones: the uses of cells in there (t := xs[i] with xs
+	// in a cell as well) are replaced first, since Rewrite does not look inside a statement it puts in.
+	var repl []ast.Stmt
+	for _, r := range decls {
+		repl = append(repl, r)
+	}
+	ast.Rewrite(&ast.Block{Stmts: repl}, func(e ast.Expr) ast.Expr {
+		if id, ok := e.(*ast.Ident); ok {
+			return uses[id]
+		}
+		return nil
+	}, func(s ast.Stmt) ast.Stmt { return nil })
 	ast.Rewrite(fn.Body, func(e ast.Expr) ast.Expr {
 		if id, ok := e.(*ast.Ident); ok {
 			return uses[id]
