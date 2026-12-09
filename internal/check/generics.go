@@ -315,7 +315,7 @@ func (c *checker) checkInstance(q genQueued) {
 	errIn := in
 	if u, ok := c.inst.usedAt[q.fn]; ok {
 		errCtx = fmt.Sprintf(" (in %s, called at %s)", in, u.pos)
-		if q.fn.Module.Map { // a method of map or set: the error belongs to the call, not to collections.cgr
+		if q.fn.Module.Std { // a method of the standard library (also map and set): the error belongs to the call
 			if u.in != "" { // (called by another method of a map that the program calls)
 				errIn = u.in
 			}

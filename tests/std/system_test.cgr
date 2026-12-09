@@ -399,6 +399,19 @@ func testGrid(t testing.T) {
 	if grid.show(g) != "#.. \n.#  \n...#\n" { // (ragged lines are filled with spaces)
 		t.errorf("show: %q", grid.show(g))
 	}
+	if g.show() != grid.show(g) {
+		t.error("g.show()")
+	}
+	b := grid.new(2, 2, false)
+	b.set(grid.pt(1, 0), true)
+	if b.showWith(func(v bool) char {
+		if v {
+			return '#'
+		}
+		return '.'
+	}) != ".#\n..\n" {
+		t.error("showWith")
+	}
 	n := grid.new(3, 2, 0)
 	n.set(grid.pt(2, 1), 5)
 	if n.row(1).sum() != 5 || n.col(2).sum() != 5 || n.points().len() != 6 {

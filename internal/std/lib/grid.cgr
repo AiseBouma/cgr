@@ -163,13 +163,33 @@ func ofLines(lines []string) Grid<char> {
 	return Grid<char>{w: w, h: lines.len(), cells: cells}
 }
 
-// show gives a grid of characters as text, one line per row.
+// show gives a grid of characters as text, one line per row: grid.show(g) is g.show().
 func show(g Grid<char>) string {
+	return g.show()
+}
+
+// show gives a grid of characters as text, one line per row (with a newline after each). It is only for a
+// Grid<char>; show another grid with showWith.
+func (g Grid<T>) show() string {
 	var lines []string(g.h)
 	for y := 0; y < g.h; y++ {
 		lines.append(string(g.cells[y * g.w..(y + 1) * g.w]))
 	}
 	return lines.join("\n") + "\n"
+}
+
+// showWith gives any grid as text, one line per row: f gives the character of a cell.
+//
+//	seen.showWith(func(b bool) char { if b { return '#' }; return '.' })
+func (g Grid<T>) showWith(f func(T) char) string {
+	var out []char((g.w + 1) * g.h)
+	for y := 0; y < g.h; y++ {
+		for x := 0; x < g.w; x++ {
+			out.append(f(g.cells[y * g.w + x]))
+		}
+		out.append('\n')
+	}
+	return string(out)
 }
 
 // width is the number of columns.

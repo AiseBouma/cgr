@@ -957,3 +957,11 @@ type P<T> primitive {
 
 func main() {
 }
+=== grid show of a grid that is not of characters
+--- main.cgr:5:9: cannot convert []int to string (possible: a char, []byte or []char) (in grid.Grid<int>.show)
+import "grid"
+
+func main() {
+	n := grid.new(2, 2, 7)
+	print(n.show())
+}
