@@ -162,6 +162,17 @@ func testCopyJSONWorkers(t testing.T) {
 	if h.ids.len() != 2 || c.len() != 3 {
 		t.error("copy")
 	}
+	d := h.ids.clone()
+	d.delete(3)
+	if h.ids.len() != 2 || d.len() != 1 || !d.has(1) {
+		t.error("clone")
+	}
+	ps := set<Cell>{Cell{x: 1, y: 2}}
+	pc := ps.clone()
+	pc.add(Cell{x: 3, y: 4})
+	if ps.len() != 1 || pc.len() != 2 || !pc.has(Cell{x: 1, y: 2}) || !ps.copy().equals(ps) {
+		t.error("clone of a set of structs")
+	}
 	text := json.encode(h)
 	if text != `{"ids":[3,1],"n":2}` {
 		t.errorf("json: %s", text)
