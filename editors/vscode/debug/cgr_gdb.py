@@ -141,7 +141,9 @@ def array_info(arr):
         else:  # cgr_Arr<n>_<mangled element>_type: the element is cgr_<mangled element> (an Option<int>, ...)
             m = re.match(r"cgr_Arr(\d+)_(.*)_type$", sym)
             if m:
-                ctype = "cgr_" + m.group(2)[:int(m.group(1))]
+                inner = m.group(2)[:int(m.group(1))]
+                # a primitive struct is mangled S<prefix><name>, its C type is cgr_S_<prefix><name>
+                ctype = "cgr_S_" + inner[1:] if inner.startswith("S") else "cgr_" + inner
     return name, elem, ctype, refs
 
 

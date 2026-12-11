@@ -2,7 +2,7 @@
   "name": "cgr",
   "displayName": "cgr",
   "description": "The cgr language: colours, snippets, errors while you type, hover, go to definition, references, rename, completion, formatting (cgrc fmt), running tests (cgrc test) and debugging with gdb, through cgrc -lsp",
-  "version": "0.4.13",
+  "version": "0.4.14",
   "icon": "images/cgr.png",
   "publisher": "cgr-lang",
   "engines": {

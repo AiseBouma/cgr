@@ -99,7 +99,7 @@ func (p Point) scale(f int) int {
 func main() {
 	p := Point{x: 3, name: "ann", tags: []string{"a", "b"}}
 	m := map<string, int>{"one": 1, "gone": 0, "two": 2}; m.delete("gone")
-	o := Some(5); st := set<string>{"x", "gone", "y"}; st.delete("gone")
+	o := Some(5); st := set<string>{"x", "gone", "y"}; st.delete("gone"); qs := set<Q>{Q{x: 1, y: 2}}
 	var r Result<int, string> = Err("bad")
 	sh := Shape.Rect(1.0, 2.5)
 	n := 1
@@ -114,7 +114,11 @@ func main() {
 	pair := (total, "ten")
 	println(p.scale(2), m.len(), o, r, sh, inc(), total, pair.1)
 	a := []int{1}
-	println(a[n])
+	println(a[n], qs)
+}
+
+type Q primitive {
+	x, y int
 }
 `);
 
@@ -154,13 +158,16 @@ async function main() {
   assert.strictEqual(st[0].line, 33);
   scopes = (await c.request('scopes', { frameId: st[0].id })).scopes;
   vars = (await c.request('variables', { variablesReference: scopes[0].variablesReference })).variables;
-  assert.deepStrictEqual(vars.map(v => v.name), ['p', 'm', 'o', 'st', 'r', 'sh', 'n', 'inc', 'total', 'pair'], JSON.stringify(vars));
+  assert.deepStrictEqual(vars.map(v => v.name), ['p', 'm', 'o', 'st', 'qs', 'r', 'sh', 'n', 'inc', 'total', 'pair'], JSON.stringify(vars));
   assert.strictEqual(val('p'), 'Point{x: 3, name: "ann", tags: ["a", "b"]}');
   assert.strictEqual(val('m'), '{"one": 1, "two": 2}');
   assert.strictEqual(val('o'), 'Some(5)');
   assert.strictEqual(val('st'), '{"x", "y"}');
   const elems = (await c.request('variables', { variablesReference: vars.find(v => v.name === 'st').variablesReference })).variables;
   assert.deepStrictEqual(elems.map(f => [f.name, f.value]), [['[0]', '"x"'], ['[1]', '"y"']]);
+  assert.strictEqual(val('qs'), '{{x:1 y:2}}'); // a set of primitives: the elements are values in the array of the set
+  const qelems = (await c.request('variables', { variablesReference: vars.find(v => v.name === 'qs').variablesReference })).variables;
+  assert.deepStrictEqual(qelems.map(f => [f.name, f.value]), [['[0]', '{x:1 y:2}']]);
   assert.strictEqual(val('r'), 'Err("bad")');
   assert.strictEqual(val('sh'), 'Rect(1, 2.5)');
   assert.strictEqual(val('n'), '1');
