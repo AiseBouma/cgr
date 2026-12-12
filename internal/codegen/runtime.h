@@ -879,13 +879,12 @@ enum { CGR_G_RUN, CGR_G_WAIT, CGR_G_DEAD };
 void cgr_ctx_switch(void **from, void *to);
 #if defined(__x86_64__) && defined(_WIN32)
 /* Windows x64: arguments in rcx and rdx; rdi, rsi and xmm6-xmm15 are callee-saved too, and the stack bounds in
-   the TEB (gs:8 and gs:16) belong to the stack, so they are switched with it. */
-__asm__(
-    ".text\n"
-    ".p2align 4\n"
-    ".globl cgr_ctx_switch\n"
-    ".def cgr_ctx_switch; .scl 2; .type 32; .endef\n"
-    "cgr_ctx_switch:\n"
+   the TEB (gs:8 and gs:16) belong to the stack, so they are switched with it. A naked function rather than asm at
+   the top level: the compiler then puts it in its section itself. (Top-level asm with .text leaves the assembler in
+   the code section without the compiler knowing; GCC 16 with native TLS put the thread-local variables after it
+   there, outside the TLS block of each thread. The assembler of PE/COFF has no .pushsection.) */
+__attribute__((naked)) void cgr_ctx_switch(void **from, void *to) {   /* (only asm in a naked function) */
+    __asm__(
     "    pushq %rbp\n"
     "    pushq %rbx\n"
     "    pushq %rdi\n"
@@ -939,6 +938,7 @@ __asm__(
     "    popq %rbx\n"
     "    popq %rbp\n"
     "    ret\n");
+}
 #define CGR_SWITCH_FRAME 248         /* xmm6-15 (160), control registers (8), stack bounds (16), 8 registers */
 #elif defined(__x86_64__)
 __asm__(
