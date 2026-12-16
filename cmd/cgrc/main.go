@@ -65,11 +65,16 @@ func compileProgramRaw(path string) (raw, csrc string, main *ast.Module, err err
 	if err != nil {
 		return "", "", nil, err
 	}
-	raw, err = generateRaw(mods)
+	tmark("load (read and parse)")
+	all, err := check.Check(mods)
 	if err != nil {
 		return "", "", nil, err
 	}
-	return raw, codegen.LineDirectives(raw, cfileName), mods[len(mods)-1], nil
+	tmark("check")
+	raw = codegen.Generate(all)
+	tmark("generate C")
+	csrc = codegen.LineDirectives(raw, cfileName)
+	return raw, csrc, mods[len(mods)-1], nil
 }
 
 // cfileName is the name of the C file that #line directives return to after a function (set by main).
@@ -174,6 +179,7 @@ func main() {
 	if err := os.WriteFile(cpath, []byte(csrc), 0o644); err != nil {
 		die("%v", err)
 	}
+	tmark(fmt.Sprintf("write C (%d KB)", len(csrc)/1024))
 	if *emitC {
 		return
 	}
@@ -210,8 +216,12 @@ func main() {
 		if err != nil {
 			die("%s", ccError(compiler, err, csrc))
 		}
-	} else if _, err := ccBuild(compiler, opt, exe, cpath, csrc, os.Stderr); err != nil {
+	} else if cached, err := ccBuild(compiler, opt, exe, cpath, csrc, os.Stderr); err != nil {
 		die("%s", ccError(compiler, err, csrc))
+	} else if cached {
+		tmark("C compiler: from the build cache")
+	} else {
+		tmark("C compiler: " + strings.Join(opt, " ") + ", one file")
 	}
 	if *run {
 		abs, _ := filepath.Abs(exe)

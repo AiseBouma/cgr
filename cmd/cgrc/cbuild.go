@@ -344,6 +344,7 @@ func ccBuildParts(compiler string, opts []string, exe, raw, csrc, work string, s
 		}
 	}
 	units := codegen.Split(raw, func(name string) string { return filepath.Join(work, name+".c") })
+	tmark(fmt.Sprintf("split into %d parts", len(units)))
 	for _, src := range ffi.Sources { // the C files of extern blocks: parts of their own (by their full path)
 		b, err := os.ReadFile(src)
 		if err != nil {
@@ -374,10 +375,12 @@ func ccBuildParts(compiler string, opts []string, exe, raw, csrc, work string, s
 			os.Chtimes(objs[i], now, now)
 		}
 	}
+	tmark(fmt.Sprintf("cache: %d of %d parts to compile", len(todo), len(units)))
 	// compile what is missing, at the same time (as many as there are cores)
 	sem := make(chan bool, max(1, runtime.NumCPU()))
 	errs := make([]error, len(units))
 	outs := make([][]byte, len(units))
+	secs := make([]float64, len(units))
 	var wg sync.WaitGroup
 	for _, i := range todo {
 		wg.Add(1)
@@ -395,7 +398,9 @@ func ccBuildParts(compiler string, opts []string, exe, raw, csrc, work string, s
 			}
 			tmp := objs[i] + fmt.Sprintf(".%d.tmp", os.Getpid())
 			args := append(append(append([]string{}, cflags...), gtkC...), "-c", "-o", tmp, cpath)
+			t0 := time.Now()
 			out, err := exec.Command(compiler, args...).CombinedOutput()
+			secs[i] = time.Since(t0).Seconds()
 			outs[i] = out
 			if err != nil {
 				os.Remove(tmp)
@@ -408,6 +413,16 @@ func ccBuildParts(compiler string, opts []string, exe, raw, csrc, work string, s
 		}(i)
 	}
 	wg.Wait()
+	if len(todo) > 0 {
+		tmark(fmt.Sprintf("compile %d parts (%d at a time)", len(todo), max(1, runtime.NumCPU())))
+		var names []string
+		var ts []float64
+		for _, i := range todo {
+			names = append(names, units[i].Name)
+			ts = append(ts, secs[i])
+		}
+		tparts(names, ts)
+	}
 	for i := range units {
 		if len(outs[i]) > 0 {
 			stderr.Write(outs[i])
@@ -438,6 +453,7 @@ func ccBuildParts(compiler string, opts []string, exe, raw, csrc, work string, s
 	if err := cmd.Run(); err != nil {
 		return len(units), len(todo), err
 	}
+	tmark("link")
 	pruneObjs(dir)
 	return len(units), len(todo), nil
 }

@@ -1545,7 +1545,41 @@ static void cgr_thread_init(void) {
     cgr_ngs = 1;
 }
 
+/* CGR_TIME (set, and not 0): the program reports on stderr when it reaches the steps of starting up (main; with a
+   window: the window, WebView2 and the first page), measured from the start of main, and on Windows also how long
+   the start of the process took before main. (cgrc reports the steps of the build with the same variable.) */
+static int cgr_timing = -1;
+static double cgr_time0 = 0, cgr_timelast = 0;
+static double cgr_time_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+static void cgr_ptime(const char *step) {
+    if (cgr_timing < 0) {
+        const char *e = getenv("CGR_TIME");
+        cgr_timing = e && *e && strcmp(e, "0") != 0;
+        cgr_time0 = cgr_timelast = cgr_time_now();
+    }
+    if (!cgr_timing) return;
+    double now = cgr_time_now();
+    fprintf(stderr, "[cgr time] %-36s %7.3fs   (at %.3fs)\n", step, now - cgr_timelast, now - cgr_time0);
+    cgr_timelast = now;
+}
+
 static void cgr_init(void) {
+    cgr_ptime("main starts");
+#ifdef _WIN32
+    if (cgr_timing) {   /* the process itself: from its creation (DLLs loaded, constructors) to main */
+        FILETIME c, e, k, u, now;
+        if (GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) {
+            GetSystemTimeAsFileTime(&now);
+            ULONGLONG a = ((ULONGLONG)c.dwHighDateTime << 32) | c.dwLowDateTime;
+            ULONGLONG b = ((ULONGLONG)now.dwHighDateTime << 32) | now.dwLowDateTime;
+            fprintf(stderr, "[cgr time]   (the process started %.3fs before main)\n", (double)(b - a) / 1e7);
+        }
+    }
+#endif
     cgr_thread_init();
     cgr_tl();
     const char *b = getenv("CGR_BATCH");
@@ -7463,8 +7497,11 @@ static HRESULT STDMETHODCALLTYPE cgr_wvh_navdone(cgr_wv_handler *h, void *sender
     int status = 0;
     CGR_COM(args, 3, HRESULT (STDMETHODCALLTYPE *)(void *, BOOL *))(args, &ok);     /* get_IsSuccess */
     CGR_COM(args, 4, HRESULT (STDMETHODCALLTYPE *)(void *, int *))(args, &status);  /* get_WebErrorStatus */
-    if (ok) cgr_wv_loaded(h->w, NULL);
-    else if (status != 14) {   /* (14: canceled, because another page was started: its own event follows) */
+    if (ok) {
+        static bool first = true;
+        if (first) { first = false; cgr_ptime("first page loaded"); }
+        cgr_wv_loaded(h->w, NULL);
+    } else if (status != 14) {   /* (14: canceled, because another page was started: its own event follows) */
         static const char *why[] = { "unknown error", "the certificate is for another name", "the certificate has expired",
             "the client certificate has errors", "the certificate was revoked", "the certificate is not valid",
             "the server cannot be reached", "the time limit passed", "invalid answer of the server",
@@ -7880,6 +7917,7 @@ static HRESULT STDMETHODCALLTYPE cgr_wvh_ctrldone(cgr_wv_handler *h, HRESULT hr,
         DestroyWindow(w->hwnd);
         return S_OK;
     }
+    cgr_ptime("WebView2: view ready");
     CGR_ADDREF(ctrl);
     w->ctrl = ctrl;
     CGR_COM(ctrl, 25, HRESULT (STDMETHODCALLTYPE *)(void *, void **))(ctrl, &w->view);   /* get_CoreWebView2 */
@@ -7942,6 +7980,7 @@ static HRESULT STDMETHODCALLTYPE cgr_wvh_envdone(cgr_wv_handler *h, HRESULT hr, 
         DestroyWindow(w->hwnd);
         return S_OK;
     }
+    cgr_ptime("WebView2: environment ready");
     CGR_ADDREF(env);
     w->env = env;
     LPWSTR ver = NULL;   /* the paths of dropped files need runtime 113 or later */
@@ -7985,6 +8024,7 @@ static const char *cgr_wv_create_env(void *handler) {
             SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", now);
         }
     }
+    cgr_ptime("WebView2: starting");
     HMODULE lib = LoadLibraryW(L"WebView2Loader.dll");
     if (lib) {
         typedef HRESULT (STDMETHODCALLTYPE *create_t)(PCWSTR, PCWSTR, void *, void *);
@@ -8308,6 +8348,7 @@ static void cgr_wv_exec(cgr_wv_cmd *c) {
                                   CW_USEDEFAULT, ow, oh, NULL, NULL, GetModuleHandleW(NULL), NULL);
         if (!w->hwnd) { atomic_store(&w->closed, true); cgr_wv_done(c, "cannot create a window"); break; }
         SetWindowLongPtrW(w->hwnd, GWLP_USERDATA, (LONG_PTR)w);
+        cgr_ptime("window created");
         w->nextwin = cgr_wv_wins;
         cgr_wv_wins = w;
         cgr_wv_titletheme(w);
