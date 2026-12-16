@@ -42,8 +42,8 @@ Support for the cgr language:
    go build -o cgrc ./cmd/cgrc
    ```
 
-2. Install the extension: in VS Code *Extensions* → `...` → *Install from VSIX...* and choose `cgr-0.4.14.vsix`, or
-   on the command line `code --install-extension cgr-0.4.14.vsix`.
+2. Install the extension: in VS Code *Extensions* → `...` → *Install from VSIX...* and choose `cgr-0.4.15.vsix`, or
+   on the command line `code --install-extension cgr-0.4.15.vsix`.
 3. If `cgrc` is not in your `PATH`: set **cgr.compilerPath** (Settings → search for "cgr") to the full path of
    `cgrc`. The language server restarts by itself.
 
@@ -77,7 +77,7 @@ supported.
   instead, for input (it closes when the program ends). Run Without Debugging uses the terminal everywhere.
 
 **Run Without Debugging** (Ctrl+F5, or *Run → Run Without Debugging*) does not use gdb: it builds the program as
-*cgr: Run this program* does, next to its source (`main.cgr` gives `main.exe`), and runs it in the integrated terminal
+*cgr: Run this program* does (in parts with `-O2`: after a change only the modules that changed are compiled again), next to its source (`main.cgr` gives `main.exe`), and runs it in the integrated terminal
 (with `"console": "internalConsole"` its output goes to the Debug Console). When a session does not do what you
 expect, `cgr-debug.log` in the temporary folder (`%TEMP%` on Windows, `/tmp` on Linux) shows every step of the last
 one: the requests from VS Code, the build, and what gdb answered.
@@ -111,7 +111,7 @@ cd editors/vscode
 npm install
 npm test          # the grammar against examples of every kind of token and all examples/*.cgr; the debug
                   # adapter against gdb (test/debug.test.js, with cgrc in the PATH or as its argument)
-npm run package   # makes cgr-0.4.14.vsix
+npm run package   # makes cgr-0.4.15.vsix
 ```
 
 `src/extension.js` is bundled with esbuild into `dist/extension.js`. The extension contains no knowledge of the

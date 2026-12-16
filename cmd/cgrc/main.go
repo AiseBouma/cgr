@@ -114,6 +114,7 @@ func main() {
 	flag.Bool("stdio", false, "with -lsp: accepted for editors that add it (the language server always uses stdin and stdout)")
 	debug := flag.Bool("g", false, "a build for a debugger: -g -O0 (gdb, lldb and AddressSanitizer show the .cgr lines either way)")
 	parts := flag.Bool("parts", false, "compile in parts, with -O0, keeping the object files (as cgrc app dev does): fast after a small change")
+	incr := flag.Bool("incremental", false, "compile in parts with -O2 (as -run does): after a change only the modules whose code changed are compiled again")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: cgrc [-S] [-run] [-check] [-g] [-o output] [-cc compiler] [-translations] [-strings language] file.cgr [arguments with -run]")
 		fmt.Fprintln(os.Stderr, "       cgrc test [-v] [-run regexp] [path ...]   run the tests in *_test.cgr files")
@@ -194,9 +195,9 @@ func main() {
 	if *debug {
 		opt = []string{"-g", "-O0"}
 	}
-	// -run and -g build in parts (only the modules whose code changed are compiled, see ccBuildParts), at the same
-	// optimisation as the single C file; -parts with -O0 -g as cgrc app dev. CGR_PARTS=0: one C file.
-	inParts := *parts || (*run || *debug) && os.Getenv("CGR_PARTS") != "0"
+	// -run, -incremental and -g build in parts (only the modules whose code changed are compiled, see ccBuildParts), at
+	// the same optimisation as the single C file; -parts with -O0 -g as cgrc app dev. CGR_PARTS=0: one C file.
+	inParts := *parts || (*run || *debug || *incr) && os.Getenv("CGR_PARTS") != "0"
 	if *parts {
 		opt = []string{"-O0", "-g"}
 	} else if *debug {

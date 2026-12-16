@@ -375,8 +375,10 @@ class Adapter {
   launchNoDebug(args, program, cwd) {
     const cgrc = args.cgrc || 'cgrc';
     const exe = program.slice(0, -4) + (WIN ? '.exe' : '');
-    this.output('cgrc ' + path.basename(program) + '\n');
-    const build = cp.spawnSync(cgrc, [program], { cwd, encoding: 'utf8', windowsHide: true });
+    this.output('cgrc -incremental ' + path.basename(program) + '\n');
+    // (-incremental: in parts with -O2, so after a change only the modules that changed are compiled again: a few
+    // seconds instead of the whole program as one C file)
+    const build = cp.spawnSync(cgrc, ['-incremental', program], { cwd, encoding: 'utf8', windowsHide: true });
     if (build.error) throw new Error('cannot run cgrc (' + cgrc + '): ' + build.error.message + '; set cgr.compilerPath');
     if (build.status !== 0) {
       this.output(build.stderr + build.stdout, 'stderr');
