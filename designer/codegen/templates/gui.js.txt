@@ -546,6 +546,31 @@ export function mount(target) {
     if (inputState(el)) el.addEventListener(el.matches('.wf-edit, .wf-memo, .wf-slider') ? 'input' : 'change', () => report(name));
   }
 
+  // A handler that fails: an Err goes to the console of the page; a panic (a bug in the program) is also shown in the
+  // window, in a bar at the bottom that the user can close.
+  const failed = (method, msg) => {
+    console.error('GUI.' + method + ': ' + msg);
+    if (!msg.startsWith('panic: ')) return;
+    let bar = document.getElementById('wf-panic');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'wf-panic';
+      bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:2147483647;display:flex;gap:12px;align-items:center;' +
+        'padding:8px 12px;background:#b3261e;color:#fff;font:13px system-ui,sans-serif;box-shadow:0 -2px 6px rgba(0,0,0,.3)';
+      const text = document.createElement('span');
+      text.style.flex = '1';
+      text.style.whiteSpace = 'pre-wrap';
+      const close = document.createElement('button');
+      close.textContent = '\u00d7';
+      close.title = 'Close';
+      close.style.cssText = 'border:0;background:transparent;color:inherit;font-size:18px;cursor:pointer';
+      close.addEventListener('click', () => bar.remove());
+      bar.append(text, close);
+      document.body.append(bar);
+    }
+    bar.firstChild.textContent = method + ': ' + msg;
+  };
+
   for (const [name, event, method] of bindings) {
     // (an item of another page: of the GUI or of another Window)
     if (!controls[name]) continue;
@@ -555,7 +580,7 @@ export function mount(target) {
         console.warn('GUI.' + method + ' is not bound: main.cgr attaches the GUI with connect.attach(w, app).');
         return;
       }
-      backend.dispatch(method, values(), state(), nextSeq()).catch((err) => console.error('GUI.' + method + ': ' + (err && err.message ? err.message : err)));
+      backend.dispatch(method, values(), state(), nextSeq()).catch((err) => failed(method, err && err.message ? err.message : String(err)));
     });
   }
 

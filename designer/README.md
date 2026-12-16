@@ -450,7 +450,8 @@ func (g GUI) Button1Click(values map<string, json.Value>) Result<bool, string> {
 `App`, at the top of `gui/handlers.cgr`, is yours too: cgr has no global variables, so what the program keeps between
 events goes in its fields. `main.cgr` makes it (`gui.new(gui.App{w: w})`; a new project gives it the window) and the
 handlers reach it as `g.app`. Functions and methods of your own can go in the same file, or in another file in `gui/`.
-An `Err` from a handler is shown in the console of the page (and in the output of `cgrc app dev`). A handler you
+An `Err` from a handler is shown in the console of the page (and in the output of `cgrc app dev`); a panic, which
+is a bug, also in a red bar at the bottom of the window, which the user can close. A handler you
 renamed or removed in the designer stays in `gui/handlers.cgr` until you delete it there: the designer never changes
 code you may have written.
 

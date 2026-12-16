@@ -1644,7 +1644,8 @@ const HANDLERS_HEAD = """
 	//	g.Label1.setCaption("Hello")
 	//	g.Button1.setEnabled(false)
 	//
-	// values holds the current value of every input item, keyed by item name. An Err is shown in the console of the page.
+	// values holds the current value of every input item, keyed by item name. An Err is shown in the console of the page,
+	// a panic also in a red bar at the bottom of the window.
 
 	// App holds what your program keeps between events (cgr has no global variables): main.cgr makes it, the handlers
 	// reach it as g.app.

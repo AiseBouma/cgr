@@ -6826,6 +6826,7 @@ typedef struct cgr_wv_cmd {
     bool fixed, devtools;             /* open */
     int flags, minw, minh;            /* open: CGR_WVO_..., the smallest size */
     char *err;                        /* the result: an error (malloc'd), or NULL */
+    atomic_bool released;             /* a wait that ended because the user closed the window (see cgr_wv_busycheck) */
     char *res;                        /* a text result (malloc'd), or NULL */
     uint8_t *data;                    /* bytes (the answer of the asset handler, an icon), malloc'd */
     size_t len;
@@ -6843,6 +6844,7 @@ typedef struct cgr_wv_win {
     cgr_wv_msg *inbox, *inbox_last;   /* calls from JavaScript that cgr has not taken yet */
     cgr_wv_cmd *receiving;            /* the command (of the dispatcher of webview.cgr) that waits for the next one */
     bool closehook;                   /* a close by the user asks cgr first (the event cgr:close) */
+    bool progclose;                   /* closed by the program (close), not by the user */
     bool wantready, wantdrop;         /* the events cgr:domready and cgr:drop are wanted */
     int minw, minh, maxw, maxh;       /* limits of the size of the page area (0: none) */
     struct cgr_wv_key { int key, mods, id; } *keys;   /* the shortcuts of the menu (and of w.shortcut) */
@@ -6897,17 +6899,44 @@ static void cgr_wv_done(cgr_wv_cmd *c, const char *err) {
     cgr_wv_unref(c);
 }
 
+/* The user closes the last window, and the program cannot even react: the coroutine that waits for the window (w.wait)
+   does not get its turn, because another one keeps computing (typically a function called from the page, such as a
+   long or endless calculation: coroutines take turns only where they wait). Then the program would go on without a
+   window. If none of the waits that the close ended has continued after CGR_WV_BUSYWAIT ms while no window is open,
+   the program is stopped, with a message on stderr. (A program that continues after its wait, to save something, is
+   left alone.) */
+#define CGR_WV_BUSYWAIT 3000
+static atomic_int cgr_wv_released, cgr_wv_resumed;
+static void cgr_wv_busywatch(void);   /* per platform: cgr_wv_busycheck on the GUI thread after CGR_WV_BUSYWAIT ms */
+static void cgr_wv_busycheck(void) {
+    if (atomic_load(&cgr_wv_released) <= atomic_load(&cgr_wv_resumed)) return;
+    for (cgr_wv_win *w = cgr_wv_wins; w; w = w->nextwin)
+        if (!atomic_load(&w->closed)) return;
+    fflush(stdout);
+    fprintf(stderr, "\ncgr: the window was closed while the program was still busy (a function called from the page had "
+                    "not finished), so the program is stopped\n");
+    fflush(NULL);
+    _exit(1);
+}
+
 /* The window is gone: whoever waits for it hears so. */
 static void cgr_wv_gone(cgr_wv_win *w) {
     if (atomic_load(&w->closed)) return;
     atomic_store(&w->closed, true);
     if (w->opening) { cgr_wv_done(w->opening, "the window was closed before it was ready"); w->opening = NULL; }
     if (w->loading) { cgr_wv_done(w->loading, "the window was closed"); w->loading = NULL; }
+    bool released = false;
     while (w->waiting) {
         cgr_wv_cmd *c = w->waiting;
         w->waiting = c->next;
+        if (!w->progclose) {
+            atomic_store(&c->released, true);
+            atomic_fetch_add(&cgr_wv_released, 1);
+            released = true;
+        }
         cgr_wv_done(c, NULL);
     }
+    if (released) cgr_wv_busywatch();
     if (w->receiving) { cgr_wv_done(w->receiving, "the window is closed"); w->receiving = NULL; }
     while (w->inbox) {
         cgr_wv_msg *m = w->inbox;
@@ -8187,6 +8216,8 @@ static void cgr_wv_tempicon_off(void) {
 }
 
 static void cgr_wv_outer(int width, int height, DWORD style, int *ow, int *oh);
+#define CGR_WV_BUSYTIMER 7701
+static void cgr_wv_busywatch(void) { SetTimer(cgr_wv_msgwnd, CGR_WV_BUSYTIMER, CGR_WV_BUSYWAIT, NULL); }
 static LRESULT CALLBACK cgr_wv_wndproc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == CGR_WV_MSG && hwnd == cgr_wv_msgwnd) {
         cgr_wv_exec((cgr_wv_cmd *)lp);
@@ -8194,6 +8225,11 @@ static LRESULT CALLBACK cgr_wv_wndproc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) 
     }
     if (m == CGR_WV_MSG + 1 && hwnd == cgr_wv_msgwnd) {
         PostQuitMessage(0);
+        return 0;
+    }
+    if (m == WM_TIMER && hwnd == cgr_wv_msgwnd && wp == CGR_WV_BUSYTIMER) {
+        KillTimer(hwnd, CGR_WV_BUSYTIMER);
+        cgr_wv_busycheck();
         return 0;
     }
     if (m == CGR_WV_MSG + 2 && hwnd == cgr_wv_msgwnd) {   /* messages of later instances (singleInstance) */
@@ -8398,6 +8434,7 @@ static void cgr_wv_exec(cgr_wv_cmd *c) {
         cgr_wv_done(c, NULL);
         break;
     case CGR_WV_CLOSE:
+        w->progclose = true;
         if (!atomic_load(&w->closed)) DestroyWindow(w->hwnd);
         cgr_wv_done(c, NULL);
         break;
@@ -8958,6 +8995,13 @@ static void cgr_wv_onexit(int status, void *arg) {
     fflush(NULL);
     _exit(status);
 }
+
+static gboolean cgr_wv_busytimer(gpointer p) {
+    (void)p;
+    cgr_wv_busycheck();
+    return G_SOURCE_REMOVE;
+}
+static void cgr_wv_busywatch(void) { g_timeout_add(CGR_WV_BUSYWAIT, cgr_wv_busytimer, NULL); }
 
 static void cgr_wv_trayoff(cgr_wv_win *w);
 static void cgr_wv_on_destroy(GtkWidget *win, gpointer p) {
@@ -9830,6 +9874,7 @@ static void cgr_wv_exec(cgr_wv_cmd *c) {
         cgr_wv_done(c, NULL);
         break;
     case CGR_WV_CLOSE:
+        w->progclose = true;
         if (!atomic_load(&w->closed)) gtk_widget_destroy(w->win);
         cgr_wv_done(c, NULL);
         break;
@@ -10366,6 +10411,7 @@ static bool cgr_wv_call(cgr_wv_cmd *c) {
     }
     cgr_net_forget(n);
     cgr_netfd_free(n);                 /* the pipe itself belongs to c */
+    if (atomic_load(&c->released)) atomic_fetch_add(&cgr_wv_resumed, 1);   /* (see cgr_wv_busycheck) */
     bool ok = c->err == NULL;
     if (c->err) cgr_wv_lasterr = strdup(c->err);
     if (c->res) cgr_wv_lastres = strdup(c->res);
