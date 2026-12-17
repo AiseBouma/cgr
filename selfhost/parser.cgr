@@ -9,6 +9,7 @@
 // parse.
 
 import "ast"
+import "diag"
 import "lexer"
 
 // MAX_ERRORS: the parser goes on after an error, to report more at once, and stops after this many (as diag.MaxErrors).
@@ -138,7 +139,7 @@ private func (p Parser) recover(r Result<bool, string>, start, lev int, top bool
 }
 
 // at gives an error message with its position.
-private func at(pos ast.Pos, msg string) string {
+private func at(pos diag.Pos, msg string) string {
 	return pos.text() + ": " + msg
 }
 
@@ -147,8 +148,8 @@ private func (p Parser) here(msg string) string {
 	return at(posOf(p.tok()), msg)
 }
 
-private func posOf(t lexer.Token) ast.Pos {
-	return ast.Pos{line: t.line, col: t.col}
+private func posOf(t lexer.Token) diag.Pos {
+	return diag.Pos{line: t.line, col: t.col, file: t.file}
 }
 
 private func (p Parser) tok() lexer.Token {
@@ -207,7 +208,7 @@ private func (p Parser) expect(k int) Result<lexer.Token, string> {
 }
 
 // expectPos reads a token of kind k and gives its position.
-private func (p Parser) expectPos(k int) Result<ast.Pos, string> {
+private func (p Parser) expectPos(k int) Result<diag.Pos, string> {
 	return Ok(posOf(p.expect(k)?))
 }
 
@@ -511,7 +512,7 @@ private func (p Parser) closeAngle() Result<bool, string> {
 	t := p.tok()
 	if t.kind == lexer.SHR {
 		p.undo.append(UndoTok{i: p.p, tok: t})
-		p.toks[p.p] = lexer.Token{kind: lexer.GTR, text: ">", line: t.line, col: t.col + 1, off: t.off, end: t.end, fixed: t.fixed}
+		p.toks[p.p] = lexer.Token{kind: lexer.GTR, text: ">", line: t.line, col: t.col + 1, off: t.off, end: t.end, fixed: t.fixed, file: t.file}
 		return Ok(true)
 	}
 	p.expect(lexer.GTR)?
@@ -994,7 +995,7 @@ private func (p Parser) arrayCap(typ ast.TypeRef) Result<ast.Expr, string> {
 // A LetTail is the else part of a short form: the name of the error (if any) and the statements of the block.
 private type LetTail struct {
 	name  string
-	pos   ast.Pos
+	pos   diag.Pos
 	stmts []ast.Stmt
 }
 
@@ -1014,7 +1015,7 @@ private func (p Parser) letElseTail(form string) Result<LetTail, string> {
 }
 
 // letPattern makes a pattern of a short form: VALUE_PATTERN(x), NO_VALUE_PATTERN or ERROR_PATTERN(e).
-private func letPattern(kind string, pos ast.Pos, name string, namePos ast.Pos) ast.Expr {
+private func letPattern(kind string, pos diag.Pos, name string, namePos diag.Pos) ast.Expr {
 	id := ast.Expr.Ident(ast.Ident{pos: pos, name: kind})
 	if name == "" {
 		return id
@@ -1025,8 +1026,8 @@ private func letPattern(kind string, pos ast.Pos, name string, namePos ast.Pos) 
 
 // letSwitch makes the switch of a short form: the value goes to name in the first branch, the other branch runs
 // when there is none (with the error in errName when it is given).
-private func letSwitch(form int, pos ast.Pos, init ast.Stmt, x ast.Expr, name string, namePos ast.Pos, then []ast.Stmt,
-	errName string, errPos ast.Pos, other []ast.Stmt) ast.Switch {
+private func letSwitch(form int, pos diag.Pos, init ast.Stmt, x ast.Expr, name string, namePos diag.Pos, then []ast.Stmt,
+	errName string, errPos diag.Pos, other []ast.Stmt) ast.Switch {
 	sw := ast.Switch{pos: pos, init: init, tag: x, let: form}
 	sw.clauses.append(ast.CaseClause{pos: pos, exprs: []ast.Expr{letPattern(ast.VALUE_PATTERN, pos, name, namePos)}, body: then})
 	none := letPattern(ast.NO_VALUE_PATTERN, pos, "", pos)
@@ -1290,7 +1291,7 @@ private func (p Parser) ifStmt() Result<ast.Stmt, string> {
 	p.exprLev = old
 	n.then = p.block()?
 	errName := ""
-	errPos := ast.Pos{}
+	errPos := diag.Pos{}
 	if p.accept(lexer.ELSE) {
 		if isLet && p.kind() == lexer.IDENT { // } else err {
 			e := p.next()

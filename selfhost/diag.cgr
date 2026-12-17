@@ -1,0 +1,14 @@
+// Positions in the source, shared by the syntax tree, the types and the checker: a port of the part of internal/diag
+// that they need.
+
+// A Pos is a position in the source: line and column (both from 1; 0:0 is no position), and the number of the file
+// (0: none; the loader keeps the names of the files by number).
+type Pos primitive {
+	line, col int
+	file      int
+}
+
+// text gives the position as line:col.
+func (p Pos) text() string {
+	return strings.itoa(p.line) + ":" + strings.itoa(p.col)
+}

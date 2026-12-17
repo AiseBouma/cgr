@@ -1,0 +1,806 @@
+// The types of cgr, written in cgr: a port of internal/types (types.go and shape.go).
+//
+// In Go a type is a pointer, and the types Option<T>, []T, Result<T, E>, chan T, link T and func(...) are made unique
+// per compilation, so that types can be compared with ==. Here == compares the contents, so a type has a number (id)
+// instead: every type is made once by the Universe (the tables of one compilation, which the checker passes around;
+// cgr has no global variables), and two types are the same type when they have the same number (t.is(u)). Struct and
+// interface types get their number when their StructInfo or IfaceInfo is made.
+
+import "diag"
+
+// The kinds of type, in the order of internal/types.
+const (
+	INVALID     = iota
+	BOOL        // bool   -> bool
+	INT         // int    -> int64_t
+	BYTE        // byte   -> uint8_t
+	FLOAT       // float  -> double
+	CHAR        // char   -> int32_t
+	STRING      // string -> immutable UTF-8 text, a heap object
+	CHAN        // chan T -> a channel between coroutines
+	LINK        // link T -> a channel between workers
+	ARRAY       // []T
+	STRUCT      // a struct (also maps, sets, tuples, enums, handles and primitives)
+	OPTION      // Option<T>
+	RESULT      // Result<T, E>
+	VOID        // no value
+	UNTYPED_INT // an integer constant that is not yet bound to a type
+	INTERFACE   // an interface
+	FUNC        // func(int) bool
+	UINT        // uint
+)
+
+// A Type: its kind, and what it is made of. sub holds the element type (Option, array, chan, link), the Ok and Err
+// types (Result) or the result (func: VOID without one); params the parameters of a func.
+type Type struct {
+	id     int // 0 only for the default value, which is no type
+	kind   int
+	st     Option<StructInfo>
+	iface  Option<IfaceInfo>
+	sub    []Type
+	params []Type
+}
+
+// is: are t and u the same type?
+func (t Type) is(u Type) bool {
+	return t.id == u.id
+}
+
+// elem gives the element type of an Option, array, chan or link, or the Ok type of a Result.
+func (t Type) elem() Type {
+	return t.sub[0]
+}
+
+// errType gives the Err type of a Result.
+func (t Type) errType() Type {
+	return t.sub[1]
+}
+
+// ret gives the result of a func type (VOID without one).
+func (t Type) ret() Type {
+	return t.sub[0]
+}
+
+// info gives the StructInfo of a struct type.
+func (t Type) info() StructInfo {
+	si := t.st else {
+		panic("types: not a struct: " + t.text())
+	}
+	return si
+}
+
+// ifaceInfo gives the IfaceInfo of an interface type.
+func (t Type) ifaceInfo() IfaceInfo {
+	i := t.iface else {
+		panic("types: not an interface: " + t.text())
+	}
+	return i
+}
+
+// An IfaceInfo describes an interface: a name and the methods a struct must have to belong to it.
+type IfaceInfo struct {
+	id      int
+	pos     diag.Pos
+	name    string
+	methods []IfaceMethod
+	typ     Type
+	module  string // as in StructInfo
+	prefix  string
+	priv    bool
+	// union: a constraint `type Number interface { int | float }`: only usable as the constraint of a type parameter.
+	union     bool
+	unionText string // its types as written: int | float
+}
+
+type IfaceMethod struct {
+	pos    diag.Pos
+	name   string
+	params []Type // without the receiver
+	ret    Type
+}
+
+// method gives the method of the interface with this name.
+func (i IfaceInfo) method(name string) Option<IfaceMethod> {
+	for _, m := range i.methods {
+		if m.name == name {
+			return Some(m)
+		}
+	}
+	return None
+}
+
+// signature is a method as written in the interface: area() float, scale(f float).
+func (m IfaceMethod) signature() string {
+	s := m.name + "("
+	for i, p := range m.params {
+		if i > 0 {
+			s += ", "
+		}
+		s += p.text()
+	}
+	s += ")"
+	if m.ret.kind != VOID {
+		s += " " + m.ret.text()
+	}
+	return s
+}
+
+// hasDefault: does this type have a default value? An interface does not (there is no nil), so neither does a struct
+// with an interface field, nor a Result whose Ok type has none.
+func hasDefault(t Type) bool {
+	var seen set<int>
+	return hasDefaultIn(t, seen)
+}
+
+private func hasDefaultIn(t Type, seen set<int>) bool {
+	switch t.kind {
+	case INTERFACE, FUNC:
+		return false
+	case RESULT:
+		return hasDefaultIn(t.elem(), seen)
+	case STRUCT:
+		si := t.info()
+		if seen.has(si.id) {
+			return true
+		}
+		seen.add(si.id)
+		for _, f := range si.fields {
+			if !hasDefaultIn(f.typ, seen) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+type Field struct {
+	pos   diag.Pos // where it is declared
+	name  string
+	typ   Type
+	cName string
+	// heapIdx is the index of this field among the heap fields of its struct (or -1 for a field that is not of a heap
+	// type).
+	heapIdx int
+}
+
+type StructInfo struct {
+	id     int
+	pos    diag.Pos // where it is declared (the name)
+	name   string
+	fields []Field
+	typ    Type
+	// module is the name of the module for messages ("" in the main program), prefix makes the C name unique, priv:
+	// only usable within its own module.
+	module string
+	prefix string
+	priv   bool
+	// tuple: this struct is the tuple (tuple[0], tuple[1], ...); isTuple tells whether it is one.
+	tuple   []Type
+	isTuple bool
+	// mapKey and mapVal: this struct is map<mapKey, mapVal>; setElem: it is set<setElem>.
+	mapKey  Option<Type>
+	mapVal  Option<Type>
+	setElem Option<Type>
+	// An instance of a generic struct: generic is the number of the generic declaration (0: none), args the type
+	// arguments, shown the name in messages ("Stack<int>"; name is unique and fit for C).
+	generic int
+	args    []Type
+	shown   string
+	// variants: this struct holds an enum (isEnum); otherwise empty.
+	variants []Variant
+	isEnum   bool
+	// handle: a handle type of an extern block: one hidden field #p with the C pointer.
+	handle Option<HandleInfo>
+	// primitive: a value type (type P primitive {...}).
+	primitive bool
+}
+
+// HandleInfo: the C type of the pointer a handle holds and the C function that releases it ("" = none).
+type HandleInfo struct {
+	cType, free string
+}
+
+// A Variant is one variant of an enum: its number (tag), the names and types of its fields, and the fields of the
+// struct that hold them (wrapped: as an Option).
+type Variant struct {
+	pos     diag.Pos
+	name    string
+	tag     int
+	params  []string
+	types   []Type
+	fields  []Field
+	wrapped []bool
+}
+
+// isPrimitive: is t a primitive (a struct that is a value)?
+func (t Type) isPrimitive() bool {
+	return t.kind == STRUCT && t.info().primitive
+}
+
+// isHandle: is t a handle type of an extern block?
+func (t Type) isHandle() bool {
+	return t.kind == STRUCT && t.info().handle.isSome()
+}
+
+// isEnum: is t an enum?
+func (t Type) isEnum() bool {
+	return t.kind == STRUCT && t.info().isEnum
+}
+
+// variant gives the variant with this name.
+func (s StructInfo) variant(name string) Option<Variant> {
+	for _, v := range s.variants {
+		if v.name == name {
+			return Some(v)
+		}
+	}
+	return None
+}
+
+// hasData: does a variant of the enum have fields?
+func (s StructInfo) hasData() bool {
+	for _, v := range s.variants {
+		if v.params.len() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (t Type) isMap() bool {
+	return t.kind == STRUCT && t.info().mapKey.isSome()
+}
+
+func (t Type) isSet() bool {
+	return t.kind == STRUCT && t.info().setElem.isSome()
+}
+
+func (t Type) isMapOrSet() bool {
+	return t.isMap() || t.isSet()
+}
+
+func (t Type) isTuple() bool {
+	return t.kind == STRUCT && t.info().isTuple
+}
+
+// display is the name in messages: Stack<int> for an instance of a generic struct.
+func (s StructInfo) display() string {
+	if s.shown != "" {
+		return s.shown
+	}
+	return s.name
+}
+
+// field gives the field with this name.
+func (s StructInfo) field(name string) Option<Field> {
+	for _, f := range s.fields {
+		if f.name == name {
+			return Some(f)
+		}
+	}
+	return None
+}
+
+// The Universe makes the types of one compilation, each once: the basic types, and the Options, arrays, Results,
+// channels, links and function types by what they are made of. The lists hold the types in the order they were made
+// (as in Go, for the code generator).
+type Universe struct {
+	next    int
+	tBool   Type
+	tInt    Type
+	tByte   Type
+	tUint   Type
+	tFloat  Type
+	tChar   Type
+	tString Type
+	tBytes  Type
+	tVoid   Type
+	// tUntypedInt is the type of an integer constant that is not yet bound to a type.
+	tUntypedInt Type
+	options     map<int, Type>
+	arrays      map<int, Type>
+	chans       map<int, Type>
+	links       map<int, Type>
+	results     map<string, Type>
+	funcs       map<string, Type>
+	optionList  []Type // the Options with an element that is not a reference
+	arrayList   []Type // all arrays except []byte
+	chanList    []Type
+	linkList    []Type
+	resultList  []Type
+	funcList    []Type
+}
+
+// newUniverse gives the tables of a new compilation.
+func newUniverse() Universe {
+	u := Universe{}
+	u.tBool, u.tInt, u.tByte, u.tUint = u.basic(BOOL), u.basic(INT), u.basic(BYTE), u.basic(UINT)
+	u.tFloat, u.tChar, u.tString = u.basic(FLOAT), u.basic(CHAR), u.basic(STRING)
+	u.tVoid, u.tUntypedInt = u.basic(VOID), u.basic(UNTYPED_INT)
+	u.tBytes = u.made(Type{kind: ARRAY, sub: []Type{u.tByte}})
+	u.arrays[u.tByte.id] = u.tBytes
+	return u
+}
+
+private func (u Universe) basic(kind int) Type {
+	return u.made(Type{kind: kind})
+}
+
+// made gives t its number.
+private func (u Universe) made(t Type) Type {
+	u.next++
+	t.id = u.next
+	return t
+}
+
+// newStruct makes the StructInfo of a new struct type.
+func (u Universe) newStruct(name string) StructInfo {
+	s := StructInfo{name: name}
+	s.typ = u.made(Type{kind: STRUCT, st: Some(s)})
+	s.id = s.typ.id
+	return s
+}
+
+// newIface makes the IfaceInfo of a new interface type.
+func (u Universe) newIface(name string) IfaceInfo {
+	i := IfaceInfo{name: name}
+	i.typ = u.made(Type{kind: INTERFACE, iface: Some(i)})
+	i.id = i.typ.id
+	return i
+}
+
+func (u Universe) option(elem Type) Type {
+	if t := u.options.get(elem.id) {
+		return t
+	}
+	t := u.made(Type{kind: OPTION, sub: []Type{elem}})
+	u.options[elem.id] = t
+	if !elem.isHeap() {
+		u.optionList.append(t)
+	}
+	return t
+}
+
+func (u Universe) array(elem Type) Type {
+	if t := u.arrays.get(elem.id) {
+		return t
+	}
+	t := u.made(Type{kind: ARRAY, sub: []Type{elem}})
+	u.arrays[elem.id] = t
+	u.arrayList.append(t)
+	return t
+}
+
+func (u Universe) chanOf(elem Type) Type {
+	if t := u.chans.get(elem.id) {
+		return t
+	}
+	t := u.made(Type{kind: CHAN, sub: []Type{elem}})
+	u.chans[elem.id] = t
+	u.chanList.append(t)
+	return t
+}
+
+func (u Universe) linkOf(elem Type) Type {
+	if t := u.links.get(elem.id) {
+		return t
+	}
+	t := u.made(Type{kind: LINK, sub: []Type{elem}})
+	u.links[elem.id] = t
+	u.linkList.append(t)
+	return t
+}
+
+func (u Universe) result(ok, err Type) Type {
+	key := strings.itoa(ok.id) + "," + strings.itoa(err.id)
+	if t := u.results.get(key) {
+		return t
+	}
+	t := u.made(Type{kind: RESULT, sub: []Type{ok, err}})
+	u.results[key] = t
+	u.resultList.append(t)
+	return t
+}
+
+// funcType gives the function type with these parameters and this result.
+func (u Universe) funcType(params []Type, ret Type) Type {
+	t := Type{kind: FUNC, sub: []Type{ret}, params: params}
+	key := t.mangle()
+	if f := u.funcs.get(key) {
+		return f
+	}
+	t = u.made(t)
+	u.funcs[key] = t
+	u.funcList.append(t)
+	return t
+}
+
+// isChanLike: a chan or a link.
+func (t Type) isChanLike() bool {
+	return t.kind == CHAN || t.kind == LINK
+}
+
+// isHeap: values of this type are references to a heap object (an Option of such a type as well: NULL for None).
+func (t Type) isHeap() bool {
+	switch t.kind {
+	case STRUCT:
+		return !t.info().primitive
+	case ARRAY, RESULT, STRING, CHAN, LINK, INTERFACE, FUNC:
+		return true
+	case OPTION:
+		return t.elem().isHeap()
+	}
+	return false
+}
+
+// isNullable: an Option whose None is a NULL reference.
+func (t Type) isNullable() bool {
+	return t.kind == OPTION && t.elem().isHeap()
+}
+
+func (t Type) isInteger() bool {
+	return t.kind == INT || t.kind == BYTE || t.kind == UINT || t.kind == UNTYPED_INT
+}
+
+func (t Type) isFloat() bool {
+	return t.kind == FLOAT
+}
+
+// isNumeric: an integer or a float.
+func (t Type) isNumeric() bool {
+	return t.isInteger() || t.kind == FLOAT
+}
+
+// text gives the type as it is written (as String in Go).
+func (t Type) text() string {
+	switch t.kind {
+	case BOOL:
+		return "bool"
+	case INT:
+		return "int"
+	case BYTE:
+		return "byte"
+	case UINT:
+		return "uint"
+	case FLOAT:
+		return "float"
+	case CHAR:
+		return "char"
+	case STRING:
+		return "string"
+	case CHAN:
+		return "chan " + t.elem().text()
+	case LINK:
+		return "link " + t.elem().text()
+	case ARRAY:
+		return "[]" + t.elem().text()
+	case STRUCT:
+		si := t.info()
+		if k := si.mapKey {
+			v := si.mapVal.or(k)
+			return "map<" + k.text() + ", " + v.text() + ">"
+		}
+		if e := si.setElem {
+			return "set<" + e.text() + ">"
+		}
+		if si.isTuple {
+			s := "("
+			for i, e := range si.tuple {
+				if i > 0 {
+					s += ", "
+				}
+				s += e.text()
+			}
+			return s + ")"
+		}
+		name := si.name
+		if si.shown != "" {
+			name = si.shown
+		}
+		if si.module != "" {
+			return si.module + "." + name
+		}
+		return name
+	case FUNC:
+		s := "func("
+		for i, p := range t.params {
+			if i > 0 {
+				s += ", "
+			}
+			s += p.text()
+		}
+		s += ")"
+		if t.ret().kind != VOID {
+			s += " " + t.ret().text()
+		}
+		return s
+	case INTERFACE:
+		i := t.ifaceInfo()
+		if i.module != "" {
+			return i.module + "." + i.name
+		}
+		return i.name
+	case OPTION:
+		return "Option<" + t.elem().text() + ">"
+	case RESULT:
+		return "Result<" + t.elem().text() + ", " + t.errType().text() + ">"
+	case VOID:
+		return "(no value)"
+	case UNTYPED_INT:
+		return "constant"
+	}
+	return "?"
+}
+
+// mangle gives a name usable in C identifiers (unique per type).
+func (t Type) mangle() string {
+	switch t.kind {
+	case BOOL:
+		return "bool"
+	case INT:
+		return "int"
+	case BYTE:
+		return "byte"
+	case UINT:
+		return "uint"
+	case FLOAT:
+		return "float"
+	case CHAR:
+		return "char"
+	case STRING:
+		return "string"
+	case CHAN:
+		return "Chan" + lenMangle(t.elem().mangle())
+	case LINK:
+		return "Link" + lenMangle(t.elem().mangle())
+	case ARRAY:
+		if t.elem().kind == BYTE {
+			return "bytes"
+		}
+		return "Arr" + lenMangle(t.elem().mangle())
+	case STRUCT:
+		si := t.info()
+		return "S" + si.prefix + si.name
+	case INTERFACE:
+		i := t.ifaceInfo()
+		return "I" + i.prefix + i.name
+	case FUNC:
+		s := ""
+		for _, p := range t.params {
+			s += lenMangle(p.mangle())
+		}
+		r := "v"
+		if t.ret().kind != VOID {
+			r = t.ret().mangle()
+		}
+		s += "R" + r
+		return "Fn" + lenMangle(s)
+	case OPTION:
+		return "Opt" + lenMangle(t.elem().mangle())
+	case RESULT:
+		a, b := t.elem().mangle(), t.errType().mangle()
+		return "Res" + lenMangle(a) + "_" + b
+	}
+	return "x"
+}
+
+// lenMangle gives the length of m, _ and m.
+private func lenMangle(m string) string {
+	return strings.itoa(m.len()) + "_" + m
+}
+
+// ---------- shapes: what the language allows with a value, per kind of type (shape.go) ----------
+
+const (
+	SH_VOID = iota
+	SH_NUMBER
+	SH_FLOAT
+	SH_BOOL
+	SH_CHAR
+	SH_STRING
+	SH_ARRAY
+	SH_OPTION
+	SH_RESULT
+	SH_CHAN
+	SH_LINK
+	SH_FUNC
+	SH_INTERFACE
+	SH_MAP
+	SH_SET
+	SH_TUPLE
+	SH_ENUM
+	SH_HANDLE
+	SH_STRUCT
+	SH_PRIMITIVE
+)
+
+// shape gives the shape of t.
+func (t Type) shape() int {
+	switch t.kind {
+	case INT, UINT, BYTE, UNTYPED_INT:
+		return SH_NUMBER
+	case FLOAT:
+		return SH_FLOAT
+	case BOOL:
+		return SH_BOOL
+	case CHAR:
+		return SH_CHAR
+	case STRING:
+		return SH_STRING
+	case ARRAY:
+		return SH_ARRAY
+	case OPTION:
+		return SH_OPTION
+	case RESULT:
+		return SH_RESULT
+	case CHAN:
+		return SH_CHAN
+	case LINK:
+		return SH_LINK
+	case FUNC:
+		return SH_FUNC
+	case INTERFACE:
+		return SH_INTERFACE
+	case STRUCT:
+		s := t.info()
+		if s.mapKey.isSome() {
+			return SH_MAP
+		}
+		if s.setElem.isSome() {
+			return SH_SET
+		}
+		if s.isTuple {
+			return SH_TUPLE
+		}
+		if s.isEnum {
+			return SH_ENUM
+		}
+		if s.handle.isSome() {
+			return SH_HANDLE
+		}
+		if s.primitive {
+			return SH_PRIMITIVE
+		}
+		return SH_STRUCT
+	}
+	return SH_VOID
+}
+
+// Whether a value can be a map key.
+const (
+	KEY_NO     = iota
+	KEY_VALUE  // as it is (a number, bool, char, string)
+	KEY_FIELDS // a struct: when all its fields can
+)
+
+// What == does.
+const (
+	EQ_VALUE    = iota // compared directly
+	EQ_CONTENT  // a generated function compares the content
+	EQ_PARTS    // equal when the values inside are (Option, Result, tuple)
+	EQ_IDENTITY // the same object
+)
+
+// ShapeInfo is what the language allows with values of one shape (see shape.go). A message with %s gets the type.
+type ShapeInfo struct {
+	name      string
+	noCopy    string
+	noSend    string
+	key       int
+	noKey     string
+	noJSON    bool
+	jsonWhy   string
+	eq        int
+	noEq      bool
+	opaque    bool
+	noLiteral string
+}
+
+const VALUE_NO_COPY = "%s is a value, not a reference: b := a already is a copy"
+
+// shapeInfo gives the rules for a shape.
+func shapeInfo(sh int) ShapeInfo {
+	switch sh {
+	case SH_NUMBER:
+		return ShapeInfo{name: "an integer", noCopy: VALUE_NO_COPY, key: KEY_VALUE}
+	case SH_FLOAT:
+		return ShapeInfo{name: "a float", noCopy: VALUE_NO_COPY}
+	case SH_BOOL:
+		return ShapeInfo{name: "a bool", noCopy: VALUE_NO_COPY, key: KEY_VALUE}
+	case SH_CHAR:
+		return ShapeInfo{name: "a char", noCopy: VALUE_NO_COPY, key: KEY_VALUE}
+	case SH_STRING:
+		return ShapeInfo{name: "a string", noCopy: "a string is immutable: it never needs a copy (b := a is enough)",
+			key: KEY_VALUE}
+	case SH_ARRAY:
+		return ShapeInfo{name: "an array", eq: EQ_CONTENT}
+	case SH_OPTION:
+		return ShapeInfo{name: "an Option",
+			noCopy: "copy works on structs, arrays and maps, not on %s; use clone() for a copy of what it holds",
+			eq:     EQ_PARTS}
+	case SH_RESULT:
+		return ShapeInfo{name: "a Result",
+			noCopy: "copy works on structs, arrays and maps, not on %s; use clone() for a copy of what it holds",
+			noJSON: true, eq: EQ_PARTS}
+	case SH_CHAN:
+		return ShapeInfo{name: "a channel", noCopy: VALUE_NO_COPY, noSend: "%s belongs to one worker", noJSON: true,
+			eq: EQ_IDENTITY, opaque: true}
+	case SH_LINK:
+		return ShapeInfo{name: "a link", noCopy: VALUE_NO_COPY, noJSON: true, eq: EQ_IDENTITY, noEq: true,
+			opaque: true}
+	case SH_FUNC:
+		return ShapeInfo{name: "a function", noCopy: VALUE_NO_COPY, noJSON: true, eq: EQ_IDENTITY, noEq: true,
+			opaque: true}
+	case SH_INTERFACE:
+		return ShapeInfo{name: "an interface", noCopy: VALUE_NO_COPY,
+			noSend: "interface %s can point to a value of any type (also one that cannot be copied)", noJSON: true,
+			eq:     EQ_CONTENT}
+	case SH_MAP:
+		return ShapeInfo{name: "a map", noKey: "a map is not a key", eq: EQ_CONTENT}
+	case SH_SET:
+		return ShapeInfo{name: "a set", noKey: "a set is not a key", eq: EQ_CONTENT}
+	case SH_TUPLE:
+		return ShapeInfo{name: "a tuple", key: KEY_FIELDS, eq: EQ_PARTS}
+	case SH_ENUM:
+		return ShapeInfo{name: "an enum", key: KEY_FIELDS, eq: EQ_CONTENT}
+	case SH_HANDLE:
+		return ShapeInfo{name: "a handle",
+			noCopy:    "%s is a handle of a C object: it cannot be copied (b := a refers to the same one)",
+			noSend:    "%s holds a C pointer that belongs to this worker", noKey: "a handle of a C object is not a key",
+			noJSON:    true, jsonWhy: "it is a handle of a C object", eq: EQ_IDENTITY, opaque: true,
+			noLiteral: "%s is a handle: only the C functions of its extern block make one"}
+	case SH_STRUCT:
+		return ShapeInfo{name: "a struct", key: KEY_FIELDS, eq: EQ_CONTENT}
+	case SH_PRIMITIVE:
+		return ShapeInfo{name: "a primitive", noCopy: "%s is a primitive, a value: b := a already is a copy",
+			key: KEY_FIELDS, eq: EQ_VALUE}
+	}
+	return ShapeInfo{name: "no value", noCopy: VALUE_NO_COPY, noJSON: true, noEq: true}
+}
+
+// rules gives the rules for the shape of t.
+func (t Type) rules() ShapeInfo {
+	return shapeInfo(t.shape())
+}
+
+// eqOf gives what == does on t (an enum without fields compares its tag).
+func eqOf(t Type) int {
+	if t.shape() == SH_ENUM && !t.info().hasData() {
+		return EQ_VALUE
+	}
+	return t.rules().eq
+}
+
+// comparable: can values of t be compared with ==? Every type except functions and links, and an Option, Result or
+// tuple of those.
+func comparable(t Type) bool {
+	in := t.rules()
+	if in.noEq {
+		return false
+	}
+	if in.eq == EQ_PARTS {
+		for _, p := range eqParts(t) {
+			if !comparable(p) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+private func eqParts(t Type) []Type {
+	switch t.shape() {
+	case SH_OPTION:
+		return []Type{t.elem()}
+	case SH_RESULT:
+		return []Type{t.elem(), t.errType()}
+	case SH_TUPLE:
+		return t.info().tuple
+	}
+	return []Type{}
+}
+
+// msg fills in the type in a message of the shape rules (those with a %s).
+func msg(why string, t Type) string {
+	return strings.replace(why, "%s", t.text())
+}

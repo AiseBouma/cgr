@@ -197,6 +197,7 @@ type Token struct {
 	line, col int
 	off, end  int
 	fixed     bool
+	file      int // the number of the file (see diag.Pos); the loader fills it in
 }
 
 // The bytes of the characters the lexer looks at.

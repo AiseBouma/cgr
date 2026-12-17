@@ -6,19 +6,12 @@
 // a missing expression or statement (nil in Go), which is also their default value; a missing type, block or other
 // struct is an Option.
 
-// A Pos is a position in the source: line and column (both from 1; 0:0 is no position).
-type Pos primitive {
-	line, col int
-}
-
-// text gives the position as line:col.
-func (p Pos) text() string {
-	return strings.itoa(p.line) + ":" + strings.itoa(p.col)
-}
+import "diag"
+import "types"
 
 // A TypeRef is a type as written in the source: int, []byte, map<string, P>, lib.Point, func(int) bool, (int, string).
 type TypeRef struct {
-	pos  Pos
+	pos  diag.Pos
 	name string    // "[]" for an array, "func", "()" for a tuple, "chan", "link", or the name of the type
 	args []TypeRef // the type arguments of Option<T> and Result<T, E>, the element type of []T, the parameters of a func
 	// module is M in M.Name (a struct from another module), otherwise empty.
@@ -29,7 +22,7 @@ type TypeRef struct {
 
 // A Constraint is the constraint of a type parameter, `T: Ordered` or `T: int | float | Stringer`.
 type Constraint struct {
-	pos   Pos
+	pos   diag.Pos
 	terms []TypeRef
 }
 
@@ -65,42 +58,42 @@ type Expr enum {
 }
 
 type IntLit struct {
-	pos   Pos
+	pos   diag.Pos
 	value int
 	// unsigned: a literal too large for an int (2^63 up to 2^64-1); value holds its bits. It is a uint.
 	unsigned bool
 }
 
 type CharLit struct {
-	pos   Pos
+	pos   diag.Pos
 	value char
 }
 
 // A Conv is []byte(s) or []char(s): converting a string to an array.
 type Conv struct {
-	pos    Pos
+	pos    diag.Pos
 	target TypeRef
 	x      Expr
 }
 
 type FloatLit struct {
-	pos   Pos
+	pos   diag.Pos
 	value float
 }
 
 type StringLit struct {
-	pos   Pos
+	pos   diag.Pos
 	value []byte
 	fixed bool // written between backquotes, never translated
 }
 
 type BoolLit struct {
-	pos   Pos
+	pos   diag.Pos
 	value bool
 }
 
 type Ident struct {
-	pos  Pos
+	pos  diag.Pos
 	name string
 	// typeArgs: Tree<int> in Tree<int>.Leaf (a generic enum)
 	typeArgs []TypeRef
@@ -108,25 +101,25 @@ type Ident struct {
 
 // A Question is the ? operator: x? gives the value of a Some or Ok, or returns from the function with None or Err.
 type Question struct {
-	pos Pos
+	pos diag.Pos
 	x   Expr
 }
 
 type Unary struct {
-	pos Pos
+	pos diag.Pos
 	op  int // a kind of token of the lexer: SUB, NOT, ARROW or XOR
 	x   Expr
 }
 
 type Binary struct {
-	pos  Pos
+	pos  diag.Pos
 	op   int
 	x, y Expr
 }
 
 // A Call is a function call, a builtin (len, print, println) or a conversion (int, byte).
 type Call struct {
-	pos  Pos
+	pos  diag.Pos
 	fun  Expr
 	args []Expr
 	// typeArgs: module.f<T>(...), only for json.decode<T> and json.fromValue<T>.
@@ -134,36 +127,36 @@ type Call struct {
 }
 
 type Selector struct {
-	pos      Pos // the dot
+	pos      diag.Pos // the dot
 	x        Expr
 	name     string
-	namePos  Pos // the name after the dot
+	namePos  diag.Pos // the name after the dot
 	typeArgs []TypeRef
 	// unpack: the selector of an element of a tuple made by a, b := e; the number of names on the left.
 	unpack int
 }
 
 type Index struct {
-	pos      Pos
+	pos      diag.Pos
 	x, index Expr
 }
 
 // A Make is make([]T, n) or make(chan T, n).
 type Make struct {
-	pos    Pos
+	pos    diag.Pos
 	elem   TypeRef
 	length Expr // Nil: not given (a channel)
 }
 
 // A TupleLit is (a, b), or a, b after return.
 type TupleLit struct {
-	pos   Pos
+	pos   diag.Pos
 	elems []Expr
 }
 
 // A Composite is a struct literal: Name{a: 1, b: 2} or M.Name{...}.
 type Composite struct {
-	pos      Pos
+	pos      diag.Pos
 	module   string // M in M.Name{...} (a struct from another module), otherwise empty
 	typeName string
 	typeArgs []TypeRef // Name<T, ...>{...}: a generic struct
@@ -172,26 +165,26 @@ type Composite struct {
 
 // A FuncLit is an anonymous function: func(x int) int { return x * n }.
 type FuncLit struct {
-	pos    Pos
+	pos    diag.Pos
 	params []Param
 	result Option<TypeRef>
 	body   Block
 }
 
 type ArrayLit struct {
-	pos    Pos
+	pos    diag.Pos
 	target Option<TypeRef> // None: an element of another literal ({1, 2})
 	elems  []Expr
 }
 
 type MapLit struct {
-	pos        Pos
+	pos        diag.Pos
 	target     Option<TypeRef>
 	keys, vals []Expr
 }
 
 type SetLit struct {
-	pos    Pos
+	pos    diag.Pos
 	target Option<TypeRef>
 	elems  []Expr
 }
@@ -199,27 +192,27 @@ type SetLit struct {
 // An ElidedLit is {...} without a type: an element of a literal or the value of a field. keys[i] is Expr.Nil for an
 // element without a key.
 type ElidedLit struct {
-	pos        Pos
+	pos        diag.Pos
 	keys, vals []Expr
 }
 
 // A KeyValue is a field of a struct literal.
 type KeyValue struct {
-	pos   Pos
+	pos   diag.Pos
 	key   string
 	value Expr
 }
 
 // A RunExpr is `run f(x)` or `worker f(x)` as a value: a channel or link with the result.
 type RunExpr struct {
-	pos      Pos
+	pos      diag.Pos
 	call     Call
 	isWorker bool
 }
 
 // A TypeAssert is x.(T) or, in a type switch, x.(type).
 type TypeAssert struct {
-	pos    Pos
+	pos    diag.Pos
 	x      Expr
 	target Option<TypeRef>
 	isType bool
@@ -227,22 +220,22 @@ type TypeAssert struct {
 
 // A Slice is a[lo..hi] (a copy); lo and hi may be missing.
 type Slice struct {
-	pos    Pos
+	pos    diag.Pos
 	x      Expr
 	lo, hi Expr
 }
 
 // A TypeCase is a type in a case of a type switch.
 type TypeCase struct {
-	pos Pos
+	pos diag.Pos
 	ref TypeRef
 }
 
 // pos gives the position of an expression.
-func (e Expr) pos() Pos {
+func (e Expr) pos() diag.Pos {
 	switch e {
 	case Nil:
-		return Pos{}
+		return diag.Pos{}
 	case IntLit(n):
 		return n.pos
 	case CharLit(n):
@@ -323,7 +316,7 @@ type Stmt enum {
 
 // A VarDecl is var x T = e, var x T, var x = e or x := e.
 type VarDecl struct {
-	pos  Pos
+	pos  diag.Pos
 	name string
 	typ  Option<TypeRef>
 	init Expr
@@ -332,40 +325,40 @@ type VarDecl struct {
 
 // A MultiAssign is a, b = e1, e2.
 type MultiAssign struct {
-	pos      Pos
+	pos      diag.Pos
 	lhs, rhs []Expr
 }
 
 // A Seq is several statements made from one (x, y := e1, e2); a block takes them as its own.
 type Seq struct {
-	pos   Pos
+	pos   diag.Pos
 	stmts []Stmt
 }
 
 // An Assign is x = e, or x op= e with op the operator (x++ is x += 1).
 type Assign struct {
-	pos      Pos
+	pos      diag.Pos
 	lhs, rhs Expr
 	op       int // 0 for a plain =
 }
 
 type ExprStmt struct {
-	pos Pos
+	pos diag.Pos
 	x   Expr
 }
 
 type Return struct {
-	pos Pos
+	pos diag.Pos
 	x   Expr
 }
 
 type Block struct {
-	pos   Pos
+	pos   diag.Pos
 	stmts []Stmt
 }
 
 type If struct {
-	pos  Pos
+	pos  diag.Pos
 	init Stmt
 	cond Expr
 	then Block
@@ -373,7 +366,7 @@ type If struct {
 }
 
 type For struct {
-	pos  Pos
+	pos  diag.Pos
 	init Stmt
 	cond Expr
 	post Stmt
@@ -382,69 +375,69 @@ type For struct {
 
 // A RangeFor is for k, v := range x { ... } or for v := range x { ... }.
 type RangeFor struct {
-	pos            Pos
+	pos            diag.Pos
 	key, val       string // "" = not given, "_" = ignored
-	keyPos, valPos Pos
+	keyPos, valPos diag.Pos
 	x              Expr
 	body           Block
 }
 
 // A RunStmt is run f(x) or worker f(x).
 type RunStmt struct {
-	pos      Pos
+	pos      diag.Pos
 	call     Call
 	isWorker bool
 }
 
 type SelectStmt struct {
-	pos     Pos
+	pos     diag.Pos
 	clauses []SelectClause
 }
 
 type ConstStmt struct {
-	pos   Pos
+	pos   diag.Pos
 	decls []ConstDecl
 }
 
 type DeferStmt struct {
-	pos  Pos
+	pos  diag.Pos
 	call Call
 }
 
 // A Send is c <- v.
 type Send struct {
-	pos       Pos
+	pos       diag.Pos
 	ch, value Expr
 }
 
 type Break struct {
-	pos Pos
+	pos diag.Pos
 }
 
 type Continue struct {
-	pos Pos
+	pos diag.Pos
 }
 
 // A Switch is a switch on a value, an Option, a Result, an enum or a type, or one of the short forms (see let).
 type Switch struct {
-	pos     Pos
+	pos     diag.Pos
 	init    Stmt
 	tag     Expr
 	clauses []CaseClause
 	// typeBind is x in switch x := v.(type) {.
 	typeBind    string
-	typeBindPos Pos
+	typeBindPos diag.Pos
 	// let: the switch is a short form (LET_IF, ...), or LET_NONE.
 	let int
 }
 
 // A LetElse is x := e else { ... } while a block is read; the block turns it into a Switch (see nestLetElse).
 type LetElse struct {
-	pos     Pos
+	pos     diag.Pos
 	name    string
 	x       Expr
 	errName string // "" = no name for the error
-	errPos  Pos
+	errPos  diag.Pos
 	els     Block
 }
 
@@ -467,28 +460,28 @@ const (
 )
 
 type CaseClause struct {
-	pos       Pos
+	pos       diag.Pos
 	exprs     []Expr // patterns (Some(x), None, Ok(v), Err(e)) or values
 	isDefault bool
 	body      []Stmt
 }
 
 type SelectClause struct {
-	pos            Pos
+	pos            diag.Pos
 	isDefault      bool
 	send           bool
 	ch             Expr // the channel
 	value          Expr // the value of a send
 	bind, ok       string
-	bindPos, okPos Pos
+	bindPos, okPos diag.Pos
 	body           []Stmt
 }
 
 // pos gives the position of a statement.
-func (s Stmt) pos() Pos {
+func (s Stmt) pos() diag.Pos {
 	switch s {
 	case Nil:
-		return Pos{}
+		return diag.Pos{}
 	case VarDecl(n):
 		return n.pos
 	case MultiAssign(n):
@@ -533,7 +526,7 @@ func (s Stmt) pos() Pos {
 // ---------- Declarations ----------
 
 type FieldDecl struct {
-	pos  Pos
+	pos  diag.Pos
 	name string
 	typ  TypeRef
 }
@@ -541,8 +534,8 @@ type FieldDecl struct {
 // A StructDecl is a struct, an enum (a struct with a hidden tag and one field per field of a variant), a primitive or
 // a handle of a C library.
 type StructDecl struct {
-	pos         Pos
-	namePos     Pos // the name itself (pos is "type")
+	pos         diag.Pos
+	namePos     diag.Pos // the name itself (pos is "type")
 	priv        bool
 	name        string
 	typeParams  []string
@@ -551,10 +544,11 @@ type StructDecl struct {
 	variants    []EnumVariant
 	handle      Option<Handle>
 	primitive   bool
+	info        types.StructInfo // (checker)
 }
 
 type EnumVariant struct {
-	pos     Pos
+	pos     diag.Pos
 	name    string
 	params  []Param
 	fields  []string // the names of the fields of the struct that hold params
@@ -562,14 +556,15 @@ type EnumVariant struct {
 }
 
 type Param struct {
-	pos  Pos
+	pos  diag.Pos
 	name string
 	typ  TypeRef
+	t    types.Type // (checker) the type
 }
 
 type FuncDecl struct {
-	pos         Pos
-	namePos     Pos // the name itself (pos is "func")
+	pos         diag.Pos
+	namePos     diag.Pos // the name itself (pos is "func")
 	name        string
 	typeParams  []string
 	constraints []Option<Constraint>
@@ -580,16 +575,28 @@ type FuncDecl struct {
 	priv        bool
 	extern      bool // implemented in C; no body
 	foreign     Option<Foreign>
+	// The fields of the checker: the module of the function, the name of its C function, the struct of a method, the
+	// result type (VOID without one) and whether the function is impure (see internal/ast). An instance of a generic
+	// (isInst) has the types of its type parameters in typeArgs, and shown as its name in messages ("max<int>").
+	module   Option<Module>
+	cName    string
+	recv     Option<types.StructInfo>
+	ret      types.Type
+	impure   bool
+	isInst   bool
+	typeArgs map<string, types.Type>
+	shown    string
 }
 
 // An Extern is a block with the functions and types of a C library: extern "lib" { ... }.
 type Extern struct {
-	pos     Pos
+	pos     diag.Pos
 	lib     string   // the library: pkg-config name or -l name ("" = none)
 	headers []string // #include
 	links   []string // extra options for the linker
 	cflags  []string // extra options for the C compiler
 	sources []string // C files next to the module
+	dir     string   // the folder of the module (filled in by the loader)
 }
 
 // A Foreign is how a function of an extern block calls C.
@@ -607,7 +614,7 @@ type Handle struct {
 }
 
 type Import struct {
-	pos   Pos
+	pos   diag.Pos
 	alias string // the name of the module in this file ("" = the last part of the path)
 	path  string
 }
@@ -623,28 +630,30 @@ type File struct {
 }
 
 type InterfaceDecl struct {
-	pos     Pos
-	namePos Pos
+	pos     diag.Pos
+	namePos diag.Pos
 	name    string
 	methods []IfaceMethodDecl
 	terms   []TypeRef // a constraint: int | float
 	priv    bool
+	info    types.IfaceInfo // (checker)
 }
 
 type IfaceMethodDecl struct {
-	pos    Pos
+	pos    diag.Pos
 	name   string
 	params []Param
 	result Option<TypeRef>
 }
 
 type ConstDecl struct {
-	pos   Pos
-	name  string
-	typ   Option<TypeRef>
-	value Expr
-	iota  int
-	priv  bool
+	pos    diag.Pos
+	name   string
+	typ    Option<TypeRef>
+	value  Expr
+	iota   int
+	priv   bool
+	module Option<Module> // (checker)
 }
 
 // ---------- Mentions and clones ----------
@@ -964,4 +973,111 @@ private func cloneStmt(s Stmt) Stmt {
 		return Stmt.LetElse(LetElse{pos: n.pos, name: n.name, x: cloneExpr(n.x), errName: n.errName,
 			errPos: n.errPos, els: cloneBlock(n.els)})
 	}
+}
+
+// A Module is a module of the program: a file, a folder of files, a module of the standard library, or one the
+// checker makes from a template (a map, a tuple, ...).
+type Module struct {
+	path  string // the import path ("" for the main program)
+	name  string // the name of the module (the last part of the path)
+	file  File
+	parts []string // a folder module: the files it is made of
+	std   bool     // from the standard library
+	isMap bool     // the module of map<K, V> and set<T>, made from the template (also std)
+	id    int      // sequence number (0 = the main program)
+	// tag makes the C names of the module unique and stable (s_strings, u_lib_calc, i_map_<hash>).
+	tag string
+	// deps: the module of every import of the file (deps[i] for file.imports[i]).
+	deps []Module
+	// Only in the main program: the translation tables of the program (translations/<language>.txt) and the
+	// languages that have a table (also an empty one), sorted.
+	translations []Translation
+	tableLangs   []string
+}
+
+// A Translation is a line of a translation table: the translation of source into lang.
+type Translation struct {
+	lang, source, text string
+	pos                diag.Pos
+}
+
+// translationKeys gives the source strings of the tables, sorted, each once.
+func translationKeys(trs []Translation) []string {
+	var seen set<string>
+	var keys []string
+	for _, t := range trs {
+		if !seen.has(t.source) {
+			seen.add(t.source)
+			keys.append(t.source)
+		}
+	}
+	keys.sort(func(a, b string) bool { return a < b })
+	return keys
+}
+
+// cPrefix is the prefix of the C names of the module ("" for the main program).
+func (m Module) cPrefix() string {
+	if m.id == 0 {
+		return ""
+	}
+	return m.tag + "__"
+}
+
+// cTag makes a C name out of a path: letters and digits stay, / becomes _, other characters (also _) _xHH.
+func cTag(path string) string {
+	var b []byte
+	for _, ch := range []byte(path) {
+		c := char(ch)
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			b.append(ch)
+		} else if c == '/' {
+			b.append(byte('_'))
+		} else {
+			b.append([]byte("_x" + hexByte(ch)))
+		}
+	}
+	return string(b)
+}
+
+// hexByte gives b as two hexadecimal digits (upper case).
+func hexByte(b byte) string {
+	digits := "0123456789ABCDEF"
+	return digits[int(b) / 16..int(b) / 16 + 1] + digits[int(b) % 16..int(b) % 16 + 1]
+}
+
+// text is the type reference as it is written: []int, map<string, P>, lib.Point, func(int) bool.
+func (tr TypeRef) text() string {
+	var args []string
+	for _, a := range tr.args {
+		args.append(a.text())
+	}
+	switch tr.name {
+	case "[]":
+		return "[]" + args[0]
+	case "chan", "link":
+		return tr.name + " " + args[0]
+	case "func":
+		s := "func(" + args.join(", ") + ")"
+		if r := tr.ret {
+			s += " " + r.text()
+		}
+		return s
+	}
+	s := tr.name
+	if tr.module != "" {
+		s = tr.module + "." + s
+	}
+	if args.len() > 0 {
+		s += "<" + args.join(", ") + ">"
+	}
+	return s
+}
+
+// text is the constraint as it is written: int | float.
+func (c Constraint) text() string {
+	var s []string
+	for _, t := range c.terms {
+		s.append(t.text())
+	}
+	return s.join(" | ")
 }

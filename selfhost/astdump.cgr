@@ -7,6 +7,7 @@
 // followed by its child nodes, indented.
 
 import "ast"
+import "diag"
 import "lexer"
 import "parser"
 
@@ -90,7 +91,7 @@ private func lbl(field string, i int) string {
 
 // The fields that are values, as " Name=value", or "" when the value is zero.
 
-private func pos(name string, p ast.Pos) string {
+private func pos(name string, p diag.Pos) string {
 	if p.line == 0 && p.col == 0 {
 		return ""
 	}
