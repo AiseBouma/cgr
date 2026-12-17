@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Builds the manuals: the cgr Programmer's Manual (md/*.md) and the cgr GUI Designer Manual (designer-md/*.md), each
-md -> HTML -> PDF (two passes for TOC page numbers).
+"""Builds the manuals: the cgr Programmer's Manual (md/*.md), the cgr GUI Designer Manual (designer-md/*.md) and the
+Getting Started guide of the release bundles (start-md/*.md), each md -> HTML -> PDF (two passes for TOC page numbers).
 
-    python3 build.py              # both
+    python3 build.py              # all three
     python3 build.py cgr          # one of them
     python3 build.py designer
+    python3 build.py start
 """
 import base64, glob, html, json, os, re, sys, io
 import markdown
@@ -12,8 +13,8 @@ from pypdf import PdfReader, PdfWriter
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-VERSION = '0.2'
-DATE = 'November 2026'
+VERSION = '0.9'  # the version of the language (internal/lang), also that of the release
+DATE = 'December 2026'
 
 # ---------------------------------------------------------------- highlighter
 KEYWORDS = set('''break case const continue default defer else enum extern false for func if import interface private range
@@ -302,6 +303,13 @@ BOOKS = {
         desc='Drag and drop the GUI of a cgr desktop app,<br>as in Delphi and Visual Basic — and write its handlers in '
              'cgr.<br>A companion to the cgr Programmer’s Manual.',
         art=lambda: f'<img class="cover-shot" src="data:image/png;base64,{b64("designer-window.png")}" alt="">'),
+    'start': dict(
+        dir='start-md', out='cgr-getting-started.pdf', title='cgr Getting Started',
+        subject='Installing cgr, the cgr compiler and the cgr GUI Designer on Linux and Windows', logo='logo.png',
+        sub='Getting Started',
+        desc='Installing the C compiler, cgrc and the GUI Designer<br>on Linux and on Windows (with MSYS2),'
+             '<br>your first program and your first app.',
+        art=lambda: f'<pre class="cover-code">{highlight_sh("cgrc version" + chr(10) + "cgrc app doctor" + chr(10) + "cgrc -run hello.cgr")}</pre>'),
 }
 
 
@@ -327,7 +335,8 @@ def build(book):
     body = build_body(book)
     heads = headings(body)
     with sync_playwright() as p:
-        b = p.chromium.launch()
+        # CHROMIUM: a Chromium to use instead of the one of Playwright's own version (for example a system Chromium)
+        b = p.chromium.launch(executable_path=os.environ.get('CHROMIUM') or None)
         pg = b.new_page()
         # pass 1: markers in the headings, placeholder page numbers
         marked = re.sub(r'(<h[12][^>]*id="([^"]+)"[^>]*>)',

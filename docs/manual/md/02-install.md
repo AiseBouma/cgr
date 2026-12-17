@@ -1,5 +1,12 @@
 # Installing and running {#install}
 
+## The release bundles
+
+The releases of cgr (on GitHub) have a ready bundle for Linux on x86-64 (`cgr-0.9-linux-x86_64.tar.gz`) and one for
+Windows (`cgr-0.9-windows-x86_64.zip`): `cgrc`, the cgr GUI Designer, the VS Code extension, this manual, the Designer
+manual and *cgr Getting Started*, which explains step by step how to install them with a C compiler (on Windows with
+MSYS2). With a bundle you do not need Go; the rest of this section is about building the compiler yourself.
+
 ## Building the compiler
 
 cgr's compiler is written in Go. You need Go (1.21 or newer) to build it and a C11 compiler (gcc or clang) with POSIX
