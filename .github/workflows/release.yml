@@ -1,12 +1,24 @@
-# Release: for a tag v<version> (the version of the language, internal/lang), builds the bundles for Linux and Windows
-# with release/makebundle.sh and puts them in the GitHub release of that tag. Each bundle has cgrc, the cgr GUI
-# Designer, the VS Code extension and the PDFs: the cgr Programmer's Manual, the cgr GUI Designer Manual and cgr
-# Getting Started. The Windows bundle is built natively in MSYS2 UCRT64, as the CI tests it.
+# Release: builds the bundles for Linux and Windows with release/makebundle.sh and puts them in a GitHub release. Each
+# bundle has cgrc, the cgr GUI Designer, the VS Code extension and the PDFs: the cgr Programmer's Manual, the cgr GUI
+# Designer Manual and cgr Getting Started. The Windows bundle is built natively in MSYS2 UCRT64, as the CI tests it.
+#
+# - a tag v<version> (pushed): the release of that tag;
+# - Run workflow (workflow_dispatch) on a branch: the release v<version>.0 of the version of the language
+#   (internal/lang), with a new tag on the commit of the run if there is none yet;
+# - a pull request that changes what goes into the bundles: only the bundles (artifacts of the run), no release.
 name: release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "release/**"
+      - ".github/workflows/release.yml"
+      - "docs/manual/**"
+      - "designer/**"
+      - "editors/vscode/**"
 
 jobs:
   docs:
@@ -96,11 +108,15 @@ jobs:
 
   release:
     needs: [linux, windows]
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: internal/lang
       - uses: actions/download-artifact@v4
         with:
           pattern: bundle-*
@@ -109,8 +125,12 @@ jobs:
       - name: the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG=$GITHUB_REF_NAME
+          else
+            TAG=v$(sed -n 's/^const Version = "\(.*\)"$/\1/p' internal/lang/lang.go).0
+          fi
           V=${TAG#v}
           cat > notes.md <<EOF
           cgr ${V%.0}: the compiler cgrc, the cgr GUI Designer, the VS Code extension and the manuals, for Linux
@@ -126,5 +146,6 @@ jobs:
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" bundles/* --clobber -R "$GITHUB_REPOSITORY"
           else
-            gh release create "$TAG" bundles/* --title "cgr ${V%.0}" --notes-file notes.md -R "$GITHUB_REPOSITORY"
+            gh release create "$TAG" bundles/* --target "$GITHUB_SHA" --title "cgr ${V%.0}" --notes-file notes.md \
+              -R "$GITHUB_REPOSITORY"
           fi
