@@ -1,0 +1,97 @@
+# CI: on every push and pull request. Linux: the quick tests (the compiler, the language and the standard library).
+# Windows: the compiler's own tests and the test kit (every example with its expected output, the runtime parts that
+# differ on Windows, cgrc test, C libraries, cgrc fmt and doc), with three C compilers: GCC with the UCRT runtime (what
+# MSYS2 installs by default), GCC with the old msvcrt runtime, and clang. The complete suites run every night
+# (nightly.yml).
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency: # a newer push of the same branch stops the run of an older one
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: install the C tools
+        run: sudo apt-get update && sudo apt-get install -y gcc gdb pkg-config libssl-dev zlib1g-dev
+      - name: build cgrc
+        run: |
+          go build -o bin/cgrc ./cmd/cgrc
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+      - name: format and vet
+        run: |
+          test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
+          go vet ./...
+          cgrc fmt -l examples
+      - name: version
+        run: cgrc version && gcc --version | head -1
+      - name: go test (the compiler)
+        run: go test -count=1 ./internal/...
+      - name: cgrc test (the language)
+        working-directory: tests/lang
+        run: cgrc test .
+      - name: cgrc test (the standard library)
+        working-directory: tests/std
+        run: cgrc test .
+
+  windows:
+    name: windows (${{ matrix.sys }}, ${{ matrix.cc }})
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false # a failure with one compiler does not stop the others
+      matrix:
+        include:
+          - { sys: ucrt64, cc: gcc }
+          - { sys: mingw64, cc: gcc }
+          - { sys: clang64, cc: clang }
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.sys }}
+          path-type: inherit # (Go of setup-go stays in PATH)
+          update: true
+          pacboy: >-
+            toolchain:p gdb:p openssl:p zlib:p
+      - name: versions
+        run: |
+          go version
+          "$CC" --version | head -1
+          gdb --version | head -1
+      - name: go test (the compiler)
+        run: go test -count=1 ./internal/...
+      - name: build the test kit
+        run: |
+          KIT="$(cygpath -u "$RUNNER_TEMP")/kit"
+          sh windows/makekit.sh "$KIT"
+          echo "KIT=$KIT" >> "$GITHUB_ENV"
+          "$KIT/cgrc.exe" version
+      - name: run the test kit
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$KIT")\\run-tests.ps1"
+      - name: keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.sys }}-${{ matrix.cc }}
+          path: ${{ runner.temp }}/kit/results.txt
+          if-no-files-found: ignore

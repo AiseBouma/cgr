@@ -2930,6 +2930,14 @@ array with references the runtime walks along all elements (proportional to the 
 
 ## Tests
 
+**Continuous integration** (GitHub Actions, `.github/workflows`): `ci.yml` runs on every push. On Linux it runs the
+quick tests: the compiler (`go test ./internal/...`), `tests/lang`, `tests/std`, and the formatting. On Windows it
+runs the test kit (`windows/makekit.sh` builds it, `run-tests.ps1` runs it) with three C compilers of MSYS2: GCC with
+UCRT, GCC with msvcrt, and clang. `nightly.yml` runs everything every night (and on request): `go test ./...` with the
+webview on Xvfb, the GUI Designer and the VS Code extension on Linux, and on Windows also the Designer and the
+debugger. The results of the test kit (`results.txt`) are kept with each run.
+
+
 ```sh
 go test ./...
 ```

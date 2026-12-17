@@ -117,15 +117,17 @@ function Build([string]$src, [string]$exe) {
 # ---------- preparation ----------
 Set-Content -Path $log -Value "cgr test kit, $(Get-Date)" -Encoding UTF8
 if (-not (Test-Path $cgrc)) { Say "cgrc.exe is missing next to this script"; exit 1 }
-$gcc = Get-Command gcc -ErrorAction SilentlyContinue
+# the C compiler: as cgrc chooses it (CC, otherwise gcc)
+$ccName = if ($env:CC) { $env:CC } else { "gcc" }
+$gcc = Get-Command $ccName -ErrorAction SilentlyContinue
 if (-not $gcc) {
-    Say "gcc not found. Install MinGW-w64 (see README-windows.md), for example with MSYS2:"
+    Say "$ccName not found. Install MinGW-w64 (see README-windows.md), for example with MSYS2:"
     Say "  pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-zlib"
     Say "and add C:\msys64\ucrt64\bin to PATH (or start this from the MSYS2 UCRT64 shell)."
     exit 1
 }
-Say ("gcc:  " + $gcc.Source)
-Say ((& gcc --version | Select-Object -First 1) -as [string])
+Say ("C compiler: " + $gcc.Source)
+Say ((& $ccName --version | Select-Object -First 1) -as [string])
 Say ("cgrc: " + $cgrc)
 Say ("Windows: " + [System.Environment]::OSVersion.VersionString)
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }

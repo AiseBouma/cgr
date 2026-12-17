@@ -1,0 +1,114 @@
+# Every night (and on request: Actions > nightly > Run workflow): the complete test suites, which take too long for
+# every push. Linux: go test ./... (every example, the webview on a virtual display, the GUI Designer, packages,
+# Windows programs built with MinGW), the Designer's own tests and the VS Code extension (grammar and debugger).
+# Windows: as ci.yml, and also the Designer's tests and the debugger of the VS Code extension with gdb.
+name: nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *" # 02:17 UTC
+  workflow_dispatch:
+
+jobs:
+  linux-full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: install the C tools, WebKitGTK, Xvfb and MinGW
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc gdb pkg-config libssl-dev zlib1g-dev libwebkit2gtk-4.1-dev \
+            xvfb xdotool dbus dbus-x11 gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 tzdata
+          npm install -g typescript
+      - name: build cgrc
+        run: |
+          go build -o bin/cgrc ./cmd/cgrc
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+      - name: go test ./... (everything)
+        run: go test -count=1 -timeout 170m ./...
+      - name: the GUI Designer
+        run: |
+          (cd designer/codegen && cgrc test .)
+          (cd designer/project && cgrc test .)
+      - name: the VS Code extension (grammar and debugger)
+        working-directory: editors/vscode
+        run: |
+          npm ci
+          xvfb-run -a npm test
+
+  windows-full:
+    name: windows-full (${{ matrix.sys }}, ${{ matrix.cc }})
+    runs-on: windows-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sys: ucrt64, cc: gcc }
+          - { sys: mingw64, cc: gcc }
+          - { sys: clang64, cc: clang }
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.sys }}
+          path-type: inherit
+          update: true
+          pacboy: >-
+            toolchain:p gdb:p openssl:p zlib:p
+      - name: versions
+        run: |
+          go version
+          "$CC" --version | head -1
+          gdb --version | head -1
+      - name: go test (the compiler)
+        run: go test -count=1 ./internal/...
+      - name: build the test kit
+        run: |
+          KIT="$(cygpath -u "$RUNNER_TEMP")/kit"
+          sh windows/makekit.sh "$KIT"
+          echo "KIT=$KIT" >> "$GITHUB_ENV"
+          echo "$KIT" >> "$GITHUB_PATH"
+      - name: run the test kit
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$KIT")\\run-tests.ps1"
+      - name: the GUI Designer
+        run: |
+          (cd designer/codegen && "$KIT/cgrc.exe" test .)
+          (cd designer/project && "$KIT/cgrc.exe" test .)
+      - name: the debugger of the VS Code extension (gdb)
+        # (new: until it has passed a few times, a failure here does not make the night red)
+        continue-on-error: true
+        working-directory: editors/vscode
+        env: # (cgr-debug.log, the log of the debug adapter, goes to TEMP: kept below)
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          npm ci
+          node test/debug.test.js "$(cygpath -w "$KIT/cgrc.exe")"
+      - name: keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-results-${{ matrix.sys }}-${{ matrix.cc }}
+          path: |
+            ${{ runner.temp }}/kit/results.txt
+            ${{ runner.temp }}/cgr-debug.log
+          if-no-files-found: ignore
