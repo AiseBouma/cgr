@@ -74,6 +74,11 @@ type formatter struct {
 	src   []byte
 	toks  []tok
 	lines []line
+	// codeToks: the tokens without comments, in order (indexes into toks); codePos: per token, its index in codeToks
+	// (-1 for a comment). Both are computed once in prepare: tupleType and matchingTok need a token's position for
+	// every ( and }, and rebuilding and searching the list each time made the formatter quadratic.
+	codeToks []int
+	codePos  []int
 	// per token (index into toks)
 	generic  map[int]bool       // a < > >> of a generic type
 	unary    map[int]bool       // a prefix operator
@@ -163,6 +168,14 @@ func (f *formatter) prepare(all []tok) {
 		for len(l.toks) > 0 && f.kind(l.toks[len(l.toks)-1]) == lexer.SEMI {
 			l.toks = l.toks[:len(l.toks)-1]
 		}
+	}
+	f.codeToks = f.code()
+	f.codePos = make([]int, len(f.toks))
+	for i := range f.codePos {
+		f.codePos[i] = -1
+	}
+	for j, i := range f.codeToks {
+		f.codePos[i] = j
 	}
 	f.methodNames()
 	f.generic = map[int]bool{}
@@ -280,14 +293,8 @@ func (f *formatter) inInterface(c []int, j int) bool {
 // (func f() (int, string)), a parameter, field or variable of a tuple type (p (int, int), var t (int, int)), chan
 // (int, bool)?
 func (f *formatter) tupleType(a, b int) bool {
-	c := f.code()
-	j := -1
-	for x, i := range c {
-		if i == a {
-			j = x
-			break
-		}
-	}
+	c := f.codeToks
+	j := f.codePos[a]
 	if j < 0 {
 		return false
 	}
@@ -596,11 +603,8 @@ func (f *formatter) classify() {
 
 // matchingTok gives the { (a token index) that the } at token index t closes.
 func (f *formatter) matchingTok(t int) int {
-	c := f.code()
-	for j, x := range c {
-		if x == t {
-			return f.matching(c, j)
-		}
+	if j := f.codePos[t]; j >= 0 {
+		return f.matching(f.codeToks, j)
 	}
 	return -1
 }
