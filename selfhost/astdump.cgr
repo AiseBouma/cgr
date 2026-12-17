@@ -1,0 +1,494 @@
+// astdump prints the syntax tree that parser.cgr makes of cgr files, followed by its errors, in the text form of
+// godump (the same for the parser of cgrc): the two are compared to check the port (see compare-ast.sh).
+//
+//	astdump file.cgr ...
+//
+// Every node is a line with its type (as named in Go) and its fields that are not zero, in the order of the Go struct,
+// followed by its child nodes, indented.
+
+import "ast"
+import "lexer"
+import "parser"
+
+func main() {
+	status := 0
+	args := os.args()
+	for i := 1; i < args.len(); i++ {
+		src := os.readFile(args[i]) else err {
+			os.stderr().writeBytes([]byte(err + "\n"))
+			status = 1
+			continue
+		}
+		d := Dumper{}
+		d.file([]byte(src))
+		os.stdout().writeBytes(d.out)
+	}
+	os.exit(status)
+}
+
+// A Dumper writes the dump of a file to out.
+private type Dumper struct {
+	out []byte
+}
+
+private func (d Dumper) write(s string) {
+	d.out.append([]byte(s))
+}
+
+private func (d Dumper) file(src []byte) {
+	toks := lexer.lex(src) else err {
+		d.write("lex error: " + err + "\n")
+		return
+	}
+	f, errs := parser.parse(toks)
+	d.line(0, "", "File" + str("Name", f.name))
+	for i, x := range f.imports {
+		d.line(1, lbl("Imports", i), "Import" + pos("Pos", x.pos) + str("Alias", x.alias) + str("Path", x.path))
+	}
+	for i, x := range f.structs {
+		d.structDecl(1, lbl("Structs", i), x)
+	}
+	for i, x := range f.funcs {
+		d.funcDecl(1, lbl("Funcs", i), x)
+	}
+	for i, x := range f.consts {
+		d.constDecl(1, lbl("Consts", i), x)
+	}
+	for i, x := range f.ifaces {
+		d.line(1, lbl("Ifaces", i), "InterfaceDecl" + pos("Pos", x.pos) + pos("NamePos", x.namePos) + str("Name", x.name) +
+			boolField("Private", x.priv))
+		for j, m := range x.methods {
+			d.line(2, lbl("Methods", j), "IfaceMethodDecl" + pos("Pos", m.pos) + str("Name", m.name))
+			d.params(3, m.params)
+			d.optType(3, "Result=", m.result)
+		}
+		d.types(2, "Terms", x.terms)
+	}
+	for i, x := range f.externs {
+		d.extern(1, lbl("Externs", i), x)
+	}
+	for _, e := range errs.list {
+		d.write("error: " + e + "\n")
+	}
+	if errs.tooMany {
+		d.write("error: too many errors\n")
+	}
+}
+
+// line writes a node: its type and fields (text), after the label (the field of its parent that holds it).
+private func (d Dumper) line(depth int, label, text string) {
+	for i := 0; i < depth; i++ {
+		d.write("  ")
+	}
+	d.write(label + text + "\n")
+}
+
+// lbl gives the label of element i of a field that is a list.
+private func lbl(field string, i int) string {
+	return field + "[" + strings.itoa(i) + "]="
+}
+
+// The fields that are values, as " Name=value", or "" when the value is zero.
+
+private func pos(name string, p ast.Pos) string {
+	if p.line == 0 && p.col == 0 {
+		return ""
+	}
+	return " " + name + "=" + p.text()
+}
+
+private func str(name, s string) string {
+	if s == "" {
+		return ""
+	}
+	return " " + name + "=" + quote([]byte(s))
+}
+
+// bytesField is always written: the bytes of a string literal are never nil in Go, also when they are empty.
+private func bytesField(name string, b []byte) string {
+	return " " + name + "=" + quote(b)
+}
+
+private func boolField(name string, b bool) string {
+	if !b {
+		return ""
+	}
+	return " " + name + "=true"
+}
+
+private func num(name string, n int) string {
+	if n == 0 {
+		return ""
+	}
+	return " " + name + "=" + strings.itoa(n)
+}
+
+private func op(name string, k int) string {
+	if k == 0 {
+		return ""
+	}
+	return " " + name + "=" + lexer.kindName(k)
+}
+
+private func strs(name string, ss []string) string {
+	if ss.len() == 0 {
+		return ""
+	}
+	var q []string
+	for _, s := range ss {
+		q.append(quote([]byte(s)))
+	}
+	return " " + name + "=[" + q.join(" ") + "]"
+}
+
+private func bools(name string, bs []bool) string {
+	if bs.len() == 0 {
+		return ""
+	}
+	var q []string
+	for _, b := range bs {
+		if b {
+			q.append("true")
+		} else {
+			q.append("false")
+		}
+	}
+	return " " + name + "=[" + q.join(" ") + "]"
+}
+
+// quote gives a string between double quotes: printable ASCII as it is (with \" and \\), every other byte as \xHH.
+private func quote(s []byte) string {
+	var b []byte
+	b.append(byte('"'))
+	for _, c := range s {
+		if c == byte('"') || c == byte('\\') {
+			b.append(byte('\\'), c)
+		} else if c >= 0x20 && c < 0x7f {
+			b.append(c)
+		} else {
+			b.append([]byte(fmt.sprintf("\\x%02x", int(c))))
+		}
+	}
+	b.append(byte('"'))
+	return string(b)
+}
+
+// ---------- Types and declarations ----------
+
+private func (d Dumper) typeRef(depth int, label string, t ast.TypeRef) {
+	d.line(depth, label, "TypeRef" + pos("Pos", t.pos) + str("Name", t.name) + str("Module", t.module))
+	d.types(depth + 1, "Args", t.args)
+	d.optType(depth + 1, "Ret=", t.ret)
+}
+
+private func (d Dumper) types(depth int, field string, ts []ast.TypeRef) {
+	for i, t := range ts {
+		d.typeRef(depth, lbl(field, i), t)
+	}
+}
+
+private func (d Dumper) optType(depth int, label string, t Option<ast.TypeRef>) {
+	if r := t {
+		d.typeRef(depth, label, r)
+	}
+}
+
+private func (d Dumper) constraints(depth int, cs []Option<ast.Constraint>) {
+	for i, c := range cs {
+		if x := c {
+			d.line(depth, lbl("Constraints", i), "Constraint" + pos("Pos", x.pos))
+			d.types(depth + 1, "Terms", x.terms)
+		} else {
+			d.line(depth, lbl("Constraints", i), "nil")
+		}
+	}
+}
+
+private func (d Dumper) params(depth int, ps []ast.Param) {
+	for i, p := range ps {
+		d.line(depth, lbl("Params", i), "Param" + pos("Pos", p.pos) + str("Name", p.name))
+		d.typeRef(depth + 1, "Type=", p.typ)
+	}
+}
+
+private func (d Dumper) structDecl(depth int, label string, s ast.StructDecl) {
+	d.line(depth, label, "StructDecl" + pos("Pos", s.pos) + pos("NamePos", s.namePos) + boolField("Private", s.priv) +
+		str("Name", s.name) + strs("TypeParams", s.typeParams) + boolField("Primitive", s.primitive))
+	d.constraints(depth + 1, s.constraints)
+	for i, f := range s.fields {
+		d.line(depth + 1, lbl("Fields", i), "FieldDecl" + pos("Pos", f.pos) + str("Name", f.name))
+		d.typeRef(depth + 2, "Type=", f.typ)
+	}
+	for i, v := range s.variants {
+		d.line(depth + 1, lbl("Enum", i), "EnumVariant" + pos("Pos", v.pos) + str("Name", v.name) + strs("Fields", v.fields) +
+			bools("Wrapped", v.wrapped))
+		d.params(depth + 2, v.params)
+	}
+	if h := s.handle {
+		d.line(depth + 1, "Handle=", "Handle" + str("CType", h.cType) + str("Free", h.free))
+		d.extern(depth + 2, "Ext=", h.ext)
+	}
+}
+
+private func (d Dumper) extern(depth int, label string, e ast.Extern) {
+	d.line(depth, label, "Extern" + pos("Pos", e.pos) + str("Lib", e.lib) + strs("Headers", e.headers) +
+		strs("Links", e.links) + strs("CFlags", e.cflags) + strs("Sources", e.sources))
+}
+
+private func (d Dumper) funcDecl(depth int, label string, f ast.FuncDecl) {
+	d.line(depth, label, "FuncDecl" + pos("Pos", f.pos) + pos("NamePos", f.namePos) + str("Name", f.name) +
+		strs("TypeParams", f.typeParams) + boolField("Method", f.method) + boolField("Private", f.priv) + boolField("Extern", f.extern))
+	d.constraints(depth + 1, f.constraints)
+	d.params(depth + 1, f.params)
+	d.optType(depth + 1, "Result=", f.result)
+	if b := f.body {
+		d.block(depth + 1, "Body=", b)
+	}
+	if fo := f.foreign {
+		d.line(depth + 1, "Foreign=", "Foreign" + str("CName", fo.cName) + str("Free", fo.free))
+		d.extern(depth + 2, "Ext=", fo.ext)
+	}
+}
+
+private func (d Dumper) constDecl(depth int, label string, c ast.ConstDecl) {
+	d.line(depth, label, "ConstDecl" + pos("Pos", c.pos) + str("Name", c.name) + num("Iota", c.iota) + boolField("Private", c.priv))
+	d.optType(depth + 1, "Type=", c.typ)
+	d.expr(depth + 1, "Value=", c.value)
+}
+
+// ---------- Statements ----------
+
+private func (d Dumper) block(depth int, label string, b ast.Block) {
+	d.line(depth, label, "Block" + pos("Pos", b.pos))
+	d.stmts(depth + 1, "Stmts", b.stmts)
+}
+
+private func (d Dumper) stmts(depth int, field string, ss []ast.Stmt) {
+	for i, s := range ss {
+		d.stmt(depth, lbl(field, i), s)
+	}
+}
+
+// stmt writes a statement; Nil only as an element of a list (in Go a nil field is left out).
+private func (d Dumper) stmt(depth int, label string, s ast.Stmt) {
+	k := depth + 1
+	switch s {
+	case Nil:
+		d.line(depth, label, "nil")
+	case VarDecl(n):
+		d.line(depth, label, "VarDecl" + pos("Pos", n.pos) + str("Name", n.name))
+		d.optType(k, "Type=", n.typ)
+		d.optExpr(k, "Init=", n.init)
+		d.optExpr(k, "Cap=", n.cap)
+	case MultiAssign(n):
+		d.line(depth, label, "MultiAssign" + pos("Pos", n.pos))
+		d.exprs(k, "LHS", n.lhs)
+		d.exprs(k, "RHS", n.rhs)
+	case Seq(n):
+		d.line(depth, label, "Seq" + pos("Pos", n.pos))
+		d.stmts(k, "Stmts", n.stmts)
+	case Assign(n):
+		d.line(depth, label, "Assign" + pos("Pos", n.pos) + op("Op", n.op))
+		d.optExpr(k, "LHS=", n.lhs)
+		d.optExpr(k, "RHS=", n.rhs)
+	case ExprStmt(n):
+		d.line(depth, label, "ExprStmt" + pos("Pos", n.pos))
+		d.optExpr(k, "X=", n.x)
+	case Return(n):
+		d.line(depth, label, "Return" + pos("Pos", n.pos))
+		d.optExpr(k, "X=", n.x)
+	case Block(n):
+		d.block(depth, label, n)
+	case If(n):
+		d.line(depth, label, "If" + pos("Pos", n.pos))
+		d.optStmt(k, "Init=", n.init)
+		d.optExpr(k, "Cond=", n.cond)
+		d.block(k, "Then=", n.then)
+		d.optStmt(k, "Else=", n.els)
+	case For(n):
+		d.line(depth, label, "For" + pos("Pos", n.pos))
+		d.optStmt(k, "Init=", n.init)
+		d.optExpr(k, "Cond=", n.cond)
+		d.optStmt(k, "Post=", n.post)
+		d.block(k, "Body=", n.body)
+	case RangeFor(n):
+		d.line(depth, label, "RangeFor" + pos("Pos", n.pos) + str("Key", n.key) + str("Val", n.val) + pos("KeyPos", n.keyPos) +
+			pos("ValPos", n.valPos))
+		d.optExpr(k, "X=", n.x)
+		d.block(k, "Body=", n.body)
+	case RunStmt(n):
+		d.line(depth, label, "RunStmt" + pos("Pos", n.pos) + boolField("Worker", n.isWorker))
+		d.call(k, "Call=", n.call)
+	case SelectStmt(n):
+		d.line(depth, label, "SelectStmt" + pos("Pos", n.pos))
+		for i, c := range n.clauses {
+			d.line(k, lbl("Clauses", i), "SelectClause" + pos("Pos", c.pos) + boolField("Default", c.isDefault) + boolField("Send", c.send) +
+				str("Bind", c.bind) + str("Ok", c.ok) + pos("BindPos", c.bindPos) + pos("OkPos", c.okPos))
+			d.optExpr(k + 1, "Chan=", c.ch)
+			d.optExpr(k + 1, "Value=", c.value)
+			d.stmts(k + 1, "Body", c.body)
+		}
+	case ConstStmt(n):
+		d.line(depth, label, "ConstStmt" + pos("Pos", n.pos))
+		for i, c := range n.decls {
+			d.constDecl(k, lbl("Decls", i), c)
+		}
+	case DeferStmt(n):
+		d.line(depth, label, "DeferStmt" + pos("Pos", n.pos))
+		d.call(k, "Call=", n.call)
+	case Send(n):
+		d.line(depth, label, "Send" + pos("Pos", n.pos))
+		d.optExpr(k, "Chan=", n.ch)
+		d.optExpr(k, "Value=", n.value)
+	case Break(n):
+		d.line(depth, label, "Break" + pos("Pos", n.pos))
+	case Continue(n):
+		d.line(depth, label, "Continue" + pos("Pos", n.pos))
+	case Switch(n):
+		d.line(depth, label, "Switch" + pos("Pos", n.pos) + str("TypeBind", n.typeBind) + pos("TypeBindPos", n.typeBindPos) +
+			num("Let", n.let))
+		d.optStmt(k, "Init=", n.init)
+		d.optExpr(k, "Tag=", n.tag)
+		for i, c := range n.clauses {
+			d.line(k, lbl("Clauses", i), "CaseClause" + pos("Pos", c.pos) + boolField("Default", c.isDefault))
+			d.exprs(k + 1, "Exprs", c.exprs)
+			d.stmts(k + 1, "Body", c.body)
+		}
+	case LetElse(n):
+		d.line(depth, label, "LetElse" + pos("Pos", n.pos) + str("Name", n.name) + str("ErrName", n.errName) +
+			pos("ErrPos", n.errPos))
+		d.optExpr(k, "X=", n.x)
+		d.block(k, "Else=", n.els)
+	}
+}
+
+// optStmt writes a statement that is a field: nothing when it is Nil.
+private func (d Dumper) optStmt(depth int, label string, s ast.Stmt) {
+	if s != ast.Stmt.Nil {
+		d.stmt(depth, label, s)
+	}
+}
+
+// ---------- Expressions ----------
+
+private func (d Dumper) exprs(depth int, field string, xs []ast.Expr) {
+	for i, x := range xs {
+		d.expr(depth, lbl(field, i), x)
+	}
+}
+
+// optExpr writes an expression that is a field: nothing when it is Nil.
+private func (d Dumper) optExpr(depth int, label string, x ast.Expr) {
+	if x != ast.Expr.Nil {
+		d.expr(depth, label, x)
+	}
+}
+
+private func (d Dumper) call(depth int, label string, c ast.Call) {
+	d.line(depth, label, "Call" + pos("Pos", c.pos))
+	d.optExpr(depth + 1, "Fun=", c.fun)
+	d.exprs(depth + 1, "Args", c.args)
+	d.types(depth + 1, "TypeArgs", c.typeArgs)
+}
+
+// expr writes an expression; Nil only as an element of a list (in Go a nil field is left out).
+private func (d Dumper) expr(depth int, label string, x ast.Expr) {
+	k := depth + 1
+	switch x {
+	case Nil:
+		d.line(depth, label, "nil")
+	case IntLit(n):
+		d.line(depth, label, "IntLit" + pos("Pos", n.pos) + num("Value", n.value) + boolField("Unsigned", n.unsigned))
+	case CharLit(n):
+		d.line(depth, label, "CharLit" + pos("Pos", n.pos) + num("Value", int(n.value)))
+	case Conv(n):
+		d.line(depth, label, "Conv" + pos("Pos", n.pos))
+		d.typeRef(k, "Target=", n.target)
+		d.optExpr(k, "X=", n.x)
+	case FloatLit(n):
+		v := ""
+		if n.value != 0.0 {
+			v = " Value=" + strings.ftoa(n.value)
+		}
+		d.line(depth, label, "FloatLit" + pos("Pos", n.pos) + v)
+	case StringLit(n):
+		d.line(depth, label, "StringLit" + pos("Pos", n.pos) + bytesField("Value", n.value) + boolField("Fixed", n.fixed))
+	case BoolLit(n):
+		d.line(depth, label, "BoolLit" + pos("Pos", n.pos) + boolField("Value", n.value))
+	case Ident(n):
+		d.line(depth, label, "Ident" + pos("Pos", n.pos) + str("Name", n.name))
+		d.types(k, "TypeArgs", n.typeArgs)
+	case Question(n):
+		d.line(depth, label, "Question" + pos("Pos", n.pos))
+		d.optExpr(k, "X=", n.x)
+	case Unary(n):
+		d.line(depth, label, "Unary" + pos("Pos", n.pos) + op("Op", n.op))
+		d.optExpr(k, "X=", n.x)
+	case Binary(n):
+		d.line(depth, label, "Binary" + pos("Pos", n.pos) + op("Op", n.op))
+		d.optExpr(k, "X=", n.x)
+		d.optExpr(k, "Y=", n.y)
+	case Call(n):
+		d.call(depth, label, n)
+	case Selector(n):
+		d.line(depth, label, "Selector" + pos("Pos", n.pos) + str("Name", n.name) + pos("NamePos", n.namePos) +
+			num("Unpack", n.unpack))
+		d.optExpr(k, "X=", n.x)
+		d.types(k, "TypeArgs", n.typeArgs)
+	case Index(n):
+		d.line(depth, label, "Index" + pos("Pos", n.pos))
+		d.optExpr(k, "X=", n.x)
+		d.optExpr(k, "Index=", n.index)
+	case Make(n):
+		d.line(depth, label, "Make" + pos("Pos", n.pos))
+		d.typeRef(k, "Elem=", n.elem)
+		d.optExpr(k, "Len=", n.length)
+	case TupleLit(n):
+		d.line(depth, label, "TupleLit" + pos("Pos", n.pos))
+		d.exprs(k, "Elems", n.elems)
+	case Composite(n):
+		d.line(depth, label, "Composite" + pos("Pos", n.pos) + str("Module", n.module) + str("TypeName", n.typeName))
+		d.types(k, "TypeArgs", n.typeArgs)
+		for i, kv := range n.elems {
+			d.line(k, lbl("Elems", i), "KeyValue" + pos("Pos", kv.pos) + str("Key", kv.key))
+			d.optExpr(k + 1, "Value=", kv.value)
+		}
+	case FuncLit(n):
+		d.line(depth, label, "FuncLit" + pos("Pos", n.pos))
+		d.params(k, n.params)
+		d.optType(k, "Result=", n.result)
+		d.block(k, "Body=", n.body)
+	case ArrayLit(n):
+		d.line(depth, label, "ArrayLit" + pos("Pos", n.pos))
+		d.optType(k, "Target=", n.target)
+		d.exprs(k, "Elems", n.elems)
+	case MapLit(n):
+		d.line(depth, label, "MapLit" + pos("Pos", n.pos))
+		d.optType(k, "Target=", n.target)
+		d.exprs(k, "Keys", n.keys)
+		d.exprs(k, "Vals", n.vals)
+	case SetLit(n):
+		d.line(depth, label, "SetLit" + pos("Pos", n.pos))
+		d.optType(k, "Target=", n.target)
+		d.exprs(k, "Elems", n.elems)
+	case ElidedLit(n):
+		d.line(depth, label, "ElidedLit" + pos("Pos", n.pos))
+		d.exprs(k, "Keys", n.keys)
+		d.exprs(k, "Vals", n.vals)
+	case RunExpr(n):
+		d.line(depth, label, "RunExpr" + pos("Pos", n.pos) + boolField("Worker", n.isWorker))
+		d.call(k, "Call=", n.call)
+	case TypeAssert(n):
+		d.line(depth, label, "TypeAssert" + pos("Pos", n.pos) + boolField("IsType", n.isType))
+		d.optExpr(k, "X=", n.x)
+		d.optType(k, "Target=", n.target)
+	case Slice(n):
+		d.line(depth, label, "Slice" + pos("Pos", n.pos))
+		d.optExpr(k, "X=", n.x)
+		d.optExpr(k, "Lo=", n.lo)
+		d.optExpr(k, "Hi=", n.hi)
+	case TypeCase(n):
+		d.line(depth, label, "TypeCase" + pos("Pos", n.pos))
+		d.typeRef(k, "Ref=", n.ref)
+	}
+}

@@ -1,0 +1,967 @@
+// The syntax tree of cgr, written in cgr: a port of internal/ast (ast.go). For now it holds what the parser fills in;
+// the fields of the checker (types, symbols, lowered forms) come with the port of the checker.
+//
+// An expression is an Expr and a statement a Stmt: an enum with one variant per kind of node, each holding the struct of
+// the node. A struct is a reference, so the checker can fill in a node wherever it is. Expr.Nil and Stmt.Nil stand for
+// a missing expression or statement (nil in Go), which is also their default value; a missing type, block or other
+// struct is an Option.
+
+// A Pos is a position in the source: line and column (both from 1; 0:0 is no position).
+type Pos primitive {
+	line, col int
+}
+
+// text gives the position as line:col.
+func (p Pos) text() string {
+	return strings.itoa(p.line) + ":" + strings.itoa(p.col)
+}
+
+// A TypeRef is a type as written in the source: int, []byte, map<string, P>, lib.Point, func(int) bool, (int, string).
+type TypeRef struct {
+	pos  Pos
+	name string    // "[]" for an array, "func", "()" for a tuple, "chan", "link", or the name of the type
+	args []TypeRef // the type arguments of Option<T> and Result<T, E>, the element type of []T, the parameters of a func
+	// module is M in M.Name (a struct from another module), otherwise empty.
+	module string
+	// ret is the result of a func type.
+	ret Option<TypeRef>
+}
+
+// A Constraint is the constraint of a type parameter, `T: Ordered` or `T: int | float | Stringer`.
+type Constraint struct {
+	pos   Pos
+	terms []TypeRef
+}
+
+// ---------- Expressions ----------
+
+type Expr enum {
+	Nil
+	IntLit(n IntLit)
+	CharLit(n CharLit)
+	Conv(n Conv)
+	FloatLit(n FloatLit)
+	StringLit(n StringLit)
+	BoolLit(n BoolLit)
+	Ident(n Ident)
+	Question(n Question)
+	Unary(n Unary)
+	Binary(n Binary)
+	Call(n Call)
+	Selector(n Selector)
+	Index(n Index)
+	Make(n Make)
+	TupleLit(n TupleLit)
+	Composite(n Composite)
+	FuncLit(n FuncLit)
+	ArrayLit(n ArrayLit)
+	MapLit(n MapLit)
+	SetLit(n SetLit)
+	ElidedLit(n ElidedLit)
+	RunExpr(n RunExpr)
+	TypeAssert(n TypeAssert)
+	Slice(n Slice)
+	TypeCase(n TypeCase)
+}
+
+type IntLit struct {
+	pos   Pos
+	value int
+	// unsigned: a literal too large for an int (2^63 up to 2^64-1); value holds its bits. It is a uint.
+	unsigned bool
+}
+
+type CharLit struct {
+	pos   Pos
+	value char
+}
+
+// A Conv is []byte(s) or []char(s): converting a string to an array.
+type Conv struct {
+	pos    Pos
+	target TypeRef
+	x      Expr
+}
+
+type FloatLit struct {
+	pos   Pos
+	value float
+}
+
+type StringLit struct {
+	pos   Pos
+	value []byte
+	fixed bool // written between backquotes, never translated
+}
+
+type BoolLit struct {
+	pos   Pos
+	value bool
+}
+
+type Ident struct {
+	pos  Pos
+	name string
+	// typeArgs: Tree<int> in Tree<int>.Leaf (a generic enum)
+	typeArgs []TypeRef
+}
+
+// A Question is the ? operator: x? gives the value of a Some or Ok, or returns from the function with None or Err.
+type Question struct {
+	pos Pos
+	x   Expr
+}
+
+type Unary struct {
+	pos Pos
+	op  int // a kind of token of the lexer: SUB, NOT, ARROW or XOR
+	x   Expr
+}
+
+type Binary struct {
+	pos  Pos
+	op   int
+	x, y Expr
+}
+
+// A Call is a function call, a builtin (len, print, println) or a conversion (int, byte).
+type Call struct {
+	pos  Pos
+	fun  Expr
+	args []Expr
+	// typeArgs: module.f<T>(...), only for json.decode<T> and json.fromValue<T>.
+	typeArgs []TypeRef
+}
+
+type Selector struct {
+	pos      Pos // the dot
+	x        Expr
+	name     string
+	namePos  Pos // the name after the dot
+	typeArgs []TypeRef
+	// unpack: the selector of an element of a tuple made by a, b := e; the number of names on the left.
+	unpack int
+}
+
+type Index struct {
+	pos      Pos
+	x, index Expr
+}
+
+// A Make is make([]T, n) or make(chan T, n).
+type Make struct {
+	pos    Pos
+	elem   TypeRef
+	length Expr // Nil: not given (a channel)
+}
+
+// A TupleLit is (a, b), or a, b after return.
+type TupleLit struct {
+	pos   Pos
+	elems []Expr
+}
+
+// A Composite is a struct literal: Name{a: 1, b: 2} or M.Name{...}.
+type Composite struct {
+	pos      Pos
+	module   string // M in M.Name{...} (a struct from another module), otherwise empty
+	typeName string
+	typeArgs []TypeRef // Name<T, ...>{...}: a generic struct
+	elems    []KeyValue
+}
+
+// A FuncLit is an anonymous function: func(x int) int { return x * n }.
+type FuncLit struct {
+	pos    Pos
+	params []Param
+	result Option<TypeRef>
+	body   Block
+}
+
+type ArrayLit struct {
+	pos    Pos
+	target Option<TypeRef> // None: an element of another literal ({1, 2})
+	elems  []Expr
+}
+
+type MapLit struct {
+	pos        Pos
+	target     Option<TypeRef>
+	keys, vals []Expr
+}
+
+type SetLit struct {
+	pos    Pos
+	target Option<TypeRef>
+	elems  []Expr
+}
+
+// An ElidedLit is {...} without a type: an element of a literal or the value of a field. keys[i] is Expr.Nil for an
+// element without a key.
+type ElidedLit struct {
+	pos        Pos
+	keys, vals []Expr
+}
+
+// A KeyValue is a field of a struct literal.
+type KeyValue struct {
+	pos   Pos
+	key   string
+	value Expr
+}
+
+// A RunExpr is `run f(x)` or `worker f(x)` as a value: a channel or link with the result.
+type RunExpr struct {
+	pos      Pos
+	call     Call
+	isWorker bool
+}
+
+// A TypeAssert is x.(T) or, in a type switch, x.(type).
+type TypeAssert struct {
+	pos    Pos
+	x      Expr
+	target Option<TypeRef>
+	isType bool
+}
+
+// A Slice is a[lo..hi] (a copy); lo and hi may be missing.
+type Slice struct {
+	pos    Pos
+	x      Expr
+	lo, hi Expr
+}
+
+// A TypeCase is a type in a case of a type switch.
+type TypeCase struct {
+	pos Pos
+	ref TypeRef
+}
+
+// pos gives the position of an expression.
+func (e Expr) pos() Pos {
+	switch e {
+	case Nil:
+		return Pos{}
+	case IntLit(n):
+		return n.pos
+	case CharLit(n):
+		return n.pos
+	case Conv(n):
+		return n.pos
+	case FloatLit(n):
+		return n.pos
+	case StringLit(n):
+		return n.pos
+	case BoolLit(n):
+		return n.pos
+	case Ident(n):
+		return n.pos
+	case Question(n):
+		return n.pos
+	case Unary(n):
+		return n.pos
+	case Binary(n):
+		return n.pos
+	case Call(n):
+		return n.pos
+	case Selector(n):
+		return n.pos
+	case Index(n):
+		return n.pos
+	case Make(n):
+		return n.pos
+	case TupleLit(n):
+		return n.pos
+	case Composite(n):
+		return n.pos
+	case FuncLit(n):
+		return n.pos
+	case ArrayLit(n):
+		return n.pos
+	case MapLit(n):
+		return n.pos
+	case SetLit(n):
+		return n.pos
+	case ElidedLit(n):
+		return n.pos
+	case RunExpr(n):
+		return n.pos
+	case TypeAssert(n):
+		return n.pos
+	case Slice(n):
+		return n.pos
+	case TypeCase(n):
+		return n.pos
+	}
+}
+
+// ---------- Statements ----------
+
+type Stmt enum {
+	Nil
+	VarDecl(n VarDecl)
+	MultiAssign(n MultiAssign)
+	Seq(n Seq)
+	Assign(n Assign)
+	ExprStmt(n ExprStmt)
+	Return(n Return)
+	Block(n Block)
+	If(n If)
+	For(n For)
+	RangeFor(n RangeFor)
+	RunStmt(n RunStmt)
+	SelectStmt(n SelectStmt)
+	ConstStmt(n ConstStmt)
+	DeferStmt(n DeferStmt)
+	Send(n Send)
+	Break(n Break)
+	Continue(n Continue)
+	Switch(n Switch)
+	LetElse(n LetElse)
+}
+
+// A VarDecl is var x T = e, var x T, var x = e or x := e.
+type VarDecl struct {
+	pos  Pos
+	name string
+	typ  Option<TypeRef>
+	init Expr
+	cap  Expr // the expected size in var a []T(n)
+}
+
+// A MultiAssign is a, b = e1, e2.
+type MultiAssign struct {
+	pos      Pos
+	lhs, rhs []Expr
+}
+
+// A Seq is several statements made from one (x, y := e1, e2); a block takes them as its own.
+type Seq struct {
+	pos   Pos
+	stmts []Stmt
+}
+
+// An Assign is x = e, or x op= e with op the operator (x++ is x += 1).
+type Assign struct {
+	pos      Pos
+	lhs, rhs Expr
+	op       int // 0 for a plain =
+}
+
+type ExprStmt struct {
+	pos Pos
+	x   Expr
+}
+
+type Return struct {
+	pos Pos
+	x   Expr
+}
+
+type Block struct {
+	pos   Pos
+	stmts []Stmt
+}
+
+type If struct {
+	pos  Pos
+	init Stmt
+	cond Expr
+	then Block
+	els  Stmt // Nil, a Block or an If
+}
+
+type For struct {
+	pos  Pos
+	init Stmt
+	cond Expr
+	post Stmt
+	body Block
+}
+
+// A RangeFor is for k, v := range x { ... } or for v := range x { ... }.
+type RangeFor struct {
+	pos            Pos
+	key, val       string // "" = not given, "_" = ignored
+	keyPos, valPos Pos
+	x              Expr
+	body           Block
+}
+
+// A RunStmt is run f(x) or worker f(x).
+type RunStmt struct {
+	pos      Pos
+	call     Call
+	isWorker bool
+}
+
+type SelectStmt struct {
+	pos     Pos
+	clauses []SelectClause
+}
+
+type ConstStmt struct {
+	pos   Pos
+	decls []ConstDecl
+}
+
+type DeferStmt struct {
+	pos  Pos
+	call Call
+}
+
+// A Send is c <- v.
+type Send struct {
+	pos       Pos
+	ch, value Expr
+}
+
+type Break struct {
+	pos Pos
+}
+
+type Continue struct {
+	pos Pos
+}
+
+// A Switch is a switch on a value, an Option, a Result, an enum or a type, or one of the short forms (see let).
+type Switch struct {
+	pos     Pos
+	init    Stmt
+	tag     Expr
+	clauses []CaseClause
+	// typeBind is x in switch x := v.(type) {.
+	typeBind    string
+	typeBindPos Pos
+	// let: the switch is a short form (LET_IF, ...), or LET_NONE.
+	let int
+}
+
+// A LetElse is x := e else { ... } while a block is read; the block turns it into a Switch (see nestLetElse).
+type LetElse struct {
+	pos     Pos
+	name    string
+	x       Expr
+	errName string // "" = no name for the error
+	errPos  Pos
+	els     Block
+}
+
+// The short forms of a switch on an Option or Result (Switch.let).
+const (
+	LET_NONE = iota
+	LET_IF
+	LET_ELSE_FORM
+	LET_FOR
+	LET_CHECK  // f() else { ... } (or _ := f() else): no value is bound, so the else block need not leave
+	LET_ASSIGN // x = e else { ... }: x keeps its value when e has none, so the else block need not leave
+	LET_RETURN // return e else { ... }: returns the value of e; the else block must leave
+)
+
+// The patterns of the switches that the short forms make: the value, no value, the error.
+const (
+	VALUE_PATTERN    = "$value"
+	NO_VALUE_PATTERN = "$none"
+	ERROR_PATTERN    = "$error"
+)
+
+type CaseClause struct {
+	pos       Pos
+	exprs     []Expr // patterns (Some(x), None, Ok(v), Err(e)) or values
+	isDefault bool
+	body      []Stmt
+}
+
+type SelectClause struct {
+	pos            Pos
+	isDefault      bool
+	send           bool
+	ch             Expr // the channel
+	value          Expr // the value of a send
+	bind, ok       string
+	bindPos, okPos Pos
+	body           []Stmt
+}
+
+// pos gives the position of a statement.
+func (s Stmt) pos() Pos {
+	switch s {
+	case Nil:
+		return Pos{}
+	case VarDecl(n):
+		return n.pos
+	case MultiAssign(n):
+		return n.pos
+	case Seq(n):
+		return n.pos
+	case Assign(n):
+		return n.pos
+	case ExprStmt(n):
+		return n.pos
+	case Return(n):
+		return n.pos
+	case Block(n):
+		return n.pos
+	case If(n):
+		return n.pos
+	case For(n):
+		return n.pos
+	case RangeFor(n):
+		return n.pos
+	case RunStmt(n):
+		return n.pos
+	case SelectStmt(n):
+		return n.pos
+	case ConstStmt(n):
+		return n.pos
+	case DeferStmt(n):
+		return n.pos
+	case Send(n):
+		return n.pos
+	case Break(n):
+		return n.pos
+	case Continue(n):
+		return n.pos
+	case Switch(n):
+		return n.pos
+	case LetElse(n):
+		return n.pos
+	}
+}
+
+// ---------- Declarations ----------
+
+type FieldDecl struct {
+	pos  Pos
+	name string
+	typ  TypeRef
+}
+
+// A StructDecl is a struct, an enum (a struct with a hidden tag and one field per field of a variant), a primitive or
+// a handle of a C library.
+type StructDecl struct {
+	pos         Pos
+	namePos     Pos // the name itself (pos is "type")
+	priv        bool
+	name        string
+	typeParams  []string
+	constraints []Option<Constraint> // None: that parameter has no constraint; empty: none has one
+	fields      []FieldDecl
+	variants    []EnumVariant
+	handle      Option<Handle>
+	primitive   bool
+}
+
+type EnumVariant struct {
+	pos     Pos
+	name    string
+	params  []Param
+	fields  []string // the names of the fields of the struct that hold params
+	wrapped []bool   // fields[i] is an Option of the type of params[i]
+}
+
+type Param struct {
+	pos  Pos
+	name string
+	typ  TypeRef
+}
+
+type FuncDecl struct {
+	pos         Pos
+	namePos     Pos // the name itself (pos is "func")
+	name        string
+	typeParams  []string
+	constraints []Option<Constraint>
+	method      bool // params[0] is the receiver
+	params      []Param
+	result      Option<TypeRef>
+	body        Option<Block>
+	priv        bool
+	extern      bool // implemented in C; no body
+	foreign     Option<Foreign>
+}
+
+// An Extern is a block with the functions and types of a C library: extern "lib" { ... }.
+type Extern struct {
+	pos     Pos
+	lib     string   // the library: pkg-config name or -l name ("" = none)
+	headers []string // #include
+	links   []string // extra options for the linker
+	cflags  []string // extra options for the C compiler
+	sources []string // C files next to the module
+}
+
+// A Foreign is how a function of an extern block calls C.
+type Foreign struct {
+	ext   Extern
+	cName string // the C function ("" = the same name)
+	free  string // a string result is released with this C function after it is copied ("" = it is not released)
+}
+
+// A Handle is a type of an extern block: a pointer of C.
+type Handle struct {
+	ext   Extern
+	cType string
+	free  string // "" = never released by cgr
+}
+
+type Import struct {
+	pos   Pos
+	alias string // the name of the module in this file ("" = the last part of the path)
+	path  string
+}
+
+type File struct {
+	name    string // the source file ("" if there is none)
+	imports []Import
+	structs []StructDecl
+	funcs   []FuncDecl
+	consts  []ConstDecl
+	ifaces  []InterfaceDecl
+	externs []Extern
+}
+
+type InterfaceDecl struct {
+	pos     Pos
+	namePos Pos
+	name    string
+	methods []IfaceMethodDecl
+	terms   []TypeRef // a constraint: int | float
+	priv    bool
+}
+
+type IfaceMethodDecl struct {
+	pos    Pos
+	name   string
+	params []Param
+	result Option<TypeRef>
+}
+
+type ConstDecl struct {
+	pos   Pos
+	name  string
+	typ   Option<TypeRef>
+	value Expr
+	iota  int
+	priv  bool
+}
+
+// ---------- Mentions and clones ----------
+
+// mentions reports whether one of the expressions uses one of the names (an Ident, also inside a function literal).
+func mentions(xs []Expr, names set<string>) bool {
+	for _, x := range xs {
+		if mentionsExpr(x, names) {
+			return true
+		}
+	}
+	return false
+}
+
+private func mentionsExpr(e Expr, names set<string>) bool {
+	switch e {
+	case Ident(n):
+		return names.has(n.name)
+	case Conv(n):
+		return mentionsExpr(n.x, names)
+	case Question(n):
+		return mentionsExpr(n.x, names)
+	case Unary(n):
+		return mentionsExpr(n.x, names)
+	case Binary(n):
+		return mentionsExpr(n.x, names) || mentionsExpr(n.y, names)
+	case Call(n):
+		return mentionsExpr(n.fun, names) || mentions(n.args, names)
+	case Selector(n):
+		return mentionsExpr(n.x, names)
+	case Index(n):
+		return mentionsExpr(n.x, names) || mentionsExpr(n.index, names)
+	case Make(n):
+		return mentionsExpr(n.length, names)
+	case TupleLit(n):
+		return mentions(n.elems, names)
+	case Composite(n):
+		for _, kv := range n.elems {
+			if mentionsExpr(kv.value, names) {
+				return true
+			}
+		}
+		return false
+	case FuncLit(n):
+		return mentionsStmts(n.body.stmts, names)
+	case ArrayLit(n):
+		return mentions(n.elems, names)
+	case MapLit(n):
+		return mentions(n.keys, names) || mentions(n.vals, names)
+	case SetLit(n):
+		return mentions(n.elems, names)
+	case ElidedLit(n):
+		return mentions(n.keys, names) || mentions(n.vals, names)
+	case RunExpr(n):
+		return mentionsExpr(Expr.Call(n.call), names)
+	case TypeAssert(n):
+		return mentionsExpr(n.x, names)
+	case Slice(n):
+		return mentionsExpr(n.x, names) || mentionsExpr(n.lo, names) || mentionsExpr(n.hi, names)
+	default:
+		return false
+	}
+}
+
+private func mentionsStmts(ss []Stmt, names set<string>) bool {
+	for _, s := range ss {
+		if mentionsStmt(s, names) {
+			return true
+		}
+	}
+	return false
+}
+
+private func mentionsStmt(s Stmt, names set<string>) bool {
+	switch s {
+	case VarDecl(n):
+		return mentionsExpr(n.init, names) || mentionsExpr(n.cap, names)
+	case MultiAssign(n):
+		return mentions(n.lhs, names) || mentions(n.rhs, names)
+	case Seq(n):
+		return mentionsStmts(n.stmts, names)
+	case Assign(n):
+		return mentionsExpr(n.lhs, names) || mentionsExpr(n.rhs, names)
+	case ExprStmt(n):
+		return mentionsExpr(n.x, names)
+	case Return(n):
+		return mentionsExpr(n.x, names)
+	case Block(n):
+		return mentionsStmts(n.stmts, names)
+	case If(n):
+		return mentionsStmt(n.init, names) || mentionsExpr(n.cond, names) || mentionsStmts(n.then.stmts, names) ||
+			mentionsStmt(n.els, names)
+	case For(n):
+		return mentionsStmt(n.init, names) || mentionsExpr(n.cond, names) || mentionsStmt(n.post, names) ||
+			mentionsStmts(n.body.stmts, names)
+	case RangeFor(n):
+		return mentionsExpr(n.x, names) || mentionsStmts(n.body.stmts, names)
+	case RunStmt(n):
+		return mentionsExpr(Expr.Call(n.call), names)
+	case SelectStmt(n):
+		for _, c := range n.clauses {
+			if mentionsExpr(c.ch, names) || mentionsExpr(c.value, names) || mentionsStmts(c.body, names) {
+				return true
+			}
+		}
+		return false
+	case ConstStmt(n):
+		for _, d := range n.decls {
+			if mentionsExpr(d.value, names) {
+				return true
+			}
+		}
+		return false
+	case DeferStmt(n):
+		return mentionsExpr(Expr.Call(n.call), names)
+	case Send(n):
+		return mentionsExpr(n.ch, names) || mentionsExpr(n.value, names)
+	case Switch(n):
+		if mentionsStmt(n.init, names) || mentionsExpr(n.tag, names) {
+			return true
+		}
+		for _, c := range n.clauses {
+			if mentions(c.exprs, names) || mentionsStmts(c.body, names) {
+				return true
+			}
+		}
+		return false
+	case LetElse(n):
+		return mentionsExpr(n.x, names) || mentionsStmts(n.els.stmts, names)
+	default:
+		return false
+	}
+}
+
+// cloneExpr gives a copy of an expression with its own nodes (as ast.Clone in Go), so that the checker can fill in each
+// copy for itself.
+func cloneExpr(e Expr) Expr {
+	switch e {
+	case Nil:
+		return Expr.Nil
+	case IntLit(n):
+		return Expr.IntLit(IntLit{pos: n.pos, value: n.value, unsigned: n.unsigned})
+	case CharLit(n):
+		return Expr.CharLit(CharLit{pos: n.pos, value: n.value})
+	case Conv(n):
+		return Expr.Conv(Conv{pos: n.pos, target: cloneType(n.target), x: cloneExpr(n.x)})
+	case FloatLit(n):
+		return Expr.FloatLit(FloatLit{pos: n.pos, value: n.value})
+	case StringLit(n):
+		return Expr.StringLit(StringLit{pos: n.pos, value: n.value[..], fixed: n.fixed})
+	case BoolLit(n):
+		return Expr.BoolLit(BoolLit{pos: n.pos, value: n.value})
+	case Ident(n):
+		return Expr.Ident(Ident{pos: n.pos, name: n.name, typeArgs: cloneTypes(n.typeArgs)})
+	case Question(n):
+		return Expr.Question(Question{pos: n.pos, x: cloneExpr(n.x)})
+	case Unary(n):
+		return Expr.Unary(Unary{pos: n.pos, op: n.op, x: cloneExpr(n.x)})
+	case Binary(n):
+		return Expr.Binary(Binary{pos: n.pos, op: n.op, x: cloneExpr(n.x), y: cloneExpr(n.y)})
+	case Call(n):
+		return Expr.Call(cloneCall(n))
+	case Selector(n):
+		return Expr.Selector(Selector{pos: n.pos, x: cloneExpr(n.x), name: n.name, namePos: n.namePos,
+			typeArgs: cloneTypes(n.typeArgs), unpack: n.unpack})
+	case Index(n):
+		return Expr.Index(Index{pos: n.pos, x: cloneExpr(n.x), index: cloneExpr(n.index)})
+	case Make(n):
+		return Expr.Make(Make{pos: n.pos, elem: cloneType(n.elem), length: cloneExpr(n.length)})
+	case TupleLit(n):
+		return Expr.TupleLit(TupleLit{pos: n.pos, elems: cloneExprs(n.elems)})
+	case Composite(n):
+		var elems []KeyValue
+		for _, kv := range n.elems {
+			elems.append(KeyValue{pos: kv.pos, key: kv.key, value: cloneExpr(kv.value)})
+		}
+		return Expr.Composite(Composite{pos: n.pos, module: n.module, typeName: n.typeName,
+			typeArgs: cloneTypes(n.typeArgs), elems: elems})
+	case FuncLit(n):
+		return Expr.FuncLit(FuncLit{pos: n.pos, params: cloneParams(n.params), result: cloneOptType(n.result),
+			body: cloneBlock(n.body)})
+	case ArrayLit(n):
+		return Expr.ArrayLit(ArrayLit{pos: n.pos, target: cloneOptType(n.target), elems: cloneExprs(n.elems)})
+	case MapLit(n):
+		return Expr.MapLit(MapLit{pos: n.pos, target: cloneOptType(n.target), keys: cloneExprs(n.keys),
+			vals: cloneExprs(n.vals)})
+	case SetLit(n):
+		return Expr.SetLit(SetLit{pos: n.pos, target: cloneOptType(n.target), elems: cloneExprs(n.elems)})
+	case ElidedLit(n):
+		return Expr.ElidedLit(ElidedLit{pos: n.pos, keys: cloneExprs(n.keys), vals: cloneExprs(n.vals)})
+	case RunExpr(n):
+		return Expr.RunExpr(RunExpr{pos: n.pos, call: cloneCall(n.call), isWorker: n.isWorker})
+	case TypeAssert(n):
+		return Expr.TypeAssert(TypeAssert{pos: n.pos, x: cloneExpr(n.x), target: cloneOptType(n.target),
+			isType: n.isType})
+	case Slice(n):
+		return Expr.Slice(Slice{pos: n.pos, x: cloneExpr(n.x), lo: cloneExpr(n.lo), hi: cloneExpr(n.hi)})
+	case TypeCase(n):
+		return Expr.TypeCase(TypeCase{pos: n.pos, ref: cloneType(n.ref)})
+	}
+}
+
+private func cloneExprs(xs []Expr) []Expr {
+	var out []Expr
+	for _, x := range xs {
+		out.append(cloneExpr(x))
+	}
+	return out
+}
+
+private func cloneCall(c Call) Call {
+	return Call{pos: c.pos, fun: cloneExpr(c.fun), args: cloneExprs(c.args), typeArgs: cloneTypes(c.typeArgs)}
+}
+
+func cloneType(t TypeRef) TypeRef {
+	return TypeRef{pos: t.pos, name: t.name, args: cloneTypes(t.args), module: t.module, ret: cloneOptType(t.ret)}
+}
+
+private func cloneTypes(ts []TypeRef) []TypeRef {
+	var out []TypeRef
+	for _, t := range ts {
+		out.append(cloneType(t))
+	}
+	return out
+}
+
+private func cloneOptType(t Option<TypeRef>) Option<TypeRef> {
+	if r := t {
+		return Some(cloneType(r))
+	}
+	return None
+}
+
+private func cloneParams(ps []Param) []Param {
+	var out []Param
+	for _, p := range ps {
+		out.append(Param{pos: p.pos, name: p.name, typ: cloneType(p.typ)})
+	}
+	return out
+}
+
+private func cloneBlock(b Block) Block {
+	return Block{pos: b.pos, stmts: cloneStmts(b.stmts)}
+}
+
+private func cloneStmts(ss []Stmt) []Stmt {
+	var out []Stmt
+	for _, s := range ss {
+		out.append(cloneStmt(s))
+	}
+	return out
+}
+
+private func cloneStmt(s Stmt) Stmt {
+	switch s {
+	case Nil:
+		return Stmt.Nil
+	case VarDecl(n):
+		return Stmt.VarDecl(VarDecl{pos: n.pos, name: n.name, typ: cloneOptType(n.typ), init: cloneExpr(n.init),
+			cap: cloneExpr(n.cap)})
+	case MultiAssign(n):
+		return Stmt.MultiAssign(MultiAssign{pos: n.pos, lhs: cloneExprs(n.lhs), rhs: cloneExprs(n.rhs)})
+	case Seq(n):
+		return Stmt.Seq(Seq{pos: n.pos, stmts: cloneStmts(n.stmts)})
+	case Assign(n):
+		return Stmt.Assign(Assign{pos: n.pos, lhs: cloneExpr(n.lhs), rhs: cloneExpr(n.rhs), op: n.op})
+	case ExprStmt(n):
+		return Stmt.ExprStmt(ExprStmt{pos: n.pos, x: cloneExpr(n.x)})
+	case Return(n):
+		return Stmt.Return(Return{pos: n.pos, x: cloneExpr(n.x)})
+	case Block(n):
+		return Stmt.Block(cloneBlock(n))
+	case If(n):
+		return Stmt.If(If{pos: n.pos, init: cloneStmt(n.init), cond: cloneExpr(n.cond), then: cloneBlock(n.then),
+			els: cloneStmt(n.els)})
+	case For(n):
+		return Stmt.For(For{pos: n.pos, init: cloneStmt(n.init), cond: cloneExpr(n.cond), post: cloneStmt(n.post),
+			body: cloneBlock(n.body)})
+	case RangeFor(n):
+		return Stmt.RangeFor(RangeFor{pos: n.pos, key: n.key, val: n.val, keyPos: n.keyPos, valPos: n.valPos,
+			x: cloneExpr(n.x), body: cloneBlock(n.body)})
+	case RunStmt(n):
+		return Stmt.RunStmt(RunStmt{pos: n.pos, call: cloneCall(n.call), isWorker: n.isWorker})
+	case SelectStmt(n):
+		var cls []SelectClause
+		for _, c := range n.clauses {
+			cl := SelectClause{pos: c.pos, isDefault: c.isDefault, send: c.send, ch: cloneExpr(c.ch)}
+			cl.value, cl.body = cloneExpr(c.value), cloneStmts(c.body)
+			cl.bind, cl.ok, cl.bindPos, cl.okPos = c.bind, c.ok, c.bindPos, c.okPos
+			cls.append(cl)
+		}
+		return Stmt.SelectStmt(SelectStmt{pos: n.pos, clauses: cls})
+	case ConstStmt(n):
+		var ds []ConstDecl
+		for _, d := range n.decls {
+			ds.append(ConstDecl{pos: d.pos, name: d.name, typ: cloneOptType(d.typ), value: cloneExpr(d.value),
+				iota: d.iota, priv: d.priv})
+		}
+		return Stmt.ConstStmt(ConstStmt{pos: n.pos, decls: ds})
+	case DeferStmt(n):
+		return Stmt.DeferStmt(DeferStmt{pos: n.pos, call: cloneCall(n.call)})
+	case Send(n):
+		return Stmt.Send(Send{pos: n.pos, ch: cloneExpr(n.ch), value: cloneExpr(n.value)})
+	case Break(n):
+		return Stmt.Break(Break{pos: n.pos})
+	case Continue(n):
+		return Stmt.Continue(Continue{pos: n.pos})
+	case Switch(n):
+		var cls []CaseClause
+		for _, c := range n.clauses {
+			cls.append(CaseClause{pos: c.pos, exprs: cloneExprs(c.exprs), isDefault: c.isDefault,
+				body: cloneStmts(c.body)})
+		}
+		return Stmt.Switch(Switch{pos: n.pos, init: cloneStmt(n.init), tag: cloneExpr(n.tag), clauses: cls,
+			typeBind: n.typeBind, typeBindPos: n.typeBindPos, let: n.let})
+	case LetElse(n):
+		return Stmt.LetElse(LetElse{pos: n.pos, name: n.name, x: cloneExpr(n.x), errName: n.errName,
+			errPos: n.errPos, els: cloneBlock(n.els)})
+	}
+}
