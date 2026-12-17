@@ -70,6 +70,10 @@ private type Formatter struct {
 	funcBody []bool // a { that opens the body of a function literal
 	mlIndent []int  // a """ string: the indentation of the line it starts on (in the output); -1: not set
 	endsStmt []bool // an implicit semicolon follows the token
+	// the code: the tokens without comments, in order (indexes into toks), and per token its position in it (-1 for
+	// a comment); made once by prepare, as the lines do not change after it
+	codeToks []int
+	codePos  []int
 }
 
 private func (f Formatter) tokText(i int) string {
@@ -162,6 +166,16 @@ private func (f Formatter) prepare(all []lexer.Token) {
 	for _, l := range f.lines {
 		for l.toks.len() > 0 && f.kind(l.toks[l.toks.len() - 1]) == lexer.SEMI {
 			l.toks.pop()
+		}
+	}
+	f.codePos = make([]int, f.toks.len())
+	for i := 0; i < f.codePos.len(); i++ {
+		f.codePos[i] = -1
+	}
+	for _, l := range f.lines {
+		for _, i := range l.toks {
+			f.codePos[i] = f.codeToks.len()
+			f.codeToks.append(i)
 		}
 	}
 	f.methodNames()
@@ -296,13 +310,7 @@ private func (f Formatter) inInterface(c []int, j int) bool {
 // (int, bool)?
 private func (f Formatter) tupleType(a, b int) bool {
 	c := f.code()
-	j := -1
-	for x, i := range c {
-		if i == a {
-			j = x
-			break
-		}
-	}
+	j := f.codePos[a]
 	if j < 0 {
 		return false
 	}
@@ -362,13 +370,9 @@ private func (f Formatter) tupleType(a, b int) bool {
 	return false
 }
 
-// code: the tokens without comments, in order (the indexes of f.toks).
+// code: the tokens without comments, in order (the indexes of f.toks). The callers do not change it.
 private func (f Formatter) code() []int {
-	var c []int(f.toks.len())
-	for _, l := range f.lines {
-		c.append(l.toks)
-	}
-	return c
+	return f.codeToks
 }
 
 private func isOperand(k int) bool {
@@ -621,11 +625,9 @@ private func (f Formatter) classifyBraces(c []int) {
 
 // matchingTok gives the { (a token index) that the } at token index t closes.
 private func (f Formatter) matchingTok(t int) int {
-	c := f.code()
-	for j, x := range c {
-		if x == t {
-			return f.matching(c, j)
-		}
+	j := f.codePos[t]
+	if j >= 0 {
+		return f.matching(f.code(), j)
 	}
 	return -1
 }
