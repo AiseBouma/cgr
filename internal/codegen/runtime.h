@@ -15,7 +15,8 @@
 /* ---- Windows: the parts of POSIX that the runtime uses, on top of the Windows API (MinGW-w64) ----
    Sockets are Winsock sockets; the internal pipes (wake-up channel, name lookup, running programs) are pairs of
    connected loopback sockets, so WSAPoll can wait on them like on a connection. Paths are UTF-8 in cgr and UTF-16
-   for Windows. A panic jumps with __builtin_longjmp (no unwinding through the coroutine stacks). */
+   for Windows. A panic jumps with __builtin_longjmp (no unwinding through the coroutine stacks); with clang with
+   cgr_w_setjmp and cgr_w_longjmp (see CGR_WJMP). */
 #if !defined(__x86_64__)
 #error "cgr programs for Windows need a 64-bit x86 compiler (MinGW-w64 x86_64; Windows on ARM runs those too)"
 #endif
@@ -38,9 +39,13 @@
 #include <stdarg.h>
 #include <pthread.h>
 #include <unistd.h>
+#ifdef __clang__
+#define CGR_WJMP 1
+#else
 #define CGR_SETJMP(b) __builtin_setjmp(b)
 #define CGR_LONGJMP(b, v) __builtin_longjmp(b, 1)
 typedef void *cgr_jmpbuf[5];
+#endif
 #define CGR_WIN 1
 #define flockfile _lock_file
 #define funlockfile _unlock_file
@@ -348,9 +353,82 @@ __attribute__((constructor)) static void cgr_w_init(void) {
 #include <sys/mman.h>
 #include <pthread.h>
 #include <unistd.h>
+#ifndef CGR_WJMP
 #define CGR_SETJMP setjmp
 #define CGR_LONGJMP longjmp
 typedef jmp_buf cgr_jmpbuf;
+#endif
+#endif
+#ifdef CGR_WJMP
+/* The jump of a panic for clang on Windows. clang's __builtin_setjmp is wrong on Win64: when a function's frame
+   pointer is not at the base of its frame (.seh_setframe %rbp, 128), it saves the base and __builtin_longjmp puts that
+   in %rbp, so the code after the jump reads its spilled values from the wrong place (and crashes). The longjmp of
+   the C library unwinds with SEH, which does not work across the stacks of the coroutines. These two save and restore
+   what the Win64 calling convention preserves (rbx, rbp, rdi, rsi, r12-r15, xmm6-xmm15, rsp, MXCSR, the x87 control
+   word) and jump without unwinding, as __builtin_longjmp does with GCC. ms_abi: the Windows calling convention, also
+   when a test builds this on Linux x86-64 with -DCGR_WJMP. */
+typedef unsigned long long cgr_jmpbuf[31];
+__attribute__((naked, returns_twice, noinline, ms_abi)) static int cgr_w_setjmp(cgr_jmpbuf b) {
+    __asm__ volatile(
+        "movq %rbx, 0(%rcx)\n\t"
+        "movq %rbp, 8(%rcx)\n\t"
+        "movq %rdi, 16(%rcx)\n\t"
+        "movq %rsi, 24(%rcx)\n\t"
+        "movq %r12, 32(%rcx)\n\t"
+        "movq %r13, 40(%rcx)\n\t"
+        "movq %r14, 48(%rcx)\n\t"
+        "movq %r15, 56(%rcx)\n\t"
+        "leaq 8(%rsp), %rdx\n\t"       /* rsp after the return */
+        "movq %rdx, 64(%rcx)\n\t"
+        "movq (%rsp), %rdx\n\t"        /* the return address */
+        "movq %rdx, 72(%rcx)\n\t"
+        "movdqu %xmm6, 80(%rcx)\n\t"
+        "movdqu %xmm7, 96(%rcx)\n\t"
+        "movdqu %xmm8, 112(%rcx)\n\t"
+        "movdqu %xmm9, 128(%rcx)\n\t"
+        "movdqu %xmm10, 144(%rcx)\n\t"
+        "movdqu %xmm11, 160(%rcx)\n\t"
+        "movdqu %xmm12, 176(%rcx)\n\t"
+        "movdqu %xmm13, 192(%rcx)\n\t"
+        "movdqu %xmm14, 208(%rcx)\n\t"
+        "movdqu %xmm15, 224(%rcx)\n\t"
+        "stmxcsr 240(%rcx)\n\t"
+        "fnstcw 244(%rcx)\n\t"
+        "xorl %eax, %eax\n\t"
+        "ret");
+}
+__attribute__((naked, noreturn, noinline, ms_abi)) static void cgr_w_longjmp(cgr_jmpbuf b, int v) {
+    __asm__ volatile(
+        "movl %edx, %eax\n\t"          /* setjmp returns v, 1 for 0 */
+        "testl %eax, %eax\n\t"
+        "jnz 1f\n\t"
+        "incl %eax\n"
+        "1:\n\t"
+        "movq 0(%rcx), %rbx\n\t"
+        "movq 8(%rcx), %rbp\n\t"
+        "movq 16(%rcx), %rdi\n\t"
+        "movq 24(%rcx), %rsi\n\t"
+        "movq 32(%rcx), %r12\n\t"
+        "movq 40(%rcx), %r13\n\t"
+        "movq 48(%rcx), %r14\n\t"
+        "movq 56(%rcx), %r15\n\t"
+        "movdqu 80(%rcx), %xmm6\n\t"
+        "movdqu 96(%rcx), %xmm7\n\t"
+        "movdqu 112(%rcx), %xmm8\n\t"
+        "movdqu 128(%rcx), %xmm9\n\t"
+        "movdqu 144(%rcx), %xmm10\n\t"
+        "movdqu 160(%rcx), %xmm11\n\t"
+        "movdqu 176(%rcx), %xmm12\n\t"
+        "movdqu 192(%rcx), %xmm13\n\t"
+        "movdqu 208(%rcx), %xmm14\n\t"
+        "movdqu 224(%rcx), %xmm15\n\t"
+        "ldmxcsr 240(%rcx)\n\t"
+        "fldcw 244(%rcx)\n\t"
+        "movq 64(%rcx), %rsp\n\t"
+        "jmpq *72(%rcx)");
+}
+#define CGR_SETJMP(b) cgr_w_setjmp(b)
+#define CGR_LONGJMP(b, v) cgr_w_longjmp(b, v)
 #endif
 #include <stdatomic.h>
 #include <time.h>

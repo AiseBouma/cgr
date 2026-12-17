@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -702,6 +703,27 @@ func TestRuntimePanics(t *testing.T) {
 
 // Workers run truly in parallel: ThreadSanitizer must not find data races in the runtime (links, queues, waking
 // across threads, copying messages). Without coroutines, because TSan cannot follow swapcontext.
+// The jump of a panic that clang uses on Windows (cgr_w_setjmp and cgr_w_longjmp in the runtime, for the Win64
+// calling convention), tested on Linux x86-64 with -DCGR_WJMP: the examples that panic, recover from panics in
+// coroutines and workers, and catch them. clang's own __builtin_setjmp crashed there (see runtime.h).
+func TestWin64Jump(t *testing.T) {
+	if runtime.GOARCH != "amd64" || runtime.GOOS == "windows" {
+		t.Skip("only on x86-64 (Windows itself runs this jump in every program built with clang)")
+	}
+	for _, name := range []string{"failures", "panics", "workers", "mixedselect", "closures"} {
+		f := "../../examples/" + name + ".cgr"
+		want, err := os.ReadFile("../../examples/" + name + ".out")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, opt := range []string{"-O0", "-O2"} {
+			if out, _ := compileAndRun(t, f, opt, "-fno-strict-aliasing", "-DCGR_WJMP"); out != string(want) {
+				t.Errorf("%s %s: output differs.\ngot:\n%s\nexpected:\n%s", name, opt, out, want)
+			}
+		}
+	}
+}
+
 func TestWorkersThreadSanitizer(t *testing.T) {
 	cc, err := exec.LookPath("cc")
 	if err != nil {

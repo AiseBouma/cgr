@@ -82,3 +82,25 @@ func TestLibraryIDs(t *testing.T) {
 		t.Fatal("no text ids found in the standard library")
 	}
 }
+
+// The module text must get its generated tables: the marker must be found (it was not when Git checked the library
+// out with CRLF line endings on Windows, and every program using text failed with "unknown function 'lookup'").
+func TestTextTables(t *testing.T) {
+	b, ok := Read("text")
+	if !ok {
+		t.Fatal("no module text")
+	}
+	src := string(b)
+	for _, f := range []string{"func codes()", "func lookup(", "func progLookup(", "func progIndex("} {
+		if !strings.Contains(src, f) {
+			t.Errorf("module text has no %s", f)
+		}
+	}
+	if strings.Contains(src, "// TABLES") {
+		t.Error("the marker // TABLES was not replaced")
+	}
+	crlf := fillTables(strings.ReplaceAll("package text\n\n// TABLES\n", "\n", "\r\n"), nil)
+	if strings.Contains(crlf, "// TABLES") || !strings.Contains(crlf, "func lookup(") {
+		t.Errorf("the marker was not replaced in a source with CRLF line endings:\n%s", crlf)
+	}
+}
