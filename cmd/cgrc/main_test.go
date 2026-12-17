@@ -1456,6 +1456,23 @@ func main() {
 	}
 }
 
+// TestRuntimeNames: the functions of a program have C names (cgr_fn_<name>) that the runtime does not use itself.
+// A function named same once clashed with the runtime's comparison of function values.
+func TestRuntimeNames(t *testing.T) {
+	src := `func same(a, b int) bool { return a == b }
+
+func twice(x int) int { return 2 * x }
+
+func main() {
+	f, g := twice, twice
+	println(same(1, 1), same(1, 2), sameObject(f, g))
+}
+`
+	if got := runProgram(t, src, ""); got != "true false true\n" {
+		t.Errorf("got %q", got)
+	}
+}
+
 // runProgram compiles src (as a file in a temporary directory) and runs it with AddressSanitizer and in the stress
 // modes, and once optimized; every run must give the same output, without objects left alive. It returns the output.
 func runProgram(t *testing.T, src string, stdin string) string {
