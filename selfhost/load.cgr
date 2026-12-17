@@ -704,7 +704,7 @@ private func (l Loader) readTranslations() Result<bool, string> {
 			}
 			source, text := toks[i].text, toks[i + 2].text
 			if line := seen.get(source) {
-				return Err(l.fail(pos, goQuote(source) + " is already translated on line " + strings.itoa(line)))
+				return Err(l.fail(pos, ast.goQuote(source) + " is already translated on line " + strings.itoa(line)))
 			}
 			seen[source] = pos.line
 			if text != "" {
@@ -726,34 +726,6 @@ private func validLanguage(s string) bool {
 		}
 	}
 	return true
-}
-
-// goQuote quotes s as Go's %q does (control characters as escapes).
-private func goQuote(s string) string {
-	var b []byte
-	b.append(byte('"'))
-	for _, c := range []byte(s) {
-		switch char(c) {
-		case '\\':
-			b.append([]byte("\\\\"))
-		case '"':
-			b.append([]byte("\\\""))
-		case '\n':
-			b.append([]byte("\\n"))
-		case '\t':
-			b.append([]byte("\\t"))
-		case '\r':
-			b.append([]byte("\\r"))
-		default:
-			if c < 32 || c == 127 {
-				b.append([]byte("\\x" + strings.lower(ast.hexByte(c))))
-			} else {
-				b.append(c)
-			}
-		}
-	}
-	b.append(byte('"'))
-	return string(b)
 }
 
 // cgrString writes s as a cgr string literal.

@@ -1,0 +1,439 @@
+// The methods of Result and == on Option and Result (a port of results.go), function values (funcvalues.go), and
+// channels, select, run and defer (from internal/check/check.go).
+
+import "ast"
+import "diag"
+import "lexer"
+import "types"
+
+// The methods of a Result (r.isOk(), r.isErr(), r.or(d), r.ok(), r.err()) and == / != on Option and Result are
+// functions of a small module made from a template per type (like sort and the maps): written in cgr, with a switch.
+
+const RESULT_OK_FUNC = `
+func ok(r Result<T, E>) Option<T> {
+	switch r {
+	case Ok(v):
+		return Some(v)
+	case Err(_):
+		return None
+	}
+}
+`
+
+const RESULT_ERR_FUNC = `
+func err(r Result<T, E>) Option<E> {
+	switch r {
+	case Ok(_):
+		return None
+	case Err(e):
+		return Some(e)
+	}
+}
+`
+
+const RESULT_OPS_TEMPLATE = `
+func isOk(r Result<T, E>) bool {
+	switch r {
+	case Ok(_):
+		return true
+	case Err(_):
+		return false
+	}
+}
+
+func isErr(r Result<T, E>) bool {
+	switch r {
+	case Ok(_):
+		return false
+	case Err(_):
+		return true
+	}
+}
+
+func or(r Result<T, E>, d T) T {
+	switch r {
+	case Ok(v):
+		return v
+	case Err(_):
+		return d
+	}
+}
+
+` + RESULT_OK_FUNC + RESULT_ERR_FUNC
+
+const OPTION_EQ_TEMPLATE = `
+func equal(a, b Option<T>) bool {
+	switch a {
+	case Some(x):
+		switch b {
+		case Some(y):
+			return x == y
+		case None:
+			return false
+		}
+	case None:
+		return b.isNone()
+	}
+}
+`
+
+const RESULT_EQ_TEMPLATE = `
+func equal(a, b Result<T, E>) bool {
+	switch a {
+	case Ok(x):
+		switch b {
+		case Ok(y):
+			return x == y
+		case Err(_):
+			return false
+		}
+	case Err(x):
+		switch b {
+		case Ok(_):
+			return false
+		case Err(y):
+			return x == y
+		}
+	}
+}
+`
+
+// opsFunc gives function name of the template module for type t (instantiated once per type and template).
+private func (c Checker) opsFunc(t types.Type, template, name string) Result<ast.FuncDecl, Fail> {
+	k := strings.itoa(t.id) + ":" + template
+	m := c.ops.get(k) else {
+		var aliases map<string, types.Type>
+		aliases["T"] = t.elem()
+		if t.kind == types.RESULT {
+			aliases["E"] = t.errType()
+		}
+		src := template
+		if template == RESULT_OPS_TEMPLATE { // (no ok() or err() that would give an Option<Option<...>>)
+			if t.elem().kind == types.OPTION {
+				src = strings.replace(src, RESULT_OK_FUNC, "")
+			}
+			if t.errType().kind == types.OPTION {
+				src = strings.replace(src, RESULT_ERR_FUNC, "")
+			}
+		}
+		mod := c.instantiate("resultops", src, aliases, false, noBetween)?
+		c.ops[k] = mod
+		return c.opsFuncIn(mod, name)
+	}
+	return c.opsFuncIn(m, name)
+}
+
+private func (c Checker) opsFuncIn(m ast.Module, name string) Result<ast.FuncDecl, Fail> {
+	fn := c.scopeOf(m).funcs.get(name) else {
+		panic("check: a template without function " + name)
+	}
+	if f := c.fn {
+		f.calls.append(fn)
+	}
+	return Ok(fn)
+}
+
+// resultMethod checks r.isOk(), r.isErr(), r.or(d), r.ok() and r.err() on a Result xt.
+private func (c Checker) resultMethod(e ast.Call, sel ast.Selector, xt types.Type) Result<types.Type, Fail> {
+	var ret types.Type
+	switch sel.name {
+	case "isOk", "isErr":
+		ret = c.u.tBool
+	case "ok":
+		if xt.elem().kind == types.OPTION {
+			return Err(fail(sel.pos, "r.ok() is not possible on a " + xt.text() +
+				": it would be an Option<Option<...>>; use a switch, or r.or(None)"))
+		}
+		ret = c.u.option(xt.elem())
+	case "err":
+		if xt.errType().kind == types.OPTION {
+			return Err(fail(sel.pos, "r.err() is not possible on a " + xt.text() + ": it would be an Option<Option<...>>; use a switch"))
+		}
+		ret = c.u.option(xt.errType())
+	case "or":
+		if e.args.len() != 1 {
+			return Err(fail(e.pos, "or expects one argument, the value for Err: r.or(0)"))
+		}
+		c.assignable(xt.elem(), c.valueTo(e.args[0], xt.elem())?, e.args[0])?
+		ret = xt.elem()
+	default:
+		return Err(fail(sel.pos, "type " + xt.text() + " has no method '" + sel.name +
+			"' (available: isOk, isErr, ok, err, or); unpack the value with a switch, " +
+			"x := r else err { ... }, or pass the error on with ?"))
+	}
+	if sel.name != "or" && e.args.len() != 0 {
+		return Err(fail(e.pos, sel.name + " takes no arguments"))
+	}
+	e.callee = Some(c.opsFunc(xt, RESULT_OPS_TEMPLATE, sel.name)?)
+	var args []ast.Expr
+	args.append(sel.x)
+	args.append(e.args)
+	e.args = args
+	return Ok(ret)
+}
+
+// optionEqual lowers x == y (or !=) on two values of the Option or Result type t to a call of its equal function: two
+// Some (or Ok, or Err) with equal values, or two None.
+private func (c Checker) optionEqual(e ast.Binary, t types.Type, pos diag.Pos) Result<bool, Fail> {
+	if !types.comparable(t) {
+		return Err(fail(pos, t.text() + " cannot be compared with " + lexer.kindName(e.op) +
+			": the values in it cannot be compared; use a switch"))
+	}
+	template := OPTION_EQ_TEMPLATE
+	if t.kind == types.RESULT {
+		template = RESULT_EQ_TEMPLATE
+	}
+	fn := c.opsFunc(t, template, "equal")?
+	x := ast.Expr.Call(ast.Call{pos: e.pos, t: c.u.tBool, callee: Some(fn), args: []ast.Expr{e.x, e.y}})
+	if e.op == lexer.NEQ {
+		x = ast.Expr.Unary(ast.Unary{pos: e.pos, t: c.u.tBool, op: lexer.NOT, x: x})
+	}
+	e.lowered = x
+	return Ok(true)
+}
+
+// ---------- Function values ----------
+
+// The functions used as values, and the helper function (a pseudo function) of each function type that calls one.
+private type FuncValues struct {
+	pseudo map<int, ast.FuncDecl>   // by the number of the function type
+	taken  map<int, []ast.FuncDecl> // the functions used as a value, by the number of their type
+	order  []types.Type
+}
+
+private func (c Checker) funcTypeOf(fn ast.FuncDecl) types.Type {
+	var ps []types.Type
+	for _, p := range fn.params {
+		ps.append(p.t)
+	}
+	return c.u.funcType(ps, fn.ret)
+}
+
+// funcValue: the function fn used as a value (f := double).
+private func (c Checker) funcValue(fn ast.FuncDecl) Result<types.Type, Fail> {
+	if fn.method {
+		return Err(fail(fn.pos, "a method cannot be used as a value"))
+	}
+	t := c.funcTypeOf(fn)
+	var list []ast.FuncDecl
+	if l := c.fv.taken.get(t.id) {
+		list = l
+	}
+	found := false
+	for _, f := range list {
+		found = found || sameObject(f, fn)
+	}
+	if !found {
+		list.append(fn)
+		c.fv.taken[t.id] = list
+	}
+	c.cur().calls.append(fn) // the function must exist (and can be called)
+	return Ok(t)
+}
+
+// valueCall checks f(args) with f a function value of type ft (e.fun has already been checked).
+private func (c Checker) valueCall(e ast.Call, ft types.Type) Result<types.Type, Fail> {
+	if ft.kind != types.FUNC {
+		return Err(fail(e.pos, ft.text() + " is not a function and cannot be called"))
+	}
+	if e.args.len() != ft.params.len() {
+		return Err(fail(e.pos, "this " + ft.text() + " expects " + strings.itoa(ft.params.len()) + " argument(s), got " +
+			strings.itoa(e.args.len())))
+	}
+	for i, a := range e.args {
+		c.assignable(ft.params[i], c.valueTo(a, ft.params[i])?, a)?
+	}
+	p := c.fv.pseudo.get(ft.id) else {
+		q := ast.FuncDecl{name: "<call of " + ft.text() + ">", cName: "#value", ret: ft.ret(), extern: true}
+		c.fv.pseudo[ft.id] = q
+		c.fv.order.append(ft)
+		return c.valueCalled(e, q, ft)
+	}
+	return c.valueCalled(e, p, ft)
+}
+
+private func (c Checker) valueCalled(e ast.Call, p ast.FuncDecl, ft types.Type) Result<types.Type, Fail> {
+	e.value = true
+	e.callee = Some(p)
+	c.cur().calls.append(p)
+	return Ok(ft.ret())
+}
+
+// ---------- Channels, select, run and defer ----------
+
+private func (c Checker) chanMethod(e ast.Call, sel ast.Selector, xt types.Type) Result<types.Type, Fail> {
+	ret := c.u.tVoid
+	switch sel.name {
+	case "len":
+		ret = c.u.tInt
+	case "close":
+	case "#recv": // v := #rc.#recv(#ok): receive, #ok = false if the channel is closed and empty
+		c.value(e.args[0])?
+		c.cur().impure = true
+		ret = xt.elem()
+	default:
+		what := "channel"
+		if xt.kind == types.LINK {
+			what = "link"
+		}
+		return Err(fail(sel.pos, "a " + what + " has no method '" + sel.name + "' (available: len, close)"))
+	}
+	if sel.name != "#recv" && e.args.len() != 0 {
+		return Err(fail(e.pos, sel.name + " takes no arguments"))
+	}
+	e.builtin = sel.name
+	var args []ast.Expr
+	args.append(sel.x)
+	args.append(e.args)
+	e.args = args
+	return Ok(ret)
+}
+
+// rangeChan: for v := range c { body } receives until the channel is closed and empty:
+//
+//	{
+//		#rx := c
+//		for {
+//			#ok := false
+//			v := #rx.#recv(#ok)      // waits; #ok = false if the channel is closed
+//			if !#ok { break }
+//			{ body }
+//		}
+//	}
+//
+// (c.push() and the declaration of #rx have been done by rangeFor.)
+private func (c Checker) rangeChan(s ast.RangeFor, rx ast.VarDecl) Result<bool, Fail> {
+	pos := s.pos
+	if s.val != "" {
+		return Err(fail(s.valPos, "range over a channel gives one value: for v := range c"))
+	}
+	name := s.key
+	if name == "_" {
+		name = "#rv"
+	}
+	body := ast.Block{pos: pos, stmts: []ast.Stmt{
+		ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: "#ok", init: ast.Expr.BoolLit(ast.BoolLit{pos: pos, value: false})}),
+		ast.Stmt.VarDecl(ast.VarDecl{pos: s.keyPos, name: name, init: methodCallExpr(pos, ident(pos, "#rx"), "#recv",
+			[]ast.Expr{ident(pos, "#ok")})}),
+		ast.Stmt.If(ast.If{pos: pos, cond: ast.Expr.Unary(ast.Unary{pos: pos, op: lexer.NOT, x: ident(pos, "#ok")}),
+			then: ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.Break(ast.Break{pos: pos})}}}),
+		ast.Stmt.Block(s.body)}}
+	loop := ast.For{pos: pos, body: body}
+	c.stmt(ast.Stmt.For(loop))?
+	c.pop()
+	s.lowered = ast.Stmt.Block(ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.VarDecl(rx), ast.Stmt.For(loop)}})
+	return Ok(true)
+}
+
+private func (c Checker) send(s ast.Send) Result<bool, Fail> {
+	ct := c.value(s.ch)?
+	if !ct.isChanLike() {
+		return Err(fail(s.pos, "sending with <- only works on a channel or link, not on " + ct.text()))
+	}
+	c.assignable(ct.elem(), c.valueTo(s.value, ct.elem())?, s.value)?
+	c.cur().impure = true // can wait: other coroutines run meanwhile
+	return Ok(true)
+}
+
+private func (c Checker) selectStmt(s ast.SelectStmt) Result<bool, Fail> {
+	c.cur().impure = true // can wait
+	hasDefault := false
+	links, chans := false, false
+	for _, cl := range s.clauses {
+		var ct Option<types.Type>
+		if cl.isDefault {
+			if hasDefault {
+				return Err(fail(cl.pos, "a select can have only one default"))
+			}
+			hasDefault = true
+		} else {
+			t := c.value(cl.ch)?
+			if !t.isChanLike() {
+				return Err(fail(cl.ch.pos(), "a case in select works with a channel or link, not with " + t.text()))
+			}
+			links = links || t.kind == types.LINK
+			chans = chans || t.kind == types.CHAN
+			s.link, s.mixed = links && !chans, links && chans
+			if cl.send {
+				c.assignable(t.elem(), c.valueTo(cl.value, t.elem())?, cl.value)?
+			}
+			ct = Some(t)
+		}
+		c.push()
+		if t := ct {
+			if !cl.send {
+				if cl.bind != "" && cl.bind != "_" {
+					cl.bindVar = Some(c.declareVar(cl.bindPos, cl.bind, t.elem())?)
+				}
+				if cl.ok != "" && cl.ok != "_" {
+					cl.okVar = Some(c.declareVar(cl.okPos, cl.ok, c.u.tBool)?)
+				}
+			}
+		}
+		for _, st := range cl.body {
+			c.stmtSafe(st)?
+		}
+		c.pop()
+	}
+	return Ok(true)
+}
+
+// runStmt checks run f(x) and worker f(x) (with keep: used as a value, so the result of f matters).
+private func (c Checker) runStmt(pos diag.Pos, call ast.Call, isWorker bool, keep bool) Result<bool, Fail> {
+	kw := "run"
+	if isWorker {
+		kw = "worker"
+	}
+	c.expr(ast.Expr.Call(call))?
+	if call.value { // run f(x) with a function value (or a literal): through a helper function
+		return Err(unsupported(pos, "run with a function value"))
+	}
+	fn := call.callee else {
+		return Err(fail(pos, kw + " works with a function or method of the program, not with a builtin"))
+	}
+	if call.builtin != "" {
+		return Err(fail(pos, kw + " works with a function or method of the program, not with a builtin"))
+	}
+	if isWorker { // the arguments (also the receiver) are copied to the heap of the new worker
+		for i, p := range fn.params {
+			if why := c.notSendable(p.t); why != "" {
+				return Err(fail(call.args[i].pos(), "this argument cannot go to a worker: it is copied, and " + why + "; use a link"))
+			}
+		}
+	}
+	return Ok(true)
+}
+
+// runExpr: done := run f(x) (a chan Result<R, string>) or worker f(x) (a link): it receives Ok(the result of f), Ok(true)
+// when f has none, or Err(the message of its panic).
+private func (c Checker) runExpr(e ast.RunExpr) Result<types.Type, Fail> {
+	c.runStmt(e.pos, e.call, e.isWorker, true)?
+	fn := e.call.callee else {
+		panic("check: run without a function")
+	}
+	r := fn.ret
+	if r.kind == types.VOID {
+		r = c.u.tBool
+	}
+	rt := c.u.result(r, c.u.tString)
+	if e.isWorker {
+		if why := c.notSendable(r); why != "" {
+			return Err(fail(e.pos, "the result of this worker cannot come back: it is copied, and " + why))
+		}
+		return Ok(c.u.linkOf(rt))
+	}
+	return Ok(c.u.chanOf(rt))
+}
+
+private func (c Checker) deferStmt(s ast.DeferStmt) Result<bool, Fail> {
+	c.expr(ast.Expr.Call(s.call))?
+	if s.call.value { // defer f(x) with a function value (or a literal): through a helper function
+		return Err(unsupported(s.pos, "defer with a function value"))
+	}
+	b := s.call.builtin
+	if !(b == "" && s.call.callee.isSome() || b == "print" || b == "println" || b == "close") {
+		return Err(fail(s.pos, "defer works with a function or method of the program, print/println or x.close(), not with " + b))
+	}
+	c.cur().hasDefer = true
+	return Ok(true)
+}

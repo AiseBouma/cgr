@@ -85,7 +85,7 @@ private func (c Checker) call(e ast.Call, hint Option<types.Type>) Result<types.
 	case Ident(id):
 		return c.namedCall(e, id, hint)
 	default: // ops[i](x), make()(x): calling a function value
-		return Err(unsupported(e.pos, "a call of a function value"))
+		return c.valueCall(e, c.value(e.fun)?)
 	}
 }
 
@@ -94,7 +94,9 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 	name := id.name
 	if v := c.lookup(name)? {
 		if v.t.kind == types.FUNC && v.konst == ast.Expr.Nil { // f(x) with f a variable
-			return Err(unsupported(e.pos, "a call of a function value"))
+			id.v = Some(v)
+			id.t = v.t
+			return c.valueCall(e, v.t)
 		}
 		return Err(fail(id.pos, "'" + name + "' is a variable, not a function"))
 	}
@@ -356,7 +358,7 @@ private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.T
 			"' (available: isSome, isNone, or); unpack the value with a switch or the ? operator"))
 	}
 	if xt.kind == types.RESULT {
-		return Err(unsupported(e.pos, "a method of a Result"))
+		return c.resultMethod(e, sel, xt)
 	}
 	if xt.kind == types.INTERFACE {
 		return Err(unsupported(e.pos, "a method of an interface"))
@@ -380,7 +382,9 @@ private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.T
 	fn := fnOpt else {
 		if f := xt.info().field(sel.name) {
 			if f.typ.kind == types.FUNC && !xt.isMapOrSet() { // p.f(x): call the function in field f
-				return Err(unsupported(e.pos, "a call of a function value"))
+				sel.field = Some(f)
+				sel.t = f.typ
+				return c.valueCall(e, f.typ)
 			}
 			return Err(fail(sel.pos, "'" + sel.name + "' is a field of " + xt.text() + ", not a method"))
 		}
@@ -519,7 +523,7 @@ private func (c Checker) builtinMethod(e ast.Call, sel ast.Selector, xt types.Ty
 		what = "a string"
 	}
 	if xt.isChanLike() {
-		return Err(unsupported(e.pos, "a method of a channel"))
+		return c.chanMethod(e, sel, xt)
 	}
 	noArgs := func() Result<bool, Fail> {
 		if e.args.len() != 0 {

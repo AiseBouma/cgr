@@ -82,6 +82,9 @@ type Checker struct {
 	impls map<int, []types.StructInfo>
 	flows map<int, []types.IfaceInfo>
 	// The trace of checking the bodies, if tracing (see bodydump.cgr).
+	// The modules made from the templates of results.go (by type and template), and the function values.
+	ops     map<string, ast.Module>
+	fv      FuncValues
 	tracing bool
 	trace   []string
 	nunsup  int // the number of unsupported constructs so far
@@ -964,8 +967,13 @@ func (c Checker) instantiate(name, src string, aliases map<string, types.Type>, 
 	c.scopes[m.id] = ModScope{aliases: aliases}
 	c.inst.nextID++
 	mod, sc, al, ctx := c.mod, c.sc, c.aliases, c.errCtx
+	body := c.saveBody()
 	c.enter(m)
+	c.vars, c.fn, c.loops, c.hint, c.inConst = []map<string, ast.Var>{}, None, 0, None, false
 	r := c.declareInstance(f, between)
+	nvar := c.nvar
+	c.restoreBody(body)
+	c.nvar = nvar
 	c.mod, c.sc, c.aliases, c.errCtx = mod, sc, al, ctx
 	if e := r.err() {
 		return Err(e)

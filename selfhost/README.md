@@ -16,7 +16,10 @@ files. So far:
    prints what was declared (every struct with its fields and methods, every function with its C name and types), so
    it can be compared with the Go checker.
 4. **The bodies of functions** (under way): constants (evaluated at compile time or at start-up), scopes and
-   variables, the statements (without switch, range, select, run and defer so far) and most expressions and calls.
+   variables, all statements (switch on values, patterns and enums, range over arrays, strings, maps, sets, channels
+   and iterators, select, run, defer) and most expressions and calls (function values, the methods of Result, ==
+   on Option and Result). Not yet: closures, type switches, generic functions, interfaces as receivers, and the
+   conversions the compiler writes (printing, JSON, ==).
    `bodydump` prints the trace of checking: per function and constant, the kind and type of every expression in the
    order the checker checks them, and the errors where they are found; a function with a construct that is not ported
    yet says so, and is left out of the comparison.
@@ -32,7 +35,7 @@ files. So far:
 | `astdump.cgr` | (a test tool; `godump/main.go` is its Go twin) | 495 / 165       |
 | `types.cgr`   | `internal/types`                              | 806 / 709        |
 | `load.cgr`    | `internal/load/load.go` (without packages and tests) and the tables of `internal/std` | 783 / 632 |
-| `check/`      | `internal/check`: the declaring phases, and the bodies of functions in part (about 4,100 of its 10,900 lines) | 4697 / about 4,100 |
+| `check/`      | `internal/check`: the declaring phases, and the bodies of functions in part (about 4,900 of its 10,900 lines) | 5855 / about 4,900 |
 | `decldump.cgr`| (a test tool; `check.DeclDump` and `godecl/main.go` are its Go twin) | 184 / 237 |
 | `bodydump.cgr`, `cmptrace.py` | (test tools; `check.BodyDump` and `gobody/main.go` are the Go twin) | 41 + 92 / 110 |
 
@@ -64,9 +67,9 @@ cgrc -o cgrfmt cgrfmt.cgr
   the Go checker and prints its result in the same form.
 - **Bodies**: `compare-body.sh` compares the traces of the two checkers per function and constant (the Go checker
   writes its trace when `check.BodyDump` turns it on; otherwise it costs one test of a nil pointer per expression). On
-  the 347 files of the repository (each with the whole standard library) 161,400 functions and constants are compared,
-  all the same; 64,800 are skipped because they use a construct that is not ported yet (most of them a switch or a
-  range loop). The same on the programs of `errors.txt` and the 118 error programs written earlier, errors included.
+  the 352 files of the repository (each with the whole standard library) 217,100 functions and constants are compared,
+  all the same; 10,700 are skipped because they use a construct that is not ported yet (most of them a function
+  literal or a generic function). The same on the programs of `errors.txt` and the 118 error programs written earlier, errors included.
 
 ## Speed and memory
 
@@ -157,6 +160,7 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 
 ## Next
 
-The rest of the checker (switch and range, closures, select/run/defer, generic functions, interfaces, the generated
-functions for `==`, printing and JSON, about 7,500 lines) and the code generator (`internal/codegen`, about 4,500
-lines; the runtime stays in C). Next: switch and range loops, which most of the skipped functions use.
+The rest of the checker (closures, generic functions and the methods of arrays from `slices`, interfaces, type
+switches, the generated functions for `==`, printing and JSON, the instances of generics, about 6,000 lines) and the
+code generator (`internal/codegen`, about 4,500 lines; the runtime stays in C). Next: closures and generic functions,
+which most of the skipped functions use.

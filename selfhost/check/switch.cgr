@@ -1,0 +1,456 @@
+// The switch statement (a port of switchStmt, pattern, patternSwitch and valueSwitch of internal/check/check.go, and
+// of enumSwitch of enum.go). A switch on an enum is lowered to a switch on its tag (see enumSwitch).
+
+import "ast"
+import "diag"
+import "types"
+
+private func (c Checker) switchStmt(s ast.Switch) Result<bool, Fail> {
+	c.push()
+	c.stmt(s.init)?
+	switch s.tag {
+	case TypeAssert(ta):
+		if ta.isType {
+			return Err(unsupported(s.pos, "type switch"))
+		}
+	default:
+	}
+	if s.typeBind != "" {
+		return Err(fail(s.typeBindPos, "switch name := ... is only possible in a type switch: switch c := v.(type)"))
+	}
+	tt := c.value(s.tag)?
+	if tt.isEnum() && s.let == ast.LET_NONE {
+		c.enumSwitch(s, tt)?
+		c.pop()
+		return Ok(true)
+	}
+	if s.let != ast.LET_NONE && tt.kind != types.OPTION && tt.kind != types.RESULT {
+		if tt.kind == types.UNTYPED_INT {
+			tt = c.u.tInt
+		}
+		p := s.tag.pos()
+		switch s.let {
+		case ast.LET_IF:
+			return Err(fail(p, "if x := ... { needs an Option or a Result, not " + tt.text() +
+				"; for a condition write if x := ...; condition {"))
+		case ast.LET_ELSE_FORM:
+			return Err(fail(p, "x := ... else { needs an Option or a Result, not " + tt.text()))
+		case ast.LET_CHECK:
+			return Err(fail(p, "f() else { needs a call that gives an Option or a Result, not " + tt.text()))
+		case ast.LET_ASSIGN:
+			return Err(fail(p, "x = ... else { needs an Option or a Result, not " + tt.text()))
+		case ast.LET_RETURN:
+			return Err(fail(p, "return ... else { needs an Option or a Result, not " + tt.text()))
+		}
+		return Err(fail(p, "for x := ... { needs an Option or a Result, not " + tt.text() +
+			"; for a counting loop write for x := ...; condition; step {"))
+	}
+	switch tt.kind {
+	case types.OPTION, types.RESULT:
+		s.pattern = true
+		c.patternSwitch(s, tt)?
+	case types.INT, types.BYTE, types.UINT, types.BOOL, types.CHAR, types.STRING, types.UNTYPED_INT:
+		if tt.kind == types.UNTYPED_INT {
+			tt = c.u.tInt
+		}
+		c.valueSwitch(s, tt)?
+	default:
+		return Err(fail(s.tag.pos(), "switch works on Option, Result, int, uint, byte, char, bool and string, not on " + tt.text()))
+	}
+	if s.let == ast.LET_ELSE_FORM || s.let == ast.LET_RETURN {
+		other := s.clauses[1].body
+		if other.len() == 0 || !leaves(other[other.len() - 1]) {
+			form := "return ... else {"
+			if s.let == ast.LET_ELSE_FORM {
+				form = "x := ... else {"
+			}
+			return Err(fail(s.clauses[1].pos, "the else block of " + form + " must leave: end it with return, break or continue"))
+		}
+	}
+	c.pop()
+	return Ok(true)
+}
+
+// leaves: does s always leave the code that follows it (return, or break/continue out of a loop around it)?
+func leaves(s ast.Stmt) bool {
+	switch s {
+	case Break(_), Continue(_):
+		return true
+	case Block(b):
+		return b.stmts.len() > 0 && leaves(b.stmts[b.stmts.len() - 1])
+	case If(x):
+		return x.els != ast.Stmt.Nil && leaves(ast.Stmt.Block(x.then)) && leaves(x.els)
+	case Switch(x):
+		if !x.pattern && !terminates(s) {
+			hasDefault := false
+			for _, cc := range x.clauses {
+				hasDefault = hasDefault || cc.isDefault
+			}
+			if !hasDefault {
+				return false
+			}
+		}
+		for _, cc := range x.clauses {
+			if cc.body.len() == 0 || !leaves(cc.body[cc.body.len() - 1]) {
+				return false
+			}
+		}
+		return true
+	default:
+		return terminates(s)
+	}
+}
+
+// terminatesSwitch: a switch terminates if it is complete (patterns, a default, or a bool with both values) and every
+// branch terminates.
+private func terminatesSwitch(s ast.Switch) bool {
+	hasDefault := false
+	for _, cc := range s.clauses {
+		if cc.isDefault {
+			hasDefault = true
+		}
+	}
+	if s.let == ast.LET_ELSE_FORM || s.let == ast.LET_RETURN {
+		// x := e else { ... }: the else block must leave anyway (checked in switchStmt), so only what follows counts
+		body := s.clauses[0].body
+		return body.len() > 0 && terminates(body[body.len() - 1])
+	}
+	exhaustive := s.pattern || hasDefault
+	if tt := s.tag.typeOf(); !exhaustive && tt.id != 0 && tt.kind == types.BOOL {
+		seenTrue, seenFalse := false, false
+		for _, cc := range s.clauses {
+			for _, e := range cc.exprs {
+				switch e {
+				case BoolLit(b):
+					if b.value {
+						seenTrue = true
+					} else {
+						seenFalse = true
+					}
+				default:
+				}
+			}
+		}
+		exhaustive = seenTrue && seenFalse
+	}
+	if !exhaustive {
+		return false
+	}
+	for _, cc := range s.clauses {
+		if cc.body.len() == 0 || !terminates(cc.body[cc.body.len() - 1]) {
+			return false
+		}
+	}
+	return true
+}
+
+// A Pattern is what a case of a switch on an Option or Result matches, and the variable it binds.
+private type Pattern struct {
+	variant string
+	bind    string
+	bindPos diag.Pos
+}
+
+// pattern reads a pattern (Some(x), None, Ok(x), Err(e)).
+private func (c Checker) pattern(e ast.Expr, tt types.Type) Result<Pattern, Fail> {
+	bad := fail(e.pos(), "invalid pattern for " + tt.text() + ": use " + patternsFor(tt))
+	switch e {
+	case Ident(p):
+		if p.name == "None" && tt.kind == types.OPTION {
+			return Ok(Pattern{variant: "None", bindPos: p.pos})
+		}
+		if p.name == ast.NO_VALUE_PATTERN { // a short form without a name for the error
+			if tt.kind == types.OPTION {
+				return Ok(Pattern{variant: "None", bindPos: p.pos})
+			}
+			return Ok(Pattern{variant: "Err", bindPos: p.pos})
+		}
+		return Err(bad)
+	case Call(p):
+		name := identName(p.fun)
+		if name == "" || p.args.len() != 1 {
+			return Err(bad)
+		}
+		arg := ast.Ident{}
+		switch p.args[0] {
+		case Ident(a):
+			arg = a
+		default:
+			return Err(fail(p.args[0].pos(), "a pattern needs a name or _ between the parentheses"))
+		}
+		if name == "Some" && tt.kind == types.OPTION || (name == "Ok" || name == "Err") && tt.kind == types.RESULT {
+			return Ok(Pattern{variant: name, bind: arg.name, bindPos: arg.pos})
+		}
+		if name == ast.VALUE_PATTERN {
+			if tt.kind == types.OPTION {
+				return Ok(Pattern{variant: "Some", bind: arg.name, bindPos: arg.pos})
+			}
+			return Ok(Pattern{variant: "Ok", bind: arg.name, bindPos: arg.pos})
+		}
+		if name == ast.ERROR_PATTERN {
+			if tt.kind == types.OPTION {
+				return Err(fail(arg.pos, "'else " + arg.name + "' names the error of a Result, but this is an " + tt.text() +
+					", which has no error: write else { ... }"))
+			}
+			return Ok(Pattern{variant: "Err", bind: arg.name, bindPos: arg.pos})
+		}
+		return Err(bad)
+	default:
+		return Err(bad)
+	}
+}
+
+private func patternsFor(tt types.Type) string {
+	if tt.kind == types.OPTION {
+		return "Some(name) and None"
+	}
+	return "Ok(name) and Err(name)"
+}
+
+private func (c Checker) patternSwitch(s ast.Switch, tt types.Type) Result<bool, Fail> {
+	var seen set<string>
+	hasDefault := false
+	for _, cc := range s.clauses {
+		c.push()
+		if cc.isDefault {
+			if hasDefault {
+				return Err(fail(cc.pos, "a switch can have only one default"))
+			}
+			hasDefault = true
+		} else {
+			if cc.exprs.len() != 1 {
+				return Err(fail(cc.pos, "with an Option or Result every case has exactly one pattern"))
+			}
+			p := c.pattern(cc.exprs[0], tt)?
+			if seen.has(p.variant) {
+				return Err(fail(cc.pos, "pattern " + p.variant + " occurs twice"))
+			}
+			seen.add(p.variant)
+			cc.variant = p.variant
+			if p.bind != "" && p.bind != "_" {
+				bt := tt.elem()
+				if p.variant == "Err" {
+					bt = tt.errType()
+				}
+				cc.bind = Some(c.declareVar(p.bindPos, p.bind, bt)?)
+			}
+		}
+		for _, st := range cc.body {
+			c.stmtSafe(st)?
+		}
+		c.pop()
+	}
+	if hasDefault {
+		return Ok(true)
+	}
+	want := []string{"Some", "None"}
+	if tt.kind == types.RESULT {
+		want = []string{"Ok", "Err"}
+	}
+	for _, w := range want {
+		if !seen.has(w) {
+			return Err(fail(s.pos, "the switch is not complete: pattern " + w + " is missing (or add a default)"))
+		}
+	}
+	return Ok(true)
+}
+
+private func (c Checker) valueSwitch(s ast.Switch, tt types.Type) Result<bool, Fail> {
+	hasDefault := false
+	var seen set<string> // the case values
+	for _, cc := range s.clauses {
+		if cc.isDefault {
+			if hasDefault {
+				return Err(fail(cc.pos, "a switch can have only one default"))
+			}
+			hasDefault = true
+		}
+		for _, e := range cc.exprs {
+			markData(e)
+			t := c.value(e)?
+			c.assignable(tt, t, e)?
+			v := c.eval(e)? // a literal or a constant
+			switch e {
+			case IntLit(lit):
+				if lit.unsigned {
+					v = Some(CVal.CInt(lit.value)) // a uint above MAX_INT (its bits)
+				}
+			default:
+			}
+			val := v else {
+				return Err(fail(e.pos(), "a case value must be a constant (a literal or const)"))
+			}
+			if seen.has(val.key()) {
+				switch val {
+				case CChar(r):
+					return Err(fail(e.pos(), "character " + quoteRune(r) + " occurs twice in this switch"))
+				case CStr(str):
+					return Err(fail(e.pos(), "string " + ast.goQuote(str) + " occurs twice in this switch"))
+				default:
+				}
+				return Err(fail(e.pos(), "value " + val.show() + " occurs twice in this switch"))
+			}
+			seen.add(val.key())
+		}
+		c.push()
+		for _, st := range cc.body {
+			c.stmtSafe(st)?
+		}
+		c.pop()
+	}
+	return Ok(true)
+}
+
+// quoteRune quotes a character as Go's %q does.
+private func quoteRune(r char) string {
+	switch int(r) {
+	case 7:
+		return "'\\a'"
+	case 8:
+		return "'\\b'"
+	case 12:
+		return "'\\f'"
+	case 10:
+		return "'\\n'"
+	case 13:
+		return "'\\r'"
+	case 9:
+		return "'\\t'"
+	case 11:
+		return "'\\v'"
+	case 92:
+		return "'\\\\'"
+	case 39:
+		return "'\\''"
+	}
+	if int(r) < 32 || int(r) == 127 {
+		return "'\\x" + strings.lower(ast.hexByte(byte(int(r)))) + "'"
+	}
+	return "'" + string(r) + "'"
+}
+
+// enumSwitch checks a switch on an enum and lowers it (s.lowered):
+//
+//	switch s {              the value goes into #es; then a switch on #es._tag, where every branch first binds its
+//	case Circle(r): ...     names to the fields: r := #es._Circle_r (#unwrap(...) for a field that is an Option)
+//	}
+//
+// A switch on an enum must name every variant (or have a default). The value has been checked.
+private func (c Checker) enumSwitch(s ast.Switch, tt types.Type) Result<bool, Fail> {
+	si := tt.info()
+	pos := s.pos
+	es := c.declareVar(pos, "#es", tt)?
+	rx := ast.VarDecl{pos: pos, name: "#es", init: s.tag, v: Some(es)}
+	tag := ast.Expr.Selector(ast.Selector{pos: pos, x: ast.Expr.Ident(ast.Ident{pos: pos, name: "#es"}), name: "_tag"})
+	inner := ast.Switch{pos: pos, tag: tag}
+	var seen set<string>
+	hasDefault := false
+	notVariant := "a case of a switch on " + si.display() + " is a variant: case Circle(r): or case Empty:"
+	for _, cc := range s.clauses {
+		ic := ast.CaseClause{pos: cc.pos, isDefault: cc.isDefault}
+		if cc.isDefault {
+			if hasDefault {
+				return Err(fail(cc.pos, "a switch can have only one default"))
+			}
+			hasDefault = true
+			ic.body = cc.body
+			inner.clauses.append(ic)
+			continue
+		}
+		var binds []ast.Stmt
+		for _, e := range cc.exprs {
+			name := ""
+			var npos diag.Pos
+			var args []ast.Expr
+			parens := false
+			switch e {
+			case Ident(p):
+				name, npos = p.name, p.pos
+			case Call(p):
+				switch p.fun {
+				case Ident(id):
+					name, npos, args, parens = id.name, id.pos, p.args, true
+				default:
+					return Err(fail(e.pos(), notVariant))
+				}
+			case Selector(p): // case Shape.Circle: is also fine
+				en := c.enumNamed(p.x, Some(tt))? else {
+					return Err(fail(e.pos(), notVariant))
+				}
+				if en.si.id != si.id {
+					return Err(fail(e.pos(), notVariant))
+				}
+				name, npos = p.name, p.namePos
+			default:
+				return Err(fail(e.pos(), notVariant))
+			}
+			v := si.variant(name) else {
+				return Err(fail(npos, "enum " + si.display() + " has no variant '" + name + "' (variants: " + variantNames(si) + ")"))
+			}
+			if seen.has(name) {
+				return Err(fail(npos, "variant " + name + " occurs twice in this switch"))
+			}
+			seen.add(name)
+			if parens && args.len() != v.params.len() {
+				if v.params.len() == 0 {
+					return Err(fail(npos, name + " has no fields: write case " + name + ":"))
+				}
+				n := strings.itoa(v.params.len())
+				return Err(fail(npos, name + " has " + n + " field(s), so the pattern has " + n + " name(s): case " + variantSig(v) +
+					" (use _ for a field you do not need)"))
+			}
+			for i, a := range args {
+				id := ast.Ident{}
+				switch a {
+				case Ident(x):
+					id = x
+				default:
+					return Err(fail(a.pos(), "a pattern has names (or _) between the parentheses: case " + variantSig(v)))
+				}
+				if id.name == "_" {
+					continue
+				}
+				if cc.exprs.len() > 1 {
+					return Err(fail(id.pos, "a case with several variants cannot bind names; give each variant a case of its own"))
+				}
+				init := ast.Expr.Selector(ast.Selector{pos: id.pos, x: ast.Expr.Ident(ast.Ident{pos: id.pos, name: "#es"}),
+					name: v.fields[i].name})
+				if v.wrapped[i] {
+					init = ast.Expr.Call(ast.Call{pos: id.pos, fun: ast.Expr.Ident(ast.Ident{pos: id.pos, name: "#unwrap"}),
+						args: []ast.Expr{init}})
+				}
+				binds.append(ast.Stmt.VarDecl(ast.VarDecl{pos: id.pos, name: id.name, init: init}))
+			}
+			ic.exprs.append(ast.Expr.IntLit(ast.IntLit{pos: npos, value: v.tag}))
+		}
+		binds.append(cc.body)
+		ic.body = binds
+		inner.clauses.append(ic)
+	}
+	if !hasDefault {
+		var missing []string
+		for _, v := range si.variants {
+			if !seen.has(v.name) {
+				missing.append(v.name)
+			}
+		}
+		if missing.len() > 0 {
+			verb := " are"
+			if missing.len() == 1 {
+				verb = " is"
+			}
+			return Err(fail(s.pos, "the switch on " + si.display() + " is not complete: " + strings.join(missing, ", ") + verb +
+				" missing (or add a default)"))
+		}
+	}
+	s.pattern = true // complete: for "missing return", every branch counts
+	c.stmt(ast.Stmt.Switch(inner))?
+	var stmts []ast.Stmt
+	if s.init != ast.Stmt.Nil {
+		stmts.append(s.init)
+	}
+	stmts.append(ast.Stmt.VarDecl(rx))
+	stmts.append(ast.Stmt.Switch(inner))
+	s.lowered = ast.Stmt.Block(ast.Block{pos: pos, stmts: stmts})
+	return Ok(true)
+}

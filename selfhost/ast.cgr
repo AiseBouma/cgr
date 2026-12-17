@@ -123,17 +123,19 @@ type Question struct {
 }
 
 type Unary struct {
-	pos diag.Pos
-	t   types.Type
-	op  int // a kind of token of the lexer: SUB, NOT, ARROW or XOR
-	x   Expr
+	pos     diag.Pos
+	t       types.Type
+	op      int // a kind of token of the lexer: SUB, NOT, ARROW or XOR
+	x       Expr
+	lowered Expr // (checker) the operator as a call (-a on a bigint.Int is a.neg())
 }
 
 type Binary struct {
-	pos  diag.Pos
-	t    types.Type
-	op   int
-	x, y Expr
+	pos     diag.Pos
+	t       types.Type
+	op      int
+	x, y    Expr
+	lowered Expr // (checker) the operator as a call (== on an Option, + on a bigint.Int)
 }
 
 // A Call is a function call, a builtin (len, print, println) or a conversion (int, byte).
@@ -643,6 +645,8 @@ type RunStmt struct {
 type SelectStmt struct {
 	pos     diag.Pos
 	clauses []SelectClause
+	// (checker) only links, or links and channels
+	link, mixed bool
 }
 
 type ConstStmt struct {
@@ -680,6 +684,10 @@ type Switch struct {
 	typeBindPos diag.Pos
 	// let: the switch is a short form (LET_IF, ...), or LET_NONE.
 	let int
+	// (checker) a switch on the patterns of an Option, Result or enum (complete without a default), and what it
+	// becomes (a switch on an enum)
+	pattern bool
+	lowered Stmt
 }
 
 // A LetElse is x := e else { ... } while a block is read; the block turns it into a Switch (see nestLetElse).
@@ -715,6 +723,9 @@ type CaseClause struct {
 	exprs     []Expr // patterns (Some(x), None, Ok(v), Err(e)) or values
 	isDefault bool
 	body      []Stmt
+	// (checker) the pattern ("Some", "None", "Ok" or "Err"), and the variable it binds
+	variant string
+	bind    Option<Var>
 }
 
 type SelectClause struct {
@@ -726,6 +737,9 @@ type SelectClause struct {
 	bind, ok       string
 	bindPos, okPos diag.Pos
 	body           []Stmt
+	// (checker) the variables of bind and ok
+	bindVar Option<Var>
+	okVar   Option<Var>
 }
 
 // pos gives the position of a statement.
@@ -1308,6 +1322,34 @@ func cTag(path string) string {
 }
 
 // hexByte gives b as two hexadecimal digits (upper case).
+// goQuote quotes s as Go's %q does (control characters as escapes).
+func goQuote(s string) string {
+	var b []byte
+	b.append(byte('"'))
+	for _, c := range []byte(s) {
+		switch char(c) {
+		case '\\':
+			b.append([]byte("\\\\"))
+		case '"':
+			b.append([]byte("\\\""))
+		case '\n':
+			b.append([]byte("\\n"))
+		case '\t':
+			b.append([]byte("\\t"))
+		case '\r':
+			b.append([]byte("\\r"))
+		default:
+			if c < 32 || c == 127 {
+				b.append([]byte("\\x" + strings.lower(hexByte(c))))
+			} else {
+				b.append(c)
+			}
+		}
+	}
+	b.append(byte('"'))
+	return string(b)
+}
+
 func hexByte(b byte) string {
 	digits := "0123456789ABCDEF"
 	return digits[int(b) / 16..int(b) / 16 + 1] + digits[int(b) % 16..int(b) % 16 + 1]

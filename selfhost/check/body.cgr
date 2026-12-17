@@ -1,8 +1,8 @@
 // The bodies of functions: scopes, statements and the type rules (a port of the second half of internal/check/check.go).
 //
-// The port is not complete yet. What is missing (closures, switch, select, run, defer, range loops, the operators of
-// bigint, interfaces as values, generic functions, the conversions the compiler writes, ...) fails with an
-// unsupported Fail: the trace of the function then says "unsupported", and the comparison with Go skips it.
+// The port is not complete yet. What is missing (closures, type switches, select, run, defer, the operators of bigint,
+// the methods of interfaces, generic functions, the conversions the compiler writes, ...) fails with an unsupported
+// Fail: the trace of the function then says "unsupported", and the comparison with Go skips it.
 
 import "ast"
 import "diag"
@@ -189,8 +189,10 @@ func terminates(s ast.Stmt) bool {
 			}
 		}
 		return true
+	case Switch(x):
+		return terminatesSwitch(x)
 	default:
-		return false // (a switch: not ported yet, see switchStmt)
+		return false
 	}
 }
 
@@ -373,17 +375,17 @@ private func (c Checker) stmt(s ast.Stmt) Result<bool, Fail> {
 		c.assignable(fn.ret, c.valueTo(r.x, fn.ret)?, r.x)?
 		return Ok(true)
 	case Send(x):
-		return Err(unsupported(x.pos, "send"))
+		return c.send(x)
 	case SelectStmt(x):
-		return Err(unsupported(x.pos, "select"))
+		return c.selectStmt(x)
 	case DeferStmt(x):
-		return Err(unsupported(x.pos, "defer"))
+		return c.deferStmt(x)
 	case RunStmt(x):
-		return Err(unsupported(x.pos, "run"))
+		return c.runStmt(x.pos, x.call, x.isWorker, false)
 	case Switch(x):
-		return Err(unsupported(x.pos, "switch"))
+		return c.switchStmt(x)
 	case RangeFor(x):
-		return Err(unsupported(x.pos, "range"))
+		return c.rangeFor(x)
 	case LetElse(x):
 		return Err(unsupported(x.pos, "let-else"))
 	}
@@ -672,7 +674,7 @@ private func (c Checker) comparable(pos diag.Pos, op int, x, y ast.Expr, lt, rt 
 		return Err(unsupported(pos, "== on an interface"))
 	}
 	if (lt.kind == types.OPTION || lt.kind == types.RESULT) && lt.is(rt) {
-		return Err(unsupported(pos, "== on " + lt.text()))
+		return c.optionEqual(bin, lt, pos)
 	}
 	return Err(fail(pos, "cannot compare " + lt.text() + " and " + rt.text() + " with " + lexer.kindName(op)))
 }

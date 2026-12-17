@@ -1,0 +1,247 @@
+// Range loops (a port of rangeFor, iterator and rangeIter of internal/check/check.go, and of rangeMap and rangeSet of
+// maps.go). A range loop is checked as the loop it becomes (s.lowered), with hidden variables (#rx, #ri, ...).
+
+import "ast"
+import "diag"
+import "lexer"
+import "types"
+
+private func ident(pos diag.Pos, name string) ast.Expr {
+	return ast.Expr.Ident(ast.Ident{pos: pos, name: name})
+}
+
+private func intLit(pos diag.Pos, v int) ast.Expr {
+	return ast.Expr.IntLit(ast.IntLit{pos: pos, value: v})
+}
+
+// methodCallExpr makes x.name(args).
+private func methodCallExpr(pos diag.Pos, x ast.Expr, name string, args []ast.Expr) ast.Expr {
+	return ast.Expr.Call(ast.Call{pos: pos, fun: ast.Expr.Selector(ast.Selector{pos: pos, x: x, name: name}), args: args})
+}
+
+// rangeFor checks for i, c := range x { body } and lowers it. With one name (for c := range x) that is the value,
+// like for _, c := range x:
+//
+//	{
+//		#rx := x                         // evaluate x once and keep it rooted, even if the body assigns x again
+//		#rn := #rx.len()                 // the length at the start (as in Go)
+//		for #ri := 0; #ri < #rn; #ri += 1 {
+//			i := #ri                     // new variables in every iteration
+//			c := #rx[#ri]                // a char for a string, an element for an array
+//			{ body }
+//		}
+//	}
+private func (c Checker) rangeFor(s ast.RangeFor) Result<bool, Fail> {
+	pos := s.pos
+	c.push()
+	rx := ast.VarDecl{pos: pos, name: "#rx", init: s.x}
+	c.stmt(ast.Stmt.VarDecl(rx))?
+	v := rx.v else {
+		panic("check: #rx without a variable")
+	}
+	xt := v.t
+	if xt.isChanLike() {
+		return c.rangeChan(s, rx)
+	}
+	if s.val == "" { // one name: the values (characters, elements, values of a map)
+		s.key, s.val, s.valPos = "_", s.key, s.keyPos
+	}
+	if xt.isMap() {
+		return c.rangeMap(s, rx)
+	}
+	if xt.isSet() {
+		return c.rangeSet(s, rx)
+	}
+	if xt.kind != types.STRING && xt.kind != types.ARRAY {
+		it := c.iterator(xt)
+		if it.next.isSome() || it.it.isSome() {
+			return c.rangeIter(s, rx, xt)
+		}
+		return Err(fail(s.x.pos(), "range works on a string, array, map, channel or link, or on a value with a method next() Option<T> " +
+			"or iter() (an iterator), or a func() Option<T>; not on " + xt.text()))
+	}
+	if s.key != "_" && s.key == s.val {
+		return Err(fail(s.valPos, "'" + s.val + "' is already declared in this block"))
+	}
+	rn := ast.VarDecl{pos: pos, name: "#rn", init: methodCallExpr(pos, ident(pos, "#rx"), "len", []ast.Expr{})}
+	body := ast.Block{pos: pos}
+	if s.key != "_" {
+		body.stmts.append(ast.Stmt.VarDecl(ast.VarDecl{pos: s.keyPos, name: s.key, init: ident(pos, "#ri")}))
+	}
+	if s.val != "" && s.val != "_" {
+		body.stmts.append(ast.Stmt.VarDecl(ast.VarDecl{pos: s.valPos, name: s.val,
+			init: ast.Expr.Index(ast.Index{pos: pos, x: ident(pos, "#rx"), index: ident(pos, "#ri")})}))
+	}
+	body.stmts.append(ast.Stmt.Block(s.body))
+	loop := ast.For{pos: pos, init: ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: "#ri", init: intLit(pos, 0)}),
+		cond: ast.Expr.Binary(ast.Binary{pos: pos, op: lexer.LSS, x: ident(pos, "#ri"), y: ident(pos, "#rn")}),
+		post: ast.Stmt.Assign(ast.Assign{pos: pos, lhs: ident(pos, "#ri"), rhs: intLit(pos, 1), op: lexer.ADD}), body: body}
+	c.stmt(ast.Stmt.VarDecl(rn))?
+	c.stmt(ast.Stmt.For(loop))?
+	c.pop()
+	s.lowered = ast.Stmt.Block(ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.VarDecl(rx), ast.Stmt.VarDecl(rn), ast.Stmt.For(loop)}})
+	return Ok(true)
+}
+
+// rangeSet: for x := range s goes over s.values().
+private func (c Checker) rangeSet(s ast.RangeFor, rx ast.VarDecl) Result<bool, Fail> {
+	if s.key != "_" {
+		return Err(fail(s.keyPos, "a set has no positions: for x := range s gives its elements"))
+	}
+	pos := s.pos
+	vals := methodCallExpr(pos, ident(pos, "#rx"), "values", []ast.Expr{})
+	inner := ast.RangeFor{pos: pos, key: "_", keyPos: s.keyPos, val: s.val, valPos: s.valPos, x: vals, body: s.body}
+	c.stmt(ast.Stmt.RangeFor(inner))?
+	c.pop()
+	s.lowered = ast.Stmt.Block(ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.VarDecl(rx), ast.Stmt.RangeFor(inner)}})
+	return Ok(true)
+}
+
+// rangeMap: for k, v := range m goes over the keys at the start (as they are then), and gets the value of each key
+// that is still there:
+//
+//	{
+//		#rx := m
+//		#rk := #rx.keys()
+//		#rn := #rk.len()
+//		for #ri := 0; #ri < #rn; #ri += 1 {
+//			k := #rk[#ri]
+//			switch #rx.get(k) { case Some(v): { body } default: }      (only k: if #rx.has(k) { body })
+//		}
+//	}
+private func (c Checker) rangeMap(s ast.RangeFor, rx ast.VarDecl) Result<bool, Fail> {
+	pos := s.pos
+	if s.key != "_" && s.key == s.val {
+		return Err(fail(s.valPos, "'" + s.val + "' is already declared in this block"))
+	}
+	key := s.key
+	if key == "_" {
+		key = "#rkey"
+	}
+	rk := ast.VarDecl{pos: pos, name: "#rk", init: methodCallExpr(pos, ident(pos, "#rx"), "keys", []ast.Expr{})}
+	rn := ast.VarDecl{pos: pos, name: "#rn", init: methodCallExpr(pos, ident(pos, "#rk"), "len", []ast.Expr{})}
+	var inner ast.Stmt
+	if s.val != "" && s.val != "_" {
+		some := ast.Expr.Call(ast.Call{pos: pos, fun: ident(pos, "Some"), args: []ast.Expr{ident(s.valPos, s.val)}})
+		inner = ast.Stmt.Switch(ast.Switch{pos: pos, tag: methodCallExpr(pos, ident(pos, "#rx"), "get", []ast.Expr{ident(pos, key)}),
+			clauses: []ast.CaseClause{ast.CaseClause{pos: pos, exprs: []ast.Expr{some}, body: []ast.Stmt{ast.Stmt.Block(s.body)}},
+				ast.CaseClause{pos: pos, isDefault: true}}})
+	} else {
+		inner = ast.Stmt.If(ast.If{pos: pos, cond: methodCallExpr(pos, ident(pos, "#rx"), "has", []ast.Expr{ident(pos, key)}),
+			then: s.body})
+	}
+	body := ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.VarDecl(ast.VarDecl{pos: s.keyPos, name: key,
+		init: ast.Expr.Index(ast.Index{pos: pos, x: ident(pos, "#rk"), index: ident(pos, "#ri")})}), inner}}
+	loop := ast.For{pos: pos, init: ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: "#ri", init: intLit(pos, 0)}),
+		cond: ast.Expr.Binary(ast.Binary{pos: pos, op: lexer.LSS, x: ident(pos, "#ri"), y: ident(pos, "#rn")}),
+		post: ast.Stmt.Assign(ast.Assign{pos: pos, lhs: ident(pos, "#ri"), rhs: intLit(pos, 1), op: lexer.ADD}), body: body}
+	c.stmt(ast.Stmt.VarDecl(rk))?
+	c.stmt(ast.Stmt.VarDecl(rn))?
+	c.stmt(ast.Stmt.For(loop))?
+	c.pop()
+	s.lowered = ast.Stmt.Block(ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.VarDecl(rx), ast.Stmt.VarDecl(rk),
+		ast.Stmt.VarDecl(rn), ast.Stmt.For(loop)}})
+	return Ok(true)
+}
+
+// An Iterator says how range goes over a value: next is the Option<T> that next() or the function gives; it is the
+// type of the result of iter(), which is such an iterator.
+private type Iterator struct {
+	next Option<types.Type>
+	it   Option<types.Type>
+}
+
+// iterator: how range can go over a value of type t, if it can.
+private func (c Checker) iterator(t types.Type) Iterator {
+	if t.kind == types.FUNC && t.params.len() == 0 && t.ret().kind == types.OPTION {
+		return Iterator{next: Some(t.ret())}
+	}
+	if r := c.noArgMethod(t, "next") {
+		if r.kind == types.OPTION {
+			return Iterator{next: Some(r)}
+		}
+	}
+	if r := c.noArgMethod(t, "iter") {
+		if c.iterator(r).next.isSome() {
+			return Iterator{it: Some(r)}
+		}
+	}
+	return Iterator{}
+}
+
+// noArgMethod: the result of method name of t without parameters, if t has one.
+private func (c Checker) noArgMethod(t types.Type, name string) Option<types.Type> {
+	switch t.kind {
+	case types.STRUCT:
+		if m := c.method(t.info(), name) {
+			if m.params.len() == 1 && (!m.priv || sameModule(m.module, c.mod)) {
+				return Some(m.ret)
+			}
+		}
+	case types.INTERFACE:
+		if m := t.ifaceInfo().method(name) {
+			if m.params.len() == 0 {
+				return Some(m.ret)
+			}
+		}
+	}
+	return None
+}
+
+// rangeIter: for i, x := range v over an iterator: a value with next() Option<T> (or a func() Option<T>), or with
+// iter() that gives one.
+//
+//	{
+//		#rx := v
+//		#it := #rx.iter()            // (or #rx itself)
+//		#ri := 0
+//		for {
+//			#nx := #it.next()        // (or #it())
+//			if #nx.isNone() { break }
+//			x := #unwrap(#nx)
+//			i := #ri                 // (with two names)
+//			#ri += 1
+//			{ body }
+//		}
+//	}
+private func (c Checker) rangeIter(s ast.RangeFor, rx ast.VarDecl, xt types.Type) Result<bool, Fail> {
+	pos := s.pos
+	itInit := ident(pos, "#rx")
+	itType := xt
+	if it := c.iterator(xt).it {
+		itInit = methodCallExpr(pos, ident(pos, "#rx"), "iter", []ast.Expr{})
+		itType = it
+	}
+	next := methodCallExpr(pos, ident(pos, "#it"), "next", []ast.Expr{})
+	if itType.kind == types.FUNC {
+		next = ast.Expr.Call(ast.Call{pos: pos, fun: ident(pos, "#it")})
+	}
+	if s.key != "_" && s.key == s.val {
+		return Err(fail(s.valPos, "'" + s.val + "' is already declared in this block"))
+	}
+	body := ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: "#nx", init: next}),
+		ast.Stmt.If(ast.If{pos: pos, cond: methodCallExpr(pos, ident(pos, "#nx"), "isNone", []ast.Expr{}),
+			then: ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.Break(ast.Break{pos: pos})}}})}}
+	if s.val != "" && s.val != "_" {
+		body.stmts.append(ast.Stmt.VarDecl(ast.VarDecl{pos: s.valPos, name: s.val,
+			init: ast.Expr.Call(ast.Call{pos: pos, fun: ident(pos, "#unwrap"), args: []ast.Expr{ident(pos, "#nx")}})}))
+	}
+	var stmts []ast.Stmt
+	stmts.append(ast.Stmt.VarDecl(rx))
+	stmts.append(ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: "#it", init: itInit}))
+	if s.key != "_" {
+		stmts.append(ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: "#ri", init: intLit(pos, 0)}))
+		body.stmts.append(ast.Stmt.VarDecl(ast.VarDecl{pos: s.keyPos, name: s.key, init: ident(pos, "#ri")}))
+		body.stmts.append(ast.Stmt.Assign(ast.Assign{pos: pos, lhs: ident(pos, "#ri"), rhs: intLit(pos, 1), op: lexer.ADD}))
+	}
+	body.stmts.append(ast.Stmt.Block(s.body))
+	loop := ast.For{pos: pos, body: body}
+	for i := 1; i < stmts.len(); i++ {
+		c.stmt(stmts[i])?
+	}
+	c.stmt(ast.Stmt.For(loop))?
+	c.pop()
+	stmts.append(ast.Stmt.For(loop))
+	s.lowered = ast.Stmt.Block(ast.Block{pos: pos, stmts: stmts})
+	return Ok(true)
+}

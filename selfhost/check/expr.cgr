@@ -157,7 +157,7 @@ private func (c Checker) expr0(e ast.Expr, hint Option<types.Type>) Result<types
 	case FuncLit(n):
 		return Err(unsupported(n.pos, "function literal"))
 	case RunExpr(n):
-		return Err(unsupported(n.pos, "run"))
+		return c.runExpr(n)
 	case TupleLit(n):
 		return c.tupleLit(n, hint)
 	case Composite(n):
@@ -222,8 +222,9 @@ private func (c Checker) ident(e ast.Ident, hint Option<types.Type>) Result<type
 		if e.name == "nil" {
 			return Err(fail(e.pos, "cgr has no nil: use Option<T> and None for a value that may be absent"))
 		}
-		if _ := c.sc.funcs.get(e.name) { // a function as a value
-			return Err(unsupported(e.pos, "a function as a value"))
+		if fn := c.sc.funcs.get(e.name) { // a function as a value
+			e.funcRef = Some(fn)
+			return c.funcValue(fn)
 		}
 		if _ := c.sc.genFuncs.get(e.name) {
 			return Err(unsupported(e.pos, "a generic function as a value"))
@@ -351,7 +352,8 @@ private func (c Checker) selector(e ast.Selector, hint Option<types.Type>) Resul
 			if fn.priv {
 				return Err(fail(e.pos, "function " + dep.name + "." + e.name + " is private: it can only be used in module " + dep.name))
 			}
-			return Err(unsupported(e.pos, "a function as a value"))
+			e.funcRef = Some(fn)
+			return c.funcValue(fn)
 		}
 		if g := sc.genFuncs.get(e.name) {
 			if g.decl.priv {
