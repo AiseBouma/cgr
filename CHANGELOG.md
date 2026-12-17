@@ -9,6 +9,11 @@ or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatib
 
 The first version with a number.
 
+* Release bundles for Linux (x86-64) and Windows (x86-64) in the GitHub releases: `cgrc`, the GUI Designer as a ready
+  program, the VS Code extension and the manuals, with *cgr Getting Started* (installing MSYS2 and gcc, `cgrc` and the
+  designer, a first program and a first app). `release/makebundle.sh` builds them; `.github/workflows/release.yml`
+  does that for a tag `v0.9.0` or by hand (Run workflow), and checks the build in pull requests. The GUI Designer and the VS Code extension now have the version of the language too (0.9.0).
+
 * Language versions: `cgr.mod` says which version of the language a project is written for (`cgr 0.9`); `cgrc version`
   shows the version `cgrc` knows. `cgrc app new`, the GUI Designer and `cgrc get` write it in a new `cgr.mod`. A
   project or package that asks for a newer version than `cgrc` knows is an error that says to update `cgrc`.

@@ -14,7 +14,9 @@ The designer needs what every cgr desktop app needs, plus Node.js for its page:
 
 ## Starting the designer
 
-The designer is the folder `designer/` of the cgr repository (the Windows kit has it too). Start it from there:
+The release bundles of cgr have the designer as a ready program, `cgr-gui-designer` (`cgr-gui-designer.exe` on
+Windows), next to `cgrc`: start that (*cgr Getting Started* shows how). Otherwise the designer is the folder
+`designer/` of the cgr repository (the Windows kit has it too). Start it from there:
 
 ```sh
 cd designer

@@ -1,0 +1,151 @@
+# Release: builds the bundles for Linux and Windows with release/makebundle.sh and puts them in a GitHub release. Each
+# bundle has cgrc, the cgr GUI Designer, the VS Code extension and the PDFs: the cgr Programmer's Manual, the cgr GUI
+# Designer Manual and cgr Getting Started. The Windows bundle is built natively in MSYS2 UCRT64, as the CI tests it.
+#
+# - a tag v<version> (pushed): the release of that tag;
+# - Run workflow (workflow_dispatch) on a branch: the release v<version>.0 of the version of the language
+#   (internal/lang), with a new tag on the commit of the run if there is none yet;
+# - a pull request that changes what goes into the bundles: only the bundles (artifacts of the run), no release.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "release/**"
+      - ".github/workflows/release.yml"
+      - "docs/manual/**"
+      - "designer/**"
+      - "editors/vscode/**"
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: install the tools for the manuals
+        run: |
+          sudo apt-get update && sudo apt-get install -y poppler-utils
+          pip install markdown pypdf pillow playwright
+          python3 -m playwright install --with-deps chromium
+      - name: the manuals and the VS Code extension
+        run: sh release/makebundle.sh docs out/docs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docs
+          path: out/docs/
+
+  linux:
+    needs: docs
+    runs-on: ubuntu-24.04 # (the designer needs a glibc at least as new as the one it is built with)
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: install the C tools
+        run: sudo apt-get update && sudo apt-get install -y gcc pkg-config libwebkit2gtk-4.1-dev libssl-dev zlib1g-dev
+      - uses: actions/download-artifact@v4
+        with:
+          name: docs
+          path: docs-out
+      - name: the bundle
+        run: sh release/makebundle.sh linux docs-out out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-linux
+          path: out/*.tar.gz
+
+  windows:
+    needs: docs
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ucrt64
+          path-type: inherit # (Go and Node.js stay in PATH)
+          update: true
+          install: zip
+          pacboy: >-
+            toolchain:p openssl:p zlib:p
+      - uses: actions/download-artifact@v4
+        with:
+          name: docs
+          path: docs-out
+      - name: the bundle
+        run: sh release/makebundle.sh windows docs-out out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bundle-windows
+          path: out/*.zip
+
+  release:
+    needs: [linux, windows]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: internal/lang
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bundle-*
+          merge-multiple: true
+          path: bundles
+      - name: the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG=$GITHUB_REF_NAME
+          else
+            TAG=v$(sed -n 's/^const Version = "\(.*\)"$/\1/p' internal/lang/lang.go).0
+          fi
+          V=${TAG#v}
+          cat > notes.md <<EOF
+          cgr ${V%.0}: the compiler cgrc, the cgr GUI Designer, the VS Code extension and the manuals, for Linux
+          (x86-64) and Windows (x86-64).
+
+          Start with cgr-getting-started.pdf in the bundle: it shows how to install the C compiler (on Windows with
+          MSYS2), cgrc and the designer, and how to make your first program and your first app.
+
+          - cgr-${V%.0}-linux-x86_64.tar.gz: Linux (the designer needs WebKitGTK 4.1, Ubuntu 24.04, Debian 13, Fedora 40
+            or newer)
+          - cgr-${V%.0}-windows-x86_64.zip: Windows 10 and 11
+          EOF
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" bundles/* --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" bundles/* --target "$GITHUB_SHA" --title "cgr ${V%.0}" --notes-file notes.md \
+              -R "$GITHUB_REPOSITORY"
+          fi
