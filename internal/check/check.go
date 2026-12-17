@@ -852,6 +852,9 @@ func (c *checker) assignTarget(lhs ast.Expr) *types.Type {
 		if l.Lit != nil {
 			c.fail(l.Pos, "'%s' is a constant and cannot change", l.Name)
 		}
+		if l.Var == nil { // a function (f = g): its name is not a variable
+			c.fail(l.Pos, "'%s' is a function, not a variable: it cannot be assigned to", l.Name)
+		}
 		l.Var.Assigned = true
 	case *ast.Selector:
 		if l.Lit != nil {

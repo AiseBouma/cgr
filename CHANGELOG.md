@@ -11,6 +11,8 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 
 * A function of the main program named `same` no longer stops the build with an error of the C compiler: the
   runtime's comparison of function values had the C name that such a function gets.
+* Assigning to a function (`f = 1`, `main++`) is an error ("'f' is a function, not a variable") instead of a crash of
+  `cgrc`.
 
 ## 0.9
 
