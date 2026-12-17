@@ -82,6 +82,10 @@ type formatter struct {
 	funcBody map[int]bool       // a { that opens the body of a function literal
 	mlIndent map[int]int        // a """ string: the indentation of the line it starts on (in the output)
 	endsStmt map[int]bool       // an implicit semicolon follows the token
+	// the code: the tokens without comments, in order (indexes into toks), and per token its position in it (-1 for
+	// a comment); made once by prepare, as the lines do not change after it
+	codeToks []int
+	codePos  []int
 }
 
 func (f *formatter) text(i int) string {
@@ -162,6 +166,16 @@ func (f *formatter) prepare(all []tok) {
 		l := &f.lines[li]
 		for len(l.toks) > 0 && f.kind(l.toks[len(l.toks)-1]) == lexer.SEMI {
 			l.toks = l.toks[:len(l.toks)-1]
+		}
+	}
+	f.codePos = make([]int, len(f.toks))
+	for i := range f.codePos {
+		f.codePos[i] = -1
+	}
+	for _, l := range f.lines {
+		for _, i := range l.toks {
+			f.codePos[i] = len(f.codeToks)
+			f.codeToks = append(f.codeToks, i)
 		}
 	}
 	f.methodNames()
@@ -281,13 +295,7 @@ func (f *formatter) inInterface(c []int, j int) bool {
 // (int, bool)?
 func (f *formatter) tupleType(a, b int) bool {
 	c := f.code()
-	j := -1
-	for x, i := range c {
-		if i == a {
-			j = x
-			break
-		}
-	}
+	j := f.codePos[a]
 	if j < 0 {
 		return false
 	}
@@ -346,13 +354,9 @@ func (f *formatter) tupleType(a, b int) bool {
 	return false
 }
 
-// code: the tokens without comments, in order (the indexes of f.toks).
+// code: the tokens without comments, in order (the indexes of f.toks). The callers do not change it.
 func (f *formatter) code() []int {
-	var c []int
-	for _, l := range f.lines {
-		c = append(c, l.toks...)
-	}
-	return c
+	return f.codeToks
 }
 
 func isOperand(k lexer.Kind) bool {
@@ -596,11 +600,8 @@ func (f *formatter) classify() {
 
 // matchingTok gives the { (a token index) that the } at token index t closes.
 func (f *formatter) matchingTok(t int) int {
-	c := f.code()
-	for j, x := range c {
-		if x == t {
-			return f.matching(c, j)
-		}
+	if j := f.codePos[t]; j >= 0 {
+		return f.matching(f.code(), j)
 	}
 	return -1
 }
