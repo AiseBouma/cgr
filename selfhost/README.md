@@ -9,21 +9,33 @@ files. So far:
 2. **The syntax tree**: the parser builds the tree of `internal/ast` as the Go parser does (with its desugarings: the
    short forms `x := e else { ... }`, multiple declarations, destructuring), and goes on after an error to report up to
    12 errors, at the same places. `astdump` prints it, so it can be compared with the Go parser's tree.
+3. **The declarations**: the loader (the whole program with the standard library, folder modules, the same errors)
+   and the first phases of the checker: the names of all modules, then the fields of the structs, the interfaces and
+   the signatures of the functions and methods, with the types (`internal/types`), the instances of generic structs,
+   `map<K, V>`, `set<T>` and tuples made from their templates, and the constraints of type parameters. `decldump`
+   prints what was declared (every struct with its fields and methods, every function with its C name and types), so
+   it can be compared with the Go checker.
 
 | cgr           | ported from                                   | lines (cgr / Go) |
 |---------------|-----------------------------------------------|------------------|
-| `lexer.cgr`   | `internal/lexer/lexer.go`                     | 967 / 744        |
-| `ast.cgr`     | `internal/ast` (only what the parser fills in) | 967 / 963       |
-| `parser.cgr`  | `internal/parser/parser.go`                   | 2123 / 1781      |
+| `lexer.cgr`   | `internal/lexer/lexer.go`                     | 968 / 744        |
+| `diag.cgr`    | `internal/diag` (the positions)               | 14 / 120         |
+| `ast.cgr`     | `internal/ast`                                | 1083 / 963       |
+| `parser.cgr`  | `internal/parser/parser.go`                   | 2124 / 1781      |
 | `format.cgr`  | `internal/format/format.go`                   | 1124 / 1080      |
 | `cgrfmt.cgr`  | `fmtMain` in `cmd/cgrc/tools.go`              | 109 / 96         |
-| `astdump.cgr` | (a test tool; `godump/main.go` is its Go twin) | 494 / 165       |
+| `astdump.cgr` | (a test tool; `godump/main.go` is its Go twin) | 495 / 165       |
+| `types.cgr`   | `internal/types`                              | 806 / 709        |
+| `load.cgr`    | `internal/load/load.go` (without packages and tests) and the tables of `internal/std` | 783 / 632 |
+| `check/`      | `internal/check`: the declaring phases (about 1,700 of its 10,700 lines) | 1759 / about 1,700 |
+| `decldump.cgr`| (a test tool; `check.DeclDump` and `godecl/main.go` are its Go twin) | 184 / 237 |
 
 ```sh
 cgrc -o cgrfmt cgrfmt.cgr
 ./cgrfmt [-l] [-w] [file or directory ...]     # without files: standard input to standard output
 ./compare.sh                                   # compare with cgrc fmt on every .cgr file of the repository
 ./compare-ast.sh [file ...]                    # compare the trees and errors with those of the Go parser
+./compare-decl.sh [file ...]                   # compare the declarations and errors with those of the Go checker
 ```
 
 ## How it was checked
@@ -37,6 +49,12 @@ cgrc -o cgrfmt cgrfmt.cgr
 - **The tree**: `godump` prints every field of every node that the Go parser fills in, by reflection, so a field the
   port forgets or fills in differently shows up as a difference.
 - **Tokens**: the tokens of `lexer.cgr` (kind, position, offsets, text) are those of the Go lexer on every file.
+- **Declarations**: `compare-decl.sh` takes every `.cgr` file of the repository as the main file of a program (340,
+  with the whole standard library each time; a test file without `main` gives an error, which is compared too): all
+  the same. Also the programs of `errors.txt`, 38 small programs written to reach the errors of the declaring
+  phases and the loader (map keys, constraints, unions that contain themselves, cycles of imports, folder modules, C
+  functions, ...), and 15,000 of the mutants (k1, m1, k4). The Go side is `check.DeclDump`, which runs the same phases of
+  the Go checker and prints its result in the same form.
 
 ## Speed and memory
 
@@ -48,6 +66,13 @@ All 338 files of the repository, one process:
 | `cgrfmt -l` (cgr) | 1.2 s | 63 MB |
 | `godump` (Go: lexer, parser, dump) | 0.40 s | 22 to 24 MB |
 | `astdump` (cgr: lexer, parser, dump) | 0.90 s | 30 MB |
+
+One program (`examples/basics.cgr` with the whole standard library, about 14,000 lines), loading and declaring:
+
+| | time | peak memory |
+|-|------|-------------|
+| `godecl` (Go) | 0.06 s | 19 MB |
+| `decldump` (cgr) | 0.18 s | 37 MB |
 
 The cgr versions take about twice as long; they have not been tuned. When `cgrfmt` was first ported it was faster than
 `cgrc fmt` (1.4 s against 4.5 s), for a reason that had little to do with the languages: the formatter rebuilt the list
@@ -92,9 +117,28 @@ to growing slices and collecting the garbage; a cgr array that grows reallocates
 The cgr sources are about as long as the Go ones, and the code reads much the same. Building `cgrfmt` or `astdump` with
 `cgrc` takes about 40 seconds, most of it the C compiler (half that before the parser built the tree).
 
+## The checker in cgr
+
+- **No global variables.** Go's `internal/types` keeps the instances of `Option<T>`, `[]T` and the other composite
+  types in package variables, so that every type exists once and types can be compared with `==`. cgr has no globals,
+  and `==` compares contents, so a `Universe` holds those tables (the checker passes it around), and every type gets
+  a number when it is made: two types are the same type when their numbers are (`t.is(u)`). Maps that Go keys by a
+  pointer (the instances of a generic, the methods of a struct) are keyed by those numbers.
+- **`any` and pointers to the checker's own types** become numbers or indexes: a module's scope is found by the module's
+  number, an instance of a generic struct names its generic by number.
+- **Fields the checker fills in** are ordinary fields of the tree (`Param.t`, `FuncDecl.cName`, ...): their default
+  value (a type with number 0) stands for Go's nil.
+- **Copying a declaration** for an instance of a generic is the built-in `clone()`, where Go needs a reflection-based
+  `ast.Clone`.
+- **`Pos` has a file number**, so that a position is still a value of three numbers; the names of the files are in a
+  list of the loader.
+- **`panic` and `recover` become `Result` again**, as in the parser: `try` takes the `Result` of a declaration and
+  records its error. Where Go restores the checker's state in a `defer`, the cgr code saves it, runs the step,
+  restores, and then passes the error on.
+
 ## Next
 
-The checker (`internal/check` and `internal/types`, about 11,000 lines, by far the largest part) and the code
-generator (`internal/codegen`, about 4,500 lines; the runtime stays in C) remain. The tree is ready for them: the next step is to add the fields the
-checker fills in and port the checker in parts, starting with the declarations and the types (`internal/types`),
-compared again with the Go version (the types it gives every expression, and its error messages).
+The rest of the checker (the bodies of functions: statements, expressions, constants, closures, the generated
+functions for `==`, printing and JSON, about 9,000 lines) and the code generator (`internal/codegen`, about 4,500 lines;
+the runtime stays in C). The next step is the bodies of functions, compared with the Go checker on the type of every
+expression and on the error messages.

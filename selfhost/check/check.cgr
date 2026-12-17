@@ -1,0 +1,928 @@
+// The checker of cgr, written in cgr: a port of internal/check. This folder is one module, as the Go package is one
+// package of several files. So far it has the declaring phases: the names of all modules (types, imports, constants),
+// then the fields of the structs, the interfaces, and the signatures of the functions and methods, with what they
+// need: resolving type names, the instances of generic structs, map<K, V>, set<T> and tuples (made from templates, as
+// in Go), and the constraints of type parameters.
+//
+// The Go checker reports an error with a panic, and try recovers from it to go on with the next declaration (so that
+// one run reports several errors). Here every function that can fail gives a Result with a Fail, and try records it.
+// After MAX_ERRORS errors the checker stops: a Fail with stop set then passes all the way up.
+
+import "ast"
+import "diag"
+import "lexer"
+import "parser"
+import "types"
+
+// MAX_ERRORS: the checker stops after this many errors (as diag.MaxErrors).
+const MAX_ERRORS = 12
+
+// The names that cannot be the name of a type, function, constant or imported module.
+const RESERVED = set<string>{"int", "byte", "uint", "float", "bool", "char", "string", "chan", "link", "yield", "panic",
+	"make", "print", "println", "Option", "Result", "map", "set", "sameObject", "hashOf", "Some", "None", "Ok", "Err"}
+
+// The functions of the standard library written in C that make the coroutine wait.
+const BLOCKING_EXTERNS = set<string>{"time.sleep", "net.sysDial", "net.sysListen", "net.sysAccept", "net.sysRead",
+	"net.sysReadFull", "net.sysReadLine", "net.sysReadAll", "net.sysWrite", "net.sysSendTo", "net.sysReceive",
+	"net.sysLookup"}
+
+// A Fail is an error: a message at a position. silent: an error that follows from one that has been reported already
+// (nothing to report). stop: the checker stops (too many errors).
+type Fail struct {
+	pos    diag.Pos
+	msg    string
+	silent bool
+	stop   bool
+}
+
+// ModScope: the names of one module (types, functions and the modules it imports).
+type ModScope struct {
+	structs map<string, types.StructInfo>
+	funcs   map<string, ast.FuncDecl>
+	imports map<string, ast.Module>
+	consts  map<string, ast.ConstDecl>
+	aliases map<string, types.Type> // only in a module made from a template: its type names (K and V)
+	ifaces  map<string, types.IfaceInfo>
+	// the generic structs and functions of the module (see generics.cgr)
+	genStructs map<string, GenStruct>
+	genFuncs   map<string, GenFunc>
+	genOrder   []string // the names of the generic functions, in the order of the source
+}
+
+type Checker struct {
+	u          types.Universe
+	files      []string // the names of the files by number (see diag.Pos)
+	stdDir     string   // the standard library (for the templates)
+	allowUnion bool     // a constraint interface may be used (in a constraint)
+	mod        ast.Module
+	sc         ModScope // the names of mod
+	aliases    map<string, types.Type>
+	scopes     map<int, ModScope> // the scope of every module, by its number
+	inst       Instances
+	std        map<string, ast.Module>             // the modules of the standard library: usable in every module without an import
+	methods    map<int, map<string, ast.FuncDecl>> // the methods of every struct, by the number of its type
+	errs       []string
+	errSet     set<string>
+	tooMany    bool
+	errCtx     string // added to an error: for which instance of a generic, and where it is used
+	library    bool   // the last module needs no main
+}
+
+// The result of checking: the modules (those of the program, then those the checker made), and the errors.
+type Checked struct {
+	mods    []ast.Module
+	insts   []ast.Module
+	errs    []string
+	tooMany bool
+	checker Checker
+}
+
+// declareProgram runs the declaring phases on the modules of a program (from load). After an error in a phase the next
+// phase is not started: it would mostly report follow-up errors.
+func declareProgram(mods []ast.Module, files []string, stdDir string) Checked {
+	c := Checker{u: types.newUniverse(), files: files, stdDir: stdDir}
+	c.inst.nextID = mods.len()
+	c.inst.mainMod = mods[mods.len() - 1]
+	c.declarePhases(mods) else {
+	}
+	return Checked{mods: mods, insts: c.inst.mods, errs: c.errs, tooMany: c.tooMany, checker: c}
+}
+
+private func (c Checker) declarePhases(mods []ast.Module) Result<bool, Fail> {
+	for _, m := range mods {
+		if m.std {
+			c.std[m.name] = m
+		}
+	}
+	// Declaring happens in two rounds: first the names of all modules (imports and types), then fields, functions and
+	// methods. That way the order of the modules does not matter.
+	for _, m := range mods {
+		c.enter(m)
+		c.try(c.declareNames(m.file))?
+	}
+	if c.errs.len() > 0 {
+		return Ok(false)
+	}
+	for _, m := range mods {
+		c.enter(m)
+		c.try(c.declare(m.file))?
+	}
+	return Ok(c.errs.len() == 0)
+}
+
+// try records the error of r, if any; the checker then goes on. It gives whether r went well, or an error when the
+// checker has to stop.
+func (c Checker) try(r Result<bool, Fail>) Result<bool, Fail> {
+	switch r {
+	case Ok(_):
+		return Ok(true)
+	case Err(f):
+		if f.stop {
+			return Err(f)
+		}
+		if f.silent {
+			return Ok(false)
+		}
+		c.add(f.pos, f.msg + c.errCtx)?
+		return Ok(false)
+	}
+}
+
+// add records an error (once); the checker stops when there are too many.
+private func (c Checker) add(pos diag.Pos, msg string) Result<bool, Fail> {
+	e := c.posText(pos) + ": " + msg
+	if c.errSet.has(e) {
+		return Ok(true)
+	}
+	if c.errs.len() == MAX_ERRORS {
+		c.tooMany = true
+		return Err(Fail{stop: true})
+	}
+	c.errSet.add(e)
+	c.errs.append(e)
+	return Ok(true)
+}
+
+// posText gives a position as file:line:col (as diag.Pos.String).
+func (c Checker) posText(pos diag.Pos) string {
+	if pos.file > 0 {
+		return c.files[pos.file - 1] + ":" + pos.text()
+	}
+	return pos.text()
+}
+
+// fail makes the error msg at pos.
+private func fail(pos diag.Pos, msg string) Fail {
+	return Fail{pos: pos, msg: msg}
+}
+
+// enter makes m the current module: names without a module in front are the names of m.
+func (c Checker) enter(m ast.Module) {
+	sc := c.scopes.get(m.id) else {
+		s := ModScope{}
+		c.scopes[m.id] = s
+		c.mod, c.sc, c.aliases = m, s, s.aliases
+		return
+	}
+	c.mod, c.sc, c.aliases = m, sc, sc.aliases
+}
+
+// scopeOf gives the scope of module m.
+func (c Checker) scopeOf(m ast.Module) ModScope {
+	return c.scopes.get(m.id) else {
+		panic("check: a module without a scope: " + m.path)
+	}
+}
+
+// isMain: the current module is the main program.
+private func (c Checker) isMain() bool {
+	return c.mod.id == 0
+}
+
+// moduleNamed gives the module known by this name in the current module: an import, otherwise a module of the
+// standard library.
+private func (c Checker) moduleNamed(name string) Option<ast.Module> {
+	if m := c.sc.imports.get(name) {
+		return Some(m)
+	}
+	return c.std.get(name)
+}
+
+// checkFreeName: a type or function must not have the name of a module (an import or one of the standard library).
+private func (c Checker) checkFreeName(pos diag.Pos, name string) Result<bool, Fail> {
+	if c.sc.imports.has(name) {
+		return Err(fail(pos, "'" + name + "' is already the name of an imported module"))
+	}
+	if c.std.has(name) {
+		return Err(fail(pos, "'" + name + "' is the name of a module of the standard library; choose another name"))
+	}
+	return Ok(true)
+}
+
+// ---------- Declarations ----------
+
+// declareNames registers the imports and the type names of a module (the first round).
+private func (c Checker) declareNames(f ast.File) Result<bool, Fail> {
+	c.collectGenerics(f)?
+	for i, imp := range f.imports {
+		c.try(c.declareImport(imp, c.mod.deps[i]))?
+	}
+	for _, s := range f.structs {
+		c.try(c.declareStructName(s))?
+	}
+	for _, d := range f.ifaces {
+		c.try(c.declareIfaceName(d))?
+	}
+	for _, d := range f.consts {
+		c.try(c.declareConstName(d))?
+	}
+	return Ok(true)
+}
+
+private func (c Checker) declareImport(imp ast.Import, dep ast.Module) Result<bool, Fail> {
+	name := imp.alias
+	if name == "" {
+		name = dep.name
+	}
+	if RESERVED.has(name) {
+		return Err(fail(imp.pos, "'" + name + "' is a reserved name; give the module another name: import x \"" + imp.path +
+			"\""))
+	}
+	if c.sc.imports.has(name) {
+		return Err(fail(imp.pos, "there is already a module named '" + name +
+			"'; give this one another name: import x \"" + imp.path + "\""))
+	}
+	if s := c.std.get(name) {
+		if !sameObject(s, dep) {
+			return Err(fail(imp.pos, "'" + name + "' is the name of a module of the standard library; choose another name"))
+		}
+	}
+	c.sc.imports[name] = dep
+	return Ok(true)
+}
+
+private func (c Checker) declareStructName(s ast.StructDecl) Result<bool, Fail> {
+	if RESERVED.has(s.name) {
+		return Err(fail(s.pos, "'" + s.name + "' is a reserved name"))
+	}
+	if c.sc.structs.has(s.name) {
+		return Err(fail(s.pos, "type '" + s.name + "' is already declared"))
+	}
+	c.checkFreeName(s.pos, s.name)?
+	s.info = c.u.newStruct(s.name)
+	s.info.priv, s.info.pos = s.priv, s.namePos
+	if !c.isMain() {
+		s.info.module, s.info.prefix = c.mod.name, c.mod.cPrefix()
+	}
+	c.sc.structs[s.name] = s.info
+	return Ok(true)
+}
+
+private func (c Checker) declareIfaceName(d ast.InterfaceDecl) Result<bool, Fail> {
+	if RESERVED.has(d.name) {
+		return Err(fail(d.pos, "'" + d.name + "' is a reserved name"))
+	}
+	if c.sc.structs.has(d.name) || c.sc.ifaces.has(d.name) {
+		return Err(fail(d.pos, "type '" + d.name + "' is already declared"))
+	}
+	c.checkFreeName(d.pos, d.name)?
+	d.info = c.u.newIface(d.name)
+	d.info.priv, d.info.pos = d.priv, d.namePos
+	if !c.isMain() {
+		d.info.module, d.info.prefix = c.mod.name, c.mod.cPrefix()
+	}
+	c.sc.ifaces[d.name] = d.info
+	if d.terms.len() > 0 {
+		c.declareUnion(d)?
+	}
+	return Ok(true)
+}
+
+private func (c Checker) declareConstName(d ast.ConstDecl) Result<bool, Fail> {
+	if RESERVED.has(d.name) {
+		return Err(fail(d.pos, "'" + d.name + "' is a reserved name"))
+	}
+	if c.sc.consts.has(d.name) {
+		return Err(fail(d.pos, "constant '" + d.name + "' is already declared"))
+	}
+	if c.sc.structs.has(d.name) || c.sc.ifaces.has(d.name) {
+		return Err(fail(d.pos, "'" + d.name + "' is already a type"))
+	}
+	c.checkFreeName(d.pos, d.name)?
+	d.module = Some(c.mod)
+	c.sc.consts[d.name] = d
+	return Ok(true)
+}
+
+// declare does the second round: fields, functions and methods (all type names of all modules are known now).
+private func (c Checker) declare(f ast.File) Result<bool, Fail> {
+	for _, ext := range f.externs {
+		c.try(checkExtern(ext))?
+	}
+	// Field types only after all structs are registered, so they may refer to each other (and to themselves).
+	for _, s := range f.structs {
+		c.try(c.declareFields(s))?
+	}
+	c.checkDefaultCycles(f.structs)?
+	for _, d := range f.ifaces {
+		c.try(c.declareIface(d))?
+	}
+	for _, fn := range f.funcs {
+		c.try(c.declareFunc(fn))?
+	}
+	c.checkGenericNames()?
+	if !c.isMain() || c.library {
+		return Ok(true)
+	}
+	m := c.sc.funcs.get("main") else {
+		return Err(fail(diag.Pos{line: 1, col: 1, file: c.fileOf(f.name)}, "function 'main' is missing"))
+	}
+	if m.params.len() > 0 || m.ret.kind != types.VOID {
+		return Err(fail(m.pos, "main must not have parameters or a result"))
+	}
+	return Ok(true)
+}
+
+// fileOf gives the number of the file with this name (0 if it is not known).
+private func (c Checker) fileOf(name string) int {
+	for i, f := range c.files {
+		if f == name {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+private func (c Checker) declareFunc(fn ast.FuncDecl) Result<bool, Fail> {
+	fn.module = Some(c.mod)
+	if fn.extern && fn.foreign.isNone() && (!c.mod.std || fn.method) { // without a body: only for C functions of the standard library
+		return Err(fail(fn.pos, "function " + fn.name +
+			" has no body: write { ... } after the parameters and the result type"))
+	}
+	if fn.method {
+		c.declareMethod(fn)?
+	} else {
+		if RESERVED.has(fn.name) {
+			return Err(fail(fn.pos, "'" + fn.name + "' is a reserved name"))
+		}
+		if c.sc.funcs.has(fn.name) {
+			return Err(fail(fn.pos, "function '" + fn.name + "' is already declared"))
+		}
+		if c.sc.structs.has(fn.name) || c.sc.ifaces.has(fn.name) {
+			return Err(fail(fn.pos, "'" + fn.name + "' is already a type"))
+		}
+		if c.sc.consts.has(fn.name) {
+			return Err(fail(fn.pos, "'" + fn.name + "' is already a constant"))
+		}
+		c.checkFreeName(fn.pos, fn.name)?
+		if fn.name == "main" && !c.isMain() {
+			return Err(fail(fn.pos, "main belongs in the main program, not in module " + c.mod.name))
+		}
+		c.sc.funcs[fn.name] = fn
+		if fn.foreign.isSome() { // a C function: called through a wrapper that converts the values
+			fn.cName = "cgr_c_" + c.mod.cPrefix() + fn.name
+		} else if fn.extern { // implemented in the runtime
+			fn.cName = "cgr_ext_" + strings.replace(c.mod.path, "/", "_") + "_" + fn.name
+			// A function that can wait (other coroutines run meanwhile) counts as impure, like a channel operation.
+			fn.impure = BLOCKING_EXTERNS.has(c.mod.path + "." + fn.name)
+		} else if c.isMain() {
+			fn.cName = "cgr_fn_" + fn.name
+		} else {
+			fn.cName = "cgr_fn_" + c.mod.cPrefix() + fn.name
+		}
+	}
+	c.declareSignature(fn)?
+	if fn.foreign.isSome() {
+		checkForeign(fn)?
+	}
+	return Ok(true)
+}
+
+// declareSignature resolves the types of the parameters and the result of fn.
+private func (c Checker) declareSignature(fn ast.FuncDecl) Result<bool, Fail> {
+	for _, p := range fn.params {
+		p.t = c.resolve(p.typ)?
+	}
+	fn.ret = c.u.tVoid
+	if r := fn.result {
+		fn.ret = c.resolve(r)?
+	}
+	return Ok(true)
+}
+
+// declareFields resolves the field types of struct s.
+private func (c Checker) declareFields(s ast.StructDecl) Result<bool, Fail> {
+	if s.primitive {
+		return c.declarePrimitive(s)
+	}
+	si := s.info
+	if h := s.handle { // one hidden field: the C pointer (0 = closed or empty)
+		si.handle = Some(types.HandleInfo{cType: h.cType, free: h.free})
+		si.fields = []types.Field{types.Field{pos: s.namePos, name: "#p", typ: c.u.tInt, cName: "f_p", heapIdx: -1}}
+		return Ok(true)
+	}
+	nheap := 0
+	for _, fd := range s.fields {
+		if si.field(fd.name).isSome() {
+			return Err(fail(fd.pos, "field '" + fd.name + "' occurs twice in " + si.display()))
+		}
+		ft := c.resolve(fd.typ)?
+		idx := -1
+		if ft.isHeap() {
+			idx = nheap
+			nheap++
+			if nheap > 255 {
+				return Err(fail(fd.pos, si.display() + " has too many reference fields (at most 255)"))
+			}
+		}
+		si.fields.append(types.Field{pos: fd.pos, name: fd.name, typ: ft, cName: "f_" + fd.name, heapIdx: idx})
+	}
+	if s.variants.len() > 0 {
+		si.isEnum = true
+		for tag, v := range s.variants {
+			tv := types.Variant{pos: v.pos, name: v.name, tag: tag, wrapped: v.wrapped}
+			for i, p := range v.params {
+				fl := si.field(v.fields[i]) else {
+					panic("check: a variant without its field")
+				}
+				t := fl.typ
+				if v.wrapped[i] {
+					t = t.elem()
+				}
+				tv.params.append(p.name)
+				tv.types.append(t)
+				tv.fields.append(fl)
+			}
+			si.variants.append(tv)
+		}
+	}
+	return Ok(true)
+}
+
+// declareMethod registers a method with its struct. A method must not have the name of a field of that struct. The C
+// name contains the length of the struct name, so P_a.b and P.a_b do not clash.
+private func (c Checker) declareMethod(fn ast.FuncDecl) Result<bool, Fail> {
+	recv := fn.params[0]
+	rt := c.resolve(recv.typ)?
+	if rt.kind != types.STRUCT {
+		return Err(fail(recv.pos, "a method belongs to a struct; " + rt.text() + " is not a struct"))
+	}
+	si := rt.info()
+	if si.mapKey.isSome() && !c.mod.isMap {
+		return Err(fail(recv.pos, "you cannot define methods on a map"))
+	}
+	if si.setElem.isSome() && !c.mod.isMap {
+		return Err(fail(recv.pos, "you cannot define methods on a set"))
+	}
+	if recv.typ.module != "" || si.prefix != c.structPrefix() {
+		return Err(fail(recv.pos, "a method can only be defined on a struct of the same module (" + rt.text() +
+			" comes from another module)"))
+	}
+	if si.field(fn.name).isSome() {
+		return Err(fail(fn.pos, si.display() + " already has a field '" + fn.name + "': a method cannot have that name"))
+	}
+	ms := c.methods.get(si.id) else {
+		ms := map<string, ast.FuncDecl>{}
+		c.methods[si.id] = ms
+		return c.addMethod(fn, si, ms)
+	}
+	return c.addMethod(fn, si, ms)
+}
+
+private func (c Checker) addMethod(fn ast.FuncDecl, si types.StructInfo, ms map<string, ast.FuncDecl>) Result<bool, Fail> {
+	if ms.has(fn.name) {
+		return Err(fail(fn.pos, "method " + si.display() + "." + fn.name + " is already declared"))
+	}
+	ms[fn.name] = fn
+	fn.recv = Some(si)
+	full := si.prefix + si.name
+	fn.cName = "cgr_m" + strings.itoa(full.len()) + "_" + full + "_" + fn.name
+	return Ok(true)
+}
+
+// method gives the method name of struct si.
+func (c Checker) method(si types.StructInfo, name string) Option<ast.FuncDecl> {
+	if ms := c.methods.get(si.id) {
+		return ms.get(name)
+	}
+	return None
+}
+
+// defaultDeps gives the structs that must be created to build the default value of a type.
+private func defaultDeps(t types.Type) []types.StructInfo {
+	switch t.kind {
+	case types.STRUCT:
+		return []types.StructInfo{t.info()}
+	case types.RESULT:
+		return defaultDeps(t.elem())
+	}
+	return []types.StructInfo{}
+}
+
+// checkDefaultCycles rejects structs that contain themselves (directly or indirectly) without an Option in between:
+// there would be no finite default value.
+private func (c Checker) checkDefaultCycles(structs []ast.StructDecl) Result<bool, Fail> {
+	var state map<int, int> // 0 = not visited, 1 = busy, 2 = done
+	for _, sd := range structs {
+		if state.get(sd.info.id).or(0) == 0 {
+			c.visitDefaults(structs, sd.info, state)?
+		}
+	}
+	return Ok(true)
+}
+
+private func (c Checker) visitDefaults(structs []ast.StructDecl, s types.StructInfo, state map<int, int>) Result<bool, Fail> {
+	state[s.id] = 1
+	for _, fld := range s.fields {
+		for _, d := range defaultDeps(fld.typ) {
+			busy := state.get(d.id).or(0) == 1
+			if busy && s.isEnum && strings.hasPrefix(fld.name, "_") {
+				v := s.variants[0]
+				fix := "put a placeholder variant without fields first, such as Dummy, or make the field an Option<" +
+					d.display() + ">"
+				for _, w := range s.variants[1..] { // a variant whose fields do not need the enum can go first instead
+					self := false
+					for _, ft := range w.types {
+						for _, dd := range defaultDeps(ft) {
+							self = self || sameObject(dd, s)
+						}
+					}
+					if !self {
+						fix = "put a variant that does not contain it first (here " + w.name +
+							"), or a placeholder without fields such as Dummy"
+						break
+					}
+				}
+				return Err(fail(structPos(structs, s), "the first variant of an enum is its default value, so its fields get default values; " +
+					s.display() + "." + v.name + " cannot contain " + d.display() + " (that default would be infinitely large): " +
+						fix))
+			}
+			if busy && d.primitive {
+				return Err(fail(structPos(structs, s), "primitive " + d.display() + " contains itself (through field '" +
+					fld.name + "'): a primitive is stored inline, so it cannot; make it a struct"))
+			}
+			if busy {
+				return Err(fail(structPos(structs, s), "type " + d.display() + " contains itself through field '" + fld.name +
+					"' without an Option: its default value would be infinitely large; make the field an Option<" +
+						d.display() + ">"))
+			}
+			if state.get(d.id).or(0) == 0 {
+				c.visitDefaults(structs, d, state)?
+			}
+		}
+	}
+	state[s.id] = 2
+	return Ok(true)
+}
+
+private func structPos(structs []ast.StructDecl, s types.StructInfo) diag.Pos {
+	for _, sd := range structs {
+		if sameObject(sd.info, s) {
+			return sd.pos
+		}
+	}
+	return diag.Pos{line: 1, col: 1}
+}
+
+// structPrefix is the prefix of the structs of the current module.
+private func (c Checker) structPrefix() string {
+	if c.isMain() {
+		return ""
+	}
+	return c.mod.cPrefix()
+}
+
+// ---------- Type names ----------
+
+// resolve gives the type a type name stands for.
+func (c Checker) resolve(tr ast.TypeRef) Result<types.Type, Fail> {
+	if tr.name == "()" { // (int, string): a tuple
+		var elems []types.Type
+		for _, a := range tr.args {
+			elems.append(c.resolve(a)?)
+		}
+		return c.tupleType(tr.pos, elems)
+	}
+	if g := c.genericStruct(tr.pos, tr.module, tr.name)? {
+		if !(tr.module == "" && c.aliases.has(tr.name)) {
+			if tr.args.len() == 0 {
+				return Err(fail(tr.pos, tr.name + " is generic: give the type arguments, like " + tr.name + "<" +
+					g.decl.typeParams.join(", ") + ">"))
+			}
+			var args []types.Type
+			for _, a := range tr.args {
+				args.append(c.resolve(a)?)
+			}
+			return c.instStruct(tr.pos, g, args)
+		}
+	}
+	if tr.module != "" { // module.Name
+		if tr.args.len() > 0 {
+			return Err(fail(tr.pos, "type '" + tr.module + "." + tr.name + "' has no type arguments"))
+		}
+		if dep := c.moduleNamed(tr.module) {
+			if i := c.scopeOf(dep).ifaces.get(tr.name) {
+				if i.priv {
+					return Err(fail(tr.pos, "type " + tr.module + "." + tr.name + " is private: it can only be used in module " +
+						dep.name))
+				}
+				c.noUnion(tr, i)?
+				return Ok(i.typ)
+			}
+		}
+		si := c.qualifiedStruct(tr.pos, tr.module, tr.name)?
+		return Ok(si.typ)
+	}
+	switch tr.name {
+	case "Option":
+		if tr.args.len() != 1 {
+			return Err(fail(tr.pos, "Option has exactly one type argument: Option<T>"))
+		}
+		elem := c.resolve(tr.args[0])?
+		if elem.kind == types.OPTION {
+			return Err(fail(tr.pos, "Option<Option<T>> is not supported"))
+		}
+		return Ok(c.u.option(elem))
+	case "Result":
+		if tr.args.len() != 2 {
+			return Err(fail(tr.pos, "Result has exactly two type arguments: Result<T, E>"))
+		}
+		ok := c.resolve(tr.args[0])?
+		return Ok(c.u.result(ok, c.resolve(tr.args[1])?))
+	case "[]":
+		return Ok(c.u.array(c.resolve(tr.args[0])?))
+	case "chan":
+		elem := c.resolve(tr.args[0])?
+		if !types.hasDefault(elem) {
+			e := elem.text()
+			return Err(fail(tr.pos, "chan " + e + " is not possible: <-c on a closed channel gives the default value, and " +
+				e + " has none; use chan Option<" + e + ">"))
+		}
+		return Ok(c.u.chanOf(elem))
+	case "func":
+		var ps []types.Type
+		for _, a := range tr.args {
+			ps.append(c.resolve(a)?)
+		}
+		ret := c.u.tVoid
+		if r := tr.ret {
+			ret = c.resolve(r)?
+		}
+		return Ok(c.u.funcType(ps, ret))
+	case "map":
+		if tr.args.len() != 2 {
+			return Err(fail(tr.pos, "map has exactly two type arguments: map<K, V>"))
+		}
+		k := c.resolve(tr.args[0])?
+		return c.mapType(tr.pos, k, c.resolve(tr.args[1])?)
+	case "set":
+		if tr.args.len() != 1 {
+			return Err(fail(tr.pos, "set has exactly one type argument: set<T>"))
+		}
+		return c.setType(tr.pos, c.resolve(tr.args[0])?)
+	case "link":
+		elem := c.resolve(tr.args[0])?
+		e := elem.text()
+		if !types.hasDefault(elem) {
+			return Err(fail(tr.pos, "link " + e + " is not possible: <-l on a closed link gives the default value, and " + e +
+				" has none; use link Option<" + e + ">"))
+		}
+		if why := c.notSendable(elem); why != "" {
+			return Err(fail(tr.pos, "link " + e + " is not possible: a value sent over a link is copied to another worker, and " +
+				why))
+		}
+		return Ok(c.u.linkOf(elem))
+	}
+	if tr.args.len() > 0 {
+		return Err(fail(tr.pos, "type '" + tr.name + "' has no type arguments"))
+	}
+	if t := c.aliases.get(tr.name) { // K and V in the map template
+		return Ok(t)
+	}
+	switch tr.name {
+	case "bool":
+		return Ok(c.u.tBool)
+	case "int":
+		return Ok(c.u.tInt)
+	case "byte":
+		return Ok(c.u.tByte)
+	case "uint":
+		return Ok(c.u.tUint)
+	case "float":
+		return Ok(c.u.tFloat)
+	case "char":
+		return Ok(c.u.tChar)
+	case "string":
+		return Ok(c.u.tString)
+	}
+	if s := c.sc.structs.get(tr.name) {
+		return Ok(s.typ)
+	}
+	if i := c.sc.ifaces.get(tr.name) {
+		c.noUnion(tr, i)?
+		return Ok(i.typ)
+	}
+	if BUILTIN_CONS.has(tr.name) {
+		return Err(fail(tr.pos, tr.name + " is a constraint: it can only be used for a type parameter, as in func f<T: " +
+			tr.name + ">(x T)"))
+	}
+	return Err(fail(tr.pos, "unknown type '" + tr.name + "'"))
+}
+
+// noUnion refuses a constraint interface as a type.
+private func (c Checker) noUnion(tr ast.TypeRef, i types.IfaceInfo) Result<bool, Fail> {
+	if i.union && !c.allowUnion {
+		return Err(fail(tr.pos, tr.text() + " is a constraint (it lists types): it can only be used for a type parameter, as in func f<T: " +
+			tr.text() + ">(x T)"))
+	}
+	return Ok(true)
+}
+
+// qualifiedStruct looks up the struct name in the imported module mod.
+private func (c Checker) qualifiedStruct(pos diag.Pos, mod, name string) Result<types.StructInfo, Fail> {
+	dep := c.moduleNamed(mod) else {
+		return Err(fail(pos, "unknown module '" + mod + "' (forgot to import it?)"))
+	}
+	si := c.scopeOf(dep).structs.get(name) else {
+		return Err(fail(pos, "module " + mod + " has no type '" + name + "'"))
+	}
+	if si.priv {
+		return Err(fail(pos, "type " + mod + "." + name + " is private: it can only be used in module " + dep.name))
+	}
+	return Ok(si)
+}
+
+// ---------- Interfaces, primitives and C libraries ----------
+
+// declareIface reads the methods of an interface (in the second round: all type names are known).
+private func (c Checker) declareIface(d ast.InterfaceDecl) Result<bool, Fail> {
+	for _, md := range d.methods {
+		if d.info.method(md.name).isSome() {
+			return Err(fail(md.pos, "method '" + md.name + "' occurs twice in interface " + d.name))
+		}
+		m := types.IfaceMethod{pos: md.pos, name: md.name, ret: c.u.tVoid}
+		for _, p := range md.params {
+			m.params.append(c.resolve(p.typ)?)
+		}
+		if r := md.result {
+			m.ret = c.resolve(r)?
+		}
+		d.info.methods.append(m)
+	}
+	return Ok(true)
+}
+
+// declarePrimitive resolves the fields of primitive s.
+private func (c Checker) declarePrimitive(s ast.StructDecl) Result<bool, Fail> {
+	si := s.info
+	si.primitive = true
+	for _, fd := range s.fields {
+		if si.field(fd.name).isSome() {
+			return Err(fail(fd.pos, "field '" + fd.name + "' occurs twice in " + si.display()))
+		}
+		ft := c.resolve(fd.typ)?
+		switch ft.kind {
+		case types.INT, types.UINT, types.BYTE, types.FLOAT, types.BOOL, types.CHAR:
+		default:
+			if !ft.isPrimitive() {
+				return Err(fail(fd.pos, "field '" + fd.name + "' of primitive " + s.name + " is a " + ft.text() +
+					": a primitive has fields of type int, uint, byte, float, bool, char or another primitive"))
+			}
+		}
+		si.fields.append(types.Field{pos: fd.pos, name: fd.name, typ: ft, cName: "f_" + fd.name, heapIdx: -1})
+	}
+	return Ok(true)
+}
+
+// checkForeign checks the signature of a C function.
+private func checkForeign(fn ast.FuncDecl) Result<bool, Fail> {
+	if fn.method {
+		return Err(fail(fn.pos, "a C function cannot be a method"))
+	}
+	for _, p := range fn.params {
+		t := p.t
+		if !(foreignNumber(t) || t.kind == types.STRING || t.kind == types.ARRAY && t.elem().kind == types.BYTE ||
+			t.isHandle()) {
+			return Err(fail(p.pos, "parameter " + p.name + " of C function " + fn.name + ": " + t.text() +
+				" cannot be passed to C (allowed: int, uint, byte, float, bool, string, []byte and handle types)"))
+		}
+	}
+	r := fn.ret
+	ok := r.kind == types.VOID || foreignNumber(r) || r.kind == types.STRING || r.isHandle() ||
+		r.kind == types.OPTION && (r.elem().kind == types.STRING || r.elem().isHandle())
+	if !ok {
+		res := fn.result else {
+			panic("check: a result without a type")
+		}
+		return Err(fail(res.pos, "the result of C function " + fn.name + ": " + r.text() +
+			" cannot come from C (allowed: int, uint, byte, float, bool, string, a handle type, and Option of a string or handle)"))
+	}
+	if fr := fn.foreign {
+		if fr.free != "" && !(r.kind == types.STRING || r.kind == types.OPTION && r.elem().kind == types.STRING) {
+			return Err(fail(fn.pos, "free \"" + fr.free + "\" releases a string result; " + fn.name +
+				" does not return a string (a handle type has its own free)"))
+		}
+	}
+	return Ok(true)
+}
+
+private func foreignNumber(t types.Type) bool {
+	switch t.kind {
+	case types.INT, types.UINT, types.BYTE, types.FLOAT, types.BOOL:
+		return true
+	}
+	return false
+}
+
+// checkExtern checks the build settings of an extern block: the C files must exist next to the module.
+private func checkExtern(ext ast.Extern) Result<bool, Fail> {
+	for _, r := range ext.lib {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.contains("_-.+", string(r))) {
+			return Err(fail(ext.pos, "extern \"" + ext.lib + "\": the name of a library has only letters, digits and _ - . +"))
+		}
+	}
+	for _, src := range ext.sources {
+		if path.isAbs(src) || strings.contains(src, "../") {
+			return Err(fail(ext.pos, "source \"" + src + "\": a C file is given relative to the folder of the module, inside it"))
+		}
+		if !strings.hasSuffix(src, ".c") {
+			return Err(fail(ext.pos, "source \"" + src + "\": a C file ends in .c"))
+		}
+		if !os.exists(path.join(ext.dir, src)) {
+			return Err(fail(ext.pos, "source \"" + src + "\": there is no such file in the folder of the module"))
+		}
+	}
+	return Ok(true)
+}
+
+// notSendable: can a value of type t go to another worker (over a link or as an argument of worker f(...))? Gives the
+// reason, or "".
+func (c Checker) notSendable(t types.Type) string {
+	var seen set<int>
+	return notSendableIn(t, seen)
+}
+
+private func notSendableIn(t types.Type, seen set<int>) string {
+	if why := t.rules().noSend; why != "" {
+		return types.msg(why, t)
+	}
+	switch t.kind {
+	case types.ARRAY, types.OPTION:
+		return notSendableIn(t.elem(), seen)
+	case types.RESULT:
+		if w := notSendableIn(t.elem(), seen); w != "" {
+			return w
+		}
+		return notSendableIn(t.errType(), seen)
+	case types.STRUCT:
+		si := t.info()
+		if seen.has(si.id) {
+			return ""
+		}
+		seen.add(si.id)
+		for _, f := range si.fields {
+			if w := notSendableIn(f.typ, seen); w != "" {
+				return "field '" + f.name + "' of " + si.display() + ": " + w
+			}
+		}
+	}
+	return ""
+}
+
+// ---------- Making modules from templates ----------
+
+// instantiate makes a module from a template (src, with aliases for the types) and declares it; between runs after the
+// type names are registered (before fields and functions). The bodies are checked later.
+func (c Checker) instantiate(name, src string, aliases map<string, types.Type>, isMap bool,
+	between func(Checker) Result<bool, Fail>) Result<ast.Module, Fail> {
+	file := "std/" + name + ".cgr"
+	c.files.append(file)
+	no := c.files.len()
+	toks := lexer.lex([]byte(src)) else err {
+		panic("check: a template does not lex: " + err)
+	}
+	for _, t := range toks {
+		t.file = no
+	}
+	f, errs := parser.parse(toks)
+	if errs.list.len() > 0 {
+		panic("check: a template does not parse: " + errs.list[0])
+	}
+	f.name = file
+	m := ast.Module{path: name, name: name, std: true, isMap: isMap, id: c.inst.nextID, file: f,
+		tag: instanceTag(name, src, aliases)}
+	c.scopes[m.id] = ModScope{aliases: aliases}
+	c.inst.nextID++
+	mod, sc, al, ctx := c.mod, c.sc, c.aliases, c.errCtx
+	c.enter(m)
+	r := c.declareInstance(f, between)
+	c.mod, c.sc, c.aliases, c.errCtx = mod, sc, al, ctx
+	if e := r.err() {
+		return Err(e)
+	}
+	c.inst.mods.append(m)
+	return Ok(m)
+}
+
+private func (c Checker) declareInstance(f ast.File, between func(Checker) Result<bool, Fail>) Result<bool, Fail> {
+	c.declareNames(f)?
+	between(c)?
+	c.declare(f)?
+	return Ok(true)
+}
+
+// instanceTag is the tag of an instance of a template: its name and a hash of its source and types.
+private func instanceTag(name, src string, aliases map<string, types.Type>) string {
+	names := aliases.keys()
+	names.sort(func(a, b string) bool { return a < b })
+	s := src
+	for _, k := range names {
+		s += "\n" + k + "=" + aliases[k].mangle()
+	}
+	return "i_" + ast.cTag(name) + "_" + hash.sha256(s)[..10]
+}
+
+// noBetween is the step between declaring the names and the rest of an instance when nothing is needed there.
+private func noBetween(c Checker) Result<bool, Fail> {
+	return Ok(true)
+}

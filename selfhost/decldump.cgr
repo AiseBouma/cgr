@@ -1,0 +1,184 @@
+// decldump loads a program and runs the declaring phases of the checker written in cgr (check/), and prints what they
+// declared, followed by the errors, in the text form that godecl prints for the Go checker: the two are compared to
+// check the port (see compare-decl.sh).
+//
+//	decldump main.cgr std-dir          (std-dir: internal/std of the repository)
+
+import "ast"
+import "check"
+import "load"
+import "types"
+
+func main() {
+	args := os.args()
+	if args.len() != 3 {
+		println("usage: decldump main.cgr std-dir")
+		os.exit(2)
+	}
+	prog := load.load(args[1], args[2])
+	if prog.errs.len() > 0 {
+		for _, e := range prog.errs {
+			println("error: " + e)
+		}
+		if prog.tooMany {
+			println("error: too many errors")
+		}
+		return
+	}
+	r := check.declareProgram(prog.mods, prog.files, args[2])
+	c := r.checker
+	var out []string
+	for _, m := range r.mods {
+		dumpModule(c, m, out)
+	}
+	for _, m := range r.insts {
+		dumpModule(c, m, out)
+	}
+	for _, e := range r.errs {
+		out.append("error: " + e + "\n")
+	}
+	if r.tooMany {
+		out.append("error: too many errors\n")
+	}
+	print(out.join(""))
+}
+
+func dumpModule(c check.Checker, m ast.Module, out []string) {
+	s := "module \"" + m.path + "\" name=" + m.name + " id=" + strings.itoa(m.id) + " tag=" + m.tag
+	if m.std {
+		s += " std"
+	}
+	if m.isMap {
+		s += " map"
+	}
+	out.append(s + "\n")
+	sc := c.scopes.get(m.id) else {
+		return
+	}
+	for _, sd := range m.file.structs {
+		if sd.info.id != 0 {
+			dumpStruct(c, sd.info, out)
+		}
+	}
+	for _, d := range m.file.ifaces {
+		i := d.info
+		if i.id == 0 {
+			continue
+		}
+		s = "iface " + i.typ.text() + " " + c.posText(i.pos)
+		if i.priv {
+			s += " priv"
+		}
+		if i.union {
+			s += " union=" + i.unionText
+		}
+		out.append(s + "\n")
+		for _, md := range i.methods {
+			out.append("  method " + md.signature() + " " + c.posText(md.pos) + "\n")
+		}
+	}
+	for _, fn := range m.file.funcs {
+		if !fn.method {
+			dumpFunc(c, "func", fn, out)
+		}
+	}
+	names := sc.genStructs.keys()
+	for _, name := range sc.genFuncs.keys() {
+		names.append(name + "()")
+	}
+	names.sort(func(a, b string) bool { return a < b })
+	for _, n := range names {
+		out.append("generic " + n + "\n")
+	}
+	names = sc.consts.keys()
+	names.sort(func(a, b string) bool { return a < b })
+	for _, n := range names {
+		out.append("const " + n + "\n")
+	}
+}
+
+func dumpStruct(c check.Checker, si types.StructInfo, out []string) {
+	s := "struct " + si.typ.text() + " " + c.posText(si.pos) + " name=" + si.name + " mangle=" + si.typ.mangle()
+	if si.priv {
+		s += " priv"
+	}
+	if si.primitive {
+		s += " primitive"
+	}
+	if h := si.handle {
+		s += " handle=" + h.cType + "/" + h.free
+	}
+	if si.isEnum {
+		s += " enum"
+	}
+	if si.isTuple {
+		s += " tuple"
+	}
+	if si.generic != 0 {
+		var ts []string
+		for _, t := range si.args {
+			ts.append(t.text())
+		}
+		s += " args=[" + ts.join(",") + "]"
+	}
+	out.append(s + "\n")
+	for _, f := range si.fields {
+		out.append("  field " + f.name + " " + typeText(f.typ) + " " + f.cName + " " + strings.itoa(f.heapIdx) + " " +
+			c.posText(f.pos) + "\n")
+	}
+	for _, v := range si.variants {
+		s = "  variant " + strings.itoa(v.tag) + " " + v.name + " " + c.posText(v.pos)
+		for i, p := range v.params {
+			s += " " + p + ":" + typeText(v.types[i]) + ":" + v.fields[i].name + ":" + boolText(v.wrapped[i])
+		}
+		out.append(s + "\n")
+	}
+	if ms := c.methods.get(si.id) {
+		names := ms.keys()
+		names.sort(func(a, b string) bool { return a < b })
+		for _, n := range names {
+			dumpFunc(c, "  method", ms[n], out)
+		}
+	}
+}
+
+func dumpFunc(c check.Checker, what string, fn ast.FuncDecl, out []string) {
+	var ps []string
+	for _, p := range fn.params {
+		ps.append(p.name + " " + typeText(p.t))
+	}
+	s := what + " " + fn.name + " " + fn.cName + " " + c.posText(fn.pos) + "(" + ps.join(", ") + ") " + typeText(fn.ret)
+	if fn.priv {
+		s += " priv"
+	}
+	if fn.extern {
+		s += " extern"
+	}
+	if fn.impure {
+		s += " impure"
+	}
+	if fn.isInst {
+		var ks []string
+		for k, t := range fn.typeArgs {
+			ks.append(k + "=" + t.text())
+		}
+		ks.sort(func(a, b string) bool { return a < b })
+		s += " typeargs=" + ks.join(",")
+	}
+	out.append(s + "\n")
+}
+
+// typeText gives a type as Go's %s does: <nil> for none.
+func typeText(t types.Type) string {
+	if t.id == 0 {
+		return "<nil>"
+	}
+	return t.text()
+}
+
+func boolText(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}

@@ -1,0 +1,442 @@
+// Map keys (hash.go, derive.go), operator methods (bigops.go), interfaces (interfaces.go) and the constraints of type
+// parameters (constraints.go): what the declaring phases need of them.
+
+import "ast"
+import "diag"
+import "types"
+
+// ---------- map keys and set elements ----------
+
+// A Part is a type inside another one, with where it is (for a message: "field x of Point").
+private type Part struct {
+	t     types.Type
+	where string
+}
+
+// keyWhy: why t cannot be a map key or a set element ("" if it can).
+func (c Checker) keyWhy(t types.Type) string {
+	return c.keyWhyIn(t, []types.Type{})
+}
+
+private func (c Checker) keyWhyIn(t types.Type, seen []types.Type) string {
+	h := c.ownMethod(t, "hash", false, c.u.tInt)
+	e := c.ownMethod(t, "equals", true, c.u.tBool)
+	if h.isSome() || e.isSome() {
+		if h.isNone() {
+			return t.text() + " has a method equals but no hash() int (equal keys must have the same hash; hashOf(x) helps to write it)"
+		}
+		if e.isNone() {
+			return t.text() + " has a method hash but no equals(o " + t.text() + ") bool"
+		}
+		if why := c.notSendable(t); why != "" {
+			return "the map keeps a copy of a key, and " + why
+		}
+		return ""
+	}
+	for _, s := range seen {
+		if s.is(t) {
+			return "it contains itself"
+		}
+	}
+	in := t.rules()
+	switch t.shape() {
+	case types.SH_STRUCT, types.SH_TUPLE, types.SH_ENUM, types.SH_ARRAY, types.SH_OPTION, types.SH_PRIMITIVE:
+		for _, p := range contents(t) {
+			if p.t.rules().key == types.KEY_VALUE {
+				continue
+			}
+			inner := seen[..]
+			inner.append(t)
+			if why := c.keyWhyIn(p.t, inner); why != "" {
+				if p.t.kind == types.STRUCT || p.t.kind == types.ARRAY || p.t.kind == types.OPTION {
+					return why
+				}
+				if t.shape() == types.SH_STRUCT || t.shape() == types.SH_PRIMITIVE {
+					return "field '" + strings.trimPrefix(strings.trimSuffix(p.where, " of " + t.text()), "field ") + "' is a " +
+						p.t.text()
+				}
+				return p.where + " is a " + p.t.text()
+			}
+		}
+		return ""
+	}
+	if in.key == types.KEY_VALUE {
+		return ""
+	}
+	if in.noKey != "" {
+		return in.noKey
+	}
+	return "no"
+}
+
+// contents gives the types a value of type t contains (the values of the variants of an enum), as the derived
+// functions visit them; not for an interface.
+private func contents(t types.Type) []Part {
+	var ps []Part
+	switch t.shape() {
+	case types.SH_MAP:
+		si := t.info()
+		ps.append(Part{t: si.mapKey.or(t), where: "a key of " + t.text()}, Part{t: si.mapVal.or(t), where: "a value of " + t.text()})
+	case types.SH_SET:
+		ps.append(Part{t: t.info().setElem.or(t), where: "an element of " + t.text()})
+	case types.SH_TUPLE:
+		for k, e := range t.info().tuple {
+			ps.append(Part{t: e, where: "element " + strings.itoa(k) + " of " + t.text()})
+		}
+	case types.SH_ENUM:
+		for _, v := range t.info().variants {
+			for i, vt := range v.types {
+				ps.append(Part{t: vt, where: "field " + v.params[i] + " of " + t.text() + "." + v.name})
+			}
+		}
+	case types.SH_STRUCT, types.SH_PRIMITIVE:
+		for _, f := range t.info().fields {
+			ps.append(Part{t: f.typ, where: "field " + f.name + " of " + t.text()})
+		}
+	case types.SH_ARRAY:
+		ps.append(Part{t: t.elem(), where: "an element of " + t.text()})
+	case types.SH_OPTION:
+		ps.append(Part{t: t.elem(), where: "the value of " + t.text()})
+	case types.SH_RESULT:
+		ps.append(Part{t: t.elem(), where: "the Ok value of " + t.text()}, Part{t: t.errType(), where: "the Err value of " + t.text()})
+	}
+	return ps
+}
+
+// keyHint explains in a message what a struct key needs; nothing for a type with methods hash or equals.
+private func (c Checker) keyHint(t types.Type, what string) string {
+	if c.ownMethod(t, "hash", false, c.u.tInt).isSome() || c.ownMethod(t, "equals", true, c.u.tBool).isSome() {
+		return ""
+	}
+	return " (" + what +
+		" that is a struct, enum or tuple must consist of values that can be keys, or have the methods hash() int and equals(o T) bool)"
+}
+
+// ownMethod: the method name of struct type t with the signature func (x T) name(o T) ret (withArg) or func (x T)
+// name() ret; None if t has no such method (a private one does not count).
+private func (c Checker) ownMethod(t types.Type, name string, withArg bool, ret types.Type) Option<ast.FuncDecl> {
+	if sh := t.shape(); sh != types.SH_STRUCT && sh != types.SH_ENUM && sh != types.SH_PRIMITIVE {
+		return None
+	}
+	fn := c.method(t.info(), name) else {
+		return None
+	}
+	if !fn.ret.is(ret) || fn.priv {
+		return None
+	}
+	if withArg {
+		if fn.params.len() != 2 || !fn.params[1].t.is(t) {
+			return None
+		}
+	} else if fn.params.len() != 1 {
+		return None
+	}
+	return Some(fn)
+}
+
+// opMethod: the method name of t that gives an operator (with nparams parameters including the receiver), or None.
+private func (c Checker) opMethod(t types.Type, name string, nparams int) Option<ast.FuncDecl> {
+	if sh := t.shape(); sh != types.SH_STRUCT && sh != types.SH_ENUM && sh != types.SH_PRIMITIVE {
+		return None
+	}
+	fn := c.method(t.info(), name) else {
+		return None
+	}
+	if fn.params.len() != nparams || fn.ret.kind == types.VOID {
+		return None
+	}
+	if fn.priv {
+		m := fn.module else {
+			return None
+		}
+		if !sameObject(m, c.mod) {
+			return None
+		}
+	}
+	if name == "cmp" && !fn.ret.is(c.u.tInt) {
+		return None
+	}
+	return Some(fn)
+}
+
+// arithType: does t have the methods of the arithmetic (add, sub, mul, div and cmp; integer: also rem)?
+private func (c Checker) arithType(t types.Type, integer bool) bool {
+	for _, n := range []string{"add", "sub", "mul", "div", "cmp"} {
+		if c.opMethod(t, n, 2).isNone() {
+			return false
+		}
+	}
+	return !integer || c.opMethod(t, "rem", 2).isSome()
+}
+
+// implements: does struct s belong to interface i? If not, the reason.
+private func (c Checker) implements(s types.StructInfo, i types.IfaceInfo) string {
+	for _, m := range i.methods {
+		no := s.typ.text() + " has no method " + m.signature()
+		fn := c.method(s, m.name) else {
+			return no
+		}
+		if fn.priv && s.prefix != i.prefix {
+			return no
+		}
+		ok := fn.params.len() - 1 == m.params.len() && fn.ret.is(m.ret)
+		for k := 0; ok && k < m.params.len(); k++ {
+			ok = fn.params[k + 1].t.is(m.params[k])
+		}
+		if !ok {
+			return "method " + s.typ.text() + "." + m.name + " does not have the form " + m.signature()
+		}
+	}
+	return ""
+}
+
+// ifaceHas: does interface j have (at least) all methods of i?
+private func ifaceHas(j, i types.IfaceInfo) bool {
+	for _, m := range i.methods {
+		mj := j.method(m.name) else {
+			return false
+		}
+		if !mj.ret.is(m.ret) || mj.params.len() != m.params.len() {
+			return false
+		}
+		for k, p := range m.params {
+			if !mj.params[k].is(p) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ---------- constraints of type parameters ----------
+
+// The built-in constraints, with what they allow (for messages). They are not reserved: a type with the same name in
+// the module takes precedence.
+const BUILTIN_CONS = map<string, string>{
+	"Number":     "int, byte, uint, float, and types with the methods add, sub, mul, div and cmp (bigint.Int)",
+	"Integer":    "int, byte, uint, and types with the methods add, sub, mul, div, rem and cmp (bigint.Int)",
+	"Ordered":    "the types with < and >: the numbers (int, byte, uint, float), char, string, and types with a method cmp (bigint.Int)",
+	"Comparable": "the types with ==: every type except functions and links (Option and Result of such types)",
+	"Key":        "the types of map keys: int, uint, byte, char, bool, string, and arrays, Options, structs and enums of those (or with hash and equals)",
+}
+
+// A Cons is a resolved constraint: a type argument must be one of types, belong to one of builtins, or implement one
+// of ifaces.
+type Cons struct {
+	text     string
+	types    []types.Type
+	builtins []string
+	ifaces   []types.IfaceInfo
+}
+
+// TypeParamCons: the resolved constraints of a generic (None: that parameter has none), made once.
+type TypeParamCons struct {
+	done bool
+	list []Option<Cons>
+}
+
+// A UnionDecl is a constraint interface and its module (its terms are resolved when it is first used).
+type UnionDecl struct {
+	decl     ast.InterfaceDecl
+	mod      ast.Module
+	resolved Option<Cons>
+	busy     bool
+}
+
+// constraints gives the constraints of a generic (resolved in its module the first time).
+private func (c Checker) constraints(tc TypeParamCons, names []string, decl []Option<ast.Constraint>, mod ast.Module) Result<[]Option<Cons>, Fail> {
+	if tc.done {
+		return Ok(tc.list)
+	}
+	tc.done = true
+	var list []Option<Cons>
+	if decl.len() == 0 {
+		return Ok(list)
+	}
+	saved, sc, al := c.mod, c.sc, c.aliases
+	c.enter(mod)
+	c.aliases = map<string, types.Type>{}
+	r := c.resolveConstraints(decl, names, list)
+	c.mod, c.sc, c.aliases = saved, sc, al
+	if e := r.err() {
+		return Err(e)
+	}
+	tc.list = list
+	return Ok(list)
+}
+
+private func (c Checker) resolveConstraints(decl []Option<ast.Constraint>, names []string, list []Option<Cons>) Result<bool, Fail> {
+	for _, od := range decl {
+		if d := od {
+			list.append(Some(c.resolveConstraint(d.text(), d.terms, names)?))
+		} else {
+			list.append(None)
+		}
+	}
+	return Ok(true)
+}
+
+private func (c Checker) resolveConstraint(text string, terms []ast.TypeRef, params []string) Result<Cons, Fail> {
+	con := Cons{text: text}
+	for _, tr := range terms {
+		if p := usesParam(tr, params) {
+			return Err(fail(p.pos, "a constraint cannot use a type parameter (" + p.name + ")"))
+		}
+		if tr.module == "" && tr.args.len() == 0 && BUILTIN_CONS.has(tr.name) && !c.sc.structs.has(tr.name) &&
+			!c.sc.ifaces.has(tr.name) && !c.sc.genStructs.has(tr.name) {
+			con.builtins.append(tr.name)
+			continue
+		}
+		c.allowUnion = true
+		r := c.resolve(tr)
+		c.allowUnion = false
+		t := r?
+		if t.kind == types.INTERFACE && t.ifaceInfo().union {
+			u := c.union(tr.pos, t.ifaceInfo())?
+			con.types.append(u.types)
+			con.builtins.append(u.builtins)
+			con.ifaces.append(u.ifaces)
+		} else if t.kind == types.INTERFACE {
+			con.ifaces.append(t.ifaceInfo())
+		} else {
+			con.types.append(t)
+		}
+	}
+	return Ok(con)
+}
+
+// usesParam gives the place in tr that names one of the type parameters.
+private func usesParam(tr ast.TypeRef, params []string) Option<ast.TypeRef> {
+	if tr.module == "" && tr.args.len() == 0 && params.contains(tr.name) {
+		return Some(tr)
+	}
+	for _, a := range tr.args {
+		if u := usesParam(a, params) {
+			return Some(u)
+		}
+	}
+	if r := tr.ret {
+		return usesParam(r, params)
+	}
+	return None
+}
+
+// union resolves the terms of a constraint interface.
+private func (c Checker) union(pos diag.Pos, i types.IfaceInfo) Result<Cons, Fail> {
+	u := c.inst.unions.get(i.id) else {
+		panic("check: an unknown union")
+	}
+	if con := u.resolved {
+		return Ok(con)
+	}
+	if u.busy {
+		return Err(fail(pos, "constraint " + i.name + " contains itself"))
+	}
+	u.busy = true
+	saved, sc, al := c.mod, c.sc, c.aliases
+	c.enter(u.mod)
+	c.aliases = map<string, types.Type>{}
+	var s []string
+	for _, t := range u.decl.terms {
+		s.append(t.text())
+	}
+	r := c.resolveConstraint(s.join(" | "), u.decl.terms, []string{})
+	c.mod, c.sc, c.aliases = saved, sc, al
+	u.busy = false
+	con := r?
+	u.resolved = Some(con)
+	return Ok(con)
+}
+
+// declareUnion records a constraint interface (declareNames).
+private func (c Checker) declareUnion(d ast.InterfaceDecl) Result<bool, Fail> {
+	if d.methods.len() > 0 {
+		return Err(fail(d.pos, "interface " + d.name +
+			" lists types and methods: a constraint lists only types (int | float), an interface only methods"))
+	}
+	d.info.union = true
+	var s []string
+	for _, t := range d.terms {
+		s.append(t.text())
+	}
+	d.info.unionText = s.join(" | ")
+	c.inst.unions[d.info.id] = UnionDecl{decl: d, mod: c.mod}
+	return Ok(true)
+}
+
+// allowed: does t satisfy con? If not, why not.
+private func (c Checker) allowed(t types.Type, con Cons) string {
+	for _, u := range con.types {
+		if u.is(t) {
+			return ""
+		}
+	}
+	for _, b := range con.builtins {
+		if c.builtinAllows(b, t) {
+			return ""
+		}
+	}
+	var why []string
+	for _, i := range con.ifaces {
+		switch t.kind {
+		case types.STRUCT:
+			w := c.implements(t.info(), i)
+			if w == "" {
+				return ""
+			}
+			why.append(w)
+		case types.INTERFACE:
+			if ifaceHas(t.ifaceInfo(), i) {
+				return ""
+			}
+			why.append("interface " + t.text() + " does not have all methods of " + i.typ.text())
+		default:
+			why.append(t.text() + " has no methods, so it does not implement " + i.typ.text())
+		}
+	}
+	for _, b := range con.builtins {
+		why.append(b + " allows " + BUILTIN_CONS[b])
+	}
+	if con.types.len() > 0 && con.builtins.len() == 0 && con.ifaces.len() == 0 {
+		var s []string
+		for _, u := range con.types {
+			s.append(u.text())
+		}
+		why.append("the allowed types are " + s.join(", "))
+	}
+	return why.join("; ")
+}
+
+private func (c Checker) builtinAllows(name string, t types.Type) bool {
+	k := t.kind
+	num := t.isNumeric() && k != types.UNTYPED_INT || c.arithType(t, false)
+	switch name {
+	case "Number":
+		return num
+	case "Integer":
+		return t.isInteger() && k != types.UNTYPED_INT || c.arithType(t, true)
+	case "Ordered":
+		return num || k == types.CHAR || k == types.STRING || c.opMethod(t, "cmp", 2).isSome()
+	case "Comparable":
+		return num || types.comparable(t)
+	case "Key":
+		return c.keyWhy(t) == ""
+	}
+	return false
+}
+
+// satisfies checks the type arguments of generic name against its constraints, at pos (where it is used).
+private func (c Checker) satisfies(pos diag.Pos, name string, params []string, cons []Option<Cons>, args []types.Type) Result<bool, Fail> {
+	for i, oc := range cons {
+		if i >= args.len() {
+			continue
+		}
+		if con := oc {
+			if why := c.allowed(args[i], con); why != "" {
+				return Err(fail(pos, name + ": " + args[i].text() + " does not satisfy the constraint " + params[i] + ": " +
+					con.text + ": " + why))
+			}
+		}
+	}
+	return Ok(true)
+}

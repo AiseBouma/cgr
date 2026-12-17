@@ -1,0 +1,389 @@
+// Generic functions and structs (a port of generics.go): `func max<T>(a, b T) T` and `type Stack<T> struct { items []T }`
+// with methods `func (s Stack<T>) push(x T)`. A generic declaration is not checked itself: for every combination of
+// type arguments that is used the checker makes an instance, a copy of the declaration in which T stands for the type
+// argument, in the module of the declaration.
+//
+// Go keys the instances by the pointers of the type arguments; here by their numbers (typesKey).
+
+import "ast"
+import "diag"
+import "types"
+
+// A GenStruct is a generic struct with its methods, a GenFunc a generic function; inst: the instances by type
+// arguments. id is the number of a GenStruct (StructInfo.generic of its instances).
+type GenStruct struct {
+	id      int
+	decl    ast.StructDecl
+	methods []ast.FuncDecl
+	mod     ast.Module
+	inst    map<string, types.StructInfo>
+	cons    TypeParamCons
+}
+
+type GenFunc struct {
+	decl ast.FuncDecl
+	mod  ast.Module
+	inst map<string, ast.FuncDecl>
+	cons TypeParamCons
+}
+
+// A GenQueued is the body of an instance, to be checked after the functions of all modules.
+type GenQueued struct {
+	fn   ast.FuncDecl
+	site diag.Pos // where the instance was first needed
+}
+
+// Instances keeps track of the modules and instances the checker makes; shared by the whole check.
+type Instances struct {
+	byTypes      map<string, types.StructInfo> // the map types, by the numbers of their key and value types
+	sets         map<int, types.StructInfo>    // the set types, by their element type
+	tuples       map<string, types.StructInfo> // the tuple types, by their element types
+	tupleEq      map<int, ast.FuncDecl>        // == on a tuple: its function same
+	mods         []ast.Module
+	nextID       int
+	mainMod      ast.Module
+	colls        Option<ast.Module> // the module with Map<K, V> and Set<K>
+	genStructs   []GenStruct        // by number - 1
+	pendingOrder []ast.FuncDecl     // methods of instances of generic structs not checked yet
+	genQueue     []GenQueued
+	unions       map<int, UnionDecl> // constraints `type Number interface { int | float }`, by the number of their type
+}
+
+const MAX_INSTANCES = 100
+
+// The names that cannot be a type parameter.
+const TYPE_NAMES = set<string>{"int", "byte", "float", "bool", "char", "string", "Option", "Result", "map", "set", "chan",
+	"link", "func"}
+
+// collectGenerics takes the generic structs and functions (and the methods of the generic structs) out of the file, into
+// the scope of the module. Called at the start of declareNames.
+private func (c Checker) collectGenerics(f ast.File) Result<bool, Fail> {
+	sc := c.sc
+	var structs []ast.StructDecl
+	for _, s := range f.structs {
+		if s.typeParams.len() == 0 {
+			structs.append(s)
+			continue
+		}
+		checkTypeParams(s.pos, s.typeParams)?
+		if RESERVED.has(s.name) {
+			return Err(fail(s.pos, "'" + s.name + "' is a reserved name"))
+		}
+		if sc.genStructs.has(s.name) {
+			return Err(fail(s.pos, "type '" + s.name + "' is already declared"))
+		}
+		c.checkFreeName(s.pos, s.name)?
+		g := GenStruct{id: c.inst.genStructs.len() + 1, decl: s, mod: c.mod}
+		c.inst.genStructs.append(g)
+		sc.genStructs[s.name] = g
+	}
+	f.structs = structs
+	var funcs []ast.FuncDecl
+	for _, fn := range f.funcs {
+		if fn.method {
+			recv := fn.params[0].typ
+			if g := sc.genStructs.get(recv.name) {
+				if recv.module == "" {
+					want := "the receiver of a method of " + g.decl.name + " names its type parameters: func (s " +
+						g.decl.name + "<" + g.decl.typeParams.join(", ") + ">) " + fn.name + "(...)"
+					if recv.args.len() != g.decl.typeParams.len() {
+						return Err(fail(fn.params[0].pos, want))
+					}
+					var names []string
+					for _, a := range recv.args {
+						if a.module != "" || a.args.len() > 0 || a.name == "[]" {
+							return Err(fail(a.pos, want))
+						}
+						names.append(a.name)
+					}
+					checkTypeParams(fn.pos, names)?
+					fn.typeParams = names
+					g.methods.append(fn)
+					continue
+				}
+			}
+			funcs.append(fn)
+			continue
+		}
+		if fn.typeParams.len() == 0 {
+			funcs.append(fn)
+			continue
+		}
+		checkTypeParams(fn.pos, fn.typeParams)?
+		if fn.extern {
+			return Err(fail(fn.pos, "function " + fn.name + " has no body: write { ... } after the parameters and the result type"))
+		}
+		if RESERVED.has(fn.name) {
+			return Err(fail(fn.pos, "'" + fn.name + "' is a reserved name"))
+		}
+		if sc.genFuncs.has(fn.name) {
+			return Err(fail(fn.pos, "function '" + fn.name + "' is already declared"))
+		}
+		c.checkFreeName(fn.pos, fn.name)?
+		sc.genFuncs[fn.name] = GenFunc{decl: fn, mod: c.mod}
+		sc.genOrder.append(fn.name)
+	}
+	f.funcs = funcs
+	return Ok(true)
+}
+
+private func checkTypeParams(pos diag.Pos, names []string) Result<bool, Fail> {
+	var seen set<string>
+	for _, n := range names {
+		if seen.has(n) {
+			return Err(fail(pos, "type parameter " + n + " occurs twice"))
+		}
+		seen.add(n)
+		if TYPE_NAMES.has(n) {
+			return Err(fail(pos, "'" + n + "' cannot be the name of a type parameter: it is a type"))
+		}
+	}
+	return Ok(true)
+}
+
+// checkGenericNames: a generic name must not also be an ordinary type or function (the second round).
+private func (c Checker) checkGenericNames() Result<bool, Fail> {
+	sc := c.sc
+	for name, g := range sc.genStructs {
+		if sc.structs.has(name) || sc.ifaces.has(name) || sc.genFuncs.has(name) || sc.funcs.has(name) {
+			return Err(fail(g.decl.pos, "'" + name + "' is already declared"))
+		}
+	}
+	for name, g := range sc.genFuncs {
+		if sc.structs.has(name) || sc.ifaces.has(name) || sc.funcs.has(name) || sc.consts.has(name) {
+			return Err(fail(g.decl.pos, "'" + name + "' is already declared"))
+		}
+	}
+	return Ok(true)
+}
+
+// typesKey: the key of a list of types (their numbers).
+private func typesKey(args []types.Type) string {
+	var s []string
+	for _, t := range args {
+		s.append(strings.itoa(t.id))
+	}
+	return s.join(",")
+}
+
+// typesTag is a short stable name for the type arguments of an instance (a hash of their C names).
+private func typesTag(args []types.Type) string {
+	s := ""
+	for _, t := range args {
+		s += t.mangle() + ","
+	}
+	return hash.sha256(s)[..10]
+}
+
+private func shownName(name string, args []types.Type) string {
+	var s []string
+	for _, t := range args {
+		s.append(t.text())
+	}
+	return name + "<" + s.join(", ") + ">"
+}
+
+private func bindings(params []string, args []types.Type) map<string, types.Type> {
+	m := map<string, types.Type>{}
+	for i, p := range params {
+		m[p] = args[i]
+	}
+	return m
+}
+
+// genericStruct gives the generic struct with this name (in module mod, or in the current module).
+private func (c Checker) genericStruct(pos diag.Pos, mod, name string) Result<Option<GenStruct>, Fail> {
+	if mod == "" {
+		return Ok(c.sc.genStructs.get(name))
+	}
+	dep := c.moduleNamed(mod) else {
+		return Ok(None)
+	}
+	g := c.scopeOf(dep).genStructs.get(name) else {
+		return Ok(None)
+	}
+	if g.decl.priv && !sameObject(dep, c.mod) {
+		return Err(fail(pos, "type " + mod + "." + name + " is private: it can only be used in module " + dep.name))
+	}
+	return Ok(Some(g))
+}
+
+// instStruct gives the instance of generic struct g for the type arguments args (made the first time, with its
+// methods).
+private func (c Checker) instStruct(pos diag.Pos, g GenStruct, args []types.Type) Result<types.Type, Fail> {
+	params := g.decl.typeParams
+	if args.len() != params.len() {
+		return Err(fail(pos, g.decl.name + " has " + strings.itoa(params.len()) + " type parameter(s): " + g.decl.name + "<" +
+			params.join(", ") + ">"))
+	}
+	key := typesKey(args)
+	if si := g.inst.get(key) {
+		return Ok(si.typ)
+	}
+	cons := c.constraints(g.cons, params, g.decl.constraints, g.mod)?
+	c.satisfies(pos, g.decl.name, params, cons, args)?
+	if g.inst.len() >= MAX_INSTANCES && !g.mod.isMap {
+		return Err(fail(pos, "more than " + strings.itoa(MAX_INSTANCES) + " instances of " + g.decl.name +
+			": does it use itself with an ever larger type?"))
+	}
+	sd := g.decl.clone()
+	sd.typeParams = []string{}
+	si := c.u.newStruct(g.decl.name + "_g" + typesTag(args))
+	si.shown, si.generic, si.args, si.priv = shownName(g.decl.name, args), g.id, args, g.decl.priv
+	if g.mod.id != 0 {
+		si.module, si.prefix = g.mod.name, g.mod.cPrefix()
+	}
+	sd.info, sd.name = si, si.name
+	si.pos = g.decl.namePos
+	g.inst[key] = si // before the fields: a field may use the same instance (Tree<T> with []Tree<T>)
+	mod, sc, al := c.mod, c.sc, c.aliases
+	c.enter(g.mod)
+	c.aliases = bindings(params, args)
+	r := c.declareInstStruct(pos, g, sd, args)
+	c.mod, c.sc, c.aliases = mod, sc, al
+	if e := r.err() {
+		return Err(e)
+	}
+	return Ok(si.typ)
+}
+
+private func (c Checker) declareInstStruct(pos diag.Pos, g GenStruct, sd ast.StructDecl, args []types.Type) Result<bool, Fail> {
+	c.declareFields(sd)?
+	g.mod.file.structs.append(sd)
+	c.checkDefaultCycles([]ast.StructDecl{sd})?
+	for _, m := range g.methods {
+		fn := m.clone()
+		fn.typeArgs, fn.isInst, fn.module = bindings(m.typeParams, args), true, Some(g.mod)
+		fn.typeParams = []string{}
+		c.aliases = fn.typeArgs // the method may name the parameters differently from the struct
+		c.declareMethod(fn)?
+		c.declareSignature(fn)?
+		// The body is checked (and the method generated) only when it is used.
+		c.inst.pendingOrder.append(fn)
+	}
+	return Ok(true)
+}
+
+// ---------- map<K, V>, set<T> and tuples (maps.go, tuples.go) ----------
+
+// mapType gives map<k, v>: the instance of Map<K, V> of std/templates/collections.cgr.
+func (c Checker) mapType(pos diag.Pos, k, v types.Type) Result<types.Type, Fail> {
+	why := c.keyWhy(k)
+	if why != "" {
+		if k.kind == types.STRUCT {
+			return Err(fail(pos, k.text() + " cannot be a map key: " + why + c.keyHint(k, "a key")))
+		}
+		return Err(fail(pos, "a map key is an int, uint, byte, char, bool, string, or an array, Option, struct or enum of those, not " +
+			k.text()))
+	}
+	if v.kind == types.OPTION {
+		return Err(fail(pos, "map<" + k.text() + ", " + v.text() +
+			"> is not possible: m.get(k) returns an Option<V>, and an Option inside an Option does not exist"))
+	}
+	key := strings.itoa(k.id) + "," + strings.itoa(v.id)
+	if si := c.inst.byTypes.get(key) {
+		return Ok(si.typ)
+	}
+	g := c.collectionsStruct("Map")?
+	t := c.instStruct(pos, g, []types.Type{k, v})?
+	si := t.info()
+	si.mapKey, si.mapVal = Some(k), Some(v)
+	si.shown = si.typ.text()
+	c.inst.byTypes[key] = si
+	return Ok(si.typ)
+}
+
+// setType gives set<t>: the instance of Set<K> of std/templates/collections.cgr.
+func (c Checker) setType(pos diag.Pos, t types.Type) Result<types.Type, Fail> {
+	why := c.keyWhy(t)
+	if why != "" {
+		if t.kind == types.STRUCT {
+			return Err(fail(pos, t.text() + " cannot be in a set: " + why + c.keyHint(t, "an element")))
+		}
+		return Err(fail(pos, "the elements of a set are int, uint, byte, char, bool, string, or an array, Option, struct or enum of those, not " +
+			t.text()))
+	}
+	if si := c.inst.sets.get(t.id) {
+		return Ok(si.typ)
+	}
+	g := c.collectionsStruct("Set")?
+	st := c.instStruct(pos, g, []types.Type{t})?
+	si := st.info()
+	si.setElem = Some(t)
+	si.shown = si.typ.text()
+	c.inst.sets[t.id] = si
+	return Ok(si.typ)
+}
+
+// collectionsStruct gives the generic struct Map or Set of the module with the collections (made the first time).
+private func (c Checker) collectionsStruct(name string) Result<GenStruct, Fail> {
+	m := c.inst.colls else {
+		src := os.readFile(path.join(c.stdDir, "templates/collections.cgr")) else err {
+			panic("check: " + err)
+		}
+		m := c.instantiate("map", src, map<string, types.Type>{}, true, noBetween)?
+		c.inst.colls = Some(m)
+		return Ok(c.genStructOf(m, name))
+	}
+	return Ok(c.genStructOf(m, name))
+}
+
+private func (c Checker) genStructOf(m ast.Module, name string) GenStruct {
+	return c.scopeOf(m).genStructs.get(name) else {
+		panic("check: no generic struct " + name)
+	}
+}
+
+// tupleType gives the tuple type with these elements (one type per combination).
+func (c Checker) tupleType(pos diag.Pos, elems []types.Type) Result<types.Type, Fail> {
+	if elems.len() < 2 {
+		return Err(fail(pos, "a tuple has at least two elements"))
+	}
+	for i, e := range elems {
+		switch e.kind {
+		case types.VOID:
+			return Err(fail(pos, "element " + strings.itoa(i) + " of a tuple has no value"))
+		case types.UNTYPED_INT:
+			elems[i] = c.u.tInt
+		}
+	}
+	key := typesKey(elems)
+	if si := c.inst.tuples.get(key) {
+		return Ok(si.typ)
+	}
+	src := "type Tuple struct {\n"
+	aliases := map<string, types.Type>{}
+	same := true
+	var conds []string
+	for i, e := range elems {
+		n := strings.itoa(i)
+		src += "\te" + n + " T" + n + "\n"
+		aliases["T" + n] = e
+		same = same && types.comparable(e)
+		conds.append("a.e" + n + " == b.e" + n)
+	}
+	src += "}\n"
+	if same {
+		src += "\nfunc same(a, b Tuple) bool {\n\treturn " + conds.join(" && ") + "\n}\n"
+	}
+	var made Option<types.StructInfo>
+	m := c.instantiate("tuple", src, aliases, false, func(cc Checker) Result<bool, Fail> {
+		si := cc.sc.structs.get("Tuple") else {
+			panic("check: no tuple")
+		}
+		si.tuple, si.isTuple = elems[..], true
+		si.shown = si.typ.text()
+		cc.inst.tuples[key] = si
+		made = Some(si)
+		return Ok(true)
+	})?
+	si := made else {
+		panic("check: no tuple")
+	}
+	if same {
+		if fn := c.scopeOf(m).funcs.get("same") {
+			c.inst.tupleEq[si.id] = fn
+		}
+	}
+	return Ok(si.typ)
+}

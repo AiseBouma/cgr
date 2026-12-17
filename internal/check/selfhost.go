@@ -1,0 +1,200 @@
+package check
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"cgr/internal/ast"
+	"cgr/internal/diag"
+	"cgr/internal/types"
+)
+
+// DeclDump runs the two declaring phases of the checker on a program (the names, then the fields, functions and
+// methods) and gives what they declared as text, followed by the errors. It is a test aid for the port of the checker
+// to cgr (selfhost/godecl and selfhost/decldump.cgr print the same text); the compiler does not use it.
+func DeclDump(mods []*ast.Module) string {
+	types.Reset()
+	c := &checker{methods: map[*types.StructInfo]map[string]*ast.FuncDecl{}, std: map[string]*ast.Module{},
+		inst: &instances{byTypes: map[[2]*types.Type]*types.StructInfo{}, nextID: len(mods), all: mods}, errs: &diag.List{}}
+	c.inst.mainMod = mods[len(mods)-1]
+	var b strings.Builder
+	func() {
+		var err error
+		defer func() {
+			if r := recover(); r != nil {
+				switch r.(type) {
+				case cascade, silent:
+				default:
+					panic(r)
+				}
+			}
+		}()
+		defer diag.RecoverList(c.errs, &err)
+		for _, m := range mods {
+			if m.Std {
+				c.std[m.Name] = m
+			}
+		}
+		for _, m := range mods {
+			c.enter(m)
+			c.try(func() { c.declareNames(m.File) })
+		}
+		if len(c.errs.Errs) > 0 {
+			return
+		}
+		for _, m := range mods {
+			c.enter(m)
+			c.try(func() { c.declare(m.File) })
+		}
+	}()
+	all := append(append([]*ast.Module{}, mods...), c.inst.mods...)
+	for _, m := range all {
+		c.dumpModule(&b, m)
+	}
+	for _, e := range c.errs.Errs {
+		fmt.Fprintf(&b, "error: %s\n", e)
+	}
+	if c.errs.TooMany {
+		b.WriteString("error: too many errors\n")
+	}
+	return b.String()
+}
+
+func (c *checker) dumpModule(b *strings.Builder, m *ast.Module) {
+	fmt.Fprintf(b, "module %q name=%s id=%d tag=%s", m.Path, m.Name, m.ID, m.Tag)
+	if m.Std {
+		b.WriteString(" std")
+	}
+	if m.Map {
+		b.WriteString(" map")
+	}
+	b.WriteString("\n")
+	sc, _ := m.Scope.(*modScope)
+	if sc == nil {
+		return
+	}
+	for _, s := range m.File.Structs {
+		if s.Info != nil {
+			c.dumpStruct(b, s.Info)
+		}
+	}
+	for _, d := range m.File.Ifaces {
+		if d.Info == nil {
+			continue
+		}
+		fmt.Fprintf(b, "iface %s %s", d.Info.Type, d.Info.Pos)
+		if d.Info.Private {
+			b.WriteString(" priv")
+		}
+		if d.Info.Union {
+			fmt.Fprintf(b, " union=%s", d.Info.UnionText)
+		}
+		b.WriteString("\n")
+		for _, md := range d.Info.Methods {
+			fmt.Fprintf(b, "  method %s %s\n", md.Signature(), md.Pos)
+		}
+	}
+	for _, fn := range m.File.Funcs {
+		if !fn.Method {
+			dumpFunc(b, "func", fn)
+		}
+	}
+	var names []string
+	for name := range sc.genStructs {
+		names = append(names, name)
+	}
+	for name := range sc.genFuncs {
+		names = append(names, name+"()")
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Fprintf(b, "generic %s\n", n)
+	}
+	names = nil
+	for name := range sc.consts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Fprintf(b, "const %s\n", n)
+	}
+}
+
+func (c *checker) dumpStruct(b *strings.Builder, si *types.StructInfo) {
+	fmt.Fprintf(b, "struct %s %s name=%s mangle=%s", si.Type, si.Pos, si.Name, si.Type.Mangle())
+	if si.Private {
+		b.WriteString(" priv")
+	}
+	if si.Primitive {
+		b.WriteString(" primitive")
+	}
+	if si.Handle != nil {
+		fmt.Fprintf(b, " handle=%s/%s", si.Handle.CType, si.Handle.Free)
+	}
+	if si.Variants != nil {
+		b.WriteString(" enum")
+	}
+	if si.Tuple != nil {
+		b.WriteString(" tuple")
+	}
+	if si.Generic != nil {
+		fmt.Fprintf(b, " args=%s", typeList(si.Args))
+	}
+	b.WriteString("\n")
+	for _, f := range si.Fields {
+		fmt.Fprintf(b, "  field %s %s %s %d %s\n", f.Name, f.Type, f.CName, f.HeapIdx, f.Pos)
+	}
+	for _, v := range si.Variants {
+		fmt.Fprintf(b, "  variant %d %s %s", v.Tag, v.Name, v.Pos)
+		for i, p := range v.Params {
+			fmt.Fprintf(b, " %s:%s:%s:%v", p, v.Types[i], v.Fields[i].Name, v.Wrapped[i])
+		}
+		b.WriteString("\n")
+	}
+	var names []string
+	for name := range c.methods[si] {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		dumpFunc(b, "  method", c.methods[si][n])
+	}
+}
+
+func dumpFunc(b *strings.Builder, what string, fn *ast.FuncDecl) {
+	fmt.Fprintf(b, "%s %s %s %s(", what, fn.Name, fn.CName, fn.Pos)
+	for i, p := range fn.Params {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		fmt.Fprintf(b, "%s %s", p.Name, p.T)
+	}
+	fmt.Fprintf(b, ") %s", fn.Ret)
+	if fn.Private {
+		b.WriteString(" priv")
+	}
+	if fn.Extern {
+		b.WriteString(" extern")
+	}
+	if fn.Impure {
+		b.WriteString(" impure")
+	}
+	if fn.TypeArgs != nil {
+		var ks []string
+		for k, t := range fn.TypeArgs {
+			ks = append(ks, k+"="+t.String())
+		}
+		sort.Strings(ks)
+		fmt.Fprintf(b, " typeargs=%s", strings.Join(ks, ","))
+	}
+	b.WriteString("\n")
+}
+
+func typeList(ts []*types.Type) string {
+	var s []string
+	for _, t := range ts {
+		s = append(s, t.String())
+	}
+	return "[" + strings.Join(s, ",") + "]"
+}
