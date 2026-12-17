@@ -11,15 +11,17 @@
 //   - at most one empty line in a row, no empty lines at the start and end, no ; at the end of a line, one newline at
 //     the end of the file.
 //
-// The result has the same tokens as the source (checked: if not, source gives an error). Unlike internal/format it
-// does not parse the program first, so it does not refuse a program with syntax errors (only one that does not lex).
+// The result has the same tokens as the source (checked: if not, source gives an error and the source stays as it is).
 
 import "lexer"
+import "parser"
 
 // source formats a cgr source file.
 func source(input []byte) Result<[]byte, string> {
 	src := dropCR(input)
 	toks := lexer.lexComments(src)?
+	// as gofmt: only a program without syntax errors is formatted
+	parser.check(lexer.lex(src)?)?
 	f := Formatter{src: src}
 	f.prepare(toks)
 	out := f.format()
