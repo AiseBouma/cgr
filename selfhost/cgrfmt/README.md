@@ -8,7 +8,7 @@ status.
 | cgr          | ported from                      | lines (cgr / Go) |
 |--------------|----------------------------------|------------------|
 | `lexer.cgr`  | `internal/lexer/lexer.go`        | 967 / 744        |
-| `parser.cgr` | `internal/parser/parser.go`      | 1651 / 1781      |
+| `parser.cgr` | `internal/parser/parser.go`      | 1612 / 1781      |
 | `format.cgr` | `internal/format/format.go`      | 1122 / 1080      |
 | `main.cgr`   | `fmtMain` in `cmd/cgrc/tools.go` | 109 / 96         |
 
@@ -25,7 +25,7 @@ cgrc -o cgrfmt main.cgr
 
 - **The repository**: `compare.sh` runs both on every `.cgr` file (337): all the same, including the 15 that do not
   parse (snippets of the manual, a template) and are refused with the same message.
-- **Errors**: the 116 programs of `tests/lang/testdata/errors.txt`, and about 23,000 mutants of the repository's files
+- **Errors**: the 116 programs of `tests/lang/testdata/errors.txt`, and about 43,000 mutants of the repository's files
   (a token removed, inserted, swapped or duplicated, or the file cut off), which reach most of the error messages of
   the lexer and the parser: all the same.
 - **Tokens**: the tokens of `lexer.cgr` (kind, position, offsets, text) are those of the Go lexer on every file.
@@ -47,12 +47,15 @@ size in advance does not change the cgr time.) Both would gain from computing `c
 
 ## What the port showed about cgr
 
-- **No recover.** The Go parser reports an error with a panic and recovers from it to go on with the next statement,
-  and it tries to read type arguments (`f<T>(...)` against `a < b`) by recovering when they are not. In cgr an error
-  is recorded in the parser and from then on every token is the end of the file, so that every loop and every call
-  ends; trying type arguments saves the position and goes back to it. That works, but every loop up to a `}` needs a
-  check, and nothing can go on after the first error. A language that is to host its own compiler wants some way to
-  give up from deep inside a recursive descent.
+- **Errors with `Result` and `?` instead of panic and recover.** The Go parser reports an error with a panic, and
+  recovers from it to go on at the next statement and to try type arguments (`f<T>(...)` against `a < b`). Here every
+  function that can find an error gives a `Result` and every call that can fail ends in `?`, which passes the error
+  up; trying type arguments turns an `Err` into going back to the `<`. This reads as clearly as the Go code: the
+  costs are a `Result` type on most functions (`Result<bool, string>` where Go returns nothing), an `Ok(true)` at
+  their end and a `?` after most calls. Going on after an error, as the compiler does to report several, would be a
+  loop that records the `Err` of a statement and skips to the next one. (A first version recorded the error in the
+  parser and made every later token the end of the file, so that every loop and call ended: that needed a check in
+  every loop up to a `}`, and was harder to follow. Both versions are equally fast.)
 - **Structs are references.** The Go parser changes a copy of a token (`t.Kind = GTR`); in cgr that changes the
   token in the list for everyone, so the port makes a new token. Easy to get wrong when porting Go.
 - **Strings are characters.** `s[i]` is a character and `s.len()` counts characters, so the lexer works on a
