@@ -5,6 +5,13 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
+## 0.9.1 (not released yet)
+
+Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
+
+* A function of the main program named `same` no longer stops the build with an error of the C compiler: the
+  runtime's comparison of function values had the C name that such a function gets.
+
 ## 0.9
 
 The first version with a number.

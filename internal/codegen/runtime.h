@@ -4424,7 +4424,7 @@ static cgr_str *cgr_scan(cgr_str *text, const char *spec, cgr_scanv *v) {
 typedef struct cgr_fnobj { cgr_header h; int64_t call; } cgr_fnobj;
 /* sameObject on function values: the same object, or the same function without captured values (every use of a named
    function as a value makes an object of its own) */
-static bool cgr_fn_same(const void *x, const void *y) {
+static bool cgr_fnval_same(const void *x, const void *y) {
     const cgr_fnobj *a = (const cgr_fnobj *)x, *b = (const cgr_fnobj *)y;
     if (a == b) return true;
     if (!a || !b || a->call != b->call || a->h.tid != b->h.tid) return false;
