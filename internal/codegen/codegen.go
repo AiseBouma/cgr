@@ -2480,7 +2480,7 @@ func (g *gen) callEx(e *ast.Call, noTemp bool) string {
 		return "cgr_yield()"
 	case "sameObject": // two references (interface values: pointers too) to the same object
 		if e.Args[0].Type().Kind == types.Func { // (a named function: the same function)
-			return fmt.Sprintf("cgr_fn_same(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
+			return fmt.Sprintf("cgr_fnval_same(%s, %s)", g.expr(e.Args[0]), g.expr(e.Args[1]))
 		}
 		return fmt.Sprintf("((const void *)(%s) == (const void *)(%s))", g.expr(e.Args[0]), g.expr(e.Args[1]))
 	case "eqEnter":

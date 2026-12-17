@@ -27,3 +27,5 @@ The first version with a number.
   after 3 seconds; a panic in a handler of a GUI made with the Designer shows in a red bar in the window.
 * Windows: the runtime works with GCC 16 and its native thread-local storage (thread-local variables were placed
   outside their block, which corrupted memory).
+* A function of the main program named `same` no longer stops the build with an error of the C compiler: the
+  runtime's comparison of function values had the C name that such a function gets.
