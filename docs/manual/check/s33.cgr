@@ -1,0 +1,7 @@
+
+func main() {
+	b := a.copy()     // shallow: a new struct with the same fields; a field that is a reference (struct, array, map)
+	                  // still points to the same object as in a
+	c := a.clone()    // deep: also copies everything a refers to, all the way down
+	
+}

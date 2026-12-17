@@ -1,0 +1,15 @@
+import "json"
+type Server struct {
+	host  string
+	port  int
+	users []string
+	proxy Option<Server>
+}
+func main() {
+	
+	s := Server{host: "example.org", port: 8443, users: []string{"ann"}}
+	println(json.encode(s))   // {"host":"example.org","port":8443,"users":["ann"],"proxy":null}
+	println(json.pretty(s))   // indented with two spaces
+	back := json.decode<Server>(input)?                 // Result<Server, string>
+	
+}

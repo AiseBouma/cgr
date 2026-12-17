@@ -1,0 +1,16 @@
+
+func main() {
+	key := crypto.newKey()                            // 32 random bytes; keep them secret
+	sealed := crypto.seal(key, []byte("the plans"))?  // AES-256-GCM
+	plain := crypto.open(key, sealed)?                // Err: wrong key, or the data was changed
+	
+	keys := crypto.generateKey()                      // Ed25519
+	sig := crypto.sign(keys.secret, msg)?
+	ok := crypto.verify(keys.public, msg, sig)
+	
+	stored := crypto.hashPassword(password)?          // "$scrypt$15$8$1$<salt>$<hash>"
+	if crypto.checkPassword(attempt, stored) {
+		println("welcome")
+	}
+	
+}

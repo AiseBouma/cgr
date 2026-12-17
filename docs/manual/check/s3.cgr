@@ -1,0 +1,10 @@
+
+func main() {
+	age := map<string, int>{"ann": 31}
+	age["bob"] = 42
+	println(age["ann"], age.get("carl").or(-1), age.has("bob"))   // 31 -1 true
+	for name, a := range age {          // in insertion order
+		println(name, a)
+	}
+	
+}

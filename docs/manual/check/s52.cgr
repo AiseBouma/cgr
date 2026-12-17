@@ -1,0 +1,13 @@
+import "strings"
+func portOf(text string) int {
+	return strings.atoi(text) else {
+		return 8080
+	}
+}
+func main() {
+	port = strings.atoi(text) else {
+		println("not a port number, keeping", port)
+	}
+	
+	
+}

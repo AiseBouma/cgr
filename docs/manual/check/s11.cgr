@@ -1,0 +1,8 @@
+type Node struct {
+	value int
+	next  Option<Node>     // not: next Node
+	kids  []Node           // an array is fine too
+}
+func main() {
+	
+}

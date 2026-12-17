@@ -1,0 +1,12 @@
+import "os"
+func copyFile(from, to string) Result<int, string> {
+	in := os.open(from)?
+	defer in.close()
+	out := os.create(to)?
+	defer out.close()
+	text := in.readAll()?
+	return out.write(text)
+}
+func main() {
+	
+}

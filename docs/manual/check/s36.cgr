@@ -1,0 +1,13 @@
+
+func main() {
+	primes := []int{2, 3, 5, 7}
+	var a []int                  // empty
+	var b []int(1000)            // empty, with room for 1000 elements (only a hint)
+	m := make([]Point, 5)        // 5 elements, each a new Point
+	a.append(1, 2, 3)            // appends to a itself
+	a.append(primes)             // an array of the same type: all its elements
+	a[0] = 10
+	a[10] = 6                    // writing past the end extends a; the gap gets default values
+	println(a.len(), a[2])
+	
+}

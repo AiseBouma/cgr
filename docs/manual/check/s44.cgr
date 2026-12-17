@@ -1,0 +1,13 @@
+
+func main() {
+	var ages map<string, int>                      // empty
+	ages["ann"] = 31
+	ages["ann"]++                                  // also += etc.; the key must exist
+	nums := map<string, int>{"one": 1, "two": 2}   // a literal
+	println(ages["ann"])                           // a panic if the key is missing
+	println(ages.get("bob").or(0))                 // Option<int>
+	for name, age := range ages {                  // in insertion order
+		println(name, age)
+	}
+	
+}

@@ -1,0 +1,6 @@
+
+func main() {
+	class := []Person{{name: "Ann"}, {name: "Bob", friends: {{name: "Carl"}}}}
+	grid := [][]int{{1, 2, 3}, {4, 5, 6}}
+	
+}

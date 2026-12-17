@@ -1,0 +1,16 @@
+import "strings"
+func parsePoint(s string) Result<(int, int), string> {
+	xs := strings.split(s, ",")
+	if xs.len() != 2 {
+		return Err("expected x,y: " + s)
+	}
+	return Ok((strings.atoi(xs[0])?, strings.atoi(xs[1])?))
+}
+func area(s string) Result<int, string> {
+	x, y := parsePoint(s)?             // ? passes the error on; then the tuple is taken apart
+	return Ok(x * y)
+}
+func main() {
+	
+	
+}

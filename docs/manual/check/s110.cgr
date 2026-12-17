@@ -1,0 +1,11 @@
+import "strings"
+import "time"
+func clock(w webview.Window) {               // run clock(w): the title shows the seconds
+func main() {
+		for s := 1; w.isOpen(); s++ {
+			time.sleep(time.SECOND)
+			w.setTitle("running " + strings.itoa(s) + " s")
+		}
+	}
+	
+}

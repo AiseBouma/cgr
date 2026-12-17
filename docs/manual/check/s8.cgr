@@ -1,0 +1,12 @@
+import "json"
+import "os"
+import "strings"
+import "time"
+import "geometry/shape"            // geometry/shape.cgr, next to the main program
+func main() {
+	
+	words := strings.split("a,b,c", ",")
+	data := os.readFile("notes.txt")?
+	println(json.encode(points), time.now().format("dd-MM-yyyy"))
+	
+}

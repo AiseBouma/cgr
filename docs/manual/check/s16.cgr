@@ -1,0 +1,9 @@
+import "strings"
+
+func main() {
+	println(p)                            // {ann 31 [a b] {1 2} Some({bob 0 [] {0 0} None})}
+	println(o, n, strings.atoi("x"))         // Some(3) None Err(not an integer: "x")
+	println(map<string, int>{"a": 1})     // map[a:1]
+	println([]byte("hi"), 2.5, 'x')       // hi 2.5 x  ([]byte as text)
+	
+}

@@ -1,0 +1,25 @@
+import "http"
+func (s Chat) handle(r http.Request) http.Response {
+	if r.path != "/ws" {
+		return http.reply(404, "")
+	}
+	ws := http.upgrade(r) else e {
+		return http.reply(400, e)
+	}
+	run echo(ws)                       // the handler may return; the WebSocket lives on
+	return http.reply(200, "")         // (not sent)
+}
+func echo(ws http.WebSocket) {
+	for m := ws.receive() {
+		ws.send("echo: " + m.text())
+	}
+}
+func main() {
+	
+	
+	ws := http.websocket("ws://localhost:8080/ws")?      // wss:// for TLS
+	ws.send("hello")?
+	m := ws.receive() else { return Err(ws.error().or("closed")) }
+	ws.close()
+	
+}

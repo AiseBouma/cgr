@@ -1,0 +1,19 @@
+type Point struct {
+	x, y float
+}
+func (p Point) plus(q Point) Point {
+	return Point{x: p.x + q.x, y: p.y + q.y}
+}
+func (p Point) scale(f float) {
+	p.x *= f                            // changes the object itself
+	p.y *= f
+}
+func main() {
+	
+	
+	
+	a := Point{x: 1, y: 2}
+	a.scale(2)
+	println(a.plus(a).x)                    // 4
+	
+}

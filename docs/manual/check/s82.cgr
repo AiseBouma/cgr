@@ -1,0 +1,13 @@
+import "http"
+import "json"
+import "net"
+
+func main() {
+	r := http.get("http://localhost:8080/hello?name=" + http.escape("Ann"))?
+	println(r.status, r.body, r.headers["content-type"])
+	r = http.post(url, "application/json", json.encode(order))?
+	r = http.send("PUT", url, map<string, string>{"Authorization": "Bearer x"}, body, 5000)?
+	r = http.get("https://example.com/")?             // https: port 443, the system's certificates
+	r = http.sendTLS("GET", url, headers, "", 5000, net.TLSConfig{caFile: "cert.pem"})?
+	
+}

@@ -1,0 +1,5 @@
+import "github.com/ann/geom"
+import "github.com/ann/geom/shape"
+func main() {
+	println(shape.area(geom.Point{x: 3, y: 4}))
+}

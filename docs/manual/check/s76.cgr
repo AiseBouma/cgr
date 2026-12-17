@@ -1,0 +1,8 @@
+
+func main() {
+	fmt.printf("%-10s %5d %8.2f\n", name, count, price)   // left-aligned, right-aligned, 2 decimals
+	line := fmt.sprintf("%s has %d items", who, n)
+	fmt.printf("%x %X %#x %08b %o\n", 255, 255, 255, 5, 8)  // ff FF 0xff 00000101 10
+	fmt.printf("%q %v %T\n", "a\"b", []int{1, 2}, 2.5)     // "a\"b" [1 2] float
+	
+}

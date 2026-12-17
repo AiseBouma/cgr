@@ -1,0 +1,10 @@
+import "strings"
+
+func main() {
+	strings.cut("key=value", "=")                   // Some(["key" "value"])
+	strings.splitN("a=b=c", "=", 2)                  // ["a" "b=c"]
+	strings.padLeft("7", 3, '0')                     // "007"
+	strings.trimPrefix("v1.2", "v")                  // "1.2"; also trimSuffix, trimLeft, trimRight, trimChars
+	strings.fieldsFunc("a1b22c", func(c char) bool { return c.isDigit() })   // ["a" "b" "c"]
+	
+}

@@ -1,0 +1,13 @@
+
+func main() {
+	stock := map<string, int>{"pear": 3, "apple": 7, "fig": 1}
+	stock.sort()                                    // apple fig pear
+	stock.sortByValue()                             // fewest first: fig pear apple
+	stock.sortByValue(func(a, b int) bool {         // most first: apple pear fig
+		return a > b
+	})
+	for name, n := range stock {
+		println(name, n)
+	}
+	
+}

@@ -1,0 +1,18 @@
+
+func main() {
+	if port := cfg.get("port") {          // if there is a value, call it port
+		listen(port)                      // port is an int here, not an Option<int>
+	} else {
+		println("no port configured")
+	}
+	
+	port := cfg.get("port") else {        // or else leave
+		return Err("no port configured")
+	}
+	listen(port)                          // from here on port is a plain int
+	
+	for line := f.readLine() {            // as long as there is a value
+		process(line)
+	}
+	
+}

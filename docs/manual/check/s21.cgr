@@ -1,0 +1,18 @@
+import "os"
+
+func main() {
+	switch m.get("ann") {
+	case Some(age):
+		println("ann is", age)
+	case None:
+		println("no ann")
+	}
+	
+	switch os.readFile(path) {
+	case Ok(text):
+		process(text)
+	case Err(e):
+		println("cannot read:", e)
+	}
+	
+}

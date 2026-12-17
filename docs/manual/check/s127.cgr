@@ -1,0 +1,9 @@
+import "json"
+import "os"
+
+func main() {
+	t := template.parseHTML(string(os.readBytes("invoice.html")?))?
+	html := t.render(json.toValue(inv))?
+	webview.savePdf(html, "invoice.pdf")?
+	
+}

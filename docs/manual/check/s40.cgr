@@ -1,0 +1,8 @@
+
+func main() {
+	keys := counts.keys().reverse()               // keys() makes a new array; reverse turns it around
+	top := scores.values().sort().reverse()       // from high to low
+	xs := []int{}.append(4, 2, 8).sort()          // [2 4 8]
+	b := a.append(1)                              // a and b are the same array: a has the 1 too
+	
+}

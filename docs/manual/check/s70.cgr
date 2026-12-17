@@ -1,0 +1,18 @@
+
+func main() {
+	for {
+		select {
+		case v := <-results:
+			println(v)
+		case v, ok := <-other:        // ok is false when the channel is closed and empty
+			if !ok {
+				return
+			}
+		case cmds <- next:
+			next++
+		default:                      // if nothing can proceed right away
+			yield()
+		}
+	}
+	
+}

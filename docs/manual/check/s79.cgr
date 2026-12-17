@@ -1,0 +1,8 @@
+import "os"
+
+func main() {
+	packed := gzip.compress(data)                   // []byte
+	data2 := gzip.decompress(packed)?
+	os.writeBytes("log.txt.gz", gzip.compressText(text))?
+	
+}

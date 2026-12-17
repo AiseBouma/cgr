@@ -1,0 +1,12 @@
+import "random"
+
+func main() {
+	println(random.between(1, 6))          // a die
+	i := random.below(names.len())         // a random index
+	if random.chance(0.1) { ... }
+	deck.shuffle()                         // any array, in a random order
+	random.seed(42)                        // repeatable from here on, in this worker
+	r := random.new(42)                    // a generator of your own, with the same methods
+	key := random.secureBytes(32)          // for secrets: from the operating system
+	
+}

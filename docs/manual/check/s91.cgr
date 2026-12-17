@@ -1,0 +1,9 @@
+import "net"
+
+func main() {
+	c := net.dialTLS("example.com:443")?
+	cfg := net.TLSConfig{caFile: "cert.pem"}              // trust only this certificate (a test server)
+	d := net.dialTLSConfig("localhost:8443", cfg)?
+	l := net.listenTLS(":8443", "cert.pem", "key.pem")?   // the handshake happens at the first read or write
+	
+}

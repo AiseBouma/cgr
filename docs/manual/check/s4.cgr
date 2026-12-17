@@ -1,0 +1,24 @@
+import "strings"
+func parsePort(s string) Result<int, string> {
+	n := strings.atoi(s)?                  // ? returns the error to the caller
+	if n < 1 || n > 65535 {
+		return Err("port out of range: " + s)
+	}
+	return Ok(n)
+}
+func main() {
+	
+	switch parsePort("8080") {
+	case Ok(p):
+		println("port", p)
+	case Err(e):
+		println("error:", e)
+	}
+	
+	if p := parsePort("8080") {             // short form: only when there is a value
+		println("port", p)
+	} else err {
+		println("error:", err)
+	}
+	
+}

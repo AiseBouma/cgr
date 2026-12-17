@@ -1,0 +1,17 @@
+import "time"
+
+func main() {
+	now := time.now()
+	println(now.format("EEEE d MMMM yyyy, HH:mm"))       // Thursday 19 November 2026, 14:03
+	t := time.dateUTC(2024, 2, 29, 13, 5, 9)
+	println(t.weekday(), t.addDate(0, 1, 0).string())    // 4 2024-03-29 13:05:09 +0000
+	switch time.parse("dd-MM-yyyy HH:mm", "05-11-2026 08:30") {
+	case Ok(p):
+		println(p.sub(now) / time.HOUR, "hours")
+	case Err(e):
+		println(e)
+	}
+	time.sleep(250 * time.MILLISECOND)                   // other coroutines go on meanwhile
+	println(time.formatDuration(time.since(now)))        // 250.3ms
+	
+}

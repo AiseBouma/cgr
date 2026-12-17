@@ -1,0 +1,26 @@
+import "time"
+type Note struct {
+	id    int
+	title string
+	done  bool
+	added time.Time
+}
+func notes() Result<bool, string> {
+	db := sql.open("postgres://ann:secret@localhost/shop")?   // or mariadb://...
+	defer db.close()
+	db.script("CREATE TABLE note (id SERIAL PRIMARY KEY, title TEXT, done BOOLEAN, added TIMESTAMP)")?
+	id := db.insert("INSERT INTO note (title, done, added) VALUES (?, ?, ?) RETURNING id",
+		"milk", false, time.now())?
+	db.exec("UPDATE note SET done = ? WHERE id = ?", true, id)?
+	for _, r := range db.query("SELECT id, title FROM note WHERE done = ?", true)? {
+		println(r.getInt("id"), r.getString("title"))
+	}
+	for _, n := range sql.scan<Note>(db.query("SELECT * FROM note")?)? {
+		println(n.title, n.added)
+	}
+	return Ok(true)
+}
+func main() {
+	
+	
+}

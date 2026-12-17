@@ -1,0 +1,12 @@
+
+func main() {
+	switch cmd {
+	case "add", "plus":
+		total += n
+	case "reset":
+		total = 0
+	default:
+		println("unknown command", cmd)
+	}
+	
+}

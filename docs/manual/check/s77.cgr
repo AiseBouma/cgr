@@ -1,0 +1,22 @@
+func parseMove(line string) Result<Move, string> {
+    m := Move{}
+    fmt.sscanf(line, "move %d from %d to %d", m.count, m.from, m.to)?
+    return Ok(m)
+}
+func main() {
+	
+	if fmt.sscanf(line, "%d-%d", lo, hi) {       // as a bool: true when the text matched
+	    ...
+	}
+	
+	fmt.sscanf(line, "Sensor %s at x=%d, y=%d", s.name, s.x, s.y) else err {
+	    println("bad line:", err)   // bad line: expected "at" at column 12, found "on x=2, y=-18"
+	    continue
+	}
+	
+	total := 0
+	for fmt.scanf("%d", n) {                     // standard input, until a line does not match (or the end)
+	    total += n
+	}
+	
+}

@@ -1,0 +1,17 @@
+import "json"
+type App struct {
+	w webview.Window // the window of the GUI; add what the program keeps between events
+}
+func (g GUI) ButtonOKClick(values map<string, json.Value>) Result<bool, string> {
+	if g.EditUser.getText() == "" {
+		g.LabelMessage.setCaption("Type your name")
+		return Ok(true)
+	}
+	g.Confirm.show() // a Dialog; its OnClose handler hears the answer
+	return Ok(true)
+}
+func main() {
+	// gui/handlers.cgr
+	
+	
+}

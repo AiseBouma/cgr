@@ -1,0 +1,6 @@
+
+func main() {
+	photos := w.openFilesWith(webview.FileDialog{title: "Add photos", dir: home, filters: []webview.FileFilter{
+		webview.FileFilter{name: "Images", patterns: []string{"*.png", "*.jpg", "*.jpeg"}}}})
+	
+}

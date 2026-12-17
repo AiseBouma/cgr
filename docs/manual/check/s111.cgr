@@ -1,0 +1,13 @@
+import "json"
+
+func main() {
+	w.bind("greet", func(args json.Value) Result<json.Value, string> {
+		name := args.at(0).stringOr("")
+		if name == "" {
+			return Err("please type a name")
+		}
+		return Ok(json.str("Hello, " + name))
+	})?
+	count := w.eval("document.querySelectorAll('li').length")?.intOr(0)
+	
+}

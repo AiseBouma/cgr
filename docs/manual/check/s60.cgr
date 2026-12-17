@@ -1,0 +1,7 @@
+type Expr enum {
+	Add(a, b Expr)                     // error: Expr.Add cannot contain Expr
+	Num(n int)
+}
+func main() {
+	
+}

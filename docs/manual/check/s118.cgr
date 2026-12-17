@@ -1,0 +1,9 @@
+
+func main() {
+	w := webview.openWith(webview.Options{title: "Notes", width: 900, height: 600, minWidth: 400, minHeight: 300})?
+	w.center()
+	w.setMaxSize(1600, 1200)
+	b := w.bounds()?                     // x, y, width, height (of the page area)
+	if w.state()? == "maximized" { w.restore() }
+	
+}

@@ -1,0 +1,6 @@
+
+func main() {
+	answer := w.ask(webview.MessageDialog{kind: "question", title: "Notes", message: "Save the changes?",
+		buttons: []string{"&Save", "Do&n't save", "Cancel"}, defaultButton: "&Save", cancelButton: "Cancel"})?
+	
+}

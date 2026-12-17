@@ -1,0 +1,17 @@
+import "heap"
+type Step struct {
+	dist int
+	node int
+}
+func closer(a, b Step) bool { return a.dist < b.dist }
+func main() {
+	
+	
+	q := heap.of(closer)                    // a Heap<Step>: T comes from the comparison
+	q.push(Step{dist: 0, node: start})
+	for !q.isEmpty() {
+		s := q.pop().or(Step{})
+		...
+	}
+	
+}

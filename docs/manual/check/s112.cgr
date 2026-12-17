@@ -1,0 +1,8 @@
+
+func main() {
+	w.playSound("sounds/ping.wav")?                      // a file: WAV, MP3, OGG, FLAC, M4A, ...
+	w.playSoundWith("sounds/rain.ogg", 0.4, true)?       // volume 0 to 1, loop until stopSounds
+	w.playSound("cgr://app/sounds/click.mp3")?           // or a URL the page can load
+	w.stopSounds()?
+	
+}

@@ -1,0 +1,10 @@
+
+func main() {
+	rows := csv.parse("name,age\nAnn,42\n\"Bo, Jr.\",7\n")?   // [[name age] [Ann 42] [Bo, Jr. 7]]
+	for _, r := range csv.records(text)? {          // maps, by the names in the first row
+		println(r["name"], r["age"])
+	}
+	semi := csv.parseWith(text, ';')?
+	out := csv.format(rows)                          // quotes the fields that need it
+	
+}

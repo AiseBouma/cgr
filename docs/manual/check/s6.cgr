@@ -1,0 +1,25 @@
+type Shape interface {
+	area() float
+}
+type Square struct { side float }
+func (s Square) area() float { return s.side * s.side }
+func largest<T>(xs []T) Option<T> {
+	if xs.len() == 0 {
+		return None
+	}
+	best := xs[0]
+	for _, x := range xs {
+		if best < x {
+			best = x
+		}
+	}
+	return Some(best)
+}
+func main() {
+	
+	
+	
+	var s Shape = Square{side: 2}
+	println(s.area(), largest([]int{3, 9, 2}).or(0))   // 4 9
+	
+}

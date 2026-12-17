@@ -1,0 +1,7 @@
+
+func main() {
+	w.print()?                          // what the window shows, with the printer dialog of the system
+	w.printHtml(html)?                  // a document the program made (an invoice, a report), with the dialog
+	webview.savePdf(html, "invoice.pdf")?   // a PDF file, without a dialog
+	
+}

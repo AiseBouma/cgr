@@ -1,0 +1,15 @@
+import "math"
+type Circle struct {
+	r float
+}
+func (c Circle) area() float {
+	return math.PI * c.r * c.r
+}
+func main() {
+	// shape: shapes and their areas.
+	
+	// Circle is a circle around the origin.
+	
+	// area returns the area of the circle.
+	
+}

@@ -1,0 +1,15 @@
+type Point struct {
+	x, y int
+}
+func (p Point) shift(dx int) {
+	p.x += dx                // a struct is a reference: this changes the caller's Point
+}
+func main() {
+	
+	
+	points := []Point{{x: 1, y: 2}, {x: 3}}
+	points.append(Point{y: 9})
+	points[0].shift(10)
+	println(points.len(), points[0].x)   // 3 11
+	
+}

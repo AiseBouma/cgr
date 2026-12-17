@@ -1,0 +1,6 @@
+
+func main() {
+	webview.setAssets(embed.dir("frontend"))    // index.html, style.css, app.js, images, ...
+	w.loadAsset("index.html")?
+	
+}

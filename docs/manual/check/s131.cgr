@@ -1,0 +1,9 @@
+func testDivide(t testing.T) {
+	t.panicsWith(func() { println(divide(1, 0)) }, "division by zero")
+	if msg := testing.catch(func() { println(divide(1, 0)) }) {
+		t.logf("the message: %s", msg)        // division by zero (line 2)
+	}
+}
+func main() {
+	
+}

@@ -1,0 +1,13 @@
+
+func main() {
+	w.setMenu([]webview.MenuItem{
+		webview.submenu("&File", []webview.MenuItem{
+			webview.item("&Open…", "Ctrl+O", func() { open(w) }),
+			webview.item("&Save", "Ctrl+S", func() { save(w) }),
+			webview.separator(),
+			webview.item("&Quit", "Ctrl+Q", func() { w.eval("cgr.window.close()") }),
+		}),
+	})?
+	w.shortcut("F5", func() { w.loadAsset("index.html") })?
+	
+}

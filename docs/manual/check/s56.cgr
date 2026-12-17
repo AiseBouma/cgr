@@ -1,0 +1,10 @@
+import "os"
+import "strings"
+
+func main() {
+	text := os.readFile(path).or("")          // the value, or "" for Err
+	if strings.atoi(s).isErr() { ... }           // isOk() and isErr()
+	n := strings.atoi(s).ok()                    // Option<int>: Some for Ok, None for Err
+	e := strings.atoi(s).err()                   // Option<string>: the error, None for Ok
+	
+}

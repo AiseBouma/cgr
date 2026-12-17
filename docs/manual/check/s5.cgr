@@ -1,0 +1,18 @@
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+}
+func area(s Shape) float {
+	switch s {                        // every variant, or a default: the compiler checks
+	case Circle(r):
+		return 3.0 * r * r
+	case Rect(w, h):
+		return w * h
+	}
+}
+func main() {
+	
+	
+	println(area(Shape.Rect(2.0, 3.0)), Shape.Circle(1.5))    // 6 Circle(1.5)
+	
+}

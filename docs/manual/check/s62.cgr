@@ -1,0 +1,8 @@
+import "json"
+
+func main() {
+	println(json.encode(Dir.North))              // "North"
+	println(json.encode(Shape.Rect(2.0, 3.0)))   // {"Rect":{"w":2,"h":3}}
+	s := json.decode<Shape>(`{"Circle":{"r":1.5}}`)?
+	
+}

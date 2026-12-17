@@ -1,0 +1,10 @@
+import "strings"
+
+func main() {
+	if n := strings.atoi(s) {
+		total += n
+	} else err {
+		println("not a number:", err)
+	}
+	
+}

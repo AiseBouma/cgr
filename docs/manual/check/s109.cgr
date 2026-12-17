@@ -1,0 +1,11 @@
+func main() {
+	w := webview.open("Notes", 800, 600) else err {
+		println("no window:", err)
+		return
+	}
+	w.loadFile("ui/index.html") else err {  // a local page; style.css and app.js next to it are loaded too
+		println(err)
+	}
+	println(w.pageTitle())                  // Ok(the <title> of the page)
+	w.wait()                                // until the user closes the window
+}

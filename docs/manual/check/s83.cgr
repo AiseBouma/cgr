@@ -1,0 +1,10 @@
+import "http"
+
+func main() {
+	c := http.newClient()
+	c.headers["authorization"] = "Bearer " + token   // sent with every request (not to another host)
+	c.post(base + "/login", "application/x-www-form-urlencoded", "user=ann&pw=secret")?
+	r := c.get(base + "/account")?                  // with the cookie of the login
+	println(r.url, c.cookie(base, "session"))
+	
+}

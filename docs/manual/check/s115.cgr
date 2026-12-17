@@ -1,0 +1,10 @@
+import "json"
+import "text"
+
+func main() {
+	w.on("changed", func(text json.Value) {          // in the page: cgr.emit("changed", textarea.value)
+		app.changed(text.stringOr(""))
+	})
+	w.emit("status", json.str("saved"))?              // in the page: cgr.on("status", msg => ...)
+	
+}

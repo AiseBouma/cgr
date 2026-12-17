@@ -1,0 +1,19 @@
+
+func main() {
+	a := bigint.of(9223372036854775807)
+	b := a * a + 1
+	println(b)                                     // 85070591730234615847396907784232501250
+	
+	f := bigint.of(1)
+	for i := 2; i <= 30; i++ {
+		f *= i                                     // an int on one side becomes bigint.of(i)
+	}
+	println(f, f % 1000 == 0, -f < 0)
+	
+	x := bigint.parse("123456789012345678901234567890")?
+	println(x / 7, x.mod(bigint.of(7)), bigint.of(2).pow(256))
+	if small := (x % 1000).toInt() {
+		println(small)                              // an int again, when it fits
+	}
+	
+}

@@ -1,0 +1,12 @@
+type Countdown struct { n int }
+func (c Countdown) next() Option<int> {
+	if c.n == 0 { return None }
+	c.n -= 1
+	return Some(c.n + 1)
+}
+func main() {
+	
+	for x := range (Countdown{n: 3}) { print(x, " ") }     // 3 2 1
+	for i, x := range tree { ... }                       // i counts from 0
+	
+}

@@ -1,0 +1,13 @@
+import "strings"
+
+func main() {
+	logging.info("listening on port " + strings.itoa(port))     // 2026-11-23 17:40:01.123 INFO  listening on port 8080
+	logging.debug("only shown at level debug")
+	logging.setLevel("debug")?            // or CGR_LOG=debug in the environment
+	logging.toFile("server.log")?         // appended; toStderr() goes back
+	if e := result.err() {
+		logging.error(e)
+	}
+	logging.fatal("cannot go on")         // logs and stops the program with exit code 1
+	
+}

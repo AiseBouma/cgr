@@ -1,0 +1,11 @@
+
+func main() {
+	switch x := shape.(type) {
+	case Circle:
+		println("radius", x.r)        // x is a Circle here
+	case Square, Rectangle:
+		println(x.area())             // several types: x stays a Shape
+	default:
+	}
+	
+}

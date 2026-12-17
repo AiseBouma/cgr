@@ -1,0 +1,9 @@
+
+func main() {
+	w.eval("""
+		var ctx = window.__ctx || (window.__ctx = new AudioContext());
+		var o = ctx.createOscillator(); o.frequency.value = 880;
+		o.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.2); true
+		""")?
+	
+}

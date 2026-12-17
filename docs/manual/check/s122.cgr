@@ -1,0 +1,8 @@
+
+func main() {
+	if !webview.singleInstance("org.example.notes")? {
+		return                       // the first instance got our arguments
+	}
+	w.onSecondInstance(func(args []string, dir string) { w.show() })
+	
+}

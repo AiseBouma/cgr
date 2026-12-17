@@ -1,0 +1,11 @@
+type Server struct {
+	host    string // the name or address
+	port    int
+	backups []Server
+}
+func area(w, h int) int  { return w * h }
+func double(x int) int   { return x * 2 }
+func main() {
+	
+	
+}

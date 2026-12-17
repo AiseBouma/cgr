@@ -1,0 +1,11 @@
+
+func main() {
+	w.setTray(webview.Tray{icon: embed.file("icon.png"), tooltip: "Notes", menu: []webview.MenuItem{
+		webview.item("&Show", "", func() { w.show() }),
+		webview.separator(),
+		webview.item("&Quit", "", func() { w.close() }),
+	}})?
+	w.onTrayClick(func() { w.show() })
+	webview.notify("Notes", "The note was saved")?
+	
+}

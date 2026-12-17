@@ -1,0 +1,12 @@
+
+func main() {
+	sum := 0
+	for _, c := range "9183" {
+		sum += c.digit()                // 21
+	}
+	n := 0
+	for _, c := range "ff" {
+		n = n * 16 + c.digit()          // 255
+	}
+	
+}

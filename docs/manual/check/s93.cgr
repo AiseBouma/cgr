@@ -1,0 +1,13 @@
+import "os"
+
+func main() {
+	o := os.exec("git", []string{"status", "--short"})?
+	if !o.ok() {
+		println("git failed with", o.code, o.stderr)
+	}
+	o = os.shell("ls *.cgr | wc -l")?                       // with sh -c (cmd /c on Windows)
+	o = os.Command{name: "sort", args: []string{"-r"}, input: "b\na\nc\n", dir: "/tmp",
+		env: map<string, string>{"LC_ALL": "C"}}.output()?
+	print(o.stdout)
+	
+}

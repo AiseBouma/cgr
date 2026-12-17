@@ -1,0 +1,9 @@
+
+func main() {
+	cur := list                           // an Option<Node>
+	for n := cur {
+		println(n.value)
+		cur = n.next
+	}
+	
+}

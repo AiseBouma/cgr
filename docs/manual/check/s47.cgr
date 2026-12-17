@@ -1,0 +1,27 @@
+import "strings"
+func find(names []string, who string) Option<int> {
+	for i, n := range names {
+		if n == who {
+			return Some(i)
+		}
+	}
+	return None
+}
+func parseAge(s string) Result<int, string> {
+	n := strings.atoi(s)?
+	if n < 0 || n > 150 {
+		return Err("not a plausible age: " + s)
+	}
+	return Ok(n)
+}
+func main() {
+	
+	
+	switch parseAge(input) {
+	case Ok(age):
+		println("age", age)
+	case Err(e):
+		println("error:", e)
+	}
+	
+}

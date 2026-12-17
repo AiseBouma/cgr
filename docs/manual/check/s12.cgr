@@ -1,0 +1,11 @@
+
+func main() {
+	var count int                 // with a type: the default value
+	var name string = "Ann"       // with a type and a value
+	total := 0                    // short form: the type comes from the value (int)
+	ratio := 0.5                  // float
+	var buf []byte(4096)          // an empty array with room for 4096 elements (a hint)
+	var lo, hi int                // several of one type
+	x, y := 1, 2                  // several at once
+	
+}

@@ -1,0 +1,7 @@
+
+func main() {
+	for i, j := 0, xs.len() - 1; i < j; i, j = i + 1, j - 1 {
+		xs[i], xs[j] = xs[j], xs[i]          // reverse in place
+	}
+	
+}

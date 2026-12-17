@@ -1,0 +1,6 @@
+func half<T: Number>(x T) T {
+	return x % 2        // error: operator % cannot be applied to float (in half<float>: T: Number allows float)
+}
+func main() {
+	
+}

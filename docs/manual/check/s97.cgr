@@ -1,0 +1,11 @@
+import "strings"
+
+func main() {
+	re := regexp.compile(`(\d+)-(\d+) (\w): (\w+)`)?
+	g := re.groups("1-3 a: abcde")                   // Some(["1-3 a: abcde" "1" "3" "a" "abcde"])
+	nums := regexp.mustCompile(`\d+`).findAll(text)  // every match, left to right
+	date := regexp.mustCompile(`(?P<year>\d{4})-(?P<month>\d\d)`)
+	println(date.replace("2026-11", "${month}/${year}"), date.named("on 2026-11"))
+	title := regexp.mustCompile(`\b\w`).replaceFunc(s, func(m string) string { return strings.upper(m) })
+	
+}

@@ -1,0 +1,10 @@
+
+func main() {
+	stack := []Point{start}
+	for p := stack.pop() {
+		for _, n := range neighbours(p) {
+			stack.append(n)
+		}
+	}
+	
+}

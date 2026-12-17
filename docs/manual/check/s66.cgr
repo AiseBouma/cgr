@@ -1,0 +1,23 @@
+func largest<T: Ordered>(xs []T) Option<T> { ... }
+func describe<T: int | string | bool>(x T) string { ... }
+func report<S: Shape>(shapes []S) { ... }
+type Real interface {
+	int | float
+}
+func mean<T: Real>(xs []T) float {
+	return float(sum(xs)) / float(xs.len())
+}
+type Counter<K: Key> struct {
+	counts map<K, int>
+}
+func main() {
+	// a built-in constraint
+	// a union of types
+	// an interface: S has the methods of Shape
+	
+	// a named constraint: a list of types
+	
+	
+	// a generic struct; its methods write Counter<K>
+	
+}

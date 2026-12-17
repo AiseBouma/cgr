@@ -1,0 +1,7 @@
+
+func main() {
+	logo := embed.file("logo.png")          // []byte
+	help := embed.text("help.txt")          // string (the file must be UTF-8)
+	site := embed.dir("frontend")           // map<string, []byte>: "index.html", "css/app.css", ...
+	
+}

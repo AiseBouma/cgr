@@ -1,0 +1,9 @@
+
+func main() {
+	u := url.parse("https://example.com:8443/search?q=cgr+lang&page=2#top")?
+	println(u.scheme, u.host, u.port, u.path)       // https example.com 8443 /search
+	println(u.param("q"), u.values("page"))         // Some(cgr lang) [2]
+	println(u)                                      // the URL again (toString)
+	q := url.encodeQuery(map<string, string>{"q": "a b", "n": "1"})   // "n=1&q=a+b"
+	
+}

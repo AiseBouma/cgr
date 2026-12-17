@@ -1,0 +1,8 @@
+
+func main() {
+	MONTHS[0] = "x"            // compile error: 'MONTHS' is a constant and cannot change
+	PRICES.delete("apple")     // compile error
+	mine := []string{}
+	mine.append(MONTHS)        // fine: a copy of your own
+	
+}

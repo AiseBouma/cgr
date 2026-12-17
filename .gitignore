@@ -1,0 +1,13 @@
+# Build results (the C file cgrc writes next to a program is not ignored: some .c files belong to the project)
+*.exe
+*.o
+*.vsix
+node_modules/
+dist/
+build/
+/bin/
+# the manual: the PDFs that docs/manual/build.py makes
+docs/manual/*.pdf
+docs/manual/build.log
+# the Windows test kit
+results.txt

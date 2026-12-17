@@ -1,0 +1,10 @@
+const MAX = 100           // a constant; names of constants are written in capitals
+func area(w, h float) float {
+	return w * h
+}
+func main() {
+	var count int             // 0: every variable has a value right away
+	name := "Ann"             // the type (string) comes from the value
+	
+	
+}

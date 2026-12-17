@@ -1,0 +1,11 @@
+
+func main() {
+	done := run handle(req)
+	switch <-done {
+	case Ok(_):
+		served += 1
+	case Err(e):
+		println("request failed:", e)        // the server goes on
+	}
+	
+}

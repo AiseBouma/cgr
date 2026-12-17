@@ -1,0 +1,12 @@
+import "net"
+import "strings"
+func handle(c net.Conn) {
+	defer c.close()                       // also after a panic
+	n := strings.atoi(c.readLine().or("")) else {
+		panic("not a number")             // [coroutine 7 stops]; the server goes on
+	}
+	c.writeLine(strings.itoa(100 / n))
+}
+func main() {
+	
+}

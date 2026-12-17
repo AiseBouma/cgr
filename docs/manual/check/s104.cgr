@@ -1,0 +1,8 @@
+import "json"
+
+func main() {
+	t := template.parse("Dear {{.name}},\n{{range .orders}}- {{.item}}: {{.price}}\n{{else}}no orders\n{{end}}")?
+	s := t.render(json.toValue(customer))?
+	println(template.render("{{.a | upper}}", json.parse("{\"a\": \"x\"}")?)?)    // in one go
+	
+}

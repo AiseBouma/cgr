@@ -1,0 +1,17 @@
+const USAGE = """
+func testCount(t testing.T) {
+	input := """
+		..#..
+		.###.
+		"""
+	if n := count(input, '#'); n != 4 {
+		t.errorf("got %d", n)
+	}
+}
+func main() {
+		usage: grid [-v] file
+		  -v   show every step
+		"""
+	
+	
+}

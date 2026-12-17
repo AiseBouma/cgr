@@ -1,0 +1,18 @@
+import "net"
+func handle(c net.Conn) {
+	defer c.close()
+	for line := c.readLine() {      // until the client closes the connection
+		c.writeLine("echo: " + line)
+	}
+}
+func serve() Result<bool, string> {
+	l := net.listen(":7000")?
+	for {
+		c := l.accept()?
+		run handle(c)
+	}
+}
+func main() {
+	
+	
+}

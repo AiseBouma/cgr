@@ -1,0 +1,21 @@
+import "math"
+type Shape interface {
+	area() float
+	name() string
+}
+type Circle struct { r float }
+func (c Circle) area() float  { return math.PI * c.r * c.r }
+func (c Circle) name() string { return "circle" }
+type Rect struct { w, h float }
+func (r Rect) area() float  { return r.w * r.h }
+func (r Rect) name() string { return "rectangle" }
+func main() {
+	
+	
+	
+	shapes := []Shape{Circle{r: 1}, Rect{w: 2, h: 3}}
+	for _, s := range shapes {
+		println(s.name(), s.area())         // the method of the actual type
+	}
+	
+}

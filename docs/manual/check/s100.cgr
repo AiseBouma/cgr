@@ -1,0 +1,9 @@
+import "strings"
+
+func main() {
+	s := "Hello" + ", " + name                       // "Hello, ann"
+	s += '!'                                         // "Hello, ann!"
+	line := "total: " + strings.itoa(n)              // "total: 42"
+	csv := strings.join([]string{"a", "b", "c"}, ",") // "a,b,c"
+	
+}

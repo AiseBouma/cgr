@@ -1,0 +1,7 @@
+func (p Point) scale(f int) int {
+	y := p.x * f            // ● a breakpoint here: p = Point{x: 3, name: "ann"}, f = 2
+	return y
+}
+func main() {
+	
+}

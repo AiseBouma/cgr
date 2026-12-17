@@ -1,0 +1,5 @@
+func byAge(a, b Person) bool { return a.age < b.age }
+func main() {
+	people.sort(byAge, true)          // stable: equal ages keep their order
+	
+}

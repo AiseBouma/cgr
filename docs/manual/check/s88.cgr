@@ -1,0 +1,18 @@
+import "json"
+
+func main() {
+	switch json.parse(input) {
+	case Ok(v):
+		port := v.get("server").get("port").intOr(8080)   // a missing field gives the default
+		for _, u := range v.get("users").items() {
+			println(u.get("name").stringOr("?"))
+		}
+	case Err(e):
+		println(e)        // invalid JSON at line 3, column 7: expected ':', found '2'
+	}
+	
+	doc := json.object().set("name", json.str("Ann")).set("age", json.integer(31))
+	doc.set("tags", json.array().add(json.str("a")).add(json.str("b")))
+	println(doc.encode())  // {"name":"Ann","age":31,"tags":["a","b"]}
+	
+}

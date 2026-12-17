@@ -1,0 +1,23 @@
+import "math"
+func divmod(a, b int) (int, int) {
+	return a / b, a % b                // the same as return (a / b, a % b)
+}
+func minmax(xs []int) (int, int) {
+	lo, hi := xs[0], xs[0]
+	for _, x := range xs {
+		lo = math.min(lo, x)
+		hi = math.max(hi, x)
+	}
+	return lo, hi
+}
+func main() {
+	
+	
+	q, r := divmod(17, 5)                  // 3 2: one new variable per element
+	_, hi := minmax([]int{3, 1, 4})        // _ skips an element
+	var x, y int
+	x, y = divmod(9, 4)                    // into existing variables
+	t := minmax([]int{3, 1, 4})            // or keep the tuple
+	println(t, t.0, t.1)                   // (1, 4) 1 4
+	
+}

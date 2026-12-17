@@ -1,0 +1,20 @@
+type Tree<T> enum {
+	Leaf
+	Node(left Tree<T>, value T, right Tree<T>)
+}
+func insert<T: Ordered>(t Tree<T>, x T) Tree<T> {
+	switch t {
+	case Leaf:
+		return Tree.Node(Tree.Leaf, x, Tree.Leaf)        // the type arguments come from the result type
+	case Node(l, v, r):
+		if x < v { return Tree.Node(insert(l, x), v, r) }
+		return Tree.Node(l, v, insert(r, x))
+	}
+}
+func main() {
+	
+	
+	var t Tree<int> = Tree.Leaf
+	e := Tree<string>.Node(Tree.Leaf, "x", Tree.Leaf)      // explicit type arguments
+	
+}

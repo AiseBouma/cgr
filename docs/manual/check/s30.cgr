@@ -1,0 +1,17 @@
+func counter() func() int {
+	n := 0
+	return func() int {
+		n++
+		return n
+	}
+}
+func main() {
+	println(apply([]int{1, 2, 3}, func(x int) int { return x * x }))   // [1 4 9]
+	people.sort(func(a, b Person) bool { return a.age < b.age })
+	
+	
+	c := counter()
+	c()
+	println(c(), counter()())                             // 2 1: every counter() has its own n
+	
+}

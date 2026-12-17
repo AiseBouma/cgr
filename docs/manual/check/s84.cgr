@@ -1,0 +1,13 @@
+import "http"
+
+func main() {
+	s := http.stream("GET", url + "/events", map<string, string>{}, "", 30000)?
+	defer s.close()
+	for line := s.readLine() {
+		println(line)
+	}
+	if e := s.error() {
+		println("broken off: " + e)
+	}
+	
+}

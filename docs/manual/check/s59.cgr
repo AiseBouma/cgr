@@ -1,0 +1,25 @@
+type Expr enum {
+	Num(n int)
+	Add(a, b Expr)
+	Mul(a, b Expr)
+	Neg(x Expr)
+}
+func eval(e Expr) int {
+	switch e {
+	case Num(n):
+		return n
+	case Add(a, b):
+		return eval(a) + eval(b)
+	case Mul(a, b):
+		return eval(a) * eval(b)
+	case Neg(x):
+		return 0 - eval(x)
+	}
+}
+func main() {
+	
+	
+	e := Expr.Add(Expr.Num(2), Expr.Mul(Expr.Num(3), Expr.Neg(Expr.Num(4))))
+	println(eval(e), e)                  // -10 Add(Num(2), Mul(Num(3), Neg(Num(4))))
+	
+}

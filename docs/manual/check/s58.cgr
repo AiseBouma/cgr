@@ -1,0 +1,24 @@
+type Dir enum {
+	North
+	East
+	South
+	West
+}
+func turnRight(d Dir) Dir {
+	switch d {
+	case North:
+		return Dir.East
+	case East:
+		return Dir.South
+	case South:
+		return Dir.West
+	case West:
+		return Dir.North
+	}
+}
+func main() {
+	
+	
+	if d == Dir.North { ... }            // == and != compare the variant
+	
+}

@@ -1,0 +1,7 @@
+<!DOCTYPE html><html><head><link rel="stylesheet" href="gui.css"><style>body{margin:0;background:#fff}</style></head><body><div id="app"></div><script type="module">
+const kind = new URLSearchParams(location.search).get('k');
+const listeners = {};
+window.cgr = { on: (n, f) => (listeners[n] = listeners[n] || []).push(f), off() {}, emit() {} };
+window.fire = (n, d) => (listeners[n] || []).forEach((f) => f(d));
+import('./' + kind + '.mjs').then((m) => { m.mount('#app'); window.ready = true; });
+</script></body></html>

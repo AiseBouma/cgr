@@ -1,0 +1,19 @@
+import "strings"
+func double(x int) int { return x * 2 }
+func apply(xs []int, f func(int) int) []int {
+	var out []int
+	for _, x := range xs {
+		out.append(f(x))
+	}
+	return out
+}
+func main() {
+	
+	
+	var f func(int) int = double
+	println(f(21), apply([]int{1, 2, 3}, double))         // 42 [2 4 6]
+	ops := map<string, func(int, int) int>{"+": plus, "*": times}
+	println(ops["*"](6, 7))
+	upper := strings.upper                                // from the standard library
+	
+}

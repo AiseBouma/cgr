@@ -1,0 +1,11 @@
+import "json"
+
+func main() {
+	w.setAssetHandler(func(r webview.AssetRequest) webview.AssetResponse {
+		if r.path == "/api/notes" {
+			return webview.AssetResponse{mimeType: "application/json", body: []byte(json.encode(notes))}
+		}
+		return webview.AssetResponse{status: 404, body: []byte("not found")}
+	})
+	
+}

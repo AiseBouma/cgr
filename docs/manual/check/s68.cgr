@@ -1,0 +1,7 @@
+import "geometry/shape"         // geometry/shape.cgr
+import m "math"                 // an alias of your own (also for the standard library)
+func main() {
+	c := shape.Circle{r: 2}     // a type from a module
+	println(c.area())           // its methods come with it
+	println(shape.square(3).area(), m.sqrt(2.0))
+}

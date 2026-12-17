@@ -1,0 +1,14 @@
+import "os"
+
+func main() {
+	p := os.Command{name: "cgrc", args: []string{"app", "dev"}, dir: project}.start()?
+	run func() {
+		for line := range p {                // a Process is an iterator: its lines until the end
+			println("|", line)
+		}
+		println("exit code", p.wait())
+	}()
+	...
+	p.kill()?                                 // the program and everything it started
+	
+}

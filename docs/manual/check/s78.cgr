@@ -1,0 +1,18 @@
+
+func main() {
+	g := grid.parse(input)                         // a Grid<char>, one row per line
+	start := g.find('S').or(grid.pt(0, 0))
+	dist := grid.new(g.width(), g.height(), -1)   // a Grid<int> of the same size
+	dist.set(start, 0)
+	queue := []grid.Point{start}
+	for i := 0; i < queue.len(); i++ {             // breadth-first search
+		p := queue[i]
+		for _, n := range g.neighbors4(p) {         // only the neighbours on the grid
+			if g.get(n) != '#' && dist.get(n) < 0 {
+				dist.set(n, dist.get(p) + 1)
+				queue.append(n)
+			}
+		}
+	}
+	
+}

@@ -1,0 +1,17 @@
+
+func main() {
+	switch x := s.(type) {
+	case Circle:
+		println("radius", x.r)          // x is a Circle
+	case Rect:
+		println("width", x.w)
+	default:
+	}
+	
+	switch s.(Circle) {                 // x.(T) gives an Option<T>: never a panic
+	case Some(c):
+		println(c.r)
+	case None:
+	}
+	
+}

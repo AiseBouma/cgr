@@ -1,0 +1,14 @@
+import "os"
+func main() {
+	flags := flag.parse(os.args()[1..], []flag.Flag{
+		flag.integer("port", 8080, "the port to listen on"),
+		flag.str("root", ".", "the folder to serve"),
+		flag.boolean("v", false, "verbose output"),
+	}) else usage {
+		println(usage)              // an unknown option, a bad value, or -h
+		os.exit(2)
+		return
+	}
+	port := flags.integer("port")
+	files := flags.args()           // the arguments after the options
+}

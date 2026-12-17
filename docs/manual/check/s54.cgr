@@ -1,0 +1,9 @@
+import "json"
+import "os"
+func loadConfig(path string) Result<Config, string> {
+	text := os.readFile(path)?
+	return json.decode<Config>(text)
+}
+func main() {
+	
+}

@@ -1,0 +1,8 @@
+
+func main() {
+	var fs []func() int
+	for i := 0; i < 3; i++ {
+		fs.append(func() int { return i })
+	}
+	
+}

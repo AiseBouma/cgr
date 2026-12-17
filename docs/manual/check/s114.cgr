@@ -1,0 +1,20 @@
+type Note struct {
+	id    int
+	title string
+	tags  []string
+}
+type App struct {
+	notes []Note
+}
+func (a App) add(title string, tags []string) Note { ... }
+func (a App) find(id int) Result<Note, string> { ... }
+func main() {
+	
+	
+	// add stores a note and gives it back with its number.
+	
+	// find gives the note with this id.
+	
+	w.bindAll(app)?                 // in the page: App.add(...), App.find(...)
+	
+}

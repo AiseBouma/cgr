@@ -1,0 +1,33 @@
+import "codegen/design"
+import "codegen/generate"
+
+func main() {
+	all := json.parse(os.readFile("/tmp/ref/designs.json").or("")) else err {
+		println(err)
+		return
+	}
+	for _, kind := range all.keys() {
+		d := design.parse(all.get(kind).encode()) else err {
+			println(kind, err)
+			continue
+		}
+		o := generate.generate(d) else err {
+			println(kind, err)
+			continue
+		}
+		os.writeFile("/tmp/ref/gui/" + kind + ".mjs", strings.replace(o.js, "import './gui.css';", "")) else {
+		}
+		os.writeFile("/tmp/ref/gui/gui.css", o.css) else {
+		}
+	}
+	d := design.parse(os.readFile("/tmp/ref/all.json").or("")) else err {
+		println(err)
+		return
+	}
+	o := generate.generate(d) else err {
+		println(err)
+		return
+	}
+	os.writeFile("/tmp/ref/gui.cgr", o.gui) else {
+	}
+}

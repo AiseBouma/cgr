@@ -1,0 +1,37 @@
+type Stack<T> struct {
+	items []T
+}
+func (s Stack<T>) push(x T) {
+	s.items.append(x)
+}
+func (s Stack<T>) pop() Option<T> {
+	n := s.items.len()
+	if n == 0 {
+		return None
+	}
+	x := s.items[n - 1]
+	s.items = s.items[..n - 1]
+	return Some(x)
+}
+type Pair<A, B> struct {
+	first  A
+	second B
+}
+func max<T>(a, b T) T {
+	if a < b {
+		return b
+	}
+	return a
+}
+func main() {
+	
+	
+	
+	
+	
+	s := Stack<string>{}
+	s.push("a")
+	p := Pair<int, string>{first: 1, second: "one"}
+	println(max(3, 7), max("x", "b"), max(1, 2.5))      // 7 x 2.5
+	
+}

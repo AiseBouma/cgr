@@ -1,0 +1,12 @@
+
+func main() {
+	file := w.openFile("Open a note", []string{"*.txt", "*.md"}) else {   // Option<string>
+		return
+	}
+	target := w.saveFile("Save as", "note.txt")     // asks before replacing an existing file
+	dir := w.chooseFolder("Export to")
+	w.message("Saved", "The note is saved.")
+	w.warning("Careful", "The file is read-only.")
+	if w.confirm("Quit", "Quit without saving?") { ... }
+	
+}

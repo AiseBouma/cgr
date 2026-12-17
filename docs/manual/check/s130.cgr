@@ -1,0 +1,17 @@
+func testArea(t testing.T) {
+	if got := area(2, 3); got != 6 {
+		t.errorf("area(2, 3) = %d, want 6", got)
+	}
+}
+func testScale(t testing.T) {
+	s := scaled(-1) else {
+		t.fatal("scaled(-1) gave nothing")
+		return                        // the compiler wants the else block to leave
+	}
+	t.logf("scaled: %v", s)
+}
+func main() {
+	// shapes_test.cgr, next to shapes.cgr
+	
+	
+}

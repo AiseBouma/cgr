@@ -1,0 +1,18 @@
+import "math"
+const MAX_SIZE = 100
+const GREETING string = "hello"
+const (
+	READ = 1 << iota          // 1: iota is the number of the line in the block
+	WRITE                     // 2: a line without a value repeats the previous expression
+	EXECUTE                   // 4
+)
+const MONTHS = []string{"jan", "feb", "mar"}
+const PRICES = map<string, int>{"apple": 2, "pear": 3}
+const ORIGIN = Point{x: 0, y: 0}
+const SQUARES = squares(100)
+const ROOT2 = math.sqrt(2.0)
+func main() {
+	
+	// structs, arrays, maps and results of functions: computed once at start-up, then frozen
+	
+}

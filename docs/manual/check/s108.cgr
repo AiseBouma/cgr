@@ -1,0 +1,8 @@
+
+func main() {
+	w := watch.paths([]string{"src", "assets"}, 200)     // look every 200 ms
+	for ev := w.next() {
+		println(ev.kind, ev.path)                         // created, changed or removed
+	}
+	
+}

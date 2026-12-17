@@ -1,0 +1,11 @@
+import "strings"
+import "text"
+import "time"
+
+func main() {
+	println(text.language(), text.languages())           // en [en nl]
+	text.setLanguage("nl")
+	println(time.now().format("EEEE d MMMM"))             // donderdag 19 november
+	println(text.fill("{n} files found", map<string, string>{"n": strings.itoa(n)}))
+	
+}

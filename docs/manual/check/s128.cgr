@@ -1,0 +1,17 @@
+import "json"
+import "os"
+
+func main() {
+	archive := zip.write([]zip.File{
+		zip.File{name: "readme.txt", data: []byte("hello")},
+		zip.File{name: "data/points.json", data: []byte(json.encode(points))},
+	})
+	os.writeBytes("out.zip", archive)?
+	
+	files := zip.read(os.readBytes("out.zip")?)?
+	f := zip.find(files, "readme.txt") else {
+		return Err("no readme")
+	}
+	println(f.name, string(f.data), f.modified)
+	
+}

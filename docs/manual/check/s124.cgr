@@ -1,0 +1,8 @@
+
+func main() {
+	// <li data-cgr-menu="note:12">Shopping</li>
+	w.onContextMenu(func(target string) []webview.MenuItem {
+		return []webview.MenuItem{webview.item("&Delete", "", func() { remove(target) })}
+	})
+	
+}

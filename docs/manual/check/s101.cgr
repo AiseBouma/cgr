@@ -1,0 +1,12 @@
+import "strings"
+
+func main() {
+	parts := strings.split("a,b,,c", ",")          // ["a" "b" "" "c"]
+	println(strings.join(parts, "-"), strings.upper("ok"), strings.trim("  x  "))
+	println(strings.index("hello", "ll"), strings.replace("a.b.c", ".", "/"))
+	for _, line := range strings.lines(input) {    // "\n" or "\r\n", without an empty last line
+		nums := strings.ints(line)                 // "x=2, y=-18" gives [2 -18]
+		words := strings.fields(line)              // split at runs of white space
+	}
+	
+}

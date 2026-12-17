@@ -1,0 +1,9 @@
+import "os"
+
+func main() {
+	os.writeFile(path, data) else err {
+		println("cannot save:", err)
+		return
+	}
+	
+}

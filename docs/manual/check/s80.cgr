@@ -1,0 +1,11 @@
+import "hash"
+import "os"
+
+func main() {
+	println(hash.sha256("abc"))        // ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+	data := os.readBytes("photo.jpg")?
+	println(hash.hex(hash.sha256Bytes(data)))
+	sig := hash.hmacSha256(key, message)
+	ok := hash.equal(sig, received)    // constant-time comparison
+	
+}

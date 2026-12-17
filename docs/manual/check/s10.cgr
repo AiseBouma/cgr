@@ -1,0 +1,10 @@
+
+func main() {
+	a := Point{x: 1}
+	b := a              // the same object
+	b.x = 5
+	println(a.x)        // 5
+	c := Point{x: 5}
+	println(a == b, a == c)   // true false: identity, not content
+	
+}

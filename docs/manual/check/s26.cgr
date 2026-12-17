@@ -1,0 +1,17 @@
+func add(a, b int) int {
+	return a + b
+}
+func greet(name string) {          // no result
+func divide(a, b float) Result<float, string> {
+	if b == 0 {
+		return Err("division by zero")
+	}
+	return Ok(a / b)
+}
+func main() {
+	
+		println("hello", name)
+	}
+	
+	
+}

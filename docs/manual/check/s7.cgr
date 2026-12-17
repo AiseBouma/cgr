@@ -1,0 +1,15 @@
+func produce(n int, out chan int) {
+	for i := 1; i <= n; i++ {
+		out <- i * i
+	}
+	out.close()
+}
+func main() {
+	
+	c := make(chan int)
+	run produce(5, c)                  // a coroutine
+	for v := range c {
+		print(v, " ")                  // 1 4 9 16 25
+	}
+	
+}

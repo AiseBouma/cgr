@@ -1,0 +1,20 @@
+import "strings"
+func port(cfg Config) Result<int, string> {
+	text := cfg.values.get("port") else {
+		return Err("no port configured")
+	}
+	n := strings.atoi(text) else err {
+		return Err("port: " + err)
+	}
+	return Ok(n)
+}
+func main() {
+	
+	for _, w := range strings.fields(text) {
+		n := strings.atoi(w) else {
+			continue                      // skip words that are not numbers
+		}
+		total += n
+	}
+	
+}

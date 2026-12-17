@@ -1,0 +1,14 @@
+type Person struct {
+	name    string
+	age     int
+	friends []Person
+	email   Option<string>
+}
+func main() {
+	
+	p := Person{name: "Ann", age: 31}       // fields that are left out get their default value
+	p.age++
+	q := Person{}                           // all fields at their default value
+	var r Person                            // the same
+	
+}

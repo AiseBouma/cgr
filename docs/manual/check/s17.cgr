@@ -1,0 +1,14 @@
+
+func main() {
+	if x > 0 {
+		println("positive")
+	} else if x < 0 {
+		println("negative")
+	} else {
+		println("zero")
+	}
+	
+	if v := ages.get(name); v.isSome() { ... }    // with an initial statement
+	if age := ages.get(name) { ... }               // with the value of an Option or Result (see Short forms)
+	
+}
