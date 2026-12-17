@@ -68,6 +68,8 @@ type checker struct {
 	errIn   string     // ... and the method the program calls there
 	library bool       // CheckLibrary: the last module needs no main
 	info    *Info      // CheckInfo: what the names are, for an editor (see info.go); nil otherwise
+	// trace: BodyDump writes the type of every expression here, as it is checked (see selfhost.go); nil otherwise.
+	trace *strings.Builder
 }
 
 // charMethods: the methods of a char and their result types.
@@ -98,6 +100,9 @@ func (c *checker) try(f func()) (ok bool) {
 					e = &diag.Error{Pos: pos, Msg: e.Msg + c.errCtx}
 				}
 				c.errs.Add(e)
+				if c.trace != nil {
+					c.traceError(e)
+				}
 			case silent:
 			default:
 				if len(c.errs.Errs) > 0 {
@@ -956,6 +961,10 @@ func (c *checker) funcBody(fn *ast.FuncDecl) {
 	nvar := c.nvar
 	c.nvar = 0
 	defer func() { c.nvar = nvar }()
+	if c.trace != nil {
+		c.traceBegin("func", fn.Display(), fn.Pos)
+		defer c.traceEnd()
+	}
 	c.fn = fn
 	c.scopes = nil
 	c.push()
@@ -1653,6 +1662,9 @@ func (c *checker) expr(e ast.Expr) *types.Type {
 	c.hint = nil // only the outermost expression gets the hint
 	t := c.expr0(e, hint)
 	e.SetType(t)
+	if c.trace != nil {
+		c.traceExpr(e, t)
+	}
 	return t
 }
 

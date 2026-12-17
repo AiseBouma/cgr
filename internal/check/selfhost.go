@@ -61,6 +61,99 @@ func DeclDump(mods []*ast.Module) string {
 	return b.String()
 }
 
+// BodyDump checks a program as Check does, up to and including the bodies of the functions of its modules (not the
+// instances of generics or the modules the checker makes), and gives a trace of that: per function and constant (begin
+// ... end, nested where a constant is evaluated while another is checked) the position, kind and type of every
+// expression in the order the checker checks them, and the errors where they are found. It is a test aid for the port
+// of the checker to cgr (selfhost/gobody and selfhost/bodydump.cgr print the same trace); the compiler does not use it.
+func BodyDump(mods []*ast.Module) string {
+	types.Reset()
+	var b strings.Builder
+	c := &checker{methods: map[*types.StructInfo]map[string]*ast.FuncDecl{}, std: map[string]*ast.Module{},
+		inst: &instances{byTypes: map[[2]*types.Type]*types.StructInfo{}, nextID: len(mods), all: mods}, errs: &diag.List{}}
+	c.inst.mainMod = mods[len(mods)-1]
+	func() {
+		var err error
+		defer func() {
+			if r := recover(); r != nil {
+				switch r.(type) {
+				case cascade, silent:
+				default:
+					panic(r)
+				}
+			}
+		}()
+		defer diag.RecoverList(c.errs, &err)
+		for _, m := range mods {
+			if m.Std {
+				c.std[m.Name] = m
+			}
+		}
+		ncell := 0
+		for _, m := range mods {
+			for _, fn := range m.File.Funcs {
+				boxCaptured(fn, &ncell)
+			}
+		}
+		for _, m := range mods {
+			c.enter(m)
+			c.try(func() { c.declareNames(m.File) })
+		}
+		if len(c.errs.Errs) > 0 {
+			return
+		}
+		for _, m := range mods {
+			c.enter(m)
+			c.try(func() { c.declare(m.File) })
+		}
+		if len(c.errs.Errs) > 0 {
+			return
+		}
+		c.trace = &b
+		c.initText(mods[len(mods)-1])
+		for _, m := range mods {
+			for _, d := range m.File.Consts {
+				c.try(func() { c.topConst(m, d) })
+			}
+		}
+		for _, m := range mods {
+			c.enter(m)
+			for _, fn := range m.File.Funcs[:len(m.File.Funcs):len(m.File.Funcs)] {
+				if !fn.Extern && fn.TypeArgs == nil && fn.Const == nil {
+					c.enter(m)
+					c.try(func() { c.funcBody(fn) })
+				}
+			}
+		}
+	}()
+	if b.Len() == 0 { // an error in a declaring phase
+		for _, e := range c.errs.Errs {
+			fmt.Fprintf(&b, "error: %s\n", e)
+		}
+	}
+	if c.errs.TooMany {
+		b.WriteString("error: too many errors\n")
+	}
+	return b.String()
+}
+
+func (c *checker) traceBegin(what, name string, pos diag.Pos) {
+	fmt.Fprintf(c.trace, "begin %s %s %s\n", what, name, pos)
+}
+
+func (c *checker) traceEnd() { c.trace.WriteString("end\n") }
+
+func (c *checker) traceExpr(e ast.Expr, t *types.Type) {
+	fmt.Fprintf(c.trace, "%s %s %s\n", e.Position(), strings.TrimPrefix(fmt.Sprintf("%T", e), "*ast."), t)
+}
+
+// traceError: the error e, if try has just recorded it (not when it was a duplicate).
+func (c *checker) traceError(e *diag.Error) {
+	if n := len(c.errs.Errs); n > 0 && c.errs.Errs[n-1] == e {
+		fmt.Fprintf(c.trace, "error: %s\n", e)
+	}
+}
+
 func (c *checker) dumpModule(b *strings.Builder, m *ast.Module) {
 	fmt.Fprintf(b, "module %q name=%s id=%d tag=%s", m.Path, m.Name, m.ID, m.Tag)
 	if m.Std {

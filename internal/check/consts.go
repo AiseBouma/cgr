@@ -45,6 +45,10 @@ func (c *checker) topConst(m *ast.Module, d *ast.ConstDecl) *ast.Var {
 		c.fail(d.Pos, "constant '%s' refers to itself (through other constants)", d.Name)
 	}
 	d.Busy = true
+	if c.trace != nil {
+		c.traceBegin("const", m.Name+"."+d.Name, d.Pos)
+		defer c.traceEnd()
+	}
 	saved := *c
 	defer func() {
 		*c = saved // (also the count of variables: those of the constant's function count within it)
