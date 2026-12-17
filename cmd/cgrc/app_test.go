@@ -402,9 +402,12 @@ func TestDesigner(t *testing.T) {
 	}
 	run := exec.Command(exe)
 	run.Dir = dir
-	run.Env = append(os.Environ(), "DISPLAY="+display, "WAYLAND_DISPLAY=", "CGR_E2E_BUILD=1", "TMPDIR="+t.TempDir())
+	// NO_AT_BRIDGE=1: without an accessibility bus (as under Xvfb) GTK prints a warning that it cannot reach one.
+	run.Env = append(os.Environ(), "DISPLAY="+display, "WAYLAND_DISPLAY=", "CGR_E2E_BUILD=1", "TMPDIR="+t.TempDir(),
+		"NO_AT_BRIDGE=1")
 	out, err = run.CombinedOutput()
-	got := regexp.MustCompile(`(?m)^libEGL.*\n`).ReplaceAllString(string(out), "")
+	// Messages of libraries (libEGL, and GTK's dbind should NO_AT_BRIDGE not be honoured) are not the program's output.
+	got := regexp.MustCompile(`(?m)^(libEGL|.*dbind-WARNING).*\n`).ReplaceAllString(string(out), "")
 	want := "designer: true\nproject shown: true\nitems: 10\nsaved: true\nhandlers.cgr: 5\nbuild: true\nprogram: true\n"
 	if err != nil || got != want {
 		t.Errorf("e2e: %v\n%s", err, out)
