@@ -10,13 +10,13 @@ status.
 | `lexer.cgr`  | `internal/lexer/lexer.go`        | 967 / 744        |
 | `parser.cgr` | `internal/parser/parser.go`      | 1612 / 1781      |
 | `format.cgr` | `internal/format/format.go`      | 1122 / 1080      |
-| `main.cgr`   | `fmtMain` in `cmd/cgrc/tools.go` | 109 / 96         |
+| `cgrfmt.cgr` | `fmtMain` in `cmd/cgrc/tools.go` | 109 / 96         |
 
 The cgr parser only checks the syntax: it gives the first error with the message and position of the Go parser, but
 does not build the syntax tree (the Go parser also needs `internal/ast`).
 
 ```sh
-cgrc -o cgrfmt main.cgr
+cgrc -o cgrfmt cgrfmt.cgr
 ./cgrfmt [-l] [-w] [file or directory ...]     # without files: standard input to standard output
 ./compare.sh                                   # compare with cgrc fmt on every .cgr file of the repository
 ```

@@ -1,0 +1,4 @@
+# The C files and programs that cgrc makes from the programs here.
+/*.c
+/cgrfmt
+/astdump

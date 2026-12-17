@@ -3,10 +3,10 @@
 # repository. It prints the files that differ and a count; cgrc must be in PATH.
 set -e
 dir=$(cd "$(dirname "$0")" && pwd)
-root=$(cd "$dir/../.." && pwd)
+root=$(cd "$dir/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-(cd "$dir" && cgrc -o "$tmp/cgrfmt" main.cgr)
+(cd "$dir" && cgrc -o "$tmp/cgrfmt" cgrfmt.cgr)
 cd "$root"
 n=0
 same=0
