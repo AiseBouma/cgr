@@ -1,0 +1,109 @@
+// cgrfmt formats cgr source files, as cgrc fmt does: an experiment in writing a part of cgrc in cgr itself.
+//
+//	cgrfmt [-l] [-w] [file or directory ...]
+//
+// Without files it formats standard input to standard output. With -l it lists the files whose formatting differs,
+// with -w it writes the formatted files back; otherwise it writes the formatted files to standard output. A directory
+// means its .cgr files, recursively (directories starting with . or _ and node_modules are skipped).
+
+import "format"
+
+func main() {
+	list, write := false, false
+	var paths []string
+	args := os.args()
+	for i := 1; i < args.len(); i++ {
+		a := args[i]
+		if a == "-l" {
+			list = true
+		} else if a == "-w" {
+			write = true
+		} else if strings.hasPrefix(a, "-") && a != "-" {
+			os.stderr().writeBytes([]byte("usage: cgrfmt [-l] [-w] [file or directory ...]\n"))
+			os.exit(2)
+		} else {
+			paths.append(a)
+		}
+	}
+	if paths.len() == 0 {
+		src := os.stdin().readAll() else err {
+			fail("<stdin>: " + err)
+			return
+		}
+		out := format.source([]byte(src)) else err {
+			fail("<stdin>: " + err)
+			return
+		}
+		os.stdout().writeBytes(out)
+		return
+	}
+	status := 0
+	var files []string
+	for _, p := range paths {
+		if os.isDir(p) {
+			walk(p, files)
+		} else {
+			files.append(p)
+		}
+	}
+	for _, name := range files {
+		src := os.readBytes(name) else err {
+			fail(name + ": " + err)
+			status = 2
+			continue
+		}
+		out := format.source(src) else err {
+			fail(name + ": " + err)
+			status = 2
+			continue
+		}
+		changed := !sameBytes(src, out)
+		if list && changed {
+			println(name)
+		}
+		if write && changed {
+			os.writeBytes(name, out) else err {
+				fail(name + ": " + err)
+				status = 2
+			}
+		}
+		if !list && !write {
+			os.stdout().writeBytes(out)
+		}
+	}
+	os.exit(status)
+}
+
+// walk adds the .cgr files under dir to files.
+func walk(dir string, files []string) {
+	names := os.listDir(dir) else err {
+		fail(dir + ": " + err)
+		return
+	}
+	for _, n := range names {
+		p := dir + "/" + n
+		if os.isDir(p) {
+			if !strings.hasPrefix(n, ".") && !strings.hasPrefix(n, "_") && n != "node_modules" {
+				walk(p, files)
+			}
+		} else if strings.hasSuffix(n, ".cgr") {
+			files.append(p)
+		}
+	}
+}
+
+func sameBytes(a, b []byte) bool {
+	if a.len() != b.len() {
+		return false
+	}
+	for i := 0; i < a.len(); i++ {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func fail(msg string) {
+	os.stderr().writeBytes([]byte(msg + "\n"))
+}

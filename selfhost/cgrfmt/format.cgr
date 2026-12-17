@@ -1,0 +1,1120 @@
+// The formatter of cgr, written in cgr: a port of internal/format (format.go), which formats cgr source code in one
+// fixed style, as gofmt does for Go. It works on the tokens (with the comments), not on the syntax tree: the line
+// breaks of the source stay where they are, and so do the comments. What it decides:
+//
+//   - indentation with tabs: one level per block or bracket that stays open at the end of a line, case and default at
+//     the level of their switch, one extra level for a line that continues an expression (after a binary operator);
+//   - the spaces between tokens: around binary operators and :=, after commas and keywords, none inside brackets,
+//     around a dot or a .., between a function name and its arguments, or around the < > of a generic type;
+//   - alignment (with spaces) of the types of struct fields, the = of constants in a block, the values in a multi-line
+//     literal (key: value) and comments at the end of consecutive lines;
+//   - at most one empty line in a row, no empty lines at the start and end, no ; at the end of a line, one newline at
+//     the end of the file.
+//
+// The result has the same tokens as the source (checked: if not, source gives an error). Unlike internal/format it
+// does not parse the program first, so it does not refuse a program with syntax errors (only one that does not lex).
+
+import "lexer"
+
+// source formats a cgr source file.
+func source(input []byte) Result<[]byte, string> {
+	src := dropCR(input)
+	toks := lexer.lexComments(src)?
+	f := Formatter{src: src}
+	f.prepare(toks)
+	out := f.format()
+	sameTokens(src, out)?
+	return Ok(out)
+}
+
+// dropCR replaces every \r\n by \n.
+private func dropCR(b []byte) []byte {
+	var out []byte(b.len())
+	for i := 0; i < b.len(); i++ {
+		if b[i] == lexer.CR && i + 1 < b.len() && b[i + 1] == lexer.NL {
+			continue
+		}
+		out.append(b[i])
+	}
+	return out
+}
+
+// A Bracket is an open (, [ or { while formatting.
+private type Bracket struct {
+	kind      int
+	counts    bool   // it gave the lines after it one level of indentation
+	role      string // "switch" (switch/select body), "struct", "decl" (const ( ... )), "lit" (a composite literal) or ""
+	contAfter int    // the continuation indentation of the statement around it (restored when it closes)
+	stmtBlock bool   // the { of the block of a statement (if, for, func, ...), not of a literal or a function literal
+}
+
+// A Line is a line of source with its tokens (without implicit semicolons).
+private type Line struct {
+	col     int   // the column of its first token
+	toks    []int // indexes into f.toks
+	blank   bool  // one or more empty lines came before it
+	comment string
+}
+
+private type Formatter struct {
+	src   []byte
+	toks  []lexer.Token
+	lines []Line
+	// per token (index into toks)
+	generic  []bool // a < > >> of a generic type
+	unary    []bool // a prefix operator
+	lit      []bool // a { of a composite literal
+	headerKw []int  // the keyword of the statement whose block a { opens (EOF: none)
+	funcBody []bool // a { that opens the body of a function literal
+	mlIndent []int  // a """ string: the indentation of the line it starts on (in the output); -1: not set
+	endsStmt []bool // an implicit semicolon follows the token
+}
+
+private func (f Formatter) tokText(i int) string {
+	t := f.toks[i]
+	if t.kind == lexer.COMMENT {
+		return t.text
+	}
+	raw := string(f.src[t.off..t.end])
+	ind := f.mlIndent[i]
+	if ind >= 0 && strings.contains(raw, "\n") {
+		return f.shift(t, raw, ind)
+	}
+	return raw
+}
+
+// shift moves the lines of a """ string along with the line it starts on, which gets ind tabs: the indentation of
+// that line in the source is replaced by the new one on every line, so the text (relative to the closing """) stays
+// the same. If a line does not start with the old indentation, the string stays as it was.
+private func (f Formatter) shift(t lexer.Token, raw string, ind int) string {
+	ls := t.off
+	for ls > 0 && f.src[ls - 1] != lexer.NL {
+		ls--
+	}
+	old := ""
+	for j := ls; j < t.off && (f.src[j] == lexer.SPACE || f.src[j] == lexer.TAB); j++ {
+		old += string(char(int(f.src[j])))
+	}
+	lines := strings.split(raw, "\n")
+	for j := 1; j < lines.len(); j++ {
+		if trimSpace(lines[j]) == "" {
+			lines[j] = ""
+		} else if !strings.hasPrefix(lines[j], old) {
+			return raw
+		} else {
+			lines[j] = strings.repeat("\t", ind) + lines[j][old.len()..]
+		}
+	}
+	return lines.join("\n")
+}
+
+// trimSpace removes spaces, tabs and \r at the start of s.
+private func trimSpace(s string) string {
+	i := 0
+	for i < s.len() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r') {
+		i++
+	}
+	return s[i..]
+}
+
+private func (f Formatter) kind(i int) int {
+	if i < 0 || i >= f.toks.len() {
+		return lexer.EOF
+	}
+	return f.toks[i].kind
+}
+
+// prepare keeps the tokens that are written (not the implicit semicolons and EOF), splits them into lines and
+// classifies the tokens whose spacing depends on their role.
+private func (f Formatter) prepare(all []lexer.Token) {
+	for _, t := range all {
+		if t.kind == lexer.SEMI && t.off == t.end { // an implicit ; ends the statement of the token before it
+			for j := f.toks.len() - 1; j >= 0; j-- {
+				if f.toks[j].kind != lexer.COMMENT {
+					f.endsStmt[j] = true
+					break
+				}
+			}
+			continue
+		}
+		if t.kind == lexer.EOF {
+			continue
+		}
+		f.toks.append(t)
+		f.endsStmt.append(false)
+	}
+	prevLine := 0 // the line where the previous token ends (a """ string goes over several lines)
+	for i, t := range f.toks {
+		if f.lines.len() == 0 || t.line != prevLine {
+			f.lines.append(Line{col: t.col, blank: f.lines.len() > 0 && t.line > prevLine + 1})
+		}
+		l := f.lines[f.lines.len() - 1]
+		if t.kind == lexer.COMMENT {
+			l.comment = t.text
+		} else {
+			l.toks.append(i)
+		}
+		prevLine = t.line + countNL(f.src, t.off, t.end)
+	}
+	// a ; at the end of a line goes (what follows on the line is at most a comment)
+	for _, l := range f.lines {
+		for l.toks.len() > 0 && f.kind(l.toks[l.toks.len() - 1]) == lexer.SEMI {
+			l.toks.pop()
+		}
+	}
+	f.methodNames()
+	n := f.toks.len()
+	f.generic = make([]bool, n)
+	f.unary = make([]bool, n)
+	f.lit = make([]bool, n)
+	f.headerKw = make([]int, n)
+	f.funcBody = make([]bool, n)
+	f.mlIndent = make([]int, n)
+	for i := 0; i < n; i++ {
+		f.mlIndent[i] = -1
+	}
+	f.classify()
+}
+
+private func countNL(b []byte, from, to int) int {
+	n := 0
+	for i := from; i < to; i++ {
+		if b[i] == lexer.NL {
+			n++
+		}
+	}
+	return n
+}
+
+// methodNames treats a keyword that is the name of a method as a name: func (w W) run() (after the receiver) and
+// run() in an interface. (After a dot the lexer already makes it a name.)
+private func (f Formatter) methodNames() {
+	c := f.code()
+	var braces []bool // per open {: is it the body of an interface?
+	for j, i := range c {
+		t := f.toks[i]
+		if t.kind == lexer.LBRACE {
+			braces.append(j > 0 && f.toks[c[j - 1]].kind == lexer.IDENT && f.toks[c[j - 1]].text == "interface")
+		} else if t.kind == lexer.RBRACE && braces.len() > 0 {
+			braces.pop()
+		}
+		if !isKeyword(t.kind) || j + 1 >= c.len() || f.toks[c[j + 1]].kind != lexer.LPAREN || f.toks[c[j + 1]].off != t.end || j == 0 {
+			continue
+		}
+		prev := f.toks[c[j - 1]]
+		inIface := braces.len() > 0 && braces[braces.len() - 1] && (prev.kind == lexer.LBRACE || prev.line < t.line)
+		if prev.kind == lexer.RPAREN || inIface {
+			f.toks[i].kind = lexer.IDENT
+		}
+	}
+}
+
+// openParen gives the code position of the ( that the ) at code position j closes, or -1.
+private func (f Formatter) openParen(c []int, j int) int {
+	d := 0
+	for e := j; e >= 0; e-- {
+		k := f.toks[c[e]].kind
+		if k == lexer.RPAREN {
+			d++
+		} else if k == lexer.LPAREN {
+			d--
+			if d == 0 {
+				return e
+			}
+		}
+	}
+	return -1
+}
+
+// codeKind gives the kind of the token at code position j, EOF outside c.
+private func (f Formatter) codeKind(c []int, j int) int {
+	if j < 0 || j >= c.len() {
+		return lexer.EOF
+	}
+	return f.toks[c[j]].kind
+}
+
+// paramList: is the ( at code position m the start of the parameters of a function (func f(, func (r R) m(, func(,
+// func f<T>(, or a method of an interface)?
+private func (f Formatter) paramList(c []int, m int) bool {
+	p := m - 1
+	kp := f.codeKind(c, p)
+	if (kp == lexer.GTR || kp == lexer.SHR) && f.generic[c[p]] { // func f<T>(
+		d := 0
+		for ; p >= 0; p-- {
+			k := f.codeKind(c, p)
+			if k == lexer.GTR {
+				d++
+			} else if k == lexer.SHR {
+				d += 2
+			} else if k == lexer.LSS {
+				d--
+				if d <= 0 {
+					break
+				}
+			}
+		}
+		p--
+	}
+	switch f.codeKind(c, p) {
+	case lexer.FUNC:
+		return true
+	case lexer.IDENT:
+		switch f.codeKind(c, p - 1) {
+		case lexer.FUNC:
+			return true
+		case lexer.RPAREN: // func (r R) m(
+			o := f.openParen(c, p - 1)
+			return o > 0 && f.codeKind(c, o - 1) == lexer.FUNC
+		}
+		return f.toks[c[p]].line > f.toks[c[p - 1]].line && f.inInterface(c, p) // m( in an interface
+	}
+	return false
+}
+
+// inInterface: is code position j inside the body of an interface?
+private func (f Formatter) inInterface(c []int, j int) bool {
+	d := 0
+	for e := j; e >= 0; e-- {
+		k := f.toks[c[e]].kind
+		if k == lexer.RBRACE {
+			d++
+		} else if k == lexer.LBRACE {
+			if d == 0 {
+				return e > 0 && f.toks[c[e - 1]].kind == lexer.IDENT && f.toks[c[e - 1]].text == "interface"
+			}
+			d--
+		}
+	}
+	return false
+}
+
+// tupleType: does the ( at b (after a) start a tuple type, so that it gets a space: the result of a function
+// (func f() (int, string)), a parameter, field or variable of a tuple type (p (int, int), var t (int, int)), chan
+// (int, bool)?
+private func (f Formatter) tupleType(a, b int) bool {
+	c := f.code()
+	j := -1
+	for x, i := range c {
+		if i == a {
+			j = x
+			break
+		}
+	}
+	if j < 0 {
+		return false
+	}
+	ka := f.toks[a].kind
+	if ka == lexer.RPAREN {
+		o := f.openParen(c, j)
+		return o >= 0 && f.paramList(c, o)
+	}
+	if ka != lexer.IDENT {
+		return false
+	}
+	t := f.toks[a].text
+	if t == "chan" || t == "link" {
+		return true
+	}
+	if j == 0 {
+		return false
+	}
+	switch f.toks[c[j - 1]].kind {
+	case lexer.VAR:
+		return true
+	case lexer.LPAREN, lexer.COMMA: // a parameter: name (int, int)
+		d := 0
+		for e := j - 1; e >= 0; e-- {
+			switch f.toks[c[e]].kind {
+			case lexer.RPAREN, lexer.RBRACK, lexer.RBRACE:
+				d++
+			case lexer.LBRACK, lexer.LBRACE:
+				d--
+			case lexer.LPAREN:
+				if d == 0 {
+					return f.paramList(c, e)
+				}
+				d--
+			}
+			if d < 0 {
+				return false
+			}
+		}
+	case lexer.LBRACE, lexer.SEMI, lexer.IDENT, lexer.RBRACE, lexer.RPAREN, lexer.RBRACK, lexer.INT, lexer.STRING:
+		// a field at the start of a line in a struct: x (int, int)
+		if f.toks[c[j - 1]].line < f.toks[a].line {
+			d := 0
+			for e := j - 1; e >= 0; e-- {
+				k := f.toks[c[e]].kind
+				if k == lexer.RBRACE {
+					d++
+				} else if k == lexer.LBRACE {
+					if d == 0 {
+						return e > 0 && (f.toks[c[e - 1]].kind == lexer.STRUCT || f.isPrimitiveKw(c[e - 1]))
+					}
+					d--
+				}
+			}
+		}
+	}
+	return false
+}
+
+// code: the tokens without comments, in order (the indexes of f.toks).
+private func (f Formatter) code() []int {
+	var c []int(f.toks.len())
+	for _, l := range f.lines {
+		c.append(l.toks)
+	}
+	return c
+}
+
+private func isOperand(k int) bool {
+	switch k {
+	case lexer.IDENT, lexer.INT, lexer.FLOAT, lexer.STRING, lexer.CHAR, lexer.RPAREN, lexer.RBRACK, lexer.RBRACE,
+		lexer.TRUE, lexer.FALSE, lexer.QUEST, lexer.INC, lexer.DEC:
+		return true
+	}
+	return false
+}
+
+private func isKeyword(k int) bool {
+	switch k {
+	case lexer.FUNC, lexer.VAR, lexer.TYPE, lexer.STRUCT, lexer.RETURN, lexer.SWITCH, lexer.CASE, lexer.DEFAULT, lexer.IF,
+		lexer.ELSE, lexer.FOR, lexer.BREAK, lexer.CONTINUE, lexer.RANGE, lexer.RUN, lexer.SELECT, lexer.WORKER, lexer.DEFER,
+		lexer.IMPORT, lexer.PRIVATE, lexer.CONST:
+		return true
+	}
+	return false
+}
+
+// classify finds the generic brackets, the prefix operators and the braces of composite literals.
+private func (f Formatter) classify() {
+	c := f.code()
+	n := c.len()
+	// generic types: Name<...> where everything up to the matching > can be a type, and a fitting token follows
+	for j := 0; j < n; j++ {
+		if f.codeKind(c, j) != lexer.LSS || f.codeKind(c, j - 1) != lexer.IDENT || f.generic[c[j]] {
+			continue
+		}
+		depth, end := 1, -1
+		for e := j + 1; e < n; e++ {
+			stop := false
+			switch f.codeKind(c, e) {
+			case lexer.IDENT, lexer.DOT, lexer.COMMA, lexer.LBRACK, lexer.RBRACK, lexer.FUNC, lexer.LPAREN, lexer.RPAREN:
+			case lexer.COLON, lexer.OR: // constraints: func max<T: Ordered>, type Set<T: int | string>
+				kd := f.codeKind(c, j - 2)
+				stop = kd != lexer.FUNC && kd != lexer.TYPE
+			case lexer.LSS:
+				depth++
+			case lexer.GTR:
+				depth--
+			case lexer.SHR:
+				depth -= 2
+			default:
+				stop = true
+			}
+			if stop {
+				break
+			}
+			if depth <= 0 {
+				end = e
+				break
+			}
+		}
+		if end < 0 {
+			continue
+		}
+		if !f.genericEnd(c, end) {
+			continue
+		}
+		for e := j; e <= end; e++ {
+			kk := f.codeKind(c, e)
+			if kk == lexer.LSS || kk == lexer.GTR || kk == lexer.SHR {
+				f.generic[c[e]] = true
+			}
+		}
+	}
+	// prefix operators: not after an operand
+	for j := 0; j < n; j++ {
+		switch f.codeKind(c, j) {
+		case lexer.SUB, lexer.ADD, lexer.NOT, lexer.XOR, lexer.ARROW:
+			p := f.codeKind(c, j - 1)
+			if j == 0 || f.endsStmt[c[j - 1]] || !(isOperand(p) || (f.generic[c[j - 1]] && p != lexer.LSS)) {
+				f.unary[c[j]] = true
+			}
+		}
+	}
+	// function literals: func in an expression (after =, :=, (, a comma outside < >, return, :, run, defer, ...; not
+	// after a name or ] where it is a type); the first { after its parameters is its body
+	gdepth, braces := 0, 0
+	for j := 0; j < n; j++ {
+		kk := f.codeKind(c, j)
+		if kk == lexer.LBRACE {
+			braces++
+		} else if kk == lexer.RBRACE {
+			braces--
+		}
+		// (at the start of a statement inside a function, func( is a literal that is called: func() { ... }();
+		// at the top it is a method: func (p P) m())
+		stmtStart := j > 0 && f.endsStmt[c[j - 1]]
+		if kk == lexer.LSS && f.generic[c[j]] {
+			gdepth++
+		} else if kk == lexer.GTR && f.generic[c[j]] {
+			gdepth--
+		} else if kk == lexer.SHR && f.generic[c[j]] {
+			gdepth -= 2
+		} else if kk == lexer.FUNC && j > 0 && (!stmtStart || braces > 0) && f.codeKind(c, j + 1) == lexer.LPAREN {
+			p := f.codeKind(c, j - 1)
+			if p == lexer.IDENT || p == lexer.RBRACK || p == lexer.LSS || p == lexer.GTR {
+				continue // a type: f func(int), []func(), chan func(), Option<func()>
+			}
+			if p == lexer.COMMA && gdepth > 0 {
+				continue // map<K, func()>
+			}
+			d := 0
+			for e := j + 1; e < n; e++ {
+				ke := f.codeKind(c, e)
+				if ke == lexer.LPAREN || ke == lexer.LBRACK {
+					d++
+				} else if ke == lexer.RPAREN || ke == lexer.RBRACK {
+					d--
+				} else if ke == lexer.LBRACE && d == 0 {
+					f.funcBody[c[e]] = true
+				}
+				if (ke == lexer.LBRACE && d == 0) || (d == 0 && f.endsStmt[c[e]]) {
+					break
+				}
+			}
+		}
+	}
+	f.classifyBraces(c)
+}
+
+// genericEnd: can the < > that ends at code position end be a generic type, judging by the token after it?
+private func (f Formatter) genericEnd(c []int, end int) bool {
+	switch f.codeKind(c, end + 1) {
+	case lexer.LPAREN, lexer.LBRACE, lexer.RPAREN, lexer.COMMA, lexer.SEMI, lexer.RBRACK, lexer.ASSIGN, lexer.DOT,
+		lexer.GTR, lexer.SHR, lexer.RBRACE, lexer.EOF, lexer.COLON, lexer.LBRACK, lexer.STRUCT:
+		return true
+	}
+	if f.codeKind(c, end + 1) == lexer.IDENT && (f.tokText(c[end + 1]) == "interface" || f.tokText(c[end + 1]) == "enum") || f.endsStmt[c[end]] {
+		return true
+	}
+	return f.toks[c[end]].line != f.toks[c[end + 1]].line
+}
+
+// The keyword and depth of a statement around the body of a function literal (see classifyBraces).
+private type Outer struct {
+	kw    int
+	depth int
+}
+
+// classifyBraces: a { opens a block or a composite literal. In the header of if/for/switch (and after func, type,
+// struct, else) a { at bracket depth 0 is the block, unless it follows an array or map type ([]T{...}, map<K, V>{...}).
+private func (f Formatter) classifyBraces(c []int) {
+	n := c.len()
+	kw := lexer.EOF // the keyword that started the current statement
+	start := true
+	depth := 0
+	// the body of a function literal inside an expression (switch testing.catch(func() { ... }) {) is a block of its
+	// own: the statement around it goes on after its }
+	var saved []Outer
+	var inner map<int, bool>
+	for j := 0; j < n; j++ {
+		kk := f.codeKind(c, j)
+		if j > 0 && f.endsStmt[c[j - 1]] {
+			start, kw, depth = true, lexer.EOF, 0
+		}
+		if start && kk != lexer.RBRACE && kk != lexer.PRIVATE { // (private func, private type, private const: the keyword after it)
+			kw, start = kk, false
+		}
+		switch kk {
+		case lexer.COLON:
+			if depth <= 0 && (kw == lexer.CASE || kw == lexer.DEFAULT) { // case x: a statement follows
+				start, kw = true, lexer.EOF
+			}
+		case lexer.LPAREN, lexer.LBRACK:
+			depth++
+		case lexer.RPAREN, lexer.RBRACK:
+			depth--
+		case lexer.SEMI: // an explicit ; (in the header of a for it does not end the statement)
+			if kw != lexer.FOR && kw != lexer.IF && kw != lexer.SWITCH { // if x := f(); x > 0 {
+				start, kw, depth = true, lexer.EOF, 0
+			}
+		case lexer.LBRACE:
+			p := f.codeKind(c, j - 1)
+			header := depth <= 0 && (kw == lexer.IF || kw == lexer.FOR || kw == lexer.SWITCH || kw == lexer.SELECT ||
+				kw == lexer.FUNC || kw == lexer.TYPE || kw == lexer.ELSE)
+			isLit := false
+			if p == lexer.STRUCT || p == lexer.RPAREN || p == lexer.ELSE || isKeyword(p) || p == lexer.EOF {
+			} else if p == lexer.IDENT && f.tokText(c[j - 1]) == "interface" {
+			} else if p == lexer.IDENT && f.tokText(c[j - 1]) == "extern" && (j == 1 || f.endsStmt[c[j - 2]]) { // extern { (a C library block)
+			} else if p == lexer.IDENT || p == lexer.RBRACK || (p == lexer.GTR || p == lexer.SHR) && f.generic[c[j - 1]] {
+				// in a func or type declaration the { after a type is the body; in the header of if/for/switch only an
+				// array or map type can have a literal
+				decl := kw == lexer.FUNC || kw == lexer.TYPE
+				isLit = !header || (!decl && f.arrayOrMapType(c, j - 1))
+				// T{} { and T{name: ...} are literals in a header too (the same rule as the parser's literalAhead)
+				k1, k2 := f.codeKind(c, j + 1), f.codeKind(c, j + 2)
+				if header && !decl && p == lexer.IDENT && ((k1 == lexer.RBRACE && (k2 == lexer.LBRACE || k2 == lexer.EQL ||
+					k2 == lexer.NEQ || k2 == lexer.LAND || k2 == lexer.LOR)) || (k1 == lexer.IDENT && k2 == lexer.COLON)) {
+					isLit = true
+				}
+			} else if p == lexer.LBRACE || p == lexer.LPAREN || p == lexer.COMMA || p == lexer.COLON || p == lexer.LBRACK {
+				isLit = true // an element of another literal: {1, 2}
+			}
+			if p == lexer.IDENT && f.codeKind(c, j - 2) == lexer.ELSE { // x := e else err { ... }
+				isLit = false
+			}
+			if p == lexer.RPAREN { // []func(int){...}: a literal of an array (or map) of functions
+				d, e := 0, j - 1
+				for ; e >= 0; e-- {
+					if f.codeKind(c, e) == lexer.RPAREN {
+						d++
+					} else if f.codeKind(c, e) == lexer.LPAREN {
+						d--
+						if d == 0 {
+							break
+						}
+					}
+				}
+				k2 := f.codeKind(c, e - 2)
+				if e >= 2 && f.codeKind(c, e - 1) == lexer.FUNC && (k2 == lexer.RBRACK || (k2 == lexer.GTR || k2 == lexer.SHR) && f.generic[c[e - 2]]) {
+					isLit = true
+				}
+				if e >= 2 && f.codeKind(c, e - 1) == lexer.RBRACK && k2 == lexer.LBRACK { // [](string, int){...}: an array of tuples
+					isLit = true
+				}
+			}
+			if f.funcBody[c[j]] {
+				isLit = false
+			}
+			if isLit {
+				f.lit[c[j]] = true
+				depth++
+			} else if f.funcBody[c[j]] && depth > 0 {
+				saved.append(Outer{kw: kw, depth: depth})
+				inner[c[j]] = true
+				f.headerKw[c[j]] = lexer.FUNC
+				start, kw, depth = true, lexer.EOF, 0
+			} else {
+				f.headerKw[c[j]] = kw
+				start, kw, depth = true, lexer.EOF, 0
+			}
+		case lexer.RBRACE:
+			m := f.matching(c, j)
+			if inner.get(m).or(false) && saved.len() > 0 {
+				o := saved[saved.len() - 1]
+				saved.truncate(saved.len() - 1)
+				start, kw, depth = false, o.kw, o.depth
+			} else if m < 0 || !f.lit[m] {
+				start, kw, depth = true, lexer.EOF, 0
+			} else {
+				depth--
+			}
+		}
+	}
+}
+
+// matchingTok gives the { (a token index) that the } at token index t closes.
+private func (f Formatter) matchingTok(t int) int {
+	c := f.code()
+	for j, x := range c {
+		if x == t {
+			return f.matching(c, j)
+		}
+	}
+	return -1
+}
+
+// matching gives the token (index into f.toks) of the { that the } at c[j] closes.
+private func (f Formatter) matching(c []int, j int) int {
+	d := 0
+	for e := j; e >= 0; e-- {
+		k := f.toks[c[e]].kind
+		if k == lexer.RBRACE {
+			d++
+		} else if k == lexer.LBRACE {
+			d--
+			if d == 0 {
+				return c[e]
+			}
+		}
+	}
+	return -1
+}
+
+// arrayOrMapType: does the type that ends at c[j] start with [] or map< or set<?
+private func (f Formatter) arrayOrMapType(c []int, start int) bool {
+	j := start
+	for j >= 0 {
+		t := f.toks[c[j]]
+		if (t.kind == lexer.GTR || t.kind == lexer.SHR) && f.generic[c[j]] {
+			d := 0
+			for ; j >= 0; j-- {
+				k := f.toks[c[j]].kind
+				if k == lexer.GTR {
+					d++
+				} else if k == lexer.SHR {
+					d += 2
+				} else if k == lexer.LSS {
+					d--
+				}
+				if d <= 0 {
+					break
+				}
+			}
+			j-- // the name before <
+			if j >= 0 && (f.tokText(c[j]) == "map" || f.tokText(c[j]) == "set") {
+				return true
+			}
+			continue
+		}
+		if t.kind == lexer.IDENT || t.kind == lexer.DOT {
+			if t.kind == lexer.IDENT && j > 0 && f.toks[c[j - 1]].kind == lexer.DOT {
+				j--
+				continue
+			}
+			if t.kind == lexer.DOT {
+				j--
+				continue
+			}
+			j--
+			return j >= 1 && f.toks[c[j]].kind == lexer.RBRACK && f.toks[c[j - 1]].kind == lexer.LBRACK
+		}
+		return false
+	}
+	return false
+}
+
+// space: is there a space between token a and token b (indexes into f.toks) on one line?
+private func (f Formatter) space(a, b int) bool {
+	ka, kb := f.toks[a].kind, f.toks[b].kind
+	if kb == lexer.COMMENT {
+		return true
+	}
+	if f.unary[a] {
+		return false
+	}
+	if ka == lexer.LPAREN || ka == lexer.LBRACK || ka == lexer.DOT || ka == lexer.DOTDOT {
+		return false
+	}
+	if kb == lexer.SEMI && (isKeyword(ka) || ka == lexer.SEMI) { // for ; i < n; i++ and for i := 0; ; i++
+		return true
+	}
+	if kb == lexer.RPAREN || kb == lexer.RBRACK || kb == lexer.COMMA || kb == lexer.SEMI || kb == lexer.DOT ||
+		kb == lexer.COLON || kb == lexer.INC || kb == lexer.DEC || kb == lexer.QUEST || kb == lexer.DOTDOT {
+		return false
+	}
+	if f.generic[a] && ka == lexer.LSS || f.generic[b] {
+		return false
+	}
+	if f.generic[a] { // after the closing > of a generic type: like after a name
+		return !(kb == lexer.LPAREN || kb == lexer.LBRACE && f.lit[b] || kb == lexer.LBRACK && f.kind(b + 1) != lexer.RBRACK)
+	}
+	if ka == lexer.LBRACE {
+		return !f.lit[a] && kb != lexer.RBRACE
+	}
+	if kb == lexer.RBRACE {
+		return ka != lexer.LBRACE && !f.litClose(b)
+	}
+	if kb == lexer.LBRACE {
+		return !f.lit[b] || !(ka == lexer.IDENT || ka == lexer.RBRACK || ka == lexer.RPAREN) // (RPAREN: []func(int){})
+	}
+	if kb == lexer.LPAREN {
+		if ka == lexer.FUNC { // func (p P) m() is a method, func(int) a function type: keep what was written
+			return f.toks[a].end < f.toks[b].off
+		}
+		if ka == lexer.RBRACE {
+			m := f.matchingTok(a)
+			if m >= 0 && f.funcBody[m] { // func() { ... }(): a call of a function literal
+				return false
+			}
+		}
+		if (ka == lexer.IDENT || ka == lexer.RPAREN) && f.tupleType(a, b) {
+			return true
+		}
+		return !(ka == lexer.IDENT || ka == lexer.RPAREN || ka == lexer.RBRACK || ka == lexer.STRING)
+	}
+	if kb == lexer.LBRACK {
+		if f.kind(b + 1) == lexer.RBRACK { // the start of an array type []T
+			return !(ka == lexer.RBRACK || ka == lexer.LPAREN || ka == lexer.LBRACK)
+		}
+		return !(ka == lexer.IDENT || ka == lexer.RPAREN || ka == lexer.RBRACK || ka == lexer.STRING)
+	}
+	if ka == lexer.RBRACK && f.toks[a].off > 0 && f.prevIsOpenBrack(a) { // [] directly followed by the element type
+		return false
+	}
+	if ka == lexer.ARROW && f.unary[a] {
+		return false
+	}
+	return true
+}
+
+// prevIsOpenBrack: is the token before a ] its [ (so that [] is the start of an array type)?
+private func (f Formatter) prevIsOpenBrack(a int) bool {
+	return a > 0 && f.toks[a - 1].kind == lexer.LBRACK
+}
+
+// litClose: is the } at b the end of a composite literal?
+private func (f Formatter) litClose(b int) bool {
+	d := 0
+	for e := b; e >= 0; e-- {
+		k := f.toks[e].kind
+		if k == lexer.RBRACE {
+			d++
+		} else if k == lexer.LBRACE {
+			d--
+			if d == 0 {
+				return f.lit[e]
+			}
+		}
+	}
+	return false
+}
+
+// An OutLine is a line of output: indentation, cells (aligned in columns, see align) and a comment.
+private type OutLine struct {
+	indent int
+	cells  []string
+	blank  bool // an empty line comes before it
+	empty  bool // a line without code (only a comment)
+}
+
+private func (f Formatter) format() []byte {
+	var stack []Bracket
+	cont := 0 // extra indentation of a continued statement
+	var outs []OutLine
+	var pendingComments []int
+	var pcLine map<int, int> // output line of a comment -> its line in f.lines
+	for li, l := range f.lines {
+		if l.toks.len() == 0 { // only a comment: indented like the next line with code (see below)
+			outs.append(OutLine{cells: []string{l.comment}, blank: l.blank, empty: true})
+			pcLine[outs.len() - 1] = li
+			pendingComments.append(outs.len() - 1)
+			continue
+		}
+		// closing brackets at the start of the line close before the indentation is decided
+		depthBefore := cont
+		for _, b := range stack {
+			if b.counts {
+				depthBefore++
+			}
+		}
+		i := 0
+		for i < l.toks.len() {
+			k := f.toks[l.toks[i]].kind
+			if k != lexer.RPAREN && k != lexer.RBRACK && k != lexer.RBRACE || stack.len() == 0 {
+				break
+			}
+			cont = stack[stack.len() - 1].contAfter
+			stack.truncate(stack.len() - 1)
+			i++
+		}
+		indent := cont
+		lineCont := cont // the continuation indentation of this line
+		for _, b := range stack {
+			if b.counts {
+				indent++
+			}
+		}
+		first := f.toks[l.toks[0]].kind
+		inSwitch := stack.len() > 0 && stack[stack.len() - 1].role == "switch"
+		if inSwitch && (first == lexer.CASE || first == lexer.DEFAULT) {
+			indent--
+		}
+		for _, pc := range pendingComments { // comments directly above take this indentation
+			outs[pc].indent = indent
+			// a comment at the end of a block (before its } or the next case) stays inside the block if it was
+			// written further to the right than the line after it
+			if f.lines[pcLine[pc]].col > f.toks[l.toks[0]].col {
+				if first == lexer.CASE || first == lexer.DEFAULT {
+					outs[pc].indent = indent + 1
+				} else if i > 0 {
+					outs[pc].indent = depthBefore
+				}
+			}
+		}
+		pendingComments.truncate(0)
+		role := ""
+		if stack.len() > 0 {
+			role = stack[stack.len() - 1].role
+		}
+		// the rest of the line: brackets that open (and close again)
+		opened := stack.len()
+		lineStart := stack.len()
+		for x := i; x < l.toks.len(); x++ {
+			ti := l.toks[x]
+			t := f.toks[ti]
+			if t.kind == lexer.LPAREN || t.kind == lexer.LBRACK || t.kind == lexer.LBRACE {
+				b := Bracket{kind: t.kind, contAfter: cont}
+				if t.kind == lexer.LBRACE && !f.lit[ti] && !f.funcBody[ti] { // the block of a statement: it ends the
+					b.contAfter = 0 // continued statement (its } is at the level of the statement)
+					b.stmtBlock = true
+				}
+				if t.kind == lexer.LBRACE && f.lit[ti] {
+					b.role = "lit"
+				} else if t.kind == lexer.LBRACE && ti > 0 && (f.toks[ti - 1].kind == lexer.STRUCT || f.isPrimitiveKw(ti - 1)) {
+					b.role = "struct"
+				} else if t.kind == lexer.LBRACE && (f.headerKw[ti] == lexer.SWITCH || f.headerKw[ti] == lexer.SELECT) {
+					b.role = "switch"
+				} else if t.kind == lexer.LPAREN && ti > 0 && f.toks[ti - 1].kind == lexer.CONST {
+					b.role = "decl"
+				}
+				stack.append(b)
+			} else if t.kind == lexer.RPAREN || t.kind == lexer.RBRACK || t.kind == lexer.RBRACE {
+				if stack.len() > 0 {
+					cont = stack[stack.len() - 1].contAfter
+					stack.truncate(stack.len() - 1)
+				}
+				if stack.len() < opened {
+					opened = stack.len()
+				}
+			}
+		}
+		// of the brackets this line leaves open, the last one indents the lines after it
+		if stack.len() > opened || stack.len() > lineStart {
+			for j := maxInt(opened, 0); j < stack.len(); j++ {
+				stack[j].counts = j == stack.len() - 1
+			}
+			top := stack[stack.len() - 1]
+			cont = 0
+			if !(top.kind == lexer.LBRACE && top.role != "lit" && top.stmtBlock) {
+				cont = lineCont // inside a bracket on a continued line: one level deeper than that line
+			}
+		} else {
+			lastTok := l.toks[l.toks.len() - 1]
+			last := f.toks[lastTok].kind
+			if continues(last) && !f.generic[lastTok] {
+				if cont == 0 {
+					cont = 1
+				}
+			} else if last == lexer.COMMA && stack.len() > 0 && stack[stack.len() - 1].kind != lexer.LBRACE {
+			} else {
+				cont = 0
+			}
+		}
+		for _, ti := range l.toks {
+			if f.toks[ti].kind == lexer.STRING {
+				f.mlIndent[ti] = maxInt(indent, 0)
+			}
+		}
+		o := OutLine{indent: maxInt(indent, 0), cells: f.cells(l.toks, role), blank: l.blank}
+		if l.comment != "" {
+			o.cells.append(l.comment)
+		}
+		outs.append(o)
+	}
+	for _, pc := range pendingComments { // comments at the end of the file
+		outs[pc].indent = 0
+	}
+	align(outs)
+	var parts []string(outs.len() * 3)
+	for i, o := range outs {
+		// no empty line at the start of a block or before its end
+		if o.blank && i > 0 && !strings.hasSuffix(outs[i - 1].cells.join(), "{") && !strings.hasPrefix(o.cells[0], "}") {
+			parts.append("\n")
+		}
+		parts.append(strings.repeat("\t", o.indent), o.cells.join(), "\n")
+	}
+	return []byte(parts.join())
+}
+
+private func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// continues: does a line that ends with a token of kind k continue on the next line (a binary operator, =, := ...)?
+private func continues(k int) bool {
+	switch k {
+	case lexer.ADD, lexer.SUB, lexer.MUL, lexer.QUO, lexer.REM, lexer.AND, lexer.OR, lexer.XOR, lexer.SHL, lexer.SHR,
+		lexer.AND_NOT, lexer.LAND, lexer.LOR, lexer.EQL, lexer.NEQ, lexer.LSS, lexer.LEQ, lexer.GTR, lexer.GEQ,
+		lexer.ASSIGN, lexer.DEFINE, lexer.ADD_ASSIGN, lexer.SUB_ASSIGN, lexer.MUL_ASSIGN, lexer.QUO_ASSIGN,
+		lexer.REM_ASSIGN, lexer.AND_ASSIGN, lexer.OR_ASSIGN, lexer.XOR_ASSIGN, lexer.SHL_ASSIGN, lexer.SHR_ASSIGN,
+		lexer.AND_NOT_ASSIGN, lexer.ARROW, lexer.DOT:
+		return true
+	}
+	return false
+}
+
+// join writes tokens with the spaces between them.
+private func (f Formatter) join(ts []int) string {
+	var parts []string(ts.len() * 2)
+	for j, ti := range ts {
+		if j > 0 && f.space(ts[j - 1], ti) {
+			parts.append(" ")
+		}
+		parts.append(f.tokText(ti))
+	}
+	return parts.join()
+}
+
+// cells splits the code of a line into the columns that are aligned with the lines around it (see align): a struct
+// field (names, type), a constant in a block (name, type, = value) and a key: value in a multi-line literal.
+private func (f Formatter) cells(ts []int, role string) []string {
+	n := ts.len()
+	if role == "struct" {
+		if f.toks[ts[0]].kind == lexer.IDENT {
+			j := 1
+			for j + 1 < n && f.toks[ts[j]].kind == lexer.COMMA && f.toks[ts[j + 1]].kind == lexer.IDENT {
+				j += 2
+			}
+			if j < n {
+				kj := f.toks[ts[j]].kind
+				tuple := kj == lexer.LPAREN && f.toks[ts[j]].off > f.toks[ts[j - 1]].end // a field pos (int, int)
+				if kj != lexer.SEMI && (kj != lexer.LPAREN || tuple) && kj != lexer.RBRACE {
+					return []string{f.join(ts[..j]) + " ", f.join(ts[j..])}
+				}
+			}
+		}
+	} else if role == "decl" {
+		if f.toks[ts[0]].kind == lexer.IDENT && n > 1 {
+			eq := -1
+			for j := 0; j < n; j++ {
+				if f.toks[ts[j]].kind == lexer.ASSIGN {
+					eq = j
+					break
+				}
+			}
+			if eq == 1 {
+				return []string{f.join(ts[..1]) + " ", f.join(ts[1..])}
+			}
+			if eq > 1 {
+				return []string{f.join(ts[..1]) + " ", f.join(ts[1..eq]) + " ", f.join(ts[eq..])}
+			}
+		}
+	} else if role == "lit" {
+		d := 0
+		for j := 0; j < n; j++ {
+			k := f.toks[ts[j]].kind
+			if k == lexer.LPAREN || k == lexer.LBRACK || k == lexer.LBRACE {
+				d++
+			} else if k == lexer.RPAREN || k == lexer.RBRACK || k == lexer.RBRACE {
+				d--
+			} else if k == lexer.COLON && d == 0 && j + 1 < n {
+				return []string{f.join(ts[..j + 1]) + " ", f.join(ts[j + 1..])}
+			}
+		}
+	}
+	// a function on one line: func f() int { return 1 } (the bodies of consecutive ones line up)
+	k0 := f.toks[ts[0]].kind
+	if k0 == lexer.FUNC || k0 == lexer.PRIVATE && n > 1 && f.toks[ts[1]].kind == lexer.FUNC {
+		for j := 0; j < n; j++ {
+			if f.toks[ts[j]].kind == lexer.LBRACE && !f.lit[ts[j]] {
+				if j > 0 && f.toks[ts[n - 1]].kind == lexer.RBRACE && f.closes(ts, j) {
+					return []string{f.join(ts[..j]) + " ", f.join(ts[j..])}
+				}
+				break
+			}
+		}
+	}
+	return []string{f.join(ts)}
+}
+
+// closes: does the last token of ts close the { at ts[j]?
+private func (f Formatter) closes(ts []int, j int) bool {
+	d := 0
+	for e := j; e < ts.len(); e++ {
+		k := f.toks[ts[e]].kind
+		if k == lexer.LBRACE {
+			d++
+		} else if k == lexer.RBRACE {
+			d--
+			if d == 0 {
+				return e == ts.len() - 1
+			}
+		}
+	}
+	return false
+}
+
+// align pads the cells as a tabwriter does: column c of a run of consecutive lines (with the same indentation, no
+// empty line between them) that all have a cell after column c, gets the width of the widest cell in the run. A
+// comment at the end of a line is its last cell, so comments of consecutive lines line up.
+private func align(outs []OutLine) {
+	// every cell but the last gets one space after it (a code cell of a line with a comment)
+	for _, o := range outs {
+		n := o.cells.len()
+		if !o.empty && n >= 2 && !strings.hasSuffix(o.cells[n - 2], " ") {
+			o.cells[n - 2] += " "
+		}
+	}
+	for col := 0; ; col++ {
+		found := false
+		i := 0
+		for i < outs.len() {
+			if outs[i].empty || outs[i].cells.len() <= col + 1 {
+				i++
+				continue
+			}
+			found = true
+			j := i + 1
+			for j < outs.len() && !outs[j].empty && !outs[j].blank && outs[j].indent == outs[i].indent && outs[j].cells.len() > col + 1 {
+				j++
+			}
+			w := 0
+			for k := i; k < j; k++ {
+				w = maxInt(w, width(outs[k].cells[col]))
+			}
+			for k := i; k < j; k++ {
+				n := width(outs[k].cells[col])
+				if n < w {
+					outs[k].cells[col] += strings.repeat(" ", w - n)
+				}
+			}
+			i = j
+		}
+		if !found {
+			break
+		}
+	}
+}
+
+// width is the width of the last line of s (a """ string goes over several).
+private func width(s string) int {
+	i := strings.lastIndex(s, "\n")
+	if i >= 0 {
+		return s.len() - i - 1
+	}
+	return s.len()
+}
+
+// sameTokens checks that the formatted code has the same tokens (and comments) as the source.
+private func sameTokens(src, out []byte) Result<bool, string> {
+	a := lexer.lexComments(src)?
+	b := lexer.lexComments(out) else err {
+		return Err("format: the result does not read back: " + err)
+	}
+	x, y := strip(a), strip(b)
+	if x.len() != y.len() {
+		return Err("format: internal error: " + strings.itoa(x.len()) + " tokens became " + strings.itoa(y.len()))
+	}
+	for i := 0; i < x.len(); i++ {
+		if x[i] != y[i] {
+			return Err("format: internal error: token " + strings.itoa(i) + " changed from \"" + x[i] + "\" to \"" + y[i] + "\"")
+		}
+	}
+	return Ok(true)
+}
+
+// strip gives the tokens without semicolons and the end, as "kind text".
+private func strip(ts []lexer.Token) []string {
+	var r []string(ts.len())
+	for _, t := range ts {
+		if t.kind == lexer.SEMI || t.kind == lexer.EOF {
+			continue
+		}
+		r.append(strings.itoa(t.kind) + " " + t.text)
+	}
+	return r
+}
+
+// isPrimitiveKw: is token i the word primitive of type P primitive { ... }?
+private func (f Formatter) isPrimitiveKw(i int) bool {
+	return i >= 2 && f.toks[i].kind == lexer.IDENT && f.toks[i].text == "primitive" && f.toks[i - 1].kind == lexer.IDENT &&
+		f.toks[i - 2].kind == lexer.TYPE
+}
