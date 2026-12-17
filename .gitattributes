@@ -1,0 +1,7 @@
+# Check out every text file with LF line endings, also on Windows (where Git converts to CRLF by default): the
+# compiler embeds the standard library and replaces markers in it, the tests compare output byte for byte, and the
+# test kit is built from the checkout.
+* text=auto eol=lf
+# Batch files need CRLF for cmd.exe.
+*.cmd text eol=crlf
+*.bat text eol=crlf
