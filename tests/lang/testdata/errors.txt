@@ -126,6 +126,20 @@ func main() { break }
 --- main.cgr:2:15: 'C' is a constant and cannot change
 const C = 1
 func main() { C = 2 }
+=== assign function
+--- main.cgr:2:15: 'f' is a function, not a variable: it cannot be assigned to
+func f() {}
+func main() { f = 1 }
+=== increment function
+--- main.cgr:1:15: 'main' is a function, not a variable: it cannot be assigned to
+func main() { main++ }
+=== assign function in a multiple assignment
+--- main.cgr:4:2: 'f' is a function, not a variable: it cannot be assigned to
+func f() {}
+func main() {
+	var a []int
+	f, a[0] = 1, 2
+}
 === unused import-ish undefined module
 --- main.cgr:1:15: unknown name 'foo'
 func main() { foo.bar() }

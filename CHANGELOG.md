@@ -13,6 +13,8 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   runtime's comparison of function values had the C name that such a function gets.
 * `cgrc fmt` (and Format Document in VS Code) is about 8 times faster on a whole project, and much more on a large
   file: it no longer rebuilds the list of tokens for every ( after a name.
+* Assigning to a function (`f = 1`, `main++`) is an error ("'f' is a function, not a variable") instead of a crash of
+  `cgrc`.
 
 ## 0.9
 
