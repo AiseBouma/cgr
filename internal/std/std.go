@@ -37,9 +37,18 @@ func Read(path string) ([]byte, bool) { return ReadWith(path, nil) }
 func ReadWith(path string, prog []ast.Translation) ([]byte, bool) {
 	b, err := fs.ReadFile(lib, "lib/"+path+".cgr")
 	if err == nil && path == "text" {
-		b = []byte(strings.Replace(string(b), "// TABLES\n", tablesSource(prog), 1))
+		b = []byte(fillTables(string(b), prog))
 	}
 	return b, err == nil
+}
+
+// fillTables replaces the marker line "// TABLES" in the source of the module text by the generated tables. The line
+// may end in CRLF when the source was checked out with Windows line endings.
+func fillTables(src string, prog []ast.Translation) string {
+	if !strings.Contains(src, "// TABLES\n") {
+		src = strings.Replace(src, "// TABLES\r\n", "// TABLES\n", 1)
+	}
+	return strings.Replace(src, "// TABLES\n", tablesSource(prog), 1)
 }
 
 //go:embed lang
