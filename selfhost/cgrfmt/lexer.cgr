@@ -1,0 +1,967 @@
+// The lexer of cgr, written in cgr: a port of internal/lexer (lexer.go). It turns source code into tokens; as in Go, a
+// semicolon is inserted after certain tokens at the end of a line. With comments it also keeps the // comments, as
+// COMMENT tokens (for the formatter).
+
+// The kinds of token, in the order of internal/lexer.
+const (
+	EOF = iota
+	IDENT
+	INT
+	FLOAT
+	STRING
+	CHAR
+
+	// keywords
+	FUNC
+	VAR
+	TYPE
+	STRUCT
+	RETURN
+	SWITCH
+	CASE
+	DEFAULT
+	TRUE
+	FALSE
+	IF
+	ELSE
+	FOR
+	BREAK
+	CONTINUE
+	RANGE
+	RUN
+	SELECT
+	WORKER
+	DEFER
+	IMPORT
+	PRIVATE
+	CONST
+
+	// operators and punctuation
+	ADD
+	SUB
+	MUL
+	QUO
+	REM
+	ASSIGN
+	DEFINE
+	LPAREN
+	RPAREN
+	LBRACE
+	RBRACE
+	LBRACK
+	RBRACK
+	COMMA
+	SEMI
+	DOT
+	DOTDOT
+	COLON
+	QUEST
+
+	// comparison and logic
+	NOT
+	EQL
+	NEQ
+	LSS
+	LEQ
+	GTR
+	GEQ
+	LAND
+	LOR
+
+	// bit operators
+	AND
+	OR
+	XOR
+	SHL
+	SHR
+	AND_NOT
+
+	// ++ -- and compound assignment
+	INC
+	DEC
+	ADD_ASSIGN
+	SUB_ASSIGN
+	MUL_ASSIGN
+	QUO_ASSIGN
+	REM_ASSIGN
+	AND_ASSIGN
+	OR_ASSIGN
+	XOR_ASSIGN
+	SHL_ASSIGN
+	SHR_ASSIGN
+	AND_NOT_ASSIGN
+	ARROW
+	// a // comment up to the end of the line (only with comments, for the formatter)
+	COMMENT
+)
+
+const KIND_NAMES = map<int, string>{
+	EOF:            "end of file",
+	COMMENT:        "comment",
+	IDENT:          "name",
+	INT:            "number",
+	FLOAT:          "float",
+	STRING:         "string",
+	CHAR:           "character",
+	RANGE:          "range",
+	RUN:            "run",
+	SELECT:         "select",
+	WORKER:         "worker",
+	DEFER:          "defer",
+	IMPORT:         "import",
+	PRIVATE:        "private",
+	CONST:          "const",
+	ARROW:          "<-",
+	FUNC:           "func",
+	VAR:            "var",
+	TYPE:           "type",
+	STRUCT:         "struct",
+	RETURN:         "return",
+	SWITCH:         "switch",
+	CASE:           "case",
+	DEFAULT:        "default",
+	ADD:            "+",
+	SUB:            "-",
+	MUL:            "*",
+	QUO:            "/",
+	REM:            "%",
+	ASSIGN:         "=",
+	DEFINE:         ":=",
+	LPAREN:         "(",
+	RPAREN:         ")",
+	LBRACE:         "{",
+	RBRACE:         "}",
+	LBRACK:         "[",
+	RBRACK:         "]",
+	COMMA:          ",",
+	SEMI:           ";",
+	DOT:            ".",
+	DOTDOT:         "..",
+	COLON:          ":",
+	QUEST:          "?",
+	TRUE:           "true",
+	FALSE:          "false",
+	IF:             "if",
+	ELSE:           "else",
+	FOR:            "for",
+	BREAK:          "break",
+	CONTINUE:       "continue",
+	NOT:            "!",
+	EQL:            "==",
+	NEQ:            "!=",
+	LSS:            "<",
+	LEQ:            "<=",
+	GTR:            ">",
+	GEQ:            ">=",
+	LAND:           "&&",
+	LOR:            "||",
+	AND:            "&",
+	OR:             "|",
+	XOR:            "^",
+	SHL:            "<<",
+	SHR:            ">>",
+	AND_NOT:        "&^",
+	AND_ASSIGN:     "&=",
+	OR_ASSIGN:      "|=",
+	XOR_ASSIGN:     "^=",
+	SHL_ASSIGN:     "<<=",
+	SHR_ASSIGN:     ">>=",
+	AND_NOT_ASSIGN: "&^=",
+	INC:            "++",
+	DEC:            "--",
+	ADD_ASSIGN:     "+=",
+	SUB_ASSIGN:     "-=",
+	MUL_ASSIGN:     "*=",
+	QUO_ASSIGN:     "/=",
+	REM_ASSIGN:     "%=",
+}
+
+const KEYWORDS = map<string, int>{
+	"func":     FUNC, "var": VAR, "type": TYPE, "struct": STRUCT, "return": RETURN, "switch": SWITCH, "case": CASE,
+	"default":  DEFAULT, "true": TRUE, "false": FALSE, "if": IF, "else": ELSE, "for": FOR, "break": BREAK,
+	"continue": CONTINUE, "range": RANGE, "run": RUN, "select": SELECT, "worker": WORKER, "defer": DEFER,
+	"import":   IMPORT, "private": PRIVATE, "const": CONST,
+}
+
+// kindName gives the text of a kind of token, as in error messages ("" for a kind without one).
+func kindName(k int) string {
+	return KIND_NAMES.get(k).or("")
+}
+
+// A Token is a token of the source. off and end are its bytes in the source (src[off..end] is the text as written; for
+// an implicit ';' off == end); text is the token as read (a string with its escapes decoded). fixed: a string between
+// backquotes.
+type Token struct {
+	kind      int
+	text      string
+	line, col int
+	off, end  int
+	fixed     bool
+}
+
+// The bytes of the characters the lexer looks at.
+const (
+	NL       = byte('\n')
+	CR       = byte('\r')
+	TAB      = byte('\t')
+	SPACE    = byte(' ')
+	SLASH    = byte('/')
+	BSLASH   = byte('\\')
+	DQUOTE   = byte('"')
+	BQUOTE   = byte('`')
+	SQUOTE   = byte('\'')
+	PERIOD   = byte('.')
+	UNDER    = byte('_')
+	LBRACE_B = byte('{')
+	RBRACE_B = byte('}')
+)
+
+// As in Go: after these tokens at the end of a line an implicit ';' follows.
+func needsSemi(k int) bool {
+	switch k {
+	// GTR/SHR: the end of a type like Option<int> or Option<Option<int>> at the end of a line
+	case IDENT, INT, FLOAT, STRING, CHAR, RETURN, RPAREN, RBRACK, RBRACE, TRUE, FALSE, BREAK, CONTINUE, INC, DEC, QUEST, GTR, SHR:
+		return true
+	}
+	return false
+}
+
+private type Lexer struct {
+	src       []byte
+	i         int
+	line, col int
+	toks      []Token
+	last      int
+	start     int  // the byte where the current token starts
+	comments  bool // keep comments as COMMENT tokens
+	err       Option<string>
+}
+
+// lex gives the tokens of src (without comments), or the first error ("line:col: message").
+func lex(src []byte) Result<[]Token, string> {
+	return runLexer(Lexer{src: src, line: 1, col: 1, last: SEMI})
+}
+
+// lexComments is lex that also gives the comments, as COMMENT tokens (for the formatter). They do not change where
+// implicit semicolons go.
+func lexComments(src []byte) Result<[]Token, string> {
+	return runLexer(Lexer{src: src, line: 1, col: 1, last: SEMI, comments: true})
+}
+
+private func runLexer(l Lexer) Result<[]Token, string> {
+	l.run()
+	switch l.err {
+	case Some(e):
+		return Err(e)
+	case None:
+	}
+	return Ok(l.toks)
+}
+
+// fail records the first error and stops the lexer.
+private func (l Lexer) fail(line, col int, msg string) {
+	if l.err.isNone() {
+		l.err = Some(strings.itoa(line) + ":" + strings.itoa(col) + ": " + msg)
+	}
+	l.i = l.src.len()
+}
+
+private func (l Lexer) peek(off int) byte {
+	if l.i + off < l.src.len() {
+		return l.src[l.i + off]
+	}
+	return 0
+}
+
+private func (l Lexer) advance() byte {
+	c := l.src[l.i]
+	l.i++
+	if c == NL {
+		l.line++
+		l.col = 1
+	} else {
+		l.col++
+	}
+	return c
+}
+
+private func (l Lexer) emit(k int, text string, line, col int) {
+	l.toks.append(Token{kind: k, text: text, line: line, col: col, off: l.start, end: l.i})
+	l.last = k
+}
+
+func isLetter(c byte) bool {
+	return c == UNDER || (c >= byte('a') && c <= byte('z')) || (c >= byte('A') && c <= byte('Z'))
+}
+
+func isDigit(c byte) bool {
+	return c >= byte('0') && c <= byte('9')
+}
+
+// single gives the kind of a token of one character that has no longer form, or -1.
+private func single(c byte) int {
+	switch int(c) {
+	case int('('):
+		return LPAREN
+	case int(')'):
+		return RPAREN
+	case int('{'):
+		return LBRACE
+	case int('}'):
+		return RBRACE
+	case int('['):
+		return LBRACK
+	case int(']'):
+		return RBRACK
+	case int(','):
+		return COMMA
+	case int(';'):
+		return SEMI
+	case int('.'):
+		return DOT
+	case int('?'):
+		return QUEST
+	}
+	return -1
+}
+
+private func (l Lexer) run() {
+	for l.i < l.src.len() {
+		c := l.src[l.i]
+		line, col := l.line, l.col
+		l.start = l.i
+		if c == NL {
+			if needsSemi(l.last) {
+				l.emit(SEMI, "\n", line, col)
+			}
+			l.advance()
+		} else if c == SPACE || c == TAB || c == CR {
+			l.advance()
+		} else if c == SLASH && l.peek(1) == SLASH {
+			for l.i < l.src.len() && l.src[l.i] != NL {
+				l.advance()
+			}
+			if l.comments {
+				end := l.i
+				for end > l.start && (l.src[end - 1] == SPACE || l.src[end - 1] == TAB || l.src[end - 1] == CR) {
+					end--
+				}
+				l.toks.append(Token{kind: COMMENT, text: string(l.src[l.start..end]), line: line, col: col, off: l.start, end: end})
+			}
+		} else if isLetter(c) {
+			start := l.i
+			for l.i < l.src.len() && (isLetter(l.src[l.i]) || isDigit(l.src[l.i])) {
+				l.advance()
+			}
+			word := string(l.src[start..l.i])
+			k := KEYWORDS.get(word)
+			if k.isSome() && l.last != DOT { // (after a dot a keyword is a name: w.run(), p.select)
+				l.emit(k.or(IDENT), word, line, col)
+			} else {
+				l.emit(IDENT, word, line, col)
+			}
+		} else if c == PERIOD && l.peek(1) == PERIOD { // a[i..j]
+			l.advance()
+			l.advance()
+			l.emit(DOTDOT, "..", line, col)
+		} else if c == PERIOD && isDigit(l.peek(1)) && (l.last == IDENT || l.last == RPAREN || l.last == RBRACK || l.last == QUEST ||
+			l.last == INT && l.toks.len() >= 2 && l.toks[l.toks.len() - 2].kind == DOT) { // (t.1.0)
+			l.advance()                                                                   // t.0: an element of a tuple, not the number .0
+			l.emit(DOT, ".", line, col)
+		} else if isDigit(c) || c == PERIOD && isDigit(l.peek(1)) {
+			l.number(line, col)
+		} else if c == DQUOTE || c == BQUOTE {
+			l.str(line, col)
+		} else if c == SQUOTE {
+			l.char(line, col)
+		} else if c == byte(':') {
+			l.advance()
+			if l.peek(0) == byte('=') {
+				l.advance()
+				l.emit(DEFINE, ":=", line, col)
+			} else {
+				l.emit(COLON, ":", line, col)
+			}
+		} else if isOperatorStart(c) {
+			l.operator(c, line, col)
+		} else {
+			k := single(c)
+			if k < 0 {
+				if c >= 128 { // the whole character, not its first byte
+					r := decodeRune(l.src, l.i)
+					if r.0.isLetter() {
+						l.fail(line, col, "unexpected character " + quoteChar(r.0) + ": a name consists of ASCII letters, digits and _")
+					} else {
+						l.fail(line, col, "unexpected character " + quoteChar(r.0) + " (U+" + hex4(int(r.0)) + ")")
+					}
+				} else {
+					l.fail(line, col, "unexpected character " + quoteChar(char(int(c))))
+				}
+				return
+			}
+			l.advance()
+			l.emit(k, string(char(int(c))), line, col)
+		}
+	}
+	if l.err.isSome() {
+		return
+	}
+	l.start = l.i
+	if needsSemi(l.last) {
+		l.emit(SEMI, "\n", l.line, l.col)
+	}
+	l.emit(EOF, "", l.line, l.col)
+}
+
+private func isOperatorStart(c byte) bool {
+	switch int(c) {
+	case int('+'), int('-'), int('*'), int('/'), int('%'), int('='), int('!'), int('<'), int('>'), int('&'), int('|'), int('^'):
+		return true
+	}
+	return false
+}
+
+// number reads an integer (decimal, or 0x.. / 0o.. / 0b..) or a float: digits with a decimal point (1.5, .5) and/or
+// an exponent (2e10, 1.5e-3). A digit must follow the point.
+private func (l Lexer) number(line, col int) {
+	start := l.i
+	c := l.peek(1)
+	if l.peek(0) == byte('0') && (c == byte('x') || c == byte('X') || c == byte('o') || c == byte('O') || c == byte('b') || c == byte('B')) {
+		// prefixed numbers (0x1F etc.) and whatever letters/digits are attached to them: the parser rejects invalid forms
+		l.rest()
+		l.emit(INT, string(l.src[start..l.i]), line, col)
+		return
+	}
+	l.digits()
+	kind := INT
+	if l.last == DOT { // t.0.1: elements, not the number 0.1
+		l.emit(INT, string(l.src[start..l.i]), line, col)
+		return
+	}
+	if l.peek(0) == PERIOD && isDigit(l.peek(1)) {
+		kind = FLOAT
+		l.advance()
+		l.digits()
+	}
+	e := l.peek(0)
+	if e == byte('e') || e == byte('E') {
+		off := 1
+		s := l.peek(1)
+		if s == byte('+') || s == byte('-') {
+			off = 2
+		}
+		if isDigit(l.peek(off)) {
+			kind = FLOAT
+			for i := 0; i < off; i++ {
+				l.advance()
+			}
+			l.digits()
+		}
+	}
+	l.rest()
+	l.emit(kind, string(l.src[start..l.i]), line, col)
+}
+
+private func (l Lexer) digits() {
+	for l.i < l.src.len() && isDigit(l.src[l.i]) {
+		l.advance()
+	}
+}
+
+private func (l Lexer) rest() {
+	for l.i < l.src.len() && (isLetter(l.src[l.i]) || isDigit(l.src[l.i])) {
+		l.advance()
+	}
+}
+
+private func (l Lexer) str(line, col int) {
+	if l.peek(0) == DQUOTE && l.peek(1) == DQUOTE && l.peek(2) == DQUOTE {
+		l.multiline(line, col)
+		return
+	}
+	quote := l.advance() // the opening " or `
+	var buf []byte
+	if quote == BQUOTE { // a raw string, as in Go: no escapes, may span lines (a \r is left out)
+		for {
+			if l.i >= l.src.len() {
+				l.fail(line, col, "unterminated raw string (a ` is missing)")
+				return
+			}
+			c := l.advance()
+			if c == BQUOTE {
+				break
+			}
+			if c != CR {
+				buf.append(c)
+			}
+		}
+		if !validUTF8(buf) {
+			l.fail(line, col, "string contains invalid UTF-8 (save the source file as UTF-8)")
+			return
+		}
+		l.emit(STRING, string(buf), line, col)
+		l.toks[l.toks.len() - 1].fixed = true
+		return
+	}
+	for {
+		if l.i >= l.src.len() || l.src[l.i] == NL {
+			l.fail(line, col, "unterminated string")
+			return
+		}
+		c := l.advance()
+		if c == quote {
+			break
+		}
+		if c != BSLASH {
+			buf.append(c)
+			continue
+		}
+		r := l.escape(line, col, "string")
+		if l.err.isSome() {
+			return
+		}
+		appendRune(buf, r)
+	}
+	if !validUTF8(buf) {
+		l.fail(line, col, "string contains invalid UTF-8 (save the source file as UTF-8)")
+		return
+	}
+	l.emit(STRING, string(buf), line, col)
+}
+
+// A line of a """ string as written, with its position.
+private type RawLine struct {
+	text      []byte
+	line, col int
+}
+
+// multiline reads a string over several lines, as in Swift (see internal/lexer): the text starts on the line after
+// the opening """ and ends before the line with the closing """, whose indentation is removed from every line.
+private func (l Lexer) multiline(line, col int) {
+	l.advance()
+	l.advance()
+	l.advance()
+	for l.i < l.src.len() && (l.src[l.i] == SPACE || l.src[l.i] == TAB || l.src[l.i] == CR) {
+		l.advance()
+	}
+	if l.i >= l.src.len() || l.src[l.i] != NL {
+		l.fail(l.line, l.col, "after an opening \"\"\" the text starts on the next line")
+		return
+	}
+	l.advance()
+	// the lines up to the closing """, as written
+	var lines []RawLine
+	var indent []byte
+	for {
+		if l.i >= l.src.len() {
+			l.fail(line, col, "unterminated string: the closing \"\"\" is missing (on a line of its own)")
+			return
+		}
+		start, ll, lc := l.i, l.line, l.col
+		for l.i < l.src.len() && (l.src[l.i] == SPACE || l.src[l.i] == TAB) {
+			l.advance()
+		}
+		if l.peek(0) == DQUOTE && l.peek(1) == DQUOTE && l.peek(2) == DQUOTE {
+			indent = l.src[start..l.i]
+			l.advance()
+			l.advance()
+			l.advance()
+			break
+		}
+		for l.i < l.src.len() && l.src[l.i] != NL {
+			l.advance()
+		}
+		end := l.i
+		if end > start && l.src[end - 1] == CR {
+			end--
+		}
+		lines.append(RawLine{text: l.src[start..end], line: ll, col: lc})
+		if l.i < l.src.len() {
+			l.advance() // the line break
+		}
+	}
+	// remove the indentation of the closing line, then join and read the escapes
+	var text []byte
+	for i, ln := range lines {
+		t := ln.text
+		if onlySpace(t) {
+			t = []byte{}
+		} else if !bytesHavePrefix(t, indent) {
+			l.fail(ln.line, ln.col, "this line of the string is indented less than its closing \"\"\" (or with other whitespace)")
+			return
+		} else {
+			t = t[indent.len()..]
+		}
+		if i > 0 {
+			text.append(NL)
+		}
+		text.append(t)
+	}
+	sub := Lexer{src: text, line: 1, col: 1}
+	var buf []byte
+	for sub.i < sub.src.len() {
+		c := sub.advance()
+		if c != BSLASH {
+			buf.append(c)
+		} else if sub.peek(0) == NL { // a \ at the end of a line: the line goes on on the next one
+			sub.advance()
+		} else {
+			r := sub.escape(line, col, "string")
+			switch sub.err {
+			case Some(e):
+				l.err = Some(e)
+				l.i = l.src.len()
+				return
+			case None:
+			}
+			appendRune(buf, r)
+		}
+	}
+	if !validUTF8(buf) {
+		l.fail(line, col, "string contains invalid UTF-8 (save the source file as UTF-8)")
+		return
+	}
+	l.emit(STRING, string(buf), line, col)
+}
+
+private func onlySpace(t []byte) bool {
+	for _, c := range t {
+		if c != SPACE && c != TAB {
+			return false
+		}
+	}
+	return true
+}
+
+private func bytesHavePrefix(t, prefix []byte) bool {
+	if t.len() < prefix.len() {
+		return false
+	}
+	for i := 0; i < prefix.len(); i++ {
+		if t[i] != prefix[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// escape reads the characters after a backslash in a string or character; the code point (0 after an error).
+private func (l Lexer) escape(line, col int, what string) int {
+	if l.i >= l.src.len() {
+		l.fail(line, col, "unterminated " + what)
+		return 0
+	}
+	e := l.advance()
+	switch int(e) {
+	case int('n'):
+		return 10
+	case int('t'):
+		return 9
+	case int('r'):
+		return 13
+	case int('0'):
+		return 0
+	case int('\\'), int('"'), int('\''), int('`'):
+		return int(e)
+	case int('x'): // \x1b: a character below 0x80
+		v := 0
+		for k := 0; k < 2; k++ {
+			d := l.hexDigit()
+			if d < 0 {
+				l.fail(line, col, "\\x needs two hexadecimal digits, as in \\x1b")
+				return 0
+			}
+			v = v * 16 + d
+		}
+		if v >= 128 {
+			h := hex(v)
+			if h.size() < 2 {
+				h = "0" + h
+			}
+			l.fail(line, col, "\\x" + h + " is not a character on its own (strings are UTF-8): write \\u{" + hex(v) + "} or the character itself")
+			return 0
+		}
+		return v
+	case int('u'): // \u{263A}: a Unicode code point
+		if l.i >= l.src.len() || l.src[l.i] != LBRACE_B {
+			l.fail(line, col, "write a code point as \\u{263A}")
+			return 0
+		}
+		l.advance()
+		v, n := 0, 0
+		for l.i < l.src.len() && l.src[l.i] != RBRACE_B {
+			d := l.hexDigit()
+			if d < 0 || n == 6 {
+				l.fail(line, col, "\\u{...} needs 1 to 6 hexadecimal digits, as in \\u{263A}")
+				return 0
+			}
+			v = v * 16 + d
+			n++
+		}
+		if l.i >= l.src.len() || n == 0 {
+			l.fail(line, col, "\\u{...} needs 1 to 6 hexadecimal digits, as in \\u{263A}")
+			return 0
+		}
+		l.advance() // }
+		if v > 1114111 || (v >= 55296 && v <= 57343) {
+			l.fail(line, col, "\\u{" + hex(v) + "} is not a valid code point")
+			return 0
+		}
+		return v
+	}
+	l.fail(line, col, "unknown escape sequence \\" + string(char(int(e))))
+	return 0
+}
+
+// hexDigit reads one hexadecimal digit; -1 (and nothing read) when the next character is not one.
+private func (l Lexer) hexDigit() int {
+	if l.i >= l.src.len() {
+		return -1
+	}
+	c := l.src[l.i]
+	if isDigit(c) {
+		l.advance()
+		return int(c) - int('0')
+	}
+	if c >= byte('a') && c <= byte('f') {
+		l.advance()
+		return int(c) - int('a') + 10
+	}
+	if c >= byte('A') && c <= byte('F') {
+		l.advance()
+		return int(c) - int('A') + 10
+	}
+	return -1
+}
+
+// char reads a character: 'a', 'é', '\n'. Exactly one Unicode character (in UTF-8 in the source).
+private func (l Lexer) char(line, col int) {
+	l.advance() // the opening '
+	if l.i >= l.src.len() || l.src[l.i] == NL {
+		l.fail(line, col, "unterminated character literal")
+		return
+	}
+	r := 0
+	if l.src[l.i] == SQUOTE {
+		l.fail(line, col, "empty character literal ''")
+		return
+	} else if l.src[l.i] == BSLASH {
+		l.advance()
+		r = l.escape(line, col, "character literal")
+		if l.err.isSome() {
+			return
+		}
+	} else {
+		d := decodeRune(l.src, l.i)
+		if d.1 == 0 {
+			l.fail(line, col, "character literal contains invalid UTF-8 (save the source file as UTF-8)")
+			return
+		}
+		r = int(d.0)
+		for k := 0; k < d.1; k++ {
+			l.advance()
+		}
+	}
+	if l.i >= l.src.len() || l.src[l.i] != SQUOTE {
+		l.fail(line, col, "a character literal between '' holds exactly one character; use \" \" for a string")
+		return
+	}
+	l.advance()
+	var b []byte
+	appendRune(b, r)
+	l.emit(CHAR, string(b), line, col)
+}
+
+// operator reads one- and two-character operators (+, ++, +=, ==, <=, &&, ...).
+private func (l Lexer) operator(c byte, line, col int) {
+	l.advance()
+	n := int(l.peek(0))
+	k := -1  // the kind of a token of two characters (the second one is read below)
+	k1 := -1 // the kind if the token stays one character (or three, after <<, >> and &^)
+	switch int(c) {
+	case int('+'):
+		switch n {
+		case int('+'):
+			k = INC
+		case int('='):
+			k = ADD_ASSIGN
+		default:
+			k1 = ADD
+		}
+	case int('-'):
+		switch n {
+		case int('-'):
+			k = DEC
+		case int('='):
+			k = SUB_ASSIGN
+		default:
+			k1 = SUB
+		}
+	case int('*'):
+		k, k1 = pick(n == int('='), MUL_ASSIGN, MUL)
+	case int('/'):
+		k, k1 = pick(n == int('='), QUO_ASSIGN, QUO)
+	case int('%'):
+		k, k1 = pick(n == int('='), REM_ASSIGN, REM)
+	case int('='):
+		k, k1 = pick(n == int('='), EQL, ASSIGN)
+	case int('!'):
+		k, k1 = pick(n == int('='), NEQ, NOT)
+	case int('<'):
+		switch n {
+		case int('<'):
+			l.advance()
+			k, k1 = pick(l.peek(0) == byte('='), SHL_ASSIGN, SHL)
+		case int('='):
+			k = LEQ
+		case int('-'): // <- (send/receive); as in Go, a<-b is therefore not a < -b
+			k = ARROW
+		default:
+			k1 = LSS
+		}
+	case int('>'):
+		switch n {
+		case int('='):
+			k = GEQ
+		case int('>'): // >> (the parser splits it into two > at the end of Option<Option<int>>)
+			l.advance()
+			k, k1 = pick(l.peek(0) == byte('='), SHR_ASSIGN, SHR)
+		default:
+			k1 = GTR
+		}
+	case int('&'):
+		switch n {
+		case int('&'):
+			k = LAND
+		case int('='):
+			k = AND_ASSIGN
+		case int('^'):
+			l.advance()
+			k, k1 = pick(l.peek(0) == byte('='), AND_NOT_ASSIGN, AND_NOT)
+		default:
+			k1 = AND
+		}
+	case int('|'):
+		switch n {
+		case int('|'):
+			k = LOR
+		case int('='):
+			k = OR_ASSIGN
+		default:
+			k1 = OR
+		}
+	case int('^'):
+		k, k1 = pick(n == int('='), XOR_ASSIGN, XOR)
+	}
+	if k >= 0 {
+		l.advance()
+		l.emit(k, kindName(k), line, col)
+	} else {
+		l.emit(k1, kindName(k1), line, col)
+	}
+}
+
+// pick gives (two, -1) if the second character makes the token longer, otherwise (-1, one).
+private func pick(longer bool, two, one int) (int, int) {
+	if longer {
+		return two, -1
+	}
+	return -1, one
+}
+
+// isKeyword reports whether s is a keyword (as a method name it is allowed: func (w W) run()).
+func isKeyword(s string) bool {
+	return KEYWORDS.has(s)
+}
+
+// ---------- UTF-8 ----------
+
+// decodeRune reads the character that starts at b[i]: the character and its number of bytes (0 for invalid UTF-8).
+func decodeRune(b []byte, i int) (char, int) {
+	c := int(b[i])
+	if c < 128 {
+		return char(c), 1
+	}
+	n := 0
+	v := 0
+	min := 0
+	if c >= 194 && c <= 223 {
+		n, v, min = 2, c & 31, 128
+	} else if c >= 224 && c <= 239 {
+		n, v, min = 3, c & 15, 2048
+	} else if c >= 240 && c <= 244 {
+		n, v, min = 4, c & 7, 65536
+	} else {
+		return char(65533), 0
+	}
+	if i + n > b.len() {
+		return char(65533), 0
+	}
+	for k := 1; k < n; k++ {
+		d := int(b[i + k])
+		if d & 192 != 128 {
+			return char(65533), 0
+		}
+		v = v << 6 | (d & 63)
+	}
+	if v < min || v > 1114111 || (v >= 55296 && v <= 57343) {
+		return char(65533), 0
+	}
+	return char(v), n
+}
+
+// validUTF8: is b valid UTF-8?
+func validUTF8(b []byte) bool {
+	i := 0
+	for i < b.len() {
+		d := decodeRune(b, i)
+		if d.1 == 0 {
+			return false
+		}
+		i += d.1
+	}
+	return true
+}
+
+// appendRune appends the UTF-8 bytes of the code point r to b.
+func appendRune(b []byte, r int) {
+	if r < 128 {
+		b.append(byte(r))
+	} else if r < 2048 {
+		b.append(byte(192 | r >> 6), byte(128 | r & 63))
+	} else if r < 65536 {
+		b.append(byte(224 | r >> 12), byte(128 | (r >> 6) & 63), byte(128 | r & 63))
+	} else {
+		b.append(byte(240 | r >> 18), byte(128 | (r >> 12) & 63), byte(128 | (r >> 6) & 63), byte(128 | r & 63))
+	}
+}
+
+// hex writes n in hexadecimal, in lower case.
+private func hex(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	digits := "0123456789abcdef"
+	s := ""
+	for n > 0 {
+		s = string(digits[n & 15]) + s
+		n = n >> 4
+	}
+	return s
+}
+
+// hex4 writes n in upper-case hexadecimal with at least four digits, as %04X.
+private func hex4(n int) string {
+	return strings.padLeft(strings.upper(hex(n)), 4, '0')
+}
+
+// quoteChar writes c between single quotes, as Go's %q does for a printable character.
+private func quoteChar(c char) string {
+	switch c {
+	case '\'':
+		return "'\\''"
+	case '\\':
+		return "'\\\\'"
+	}
+	return "'" + string(c) + "'"
+}
