@@ -1,0 +1,41 @@
+// bodydump loads a program, checks the constants and the bodies of its functions with the checker written in cgr
+// (check/), and prints the trace of that: the type of every expression, and the errors, in the text form that gobody
+// prints for the Go checker. The two are compared to check the port (see compare-body.sh). Where the port does not
+// have a construct yet, the trace of that function or constant says "unsupported", and the comparison skips it.
+//
+//	bodydump main.cgr std-dir          (std-dir: internal/std of the repository)
+
+import "check"
+import "load"
+
+func main() {
+	args := os.args()
+	if args.len() != 3 {
+		println("usage: bodydump main.cgr std-dir")
+		os.exit(2)
+	}
+	prog := load.load(args[1], args[2])
+	if prog.errs.len() > 0 {
+		for _, e := range prog.errs {
+			println("error: " + e)
+		}
+		if prog.tooMany {
+			println("error: too many errors")
+		}
+		return
+	}
+	r := check.checkBodies(prog.mods, prog.files, args[2])
+	var out []string
+	if r.checker.trace.len() == 0 { // an error in a declaring phase
+		for _, e := range r.errs {
+			out.append("error: " + e)
+		}
+	} else {
+		out = r.checker.trace
+	}
+	if r.tooMany {
+		out.append("error: too many errors")
+	}
+	out.append("")
+	print(out.join("\n"))
+}

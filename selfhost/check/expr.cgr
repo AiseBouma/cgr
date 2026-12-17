@@ -1,0 +1,860 @@
+// Expressions (a port of the expressions of internal/check/check.go, and of literals.go, enum.go and tuples.go).
+
+import "ast"
+import "diag"
+import "lexer"
+import "types"
+
+// The message for the old module conv.
+const CONV_GONE = "the module conv is no more: itoa, atoi, utoa, atou, ftoa and atof are in strings now (strings.itoa(n), strings.atoi(s))"
+
+// value is expr, but rejects expressions without a value.
+func (c Checker) value(e ast.Expr) Result<types.Type, Fail> {
+	t := c.expr(e)?
+	if t.kind == types.VOID {
+		return Err(fail(e.pos(), "expression has no value"))
+	}
+	return Ok(t)
+}
+
+// valueTo is value, with the expected type of the expression as a hint (for None, Ok and Err).
+func (c Checker) valueTo(e ast.Expr, want types.Type) Result<types.Type, Fail> {
+	c.hint = Some(want)
+	return c.value(e)
+}
+
+// valueToOpt is valueTo with a hint that may be missing.
+private func (c Checker) valueToOpt(e ast.Expr, want Option<types.Type>) Result<types.Type, Fail> {
+	c.hint = want
+	return c.value(e)
+}
+
+func (c Checker) expr(e ast.Expr) Result<types.Type, Fail> {
+	hint := c.hint
+	c.hint = None // only the outermost expression gets the hint
+	t := c.expr0(e, hint)?
+	e.setType(t)
+	if c.tracing {
+		c.trace.append(c.posText(e.pos()) + " " + e.kindName() + " " + t.text())
+	}
+	return Ok(t)
+}
+
+// hintIs: is the expected type known and of kind k?
+private func hintIs(hint Option<types.Type>, k int) bool {
+	if h := hint {
+		return h.kind == k
+	}
+	return false
+}
+
+private func (c Checker) expr0(e ast.Expr, hint Option<types.Type>) Result<types.Type, Fail> {
+	switch e {
+	case IntLit(n):
+		if n.unsigned {
+			return Ok(c.u.tUint)
+		}
+		return Ok(c.u.tUntypedInt)
+	case FloatLit(_):
+		return Ok(c.u.tFloat)
+	case CharLit(_):
+		return Ok(c.u.tChar)
+	case StringLit(_):
+		return Ok(c.u.tString)
+	case BoolLit(_):
+		return Ok(c.u.tBool)
+	case Conv(n):
+		markData(n.x)
+		at := c.resolve(n.target)?
+		xt := c.value(n.x)?
+		if !at.is(c.u.tBytes) && !at.is(c.u.array(c.u.tChar)) || xt.kind != types.STRING {
+			return Err(fail(n.pos, "cannot convert " + xt.text() + " to " + at.text() +
+				" (possible: []byte(s) and []char(s) of a string)"))
+		}
+		return Ok(at)
+	case Ident(n):
+		return c.ident(n, hint)
+	case Unary(n):
+		return c.unary(n)
+	case Binary(n):
+		return c.binary(n)
+	case Selector(n):
+		return c.selector(n, hint)
+	case Index(n):
+		xt := c.value(n.x)?
+		if xt.isMap() { // m[k]: the value for k (a panic if k is missing)
+			markData(n.index)
+			kt := xt.info().mapKey else {
+				panic("check: a map without a key type")
+			}
+			c.assignable(kt, c.valueTo(n.index, kt)?, n.index)?
+			at := c.methodOf(xt, "at")
+			n.mapAt = Some(at)
+			c.cur().calls.append(at)
+			vt := xt.info().mapVal else {
+				panic("check: a map without a value type")
+			}
+			return Ok(vt)
+		}
+		if xt.isSet() {
+			return Err(fail(n.pos, "a set has no index: s.has(x) tells whether x is in it, s.values() gives the elements as an array"))
+		}
+		if xt.kind == types.STRING {
+			c.index(n.index)?
+			return Ok(c.u.tChar) // the i-th character (not the i-th byte)
+		}
+		if xt.kind != types.ARRAY {
+			return Err(fail(n.pos, "indexing only works on an array or string, not on " + xt.text()))
+		}
+		c.index(n.index)?
+		return Ok(xt.elem())
+	case Slice(n): // a[i..j]: a copy of a part of an array or string
+		xt := c.value(n.x)?
+		if xt.kind != types.ARRAY && xt.kind != types.STRING {
+			return Err(fail(n.pos, "a slice a[i..j] works on an array or a string, not on " + xt.text()))
+		}
+		if n.lo != ast.Expr.Nil {
+			c.index(n.lo)?
+		}
+		if n.hi != ast.Expr.Nil {
+			c.index(n.hi)?
+		}
+		if n.lo != ast.Expr.Nil && n.hi != ast.Expr.Nil {
+			if lo := c.constVal(n.lo)? {
+				if hi := c.constVal(n.hi)? {
+					if lo > hi {
+						return Err(fail(n.pos, "slice [" + strings.itoa(lo) + ".." + strings.itoa(hi) + "]: the start comes after the end"))
+					}
+				}
+			}
+		}
+		return Ok(xt)
+	case Make(n):
+		at := c.resolve(n.elem)?
+		if at.isChanLike() {
+			if n.length != ast.Expr.Nil {
+				c.index(n.length)? // buffer size
+			}
+		} else if at.isMap() {
+			return Err(fail(n.pos, "create a map with var m " + at.text() + ": it starts empty"))
+		} else if at.isSet() {
+			return Err(fail(n.pos, "create a set with var s " + at.text() + " (it starts empty) or " + at.text() + "{a, b, c}"))
+		} else if at.kind == types.ARRAY && !types.hasDefault(at.elem()) {
+			return Err(fail(n.pos, "make(" + at.text() + ", n) is not possible: " + at.elem().text() + " has no default value; start with " +
+				at.text() + "{} and use append"))
+		} else if at.kind != types.ARRAY {
+			return Err(fail(n.pos, "make works with an array ([]T), a channel (chan T) or a link (link T), not with " + at.text()))
+		} else if n.length == ast.Expr.Nil {
+			return Err(fail(n.pos, "make(" + at.text() + ", n) needs a length"))
+		} else {
+			c.index(n.length)?
+		}
+		return Ok(at)
+	case ArrayLit(_), MapLit(_), SetLit(_), ElidedLit(_):
+		return c.literal(e)
+	case TypeAssert(n):
+		return Err(unsupported(n.pos, "type assertion"))
+	case FuncLit(n):
+		return Err(unsupported(n.pos, "function literal"))
+	case RunExpr(n):
+		return Err(unsupported(n.pos, "run"))
+	case TupleLit(n):
+		return c.tupleLit(n, hint)
+	case Composite(n):
+		return c.composite(n, hint)
+	case Call(n):
+		return c.call(n, hint)
+	case Question(n):
+		xt := c.value(n.x)?
+		fn := c.cur()
+		switch xt.kind {
+		case types.OPTION:
+			if fn.ret.kind != types.OPTION {
+				return Err(fail(n.pos, "the ? operator on an Option can only be used in a function that returns an Option itself (this one returns " +
+					fn.ret.text() + ")"))
+			}
+			return Ok(xt.elem())
+		case types.RESULT:
+			if fn.ret.kind != types.RESULT || !fn.ret.errType().is(xt.errType()) {
+				return Err(fail(n.pos, "the ? operator on " + xt.text() +
+					" can only be used in a function that returns a Result with the same error type " + xt.errType().text() +
+						" (this one returns " + fn.ret.text() + ")"))
+			}
+			return Ok(xt.elem())
+		}
+		return Err(fail(n.pos, "the ? operator only works on Option and Result, not on " + xt.text()))
+	case TypeCase(n):
+		return Err(unsupported(n.pos, "type case"))
+	case ConstRef(n):
+		return Ok(n.t)
+	case Nil:
+		panic("check: an expression that is missing")
+	}
+}
+
+private func (c Checker) ident(e ast.Ident, hint Option<types.Type>) Result<types.Type, Fail> {
+	if e.name == "None" {
+		h := hint else {
+			return Err(fail(e.pos, "cannot infer the type of None: use it where the Option type is known " +
+				"(for example `var x Option<int> = None` or `return None`)"))
+		}
+		if h.kind != types.OPTION {
+			return Err(fail(e.pos, "cannot infer the type of None: use it where the Option type is known " +
+				"(for example `var x Option<int> = None` or `return None`)"))
+		}
+		e.builtin = "None"
+		return Ok(h)
+	}
+	v := c.lookup(e.name)?
+	if v.isNone() && e.name == "iota" && c.inConst {
+		e.lit = ast.Expr.IntLit(ast.IntLit{pos: e.pos, t: c.u.tUntypedInt, value: c.iota})
+		return Ok(c.u.tUntypedInt)
+	}
+	if v.isNone() {
+		if d := c.sc.consts.get(e.name) {
+			v = Some(c.topConst(c.mod, d)?)
+		}
+	}
+	vv := v else {
+		if e.name == "iota" {
+			return Err(fail(e.pos, "iota only exists in a const declaration: const ( A = iota; B; C )"))
+		}
+		if e.name == "nil" {
+			return Err(fail(e.pos, "cgr has no nil: use Option<T> and None for a value that may be absent"))
+		}
+		if _ := c.sc.funcs.get(e.name) { // a function as a value
+			return Err(unsupported(e.pos, "a function as a value"))
+		}
+		if _ := c.sc.genFuncs.get(e.name) {
+			return Err(unsupported(e.pos, "a generic function as a value"))
+		}
+		if _ := c.moduleNamed(e.name) {
+			return Err(fail(e.pos, "'" + e.name + "' is a module, not a value: use " + e.name + ".name(...) or " + e.name + ".Type"))
+		}
+		if e.name == "conv" { // (a module of the standard library before)
+			return Err(fail(e.pos, CONV_GONE))
+		}
+		return Err(fail(e.pos, "unknown name '" + e.name + "'"))
+	}
+	if vv.konst != ast.Expr.Nil {
+		e.lit = vv.konst
+		c.useConst(vv)
+		return Ok(vv.t)
+	}
+	e.v = Some(vv)
+	return Ok(vv.t)
+}
+
+private func (c Checker) unary(e ast.Unary) Result<types.Type, Fail> {
+	if e.op == lexer.NOT {
+		c.boolScan(e.x)?
+	}
+	t := c.value(e.x)?
+	if e.op == lexer.SUB && c.hasOperators(t) { // -a: a.neg() (see bigops.go)
+		return Err(unsupported(e.pos, "operator methods"))
+	}
+	if e.op == lexer.ARROW {
+		if !t.isChanLike() {
+			return Err(fail(e.pos, "receiving with <- only works on a channel or link, not on " + t.text()))
+		}
+		c.cur().impure = true // can wait
+		return Ok(t.elem())
+	}
+	if e.op == lexer.NOT {
+		if !t.is(c.u.tBool) {
+			return Err(fail(e.pos, "operator ! cannot be applied to " + t.text()))
+		}
+		return Ok(c.u.tBool)
+	}
+	if e.op == lexer.XOR { // ^x: all bits inverted
+		if !t.isInteger() {
+			return Err(fail(e.pos, "operator ^ works on int, uint and byte, not on " + t.text()))
+		}
+		return Ok(t)
+	}
+	if !t.isNumeric() {
+		return Err(fail(e.pos, "operator - cannot be applied to " + t.text()))
+	}
+	return Ok(t)
+}
+
+private func (c Checker) binary(e ast.Binary) Result<types.Type, Fail> {
+	switch e.op {
+	case lexer.EQL, lexer.NEQ, lexer.LSS, lexer.LEQ, lexer.GTR, lexer.GEQ:
+		markData(e.x) // compared strings are data: translating them would change the outcome
+		markData(e.y)
+	}
+	if e.op == lexer.LAND || e.op == lexer.LOR {
+		c.boolScan(e.x)?
+		c.boolScan(e.y)?
+	}
+	lt := c.value(e.x)?
+	var rt types.Type
+	if (e.op == lexer.EQL || e.op == lexer.NEQ) && (lt.kind == types.OPTION || lt.kind == types.RESULT) {
+		rt = c.valueTo(e.y, lt)? // (o == None, r == Ok(1): the type of the left side)
+	} else {
+		rt = c.value(e.y)?
+	}
+	if (c.hasOperators(lt) || c.hasOperators(rt)) && e.op != lexer.LAND && e.op != lexer.LOR &&
+		!((e.op == lexer.EQL || e.op == lexer.NEQ) && lt.is(rt)) { // operators through methods (see bigops.go)
+		return Err(unsupported(e.pos, "operator methods"))
+	}
+	switch e.op {
+	case lexer.LAND, lexer.LOR:
+		if !lt.is(c.u.tBool) || !rt.is(c.u.tBool) {
+			return Err(fail(e.pos, "operator " + lexer.kindName(e.op) + " expects two bool values, not " + lt.text() + " and " +
+				rt.text()))
+		}
+		return Ok(c.u.tBool)
+	case lexer.EQL, lexer.NEQ:
+		if lt.isEnum() && lt.is(rt) && !lt.info().hasData() {
+			c.enumCompare(e, lt)
+			return Ok(c.u.tBool)
+		}
+		c.comparable(e.pos, e.op, e.x, e.y, lt, rt, e)?
+		return Ok(c.u.tBool)
+	case lexer.LSS, lexer.LEQ, lexer.GTR, lexer.GEQ:
+		if !(lt.kind == types.STRING && rt.kind == types.STRING || lt.kind == types.CHAR && rt.kind == types.CHAR) {
+			// (strings by the order of their characters (code points), chars by code point)
+			c.arith(e.pos, e.op, e.x, e.y, lt, rt)?
+		}
+		return Ok(c.u.tBool)
+	}
+	return c.binop(e.pos, e.op, e.x, e.y, lt, rt)
+}
+
+// enumCompare: a == b on an enum without data compares the tags.
+private func (c Checker) enumCompare(e ast.Binary, t types.Type) {
+	f := t.info().field("_tag")
+	e.x = ast.Expr.Selector(ast.Selector{pos: e.x.pos(), t: c.u.tInt, x: e.x, name: "_tag", field: f})
+	e.y = ast.Expr.Selector(ast.Selector{pos: e.y.pos(), t: c.u.tInt, x: e.y, name: "_tag", field: f})
+}
+
+private func (c Checker) selector(e ast.Selector, hint Option<types.Type>) Result<types.Type, Fail> {
+	if en := c.enumNamed(e.x, hint)? { // Shape.Empty: a variant without fields
+		e.lit = c.enumValue(e.pos, en.si, en.mod, e.name, e.namePos, []ast.Expr{}, false)?
+		return Ok(en.si.typ)
+	}
+	if dep := c.importedModule(e.x)? {
+		sc := c.scopeOf(dep)
+		if d := sc.consts.get(e.name) {
+			if d.priv {
+				return Err(fail(e.pos, "constant " + identName(e.x) + "." + e.name + " is private: it can only be used in module " +
+					dep.name))
+			}
+			v := c.topConst(dep, d)?
+			e.lit = v.konst
+			c.useConst(v)
+			return Ok(v.t)
+		}
+		if fn := sc.funcs.get(e.name) { // module.function as a value
+			if fn.priv {
+				return Err(fail(e.pos, "function " + dep.name + "." + e.name + " is private: it can only be used in module " + dep.name))
+			}
+			return Err(unsupported(e.pos, "a function as a value"))
+		}
+		if g := sc.genFuncs.get(e.name) {
+			if g.decl.priv {
+				return Err(fail(e.pos, "function " + dep.name + "." + e.name + " is private: it can only be used in module " + dep.name))
+			}
+			return Err(unsupported(e.pos, "a generic function as a value"))
+		}
+		return Err(fail(e.pos, "module " + dep.name + " has no '" + e.name + "'"))
+	}
+	xt := c.value(e.x)?
+	if t := c.tupleElem(e, xt)? {
+		return Ok(t)
+	}
+	if xt.kind == types.OPTION || xt.kind == types.RESULT {
+		return Err(fail(e.pos, "type " + xt.text() + " has no fields: unpack the value with a switch or the ? operator"))
+	}
+	if xt.kind == types.INTERFACE {
+		if _ := xt.ifaceInfo().method(e.name) {
+			return Err(unsupported(e.pos, "a method as a value"))
+		}
+		return Err(fail(e.pos, "an interface has no fields: " + xt.text() +
+			" only has methods (get the concrete type with a type switch or x.(T))"))
+	}
+	if xt.kind != types.STRUCT {
+		for _, m := range c.methodNames(xt.kind) {
+			if m == e.name {
+				return Err(fail(e.pos, "'" + e.name + "' is a method of " + xt.text() + ": call it with " + e.name + "()"))
+			}
+		}
+		return Err(fail(e.pos, "type " + xt.text() + " has no fields"))
+	}
+	if xt.isMap() && !c.mod.isMap {
+		return Err(fail(e.pos, "a map has no fields: use m[k], m.get(k), m.len(), ..."))
+	}
+	if xt.isSet() && !c.mod.isMap {
+		return Err(fail(e.pos, "a set has no fields: use s.has(x), s.add(x), s.len(), ..."))
+	}
+	if xt.isEnum() && !c.mod.std { // the map template and the generated conversions use the fields
+		if !strings.hasPrefix(identName(e.x), "#") {
+			return Err(fail(e.pos, "enum " + xt.text() + " has no fields: unpack the variants with a switch (case " +
+				variantSig(xt.info().variants[0]) + ")"))
+		}
+	}
+	f := xt.info().field(e.name) else {
+		if m := c.method(xt.info(), e.name) {
+			if m.priv && !sameModule(m.module, c.mod) {
+				return Err(fail(e.pos, "method " + xt.text() + "." + e.name + " is private: it can only be used in module " +
+					moduleName(m.module)))
+			}
+			return Err(unsupported(e.pos, "a method as a value"))
+		}
+		return Err(fail(e.pos, xt.text() + " has no field '" + e.name + "'"))
+	}
+	e.field = Some(f)
+	return Ok(f.typ)
+}
+
+// identName: the name of an identifier, or "" for another expression.
+private func identName(e ast.Expr) string {
+	switch e {
+	case Ident(id):
+		return id.name
+	default:
+		return ""
+	}
+}
+
+private func sameModule(m Option<ast.Module>, mod ast.Module) bool {
+	if x := m {
+		return sameObject(x, mod)
+	}
+	return false
+}
+
+private func moduleName(m Option<ast.Module>) string {
+	if x := m {
+		return x.name
+	}
+	return ""
+}
+
+// variantSig is how a variant is written: Circle(r float).
+func variantSig(v types.Variant) string {
+	if v.params.len() == 0 {
+		return v.name
+	}
+	var ps []string
+	for i, p := range v.params {
+		ps.append(p + " " + v.types[i].text())
+	}
+	return v.name + "(" + strings.join(ps, ", ") + ")"
+}
+
+// importedModule: is e a name (with no variable of that name) of an imported module or a module of the standard
+// library?
+private func (c Checker) importedModule(e ast.Expr) Result<Option<ast.Module>, Fail> {
+	switch e {
+	case Ident(id):
+		if c.lookup(id.name)?.isSome() {
+			return Ok(None)
+		}
+		return Ok(c.moduleNamed(id.name))
+	default:
+		return Ok(None)
+	}
+}
+
+func (c Checker) index(e ast.Expr) Result<bool, Fail> {
+	t := c.value(e)?
+	if !t.isInteger() {
+		return Err(fail(e.pos(), "index/length must be an integer, not " + t.text()))
+	}
+	if v := c.constVal(e)? {
+		if v < 0 {
+			return Err(fail(e.pos(), "index/length must not be negative"))
+		}
+	}
+	return Ok(true)
+}
+
+// markData marks e as data if it is a string literal: it will not be translated.
+func markData(e ast.Expr) {
+	switch e {
+	case StringLit(s):
+		s.data = true
+	default:
+	}
+}
+
+// ---------- Struct literals ----------
+
+private func (c Checker) composite(e ast.Composite, hint Option<types.Type>) Result<types.Type, Fail> {
+	if e.typeName == "#cell" && e.st.isNone() {
+		return Err(unsupported(e.pos, "a cell of a closure"))
+	}
+	named := e.st.isNone() // Name{...} or mod.Name{...}: the name is in the source
+	si := e.st else {
+		if e.typeArgs.len() > 0 {
+			s := c.resolve(ast.TypeRef{pos: e.pos, name: e.typeName, module: e.module, args: e.typeArgs})?.info()
+			return c.compositeOf(e, s, named)
+		}
+		if g := c.genericStruct(e.pos, e.module, e.typeName)? {
+			if h := hint {
+				if h.kind == types.STRUCT && h.info().generic == g.id {
+					return c.compositeOf(e, h.info(), named)
+				}
+			}
+			return Err(fail(e.pos, e.typeName + " is generic: give the type arguments, like " + e.typeName + "<" +
+				strings.join(g.decl.typeParams, ", ") + ">{...}"))
+		}
+		if e.module != "" {
+			return c.compositeOf(e, c.qualifiedStruct(e.pos, e.module, e.typeName)?, named)
+		}
+		if a := c.aliases.get(e.typeName) {
+			if a.kind == types.STRUCT { // T{...} with T a struct type
+				return c.compositeOf(e, a.info(), named)
+			}
+		}
+		s := c.sc.structs.get(e.typeName) else {
+			return Err(fail(e.pos, "unknown type '" + e.typeName + "'"))
+		}
+		return c.compositeOf(e, s, named)
+	}
+	return c.compositeOf(e, si, named)
+}
+
+private func (c Checker) compositeOf(e ast.Composite, si types.StructInfo, named bool) Result<types.Type, Fail> {
+	e.st = Some(si)
+	if why := si.typ.rules().noLiteral; why != "" {
+		return Err(fail(e.pos, types.msg(why, si.typ)))
+	}
+	if si.isEnum && !e.isEnum && !c.mod.std {
+		return Err(fail(e.pos, si.display() + " is an enum: make a value with " + si.display() + "." + variantSig(si.variants[0])))
+	}
+	var seen set<string>
+	for _, kv := range e.elems {
+		f := si.field(kv.key) else {
+			return Err(fail(kv.pos, si.display() + " has no field '" + kv.key + "'"))
+		}
+		if seen.has(kv.key) {
+			return Err(fail(kv.pos, "field '" + kv.key + "' is given twice"))
+		}
+		seen.add(kv.key)
+		kv.field = Some(f)
+		kv.value = c.element(kv.value, f.typ)?
+	}
+	for _, f := range si.fields {
+		if !seen.has(f.name) && !types.hasDefault(f.typ) {
+			return Err(fail(e.pos, "field '" + f.name + "' of " + si.display() + " must be given a value: " + f.typ.text() +
+				" has no default value"))
+		}
+	}
+	return Ok(si.typ)
+}
+
+// ---------- Array, map and set literals ----------
+//
+// []T{a, b, c}, map<K, V>{k: v, ...} and set<T>{a, b, c}. As an element (and as the value of a struct field) {...}
+// without a type is allowed; it gets the element type (an array, map or struct): [][]int{{1, 2}, {3}},
+// []Point{{x: 1}}, map<string, []int>{"a": {1, 2}}, Student{grades: {8, 7}}.
+
+private func (c Checker) literal(e ast.Expr) Result<types.Type, Fail> {
+	switch e {
+	case ArrayLit(n):
+		at := n.t // already filled in for {...} without a type
+		if tr := n.target {
+			at = c.resolve(tr)?
+		}
+		for i, x := range n.elems {
+			n.elems[i] = c.element(x, at.elem())?
+		}
+		return Ok(at)
+	case MapLit(n):
+		mt := n.t
+		if tr := n.target {
+			mt = c.resolve(tr)?
+		}
+		kt := mt.info().mapKey else {
+			panic("check: a map without a key type")
+		}
+		vt := mt.info().mapVal else {
+			panic("check: a map without a value type")
+		}
+		var seen set<string>
+		for i, k := range n.keys {
+			markData(k)
+			switch k {
+			case ElidedLit(el): // {x: 1, y: 2} as a struct key
+				if kt.kind != types.STRUCT {
+					return Err(fail(k.pos(), "{...} is not a " + kt.text() + ": only a struct key can be written as {...}"))
+				}
+				k = c.fromElided(el, kt)?
+				n.keys[i] = k
+			default:
+			}
+			c.assignable(kt, c.valueTo(k, kt)?, k)?
+			if v := c.eval(k)? {
+				if seen.has(v.key()) {
+					return Err(fail(k.pos(), "key " + v.show() + " occurs twice in this map literal"))
+				}
+				seen.add(v.key())
+			}
+			n.vals[i] = c.element(n.vals[i], vt)?
+		}
+		c.cur().calls.append(c.methodOf(mt, "set"))
+		return Ok(mt)
+	case SetLit(n):
+		st := n.t
+		if tr := n.target {
+			st = c.resolve(tr)?
+		}
+		if !st.isSet() {
+			return Err(fail(n.pos, st.text() + " is not a set"))
+		}
+		et := st.info().setElem else {
+			panic("check: a set without an element type")
+		}
+		var seen set<string>
+		for i, x := range n.elems {
+			markData(x)
+			n.elems[i] = c.element(x, et)?
+			if v := c.eval(n.elems[i])? {
+				if seen.has(v.key()) {
+					return Err(fail(x.pos(), v.show() + " occurs twice in this set literal"))
+				}
+				seen.add(v.key())
+			}
+		}
+		c.cur().calls.append(c.methodOf(st, "add"))
+		return Ok(st)
+	case ElidedLit(n):
+		return Err(fail(n.pos, "{...} without a type is only allowed as an element of a literal or as the value of a struct field; " +
+			"write the type before it, like []int{1, 2}"))
+	default:
+		panic("check: not a literal")
+	}
+}
+
+// element checks an element (or map value) of type t; {...} without a type first becomes a literal of type t.
+private func (c Checker) element(x ast.Expr, t types.Type) Result<ast.Expr, Fail> {
+	switch x {
+	case ElidedLit(el):
+		x = c.fromElided(el, t)?
+	default:
+	}
+	c.assignable(t, c.valueTo(x, t)?, x)?
+	return Ok(x)
+}
+
+// fromElided turns {...} into a literal of type t.
+private func (c Checker) fromElided(el ast.ElidedLit, t types.Type) Result<ast.Expr, Fail> {
+	if t.kind == types.ARRAY {
+		for _, k := range el.keys {
+			if k != ast.Expr.Nil {
+				return Err(fail(k.pos(), "an array literal holds only values: {a, b, c}"))
+			}
+		}
+		return Ok(ast.Expr.ArrayLit(ast.ArrayLit{pos: el.pos, t: t, elems: el.vals}))
+	}
+	if t.isMap() {
+		for i, k := range el.keys {
+			if k == ast.Expr.Nil {
+				return Err(fail(el.vals[i].pos(), "in a map literal every value has a key: {k: v, ...}"))
+			}
+		}
+		return Ok(ast.Expr.MapLit(ast.MapLit{pos: el.pos, t: t, keys: el.keys, vals: el.vals}))
+	}
+	if t.isSet() {
+		for _, k := range el.keys {
+			if k != ast.Expr.Nil {
+				return Err(fail(k.pos(), "a set literal holds only values: {a, b, c}"))
+			}
+		}
+		return Ok(ast.Expr.SetLit(ast.SetLit{pos: el.pos, t: t, elems: el.vals}))
+	}
+	if t.kind == types.STRUCT {
+		comp := ast.Composite{pos: el.pos, typeName: t.info().name, st: Some(t.info())}
+		for i, k := range el.keys {
+			switch k {
+			case Ident(id):
+				comp.elems.append(ast.KeyValue{pos: id.pos, key: id.name, value: el.vals[i]})
+			default:
+				return Err(fail(el.vals[i].pos(), "in a struct literal every value has a field name: {field: value, ...}"))
+			}
+		}
+		return Ok(ast.Expr.Composite(comp))
+	}
+	return Err(fail(el.pos, "{...} cannot be a " + t.text()))
+}
+
+// ---------- Enums ----------
+
+// An EnumRef is the enum that an expression names, and the module it is written with (geo in geo.Shape).
+private type EnumRef struct {
+	si  types.StructInfo
+	mod string
+}
+
+// enumNamed: the enum that the expression e names as a type (Shape, or geo.Shape for one from a module), if it does. A
+// generic enum gets its type arguments from e (Tree<int>) or, without them, from the type that is expected (hint).
+private func (c Checker) enumNamed(e ast.Expr, hint Option<types.Type>) Result<Option<EnumRef>, Fail> {
+	switch e {
+	case Ident(x):
+		if c.lookup(x.name)?.isSome() {
+			return Ok(None)
+		}
+		if g := c.genericStruct(x.pos, "", x.name)? {
+			if g.decl.variants.len() > 0 && !c.aliases.has(x.name) {
+				return Ok(Some(EnumRef{si: c.genericEnum(x.pos, g, x.name, x.typeArgs, hint)?}))
+			}
+		}
+		if x.typeArgs.len() > 0 {
+			return Ok(None)
+		}
+		if t := c.aliases.get(x.name) {
+			if t.isEnum() { // T3 in the JSON conversion (a template)
+				return Ok(Some(EnumRef{si: t.info()}))
+			}
+		}
+		if si := c.sc.structs.get(x.name) {
+			if si.isEnum {
+				return Ok(Some(EnumRef{si: si}))
+			}
+		}
+	case Selector(x):
+		if dep := c.importedModule(x.x)? {
+			sc := c.scopeOf(dep)
+			if g := sc.genStructs.get(x.name) {
+				if g.decl.variants.len() > 0 {
+					if g.decl.priv {
+						return Err(fail(x.pos, "type " + dep.name + "." + x.name + " is private: it can only be used in module " + dep.name))
+					}
+					return Ok(Some(EnumRef{si: c.genericEnum(x.pos, g, dep.name + "." + x.name, x.typeArgs, hint)?, mod: identName(x.x)}))
+				}
+			}
+			if si := sc.structs.get(x.name) {
+				if si.isEnum {
+					if si.priv {
+						return Err(fail(x.pos, "type " + dep.name + "." + x.name + " is private: it can only be used in module " + dep.name))
+					}
+					return Ok(Some(EnumRef{si: si, mod: identName(x.x)}))
+				}
+			}
+		}
+	default:
+	}
+	return Ok(None)
+}
+
+// genericEnum: the instance of generic enum g that Tree<int>.Leaf names, or that the expected type is (Tree.Leaf).
+private func (c Checker) genericEnum(pos diag.Pos, g GenStruct, name string, targs []ast.TypeRef, hint Option<types.Type>) Result<types.StructInfo, Fail> {
+	if targs.len() > 0 {
+		var args []types.Type
+		for _, a := range targs {
+			args.append(c.resolve(a)?)
+		}
+		return Ok(c.instStruct(pos, g, args)?.info())
+	}
+	if h := hint {
+		if h.kind == types.STRUCT && h.info().generic == g.id {
+			return Ok(h.info())
+		}
+	}
+	return Err(fail(pos, name + " is generic: give the type arguments, like " + name + "<" + strings.join(g.decl.typeParams, ", ") + ">." +
+		g.decl.variants[0].name + " (or use it where the type is known)"))
+}
+
+private func variantNames(si types.StructInfo) string {
+	var ns []string
+	for _, v := range si.variants {
+		ns.append(v.name)
+	}
+	return strings.join(ns, ", ")
+}
+
+// enumValue makes the value Shape.Circle(args) (args empty and parens false: Shape.Empty).
+private func (c Checker) enumValue(pos diag.Pos, si types.StructInfo, module, name string, namePos diag.Pos, args []ast.Expr, parens bool) Result<ast.Expr, Fail> {
+	v := si.variant(name) else {
+		return Err(fail(namePos, "enum " + si.display() + " has no variant '" + name + "' (variants: " + variantNames(si) + ")"))
+	}
+	if args.len() != v.params.len() || v.params.len() > 0 && !parens {
+		if v.params.len() == 0 {
+			return Err(fail(pos, si.display() + "." + name + " has no fields: write " + si.display() + "." + name))
+		}
+		return Err(fail(pos, si.display() + "." + name + " has " + strings.itoa(v.params.len()) + " field(s): " + si.display() + "." +
+			variantSig(v) + ", got " + strings.itoa(args.len()) + " value(s)"))
+	}
+	lit := ast.Composite{pos: pos, module: module, typeName: si.name, isEnum: true, st: Some(si)}
+	lit.elems.append(ast.KeyValue{pos: pos, key: "_tag", value: ast.Expr.IntLit(ast.IntLit{pos: pos, value: v.tag})})
+	for i, a := range args {
+		val := a
+		if v.wrapped[i] {
+			val = ast.Expr.Call(ast.Call{pos: a.pos(), fun: ast.Expr.Ident(ast.Ident{pos: a.pos(), name: "Some"}), args: []ast.Expr{a}})
+		}
+		lit.elems.append(ast.KeyValue{pos: a.pos(), key: v.fields[i].name, value: val})
+	}
+	e := ast.Expr.Composite(lit)
+	c.value(e)?
+	return Ok(e)
+}
+
+// ---------- Tuples ----------
+
+private func (c Checker) tupleLit(e ast.TupleLit, hint Option<types.Type>) Result<types.Type, Fail> {
+	var want []types.Type
+	if h := hint {
+		if h.isTuple() && h.info().tuple.len() == e.elems.len() {
+			want = h.info().tuple
+		}
+	}
+	var elems []types.Type
+	for i, x := range e.elems {
+		if want.len() > 0 {
+			e.elems[i] = c.element(x, want[i])?
+			elems.append(want[i])
+			continue
+		}
+		t := c.value(x)?
+		if t.kind == types.UNTYPED_INT {
+			t = c.u.tInt
+			x.setType(t)
+		}
+		if t.kind == types.VOID {
+			return Err(fail(x.pos(), "element " + strings.itoa(i) + " of the tuple has no value"))
+		}
+		elems.append(t)
+	}
+	return c.tupleType(e.pos, elems)
+}
+
+// tupleElem checks t.0, t.1, ... (and the selectors that a, b := e makes, unpack); None if e is not about a tuple.
+private func (c Checker) tupleElem(e ast.Selector, xt types.Type) Result<Option<types.Type>, Fail> {
+	n, isNum := 0, false
+	switch strings.atoi(e.name) {
+	case Ok(i):
+		n, isNum = i, true
+	case Err(_):
+	}
+	if e.unpack > 0 && !xt.isTuple() {
+		return Err(fail(e.pos, strings.itoa(e.unpack) + " names on the left need a tuple on the right (as a function that returns (int, string)), not " +
+			xt.text()))
+	}
+	if !xt.isTuple() {
+		if isNum {
+			return Err(fail(e.pos, xt.text() + " has no element " + e.name + ": only a tuple has elements (t.0, t.1, ...)"))
+		}
+		return Ok(None)
+	}
+	size := xt.info().tuple.len()
+	if e.unpack > 0 && e.unpack != size {
+		return Err(fail(e.pos, "the tuple " + xt.text() + " has " + strings.itoa(size) + " elements, but there are " +
+			strings.itoa(e.unpack) + " names on the left"))
+	}
+	if !isNum {
+		if c.mod.std { // the template itself (a.e0), and printing and map keys made by the compiler
+			return Ok(None)
+		}
+		return Err(fail(e.pos, "a tuple has no fields or methods: its elements are t.0 to t." + strings.itoa(size - 1)))
+	}
+	if n < 0 || n >= size {
+		return Err(fail(e.pos, "the tuple " + xt.text() + " has " + strings.itoa(size) + " elements: t.0 to t." + strings.itoa(size - 1)))
+	}
+	f := xt.info().fields[n]
+	e.field = Some(f)
+	return Ok(Some(f.typ))
+}

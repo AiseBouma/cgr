@@ -28,6 +28,7 @@ type Constraint struct {
 
 // ---------- Expressions ----------
 
+// Every kind of expression has a field t: the type the checker found for it (see typeOf and setType).
 type Expr enum {
 	Nil
 	IntLit(n IntLit)
@@ -55,10 +56,12 @@ type Expr enum {
 	TypeAssert(n TypeAssert)
 	Slice(n Slice)
 	TypeCase(n TypeCase)
+	ConstRef(n ConstRef) // (checker)
 }
 
 type IntLit struct {
 	pos   diag.Pos
+	t     types.Type
 	value int
 	// unsigned: a literal too large for an int (2^63 up to 2^64-1); value holds its bits. It is a uint.
 	unsigned bool
@@ -66,53 +69,69 @@ type IntLit struct {
 
 type CharLit struct {
 	pos   diag.Pos
+	t     types.Type
 	value char
 }
 
 // A Conv is []byte(s) or []char(s): converting a string to an array.
 type Conv struct {
 	pos    diag.Pos
+	t      types.Type
 	target TypeRef
 	x      Expr
 }
 
 type FloatLit struct {
 	pos   diag.Pos
+	t     types.Type
 	value float
 }
 
 type StringLit struct {
 	pos   diag.Pos
+	t     types.Type
 	value []byte
 	fixed bool // written between backquotes, never translated
+	data  bool // (checker) used as data (compared, a map key, ...): not translated
 }
 
 type BoolLit struct {
 	pos   diag.Pos
+	t     types.Type
 	value bool
 }
 
 type Ident struct {
 	pos  diag.Pos
+	t    types.Type
 	name string
 	// typeArgs: Tree<int> in Tree<int>.Leaf (a generic enum)
 	typeArgs []TypeRef
+	// (checker) the variable, None as a value (builtin), the value of a constant as a literal (lit), a function as a
+	// value (funcRef)
+	v       Option<Var>
+	builtin string
+	lit     Expr
+	funcRef Option<FuncDecl>
 }
 
 // A Question is the ? operator: x? gives the value of a Some or Ok, or returns from the function with None or Err.
 type Question struct {
 	pos diag.Pos
+	t   types.Type
 	x   Expr
 }
 
 type Unary struct {
 	pos diag.Pos
+	t   types.Type
 	op  int // a kind of token of the lexer: SUB, NOT, ARROW or XOR
 	x   Expr
 }
 
 type Binary struct {
 	pos  diag.Pos
+	t    types.Type
 	op   int
 	x, y Expr
 }
@@ -120,30 +139,45 @@ type Binary struct {
 // A Call is a function call, a builtin (len, print, println) or a conversion (int, byte).
 type Call struct {
 	pos  diag.Pos
+	t    types.Type
 	fun  Expr
 	args []Expr
 	// typeArgs: module.f<T>(...), only for json.decode<T> and json.fromValue<T>.
 	typeArgs []TypeRef
+	// (checker) a builtin, the function called (callee), a call through a function value (value), a call that
+	// changes its first argument (changes)
+	builtin string
+	callee  Option<FuncDecl>
+	value   bool
+	changes bool
 }
 
 type Selector struct {
 	pos      diag.Pos // the dot
+	t        types.Type
 	x        Expr
 	name     string
 	namePos  diag.Pos // the name after the dot
 	typeArgs []TypeRef
 	// unpack: the selector of an element of a tuple made by a, b := e; the number of names on the left.
 	unpack int
+	// (checker) the field, module.Constant as a literal (lit), module.function as a value (funcRef)
+	field   Option<types.Field>
+	lit     Expr
+	funcRef Option<FuncDecl>
 }
 
 type Index struct {
 	pos      diag.Pos
+	t        types.Type
 	x, index Expr
+	mapAt    Option<FuncDecl> // (checker) m[k] on a map: its method at
 }
 
 // A Make is make([]T, n) or make(chan T, n).
 type Make struct {
 	pos    diag.Pos
+	t      types.Type
 	elem   TypeRef
 	length Expr // Nil: not given (a channel)
 }
@@ -151,21 +185,27 @@ type Make struct {
 // A TupleLit is (a, b), or a, b after return.
 type TupleLit struct {
 	pos   diag.Pos
+	t     types.Type
 	elems []Expr
 }
 
 // A Composite is a struct literal: Name{a: 1, b: 2} or M.Name{...}.
 type Composite struct {
 	pos      diag.Pos
+	t        types.Type
 	module   string // M in M.Name{...} (a struct from another module), otherwise empty
 	typeName string
 	typeArgs []TypeRef // Name<T, ...>{...}: a generic struct
 	elems    []KeyValue
+	// (checker) the struct, and whether the checker made it for a value of an enum
+	st     Option<types.StructInfo>
+	isEnum bool
 }
 
 // A FuncLit is an anonymous function: func(x int) int { return x * n }.
 type FuncLit struct {
 	pos    diag.Pos
+	t      types.Type
 	params []Param
 	result Option<TypeRef>
 	body   Block
@@ -173,18 +213,21 @@ type FuncLit struct {
 
 type ArrayLit struct {
 	pos    diag.Pos
+	t      types.Type
 	target Option<TypeRef> // None: an element of another literal ({1, 2})
 	elems  []Expr
 }
 
 type MapLit struct {
 	pos        diag.Pos
+	t          types.Type
 	target     Option<TypeRef>
 	keys, vals []Expr
 }
 
 type SetLit struct {
 	pos    diag.Pos
+	t      types.Type
 	target Option<TypeRef>
 	elems  []Expr
 }
@@ -193,6 +236,7 @@ type SetLit struct {
 // element without a key.
 type ElidedLit struct {
 	pos        diag.Pos
+	t          types.Type
 	keys, vals []Expr
 }
 
@@ -201,11 +245,13 @@ type KeyValue struct {
 	pos   diag.Pos
 	key   string
 	value Expr
+	field Option<types.Field> // (checker)
 }
 
 // A RunExpr is `run f(x)` or `worker f(x)` as a value: a channel or link with the result.
 type RunExpr struct {
 	pos      diag.Pos
+	t        types.Type
 	call     Call
 	isWorker bool
 }
@@ -213,6 +259,7 @@ type RunExpr struct {
 // A TypeAssert is x.(T) or, in a type switch, x.(type).
 type TypeAssert struct {
 	pos    diag.Pos
+	t      types.Type
 	x      Expr
 	target Option<TypeRef>
 	isType bool
@@ -221,6 +268,7 @@ type TypeAssert struct {
 // A Slice is a[lo..hi] (a copy); lo and hi may be missing.
 type Slice struct {
 	pos    diag.Pos
+	t      types.Type
 	x      Expr
 	lo, hi Expr
 }
@@ -228,7 +276,26 @@ type Slice struct {
 // A TypeCase is a type in a case of a type switch.
 type TypeCase struct {
 	pos diag.Pos
+	t   types.Type
 	ref TypeRef
+}
+
+// A ConstRef is the use of a constant that is computed when the program starts (made by the checker).
+type ConstRef struct {
+	pos  diag.Pos
+	t    types.Type
+	decl ConstDecl
+}
+
+// A Var is a local variable or parameter (made by the checker).
+type Var struct {
+	pos      diag.Pos // where it is declared
+	name     string
+	t        types.Type // (VOID: its declaration had an error)
+	cName    string     // the name in the generated C code
+	assigned bool       // assigned again after its declaration
+	konst    Expr       // a constant: its value as a literal (Nil: not a constant)
+	failed   bool       // its declaration had an error: a use is silent
 }
 
 // pos gives the position of an expression.
@@ -286,6 +353,187 @@ func (e Expr) pos() diag.Pos {
 		return n.pos
 	case TypeCase(n):
 		return n.pos
+	case ConstRef(n):
+		return n.pos
+	}
+}
+
+// typeOf gives the type the checker found for an expression (id 0: not checked).
+func (e Expr) typeOf() types.Type {
+	switch e {
+	case Nil:
+		return types.Type{}
+	case IntLit(n):
+		return n.t
+	case CharLit(n):
+		return n.t
+	case Conv(n):
+		return n.t
+	case FloatLit(n):
+		return n.t
+	case StringLit(n):
+		return n.t
+	case BoolLit(n):
+		return n.t
+	case Ident(n):
+		return n.t
+	case Question(n):
+		return n.t
+	case Unary(n):
+		return n.t
+	case Binary(n):
+		return n.t
+	case Call(n):
+		return n.t
+	case Selector(n):
+		return n.t
+	case Index(n):
+		return n.t
+	case Make(n):
+		return n.t
+	case TupleLit(n):
+		return n.t
+	case Composite(n):
+		return n.t
+	case FuncLit(n):
+		return n.t
+	case ArrayLit(n):
+		return n.t
+	case MapLit(n):
+		return n.t
+	case SetLit(n):
+		return n.t
+	case ElidedLit(n):
+		return n.t
+	case RunExpr(n):
+		return n.t
+	case TypeAssert(n):
+		return n.t
+	case Slice(n):
+		return n.t
+	case TypeCase(n):
+		return n.t
+	case ConstRef(n):
+		return n.t
+	}
+}
+
+// setType records the type of an expression (the checker).
+func (e Expr) setType(t types.Type) {
+	switch e {
+	case Nil:
+	case IntLit(n):
+		n.t = t
+	case CharLit(n):
+		n.t = t
+	case Conv(n):
+		n.t = t
+	case FloatLit(n):
+		n.t = t
+	case StringLit(n):
+		n.t = t
+	case BoolLit(n):
+		n.t = t
+	case Ident(n):
+		n.t = t
+	case Question(n):
+		n.t = t
+	case Unary(n):
+		n.t = t
+	case Binary(n):
+		n.t = t
+	case Call(n):
+		n.t = t
+	case Selector(n):
+		n.t = t
+	case Index(n):
+		n.t = t
+	case Make(n):
+		n.t = t
+	case TupleLit(n):
+		n.t = t
+	case Composite(n):
+		n.t = t
+	case FuncLit(n):
+		n.t = t
+	case ArrayLit(n):
+		n.t = t
+	case MapLit(n):
+		n.t = t
+	case SetLit(n):
+		n.t = t
+	case ElidedLit(n):
+		n.t = t
+	case RunExpr(n):
+		n.t = t
+	case TypeAssert(n):
+		n.t = t
+	case Slice(n):
+		n.t = t
+	case TypeCase(n):
+		n.t = t
+	case ConstRef(n):
+		n.t = t
+	}
+}
+
+// kindName is the name of the kind of an expression, as in Go (for the trace of the checker).
+func (e Expr) kindName() string {
+	switch e {
+	case Nil:
+		return "Nil"
+	case IntLit(_):
+		return "IntLit"
+	case CharLit(_):
+		return "CharLit"
+	case Conv(_):
+		return "Conv"
+	case FloatLit(_):
+		return "FloatLit"
+	case StringLit(_):
+		return "StringLit"
+	case BoolLit(_):
+		return "BoolLit"
+	case Ident(_):
+		return "Ident"
+	case Question(_):
+		return "Question"
+	case Unary(_):
+		return "Unary"
+	case Binary(_):
+		return "Binary"
+	case Call(_):
+		return "Call"
+	case Selector(_):
+		return "Selector"
+	case Index(_):
+		return "Index"
+	case Make(_):
+		return "Make"
+	case TupleLit(_):
+		return "TupleLit"
+	case Composite(_):
+		return "Composite"
+	case FuncLit(_):
+		return "FuncLit"
+	case ArrayLit(_):
+		return "ArrayLit"
+	case MapLit(_):
+		return "MapLit"
+	case SetLit(_):
+		return "SetLit"
+	case ElidedLit(_):
+		return "ElidedLit"
+	case RunExpr(_):
+		return "RunExpr"
+	case TypeAssert(_):
+		return "TypeAssert"
+	case Slice(_):
+		return "Slice"
+	case TypeCase(_):
+		return "TypeCase"
+	case ConstRef(_):
+		return "ConstRef"
 	}
 }
 
@@ -320,13 +568,15 @@ type VarDecl struct {
 	name string
 	typ  Option<TypeRef>
 	init Expr
-	cap  Expr // the expected size in var a []T(n)
+	cap  Expr        // the expected size in var a []T(n)
+	v    Option<Var> // (checker) the variable
 }
 
 // A MultiAssign is a, b = e1, e2.
 type MultiAssign struct {
 	pos      diag.Pos
 	lhs, rhs []Expr
+	assigns  []Assign // (checker) one per target
 }
 
 // A Seq is several statements made from one (x, y := e1, e2); a block takes them as its own.
@@ -380,6 +630,7 @@ type RangeFor struct {
 	keyPos, valPos diag.Pos
 	x              Expr
 	body           Block
+	lowered        Stmt // (checker) the loop it becomes
 }
 
 // A RunStmt is run f(x) or worker f(x).
@@ -559,7 +810,8 @@ type Param struct {
 	pos  diag.Pos
 	name string
 	typ  TypeRef
-	t    types.Type // (checker) the type
+	t    types.Type  // (checker) the type
+	v    Option<Var> // (checker) the variable
 }
 
 type FuncDecl struct {
@@ -586,6 +838,12 @@ type FuncDecl struct {
 	isInst   bool
 	typeArgs map<string, types.Type>
 	shown    string
+	// calls: the functions it calls; consts: the constants computed at start-up that it reads; konst: the constant
+	// this function computes (it is its initFn); hasDefer: it contains a defer.
+	calls    []FuncDecl
+	consts   []ConstDecl
+	konst    Option<ConstDecl>
+	hasDefer bool
 }
 
 // An Extern is a block with the functions and types of a C library: extern "lib" { ... }.
@@ -647,13 +905,21 @@ type IfaceMethodDecl struct {
 }
 
 type ConstDecl struct {
-	pos    diag.Pos
-	name   string
-	typ    Option<TypeRef>
-	value  Expr
-	iota   int
-	priv   bool
-	module Option<Module> // (checker)
+	pos   diag.Pos
+	name  string
+	typ   Option<TypeRef>
+	value Expr
+	iota  int
+	priv  bool
+	// (checker) the module, the constant as a variable once evaluated (v), whether that failed or is under way, and
+	// for a constant computed at start-up (runtime) the function that computes it and its C name
+	module  Option<Module>
+	v       Option<Var>
+	failed  bool
+	busy    bool
+	runtime bool
+	initFn  Option<FuncDecl>
+	cName   string
 }
 
 // ---------- Mentions and clones ----------
@@ -853,6 +1119,8 @@ func cloneExpr(e Expr) Expr {
 		return Expr.Slice(Slice{pos: n.pos, x: cloneExpr(n.x), lo: cloneExpr(n.lo), hi: cloneExpr(n.hi)})
 	case TypeCase(n):
 		return Expr.TypeCase(TypeCase{pos: n.pos, ref: cloneType(n.ref)})
+	case ConstRef(n):
+		return Expr.ConstRef(ConstRef{pos: n.pos, t: n.t, decl: n.decl})
 	}
 }
 

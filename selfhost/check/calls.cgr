@@ -1,0 +1,599 @@
+// Calls: of functions, methods and builtins (a port of call, callFunc, methodCall and builtinMethod of
+// internal/check/check.go).
+
+import "ast"
+import "diag"
+import "lexer"
+import "types"
+
+// The methods of a char and their result types (by kind).
+const CHAR_METHODS = map<string, int>{"digit": types.INT, "isDigit": types.BOOL, "isLetter": types.BOOL,
+	"isSpace": types.BOOL, "isUpper": types.BOOL, "isLower": types.BOOL, "isPunct": types.BOOL, "upper": types.CHAR,
+	"lower":   types.CHAR}
+
+// The methods that change a set (not allowed on a constant).
+const SET_CHANGES = set<string>{"add", "addAll", "delete", "clear", "sort"}
+
+// The functions of modules of the standard library that the checker handles itself.
+const JSON_MAGIC = set<string>{"encode", "pretty", "toValue", "decode", "fromValue"}
+const EMBED_MAGIC = set<string>{"file", "text", "dir"}
+const FMT_MAGIC = set<string>{"printf", "sprintf", "sscanf", "scanf"}
+const TESTING_MSG = set<string>{"error", "errorf", "fatal", "fatalf", "log", "logf", "skip", "skipf", "panics",
+	"panicsWith"}
+const SQLITE_MAGIC = set<string>{"exec", "insert", "query", "queryRow"}
+
+private func (c Checker) call(e ast.Call, hint Option<types.Type>) Result<types.Type, Fail> {
+	switch e.fun {
+	case Selector(sel):
+		if en := c.enumNamed(sel.x, hint)? { // Shape.Circle(2.0): a value of an enum
+			lit := c.enumValue(e.pos, en.si, en.mod, sel.name, sel.namePos, e.args, true)?
+			e.builtin, e.args = "#str", []ast.Expr{lit}
+			return Ok(en.si.typ)
+		}
+	case Ident(id):
+		if id.name == "#unwrap" { // the field of a variant (see enum.go)
+			t := c.value(e.args[0])?
+			e.builtin = "#unwrap"
+			return Ok(t.elem())
+		}
+	default:
+	}
+	switch e.fun {
+	case Selector(sel):
+		if dep := c.importedModule(sel.x)? { // module.function(...)
+			if dep.std && dep.name == "json" && JSON_MAGIC.has(sel.name) {
+				return Err(unsupported(e.pos, "json." + sel.name))
+			}
+			if dep.std && dep.name == "embed" && EMBED_MAGIC.has(sel.name) {
+				return Err(unsupported(e.pos, "embed." + sel.name))
+			}
+			if dep.std && dep.name == "fmt" && FMT_MAGIC.has(sel.name) {
+				return Err(unsupported(e.pos, "fmt." + sel.name))
+			}
+			sc := c.scopeOf(dep)
+			if g := sc.genFuncs.get(sel.name) {
+				if g.decl.priv {
+					return Err(fail(sel.pos, "function " + dep.name + "." + sel.name + " is private: it can only be used in module " +
+						dep.name))
+				}
+				return Err(unsupported(e.pos, "a generic function"))
+			}
+			if e.typeArgs.len() > 0 {
+				return Err(fail(e.pos, dep.name + "." + sel.name + " takes no type arguments"))
+			}
+			fn := sc.funcs.get(sel.name) else {
+				if sc.structs.has(sel.name) {
+					return Err(fail(sel.pos, dep.name + "." + sel.name + " is a type: create a struct with " + identName(sel.x) + "." +
+						sel.name + "{...}"))
+				}
+				if sc.consts.has(sel.name) {
+					return Err(fail(sel.pos, dep.name + "." + sel.name + " is a constant, not a function: write " + identName(sel.x) +
+						"." + sel.name + " without ()"))
+				}
+				return Err(fail(sel.pos, "module " + dep.name + " has no function '" + sel.name + "'"))
+			}
+			if fn.priv {
+				return Err(fail(sel.pos, "function " + dep.name + "." + sel.name + " is private: it can only be used in module " +
+					dep.name))
+			}
+			return c.callFunc(e, fn, identName(sel.x) + "." + sel.name)
+		}
+		if e.typeArgs.len() > 0 {
+			return Err(fail(e.pos, "a method takes no type arguments (the type arguments of a generic struct go with the struct: Stack<int>)"))
+		}
+		return c.methodCall(e, sel)
+	case Ident(id):
+		return c.namedCall(e, id, hint)
+	default: // ops[i](x), make()(x): calling a function value
+		return Err(unsupported(e.pos, "a call of a function value"))
+	}
+}
+
+// namedCall checks name(args): a variable with a function, a builtin, or a function of the module.
+private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.Type>) Result<types.Type, Fail> {
+	name := id.name
+	if v := c.lookup(name)? {
+		if v.t.kind == types.FUNC && v.konst == ast.Expr.Nil { // f(x) with f a variable
+			return Err(unsupported(e.pos, "a call of a function value"))
+		}
+		return Err(fail(id.pos, "'" + name + "' is a variable, not a function"))
+	}
+	nargs := func(n int) Result<bool, Fail> {
+		if e.args.len() != n {
+			return Err(fail(e.pos, name + " expects " + strings.itoa(n) + " argument(s), got " + strings.itoa(e.args.len())))
+		}
+		return Ok(true)
+	}
+	switch name {
+	case "Some":
+		nargs(1)?
+		e.builtin = "Some"
+		if h := hint {
+			if h.kind == types.OPTION {
+				c.assignable(h.elem(), c.valueTo(e.args[0], h.elem())?, e.args[0])?
+				return Ok(h)
+			}
+		}
+		at := c.value(e.args[0])?
+		if at.kind == types.UNTYPED_INT {
+			at = c.u.tInt
+		}
+		if at.kind == types.OPTION {
+			return Err(fail(e.pos, "Option<Option<T>> is not supported"))
+		}
+		return Ok(c.u.option(at))
+	case "Ok", "Err":
+		nargs(1)?
+		h := hint else {
+			return Err(fail(e.pos, "cannot infer the Result type of " + name + ": use it where the type is known " +
+				"(for example in a return or in `var r Result<int, []byte> = ...`)"))
+		}
+		if h.kind != types.RESULT {
+			return Err(fail(e.pos, "cannot infer the Result type of " + name + ": use it where the type is known " +
+				"(for example in a return or in `var r Result<int, []byte> = ...`)"))
+		}
+		target := h.elem()
+		if name == "Err" {
+			target = h.errType()
+		}
+		c.assignable(target, c.valueTo(e.args[0], target)?, e.args[0])?
+		e.builtin = name
+		return Ok(h)
+	case "panic":
+		nargs(1)?
+		if t := c.value(e.args[0])?; t.kind != types.STRING {
+			return Err(fail(e.args[0].pos(), "panic expects a string (the message), not " + t.text()))
+		}
+		markData(e.args[0])
+		e.builtin = "panic"
+		return Ok(c.u.tVoid)
+	case "sameObject": // the same object (identity), where == compares the content
+		nargs(2)?
+		lt := c.value(e.args[0])?
+		rt := c.value(e.args[1])?
+		if lt.kind == types.INTERFACE || rt.kind == types.INTERFACE {
+			return Err(unsupported(e.pos, "sameObject on an interface"))
+		}
+		ok := lt.is(rt) && (lt.kind == types.STRUCT || lt.kind == types.ARRAY || lt.kind == types.CHAN || lt.kind == types.FUNC)
+		if !ok || lt.isTuple() || lt.isPrimitive() {
+			return Err(fail(e.pos, "sameObject compares two structs, arrays, maps, sets, channels, functions or interface values of the same type, not " +
+				lt.text() + " and " + rt.text()))
+		}
+		e.builtin = "sameObject"
+		return Ok(c.u.tBool)
+	case "hashOf":
+		return Err(unsupported(e.pos, "hashOf"))
+	case "keyCopy":
+		if c.mod.std {
+			return Err(unsupported(e.pos, "keyCopy"))
+		}
+	case "eqEnter", "eqLeave": // (only in the generated == functions, see equal.go: a pair of objects being compared)
+		if c.mod.std {
+			nargs(2)?
+			c.value(e.args[0])?
+			c.value(e.args[1])?
+			e.builtin = name
+			if name == "eqEnter" {
+				return Ok(c.u.tBool)
+			}
+			return Ok(c.u.tVoid)
+		}
+	case "yield":
+		nargs(0)?
+		e.builtin = "yield"
+		c.cur().impure = true // other coroutines run meanwhile
+		return Ok(c.u.tVoid)
+	case "string":
+		nargs(1)?
+		t := c.value(e.args[0])?
+		if !(t.kind == types.STRING || t.kind == types.CHAR || t.is(c.u.tBytes) || t.is(c.u.array(c.u.tChar))) {
+			return Err(fail(e.pos, "cannot convert " + t.text() + " to string (possible: a char, []byte or []char)"))
+		}
+		e.builtin = "string"
+		return Ok(c.u.tString)
+	case "char":
+		nargs(1)?
+		if t := c.value(e.args[0])?; !t.isInteger() && t.kind != types.CHAR {
+			return Err(fail(e.pos, "cannot convert " + t.text() + " to char (possible: an int or byte)"))
+		}
+		e.builtin = "char"
+		return Ok(c.u.tChar)
+	case "print", "println":
+		for _, a := range e.args {
+			if t := c.value(a)?; !printable(t) { // structs, Options, maps, ...: the text form the compiler writes
+				return Err(unsupported(a.pos(), "printing a " + t.text()))
+			}
+		}
+		e.builtin = name
+		return Ok(c.u.tVoid)
+	case "int", "byte", "uint", "float":
+		nargs(1)?
+		if t := c.value(e.args[0])?; !t.isNumeric() && !(t.kind == types.CHAR && name != "float") {
+			return Err(fail(e.pos, "cannot convert " + t.text() + " to " + name))
+		}
+		e.builtin = name
+		switch name {
+		case "byte":
+			c.checkByteConst(e.args[0])?
+			return Ok(c.u.tByte)
+		case "uint":
+			return Ok(c.u.tUint)
+		case "float":
+			return Ok(c.u.tFloat)
+		}
+		return Ok(c.u.tInt)
+	}
+	if _ := c.sc.genFuncs.get(name) {
+		return Err(unsupported(e.pos, "a generic function"))
+	}
+	if e.typeArgs.len() > 0 {
+		return Err(fail(e.pos, name + " takes no type arguments: it is not generic"))
+	}
+	fn := c.sc.funcs.get(name) else {
+		switch name {
+		case "len", "size", "append":
+			return Err(fail(id.pos, name + " is a method of strings and arrays: write x." + name + "(...)"))
+		}
+		v := c.lookup(name)?
+		if v.isNone() && c.sc.consts.has(name) {
+			return Err(fail(id.pos, "'" + name + "' is a constant, not a function"))
+		}
+		if x := v {
+			if x.konst != ast.Expr.Nil {
+				return Err(fail(id.pos, "'" + name + "' is a constant, not a function"))
+			}
+		}
+		return Err(fail(id.pos, "unknown function '" + name + "'"))
+	}
+	return c.callFunc(e, fn, name)
+}
+
+// printable: can print and println write a value of type t themselves?
+private func printable(t types.Type) bool {
+	if t.isNumeric() || t.kind == types.BOOL || t.kind == types.CHAR || t.kind == types.STRING {
+		return true
+	}
+	if t.kind == types.ARRAY {
+		e := t.elem()
+		return e.isNumeric() || e.kind == types.BOOL || e.kind == types.CHAR || e.kind == types.STRING
+	}
+	return false
+}
+
+// callFunc checks the arguments of a call of function fn (name for messages).
+private func (c Checker) callFunc(e ast.Call, fn ast.FuncDecl, name string) Result<types.Type, Fail> {
+	if e.args.len() != fn.params.len() {
+		return Err(fail(e.pos, name + " expects " + strings.itoa(fn.params.len()) + " argument(s), got " + strings.itoa(e.args.len())))
+	}
+	if m := fn.module {
+		if m.std { // arguments of the standard library are data, except the text of text.fill
+			for i, a := range e.args {
+				if !(i == 0 && m.name == "text" && fn.name == "fill") {
+					markData(a)
+				}
+			}
+		}
+	}
+	for i, a := range e.args {
+		c.assignable(fn.params[i].t, c.valueTo(a, fn.params[i].t)?, a)?
+	}
+	e.callee = Some(fn)
+	c.cur().calls.append(fn)
+	return Ok(fn.ret)
+}
+
+// methodCall checks x.m(args). Afterwards it is an ordinary call: the receiver x becomes the first argument (e.args),
+// just as it is the first parameter of the method.
+private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.Type, Fail> {
+	markData(sel.x) // "abc".len(): the receiver is data
+	xt := c.value(sel.x)?
+	if (sel.name == "bindAll" || sel.name == "bindAllAs") && xt.kind == types.STRUCT && xt.text() == "webview.Window" {
+		return Err(unsupported(e.pos, "bindAll"))
+	}
+	if SQLITE_MAGIC.has(sel.name) && sqlModule(xt) != "" {
+		return Err(unsupported(e.pos, "sqlite"))
+	}
+	if (sel.name == "copy" || sel.name == "clone") && c.builtinCopy(xt, sel.name) {
+		return c.copyCall(e, sel, xt)
+	}
+	if xt.kind == types.ARRAY && (sel.name == "append" || sel.name == "sort" || sel.name == "shuffle" || sel.name == "pop" ||
+		sel.name == "truncate" || sel.name == "reverse") {
+		c.noChange(sel.x)?
+	}
+	if xt.isMap() && (sel.name == "set" || sel.name == "delete" || sel.name == "clear" || sel.name == "sort" ||
+		sel.name == "sortByValue") {
+		c.noChange(sel.x)?
+	}
+	if xt.isSet() && SET_CHANGES.has(sel.name) {
+		c.noChange(sel.x)?
+	}
+	if xt.kind == types.ARRAY && c.arrayMethod(sel.name) { // a function of slices.cgr on arrays
+		return Err(unsupported(e.pos, "a function of slices as a method"))
+	}
+	if xt.isMapOrSet() && (sel.name == "sort" && e.args.len() > 0 || xt.isMap() && sel.name == "sortByValue") {
+		return Err(unsupported(e.pos, "sorting a map or set"))
+	}
+	if xt.kind == types.STRING || xt.kind == types.ARRAY || xt.isChanLike() {
+		return c.builtinMethod(e, sel, xt)
+	}
+	if xt.kind == types.CHAR {
+		k := CHAR_METHODS.get(sel.name) else {
+			return Err(fail(sel.pos, "a char has no method '" + sel.name +
+				"' (available: digit, isDigit, isLetter, isSpace, isUpper, isLower, isPunct, upper, lower)"))
+		}
+		if e.args.len() != 0 {
+			return Err(fail(e.pos, sel.name + " takes no arguments"))
+		}
+		e.builtin = "char." + sel.name // see cgr_char_* in the runtime
+		e.args = []ast.Expr{sel.x}
+		switch k {
+		case types.INT:
+			return Ok(c.u.tInt)
+		case types.BOOL:
+			return Ok(c.u.tBool)
+		}
+		return Ok(c.u.tChar)
+	}
+	if xt.kind == types.OPTION && (sel.name == "isSome" || sel.name == "isNone") { // o.isSome(), o.isNone(): a bool
+		if e.args.len() != 0 {
+			return Err(fail(e.pos, sel.name + " takes no arguments"))
+		}
+		e.builtin = sel.name
+		e.args = []ast.Expr{sel.x}
+		return Ok(c.u.tBool)
+	}
+	if xt.kind == types.OPTION && sel.name == "or" { // o.or(d): the value, or d for None
+		if e.args.len() != 1 {
+			return Err(fail(e.pos, "or expects one argument, the value for None: o.or(0)"))
+		}
+		c.assignable(xt.elem(), c.valueTo(e.args[0], xt.elem())?, e.args[0])?
+		e.builtin = "or"
+		e.args = []ast.Expr{sel.x, e.args[0]}
+		return Ok(xt.elem())
+	}
+	if xt.kind == types.OPTION {
+		return Err(fail(sel.pos, "type " + xt.text() + " has no method '" + sel.name +
+			"' (available: isSome, isNone, or); unpack the value with a switch or the ? operator"))
+	}
+	if xt.kind == types.RESULT {
+		return Err(unsupported(e.pos, "a method of a Result"))
+	}
+	if xt.kind == types.INTERFACE {
+		return Err(unsupported(e.pos, "a method of an interface"))
+	}
+	if xt.kind != types.STRUCT {
+		return Err(fail(sel.pos, "type " + xt.text() + " has no methods"))
+	}
+	fnOpt := c.method(xt.info(), sel.name)
+	hidden := true
+	if fn := fnOpt {
+		hidden = fn.priv && !c.mod.isMap
+	}
+	if xt.isMap() && hidden {
+		return Err(fail(sel.pos, xt.text() + " has no method '" + sel.name +
+			"' (available: len, has, get, set, delete, keys, values, clear)"))
+	}
+	if xt.isSet() && hidden {
+		return Err(fail(sel.pos, xt.text() + " has no method '" + sel.name + "' (available: len, has, add, addAll, delete, values, clear, sorted, sort, " +
+			"union, intersect, difference, isSubset, equals)"))
+	}
+	fn := fnOpt else {
+		if f := xt.info().field(sel.name) {
+			if f.typ.kind == types.FUNC && !xt.isMapOrSet() { // p.f(x): call the function in field f
+				return Err(unsupported(e.pos, "a call of a function value"))
+			}
+			return Err(fail(sel.pos, "'" + sel.name + "' is a field of " + xt.text() + ", not a method"))
+		}
+		return Err(fail(sel.pos, xt.text() + " has no method '" + sel.name + "'"))
+	}
+	if fn.priv && !sameModule(fn.module, c.mod) {
+		return Err(fail(sel.pos, "method " + xt.text() + "." + sel.name + " is private: it can only be used in module " +
+			moduleName(fn.module)))
+	}
+	if m := fn.module {
+		if m.std && m.name == "testing" && TESTING_MSG.has(sel.name) {
+			return Err(unsupported(e.pos, "the messages of testing"))
+		}
+	}
+	if e.args.len() != fn.params.len() - 1 {
+		return Err(fail(e.pos, display(fn) + " expects " + strings.itoa(fn.params.len() - 1) + " argument(s), got " +
+			strings.itoa(e.args.len())))
+	}
+	if xt.isMapOrSet() && e.args.len() > 0 { // m.get(k), m.has(k), m.set(k, v), m.delete(k), s.add(x): the key is data
+		markData(e.args[0])
+	} else if m := fn.module {
+		if m.std { // a method of the standard library: t.format("dd-MM-yyyy")
+			for _, a := range e.args {
+				markData(a)
+			}
+		}
+	}
+	for i, a := range e.args {
+		c.assignable(fn.params[i + 1].t, c.valueTo(a, fn.params[i + 1].t)?, a)?
+	}
+	var args []ast.Expr
+	args.append(sel.x)
+	args.append(e.args)
+	e.args = args
+	e.callee = Some(fn)
+	e.changes = xt.isMap() && (sel.name == "set" || sel.name == "delete" || sel.name == "clear") || xt.isSet() &&
+		SET_CHANGES.has(sel.name)
+	c.cur().calls.append(fn)
+	return Ok(fn.ret)
+}
+
+// sqlModule: the module (sqlite or sql) whose database type t is, or "".
+private func sqlModule(t types.Type) string {
+	if t.kind != types.STRUCT {
+		return ""
+	}
+	switch t.text() {
+	case "sqlite.DB":
+		return "sqlite"
+	case "sql.DB":
+		return "sql"
+	}
+	return ""
+}
+
+// arrayMethod: is a.name(...) a function of the module slices?
+private func (c Checker) arrayMethod(name string) bool {
+	m := c.std.get("slices") else {
+		return false
+	}
+	g := c.scopeOf(m).genFuncs.get(name) else {
+		return false
+	}
+	return !g.decl.priv && g.decl.params.len() > 0 && g.decl.params[0].typ.name == "[]"
+}
+
+// arrayMethods: the names of the methods of arrays that are functions of slices, in the order of slices.cgr.
+private func (c Checker) arrayMethods() []string {
+	var out []string
+	m := c.std.get("slices") else {
+		return out
+	}
+	for _, name := range c.scopeOf(m).genOrder {
+		if c.arrayMethod(name) {
+			out.append(name)
+		}
+	}
+	return out
+}
+
+// methodNames: the methods of a value of kind k (for messages).
+private func (c Checker) methodNames(k int) []string {
+	var ns []string
+	switch k {
+	case types.STRING:
+		ns = []string{"len", "size"}
+	case types.ARRAY:
+		ns = []string{"len", "size", "append", "pop", "truncate", "sort", "shuffle", "join"}
+		ns.append(c.arrayMethods())
+	case types.CHAN, types.LINK:
+		ns = []string{"len", "close"}
+	}
+	return ns
+}
+
+// builtinCopy: is x.copy() / x.clone() the built-in one? Not when the struct has a method or field of that name
+// (grid.Grid has its own copy), and not on an interface, channel or link.
+private func (c Checker) builtinCopy(xt types.Type, name string) bool {
+	switch xt.kind {
+	case types.INTERFACE, types.CHAN, types.LINK, types.FUNC:
+		return false
+	case types.STRUCT:
+		return c.method(xt.info(), name).isNone() && (xt.isMapOrSet() || xt.info().field(name).isNone())
+	}
+	return true
+}
+
+// copyCall checks x.copy() (shallow) and x.clone() (deep). Afterwards it is a builtin call with the receiver as its
+// argument.
+private func (c Checker) copyCall(e ast.Call, sel ast.Selector, xt types.Type) Result<types.Type, Fail> {
+	if e.args.len() != 0 {
+		return Err(fail(e.pos, sel.name + " takes no arguments"))
+	}
+	if sel.name == "copy" {
+		if why := xt.rules().noCopy; why != "" {
+			return Err(fail(sel.pos, types.msg(why, xt)))
+		}
+	} else {
+		if xt.isPrimitive() {
+			return Err(fail(sel.pos, xt.text() + " is a primitive, a value: b := a already is a copy"))
+		}
+		if why := c.notSendable(xt); why != "" {
+			return Err(fail(sel.pos, xt.text() + " cannot be cloned: " + why))
+		}
+	}
+	e.builtin = sel.name
+	e.args = []ast.Expr{sel.x}
+	return Ok(xt)
+}
+
+// builtinMethod checks the methods of strings and arrays: s.len(), a.append(x, ...), ... Afterwards it is a builtin
+// call with the receiver as the first argument.
+private func (c Checker) builtinMethod(e ast.Call, sel ast.Selector, xt types.Type) Result<types.Type, Fail> {
+	what := "an array"
+	if xt.kind == types.STRING {
+		what = "a string"
+	}
+	if xt.isChanLike() {
+		return Err(unsupported(e.pos, "a method of a channel"))
+	}
+	noArgs := func() Result<bool, Fail> {
+		if e.args.len() != 0 {
+			return Err(fail(e.pos, sel.name + " takes no arguments"))
+		}
+		return Ok(true)
+	}
+	ret := c.u.tInt
+	if sel.name == "len" {
+		noArgs()? // number of characters (string) or elements (array)
+	} else if sel.name == "size" && xt.kind == types.STRING {
+		noArgs()? // number of bytes in UTF-8
+	} else if sel.name == "size" {
+		noArgs()?
+		if xt.elem().isHeap() {
+			return Err(fail(sel.pos, "size is not available on " + xt.text() + ": the elements are references, and the size of what they point to is not " +
+				"well defined (objects can be shared); use len()"))
+		}
+	} else if sel.name == "append" && xt.kind == types.ARRAY {
+		if e.args.len() == 0 {
+			return Err(fail(e.pos, "append expects at least one value: a.append(x)"))
+		}
+		// every argument is an element (type T), or a whole array of the same type ([]T): then all its elements
+		for _, a := range e.args {
+			t := c.valueTo(a, xt.elem())?
+			if t.is(xt) {
+				continue
+			}
+			if t.kind == types.ARRAY && !t.is(xt.elem()) {
+				return Err(fail(a.pos(), "append on " + xt.text() + " expects a " + xt.elem().text() + " or a " + xt.text() + ", not " +
+					t.text()))
+			}
+			c.assignable(xt.elem(), t, a)?
+		}
+		ret = xt // the array itself, extended: a.append(x).append(y), b := a.append(x) (the same array)
+	} else if sel.name == "append" {
+		return Err(fail(sel.pos, "a string is immutable: use s = s + t (or s += c) instead of append"))
+	} else if sel.name == "join" && xt.kind == types.ARRAY { // the strings one after another, with an optional separator
+		if !xt.elem().is(c.u.tString) {
+			return Err(fail(sel.pos, "join works on []string, not on " + xt.text()))
+		}
+		if e.args.len() > 1 {
+			return Err(fail(e.pos, "join expects at most one argument, the separator: a.join() or a.join(\", \")"))
+		}
+		if e.args.len() == 1 {
+			c.assignable(c.u.tString, c.valueTo(e.args[0], c.u.tString)?, e.args[0])?
+		}
+		ret = c.u.tString
+	} else if sel.name == "pop" && xt.kind == types.ARRAY { // removes the last element and gives it; None for an empty array
+		noArgs()?
+		if xt.elem().kind == types.OPTION {
+			return Err(fail(sel.pos, "pop is not available on " + xt.text() + ": it would return an Option<" + xt.elem().text() +
+				">, and an Option of an Option does not exist; use a[a.len() - 1] and a.truncate(a.len() - 1)"))
+		}
+		ret = c.u.option(xt.elem())
+	} else if sel.name == "truncate" && xt.kind == types.ARRAY { // keeps the first n elements
+		if e.args.len() != 1 {
+			return Err(fail(e.pos, "truncate expects one argument, the new length: a.truncate(n)"))
+		}
+		c.index(e.args[0])?
+		ret = c.u.tVoid
+	} else if sel.name == "shuffle" && xt.kind == types.ARRAY { // a random order (the generator of the worker)
+		noArgs()?
+		ret = c.u.tVoid
+	} else if sel.name == "sort" && xt.kind == types.ARRAY {
+		return Err(unsupported(e.pos, "sort"))
+	} else {
+		return Err(fail(sel.pos, what + " has no method '" + sel.name + "' (available: " + strings.join(c.methodNames(xt.kind), ", ") +
+			")"))
+	}
+	e.builtin = sel.name
+	var args []ast.Expr
+	args.append(sel.x)
+	args.append(e.args)
+	e.args = args
+	return Ok(ret)
+}

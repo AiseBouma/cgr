@@ -491,5 +491,7 @@ private func (d Dumper) expr(depth int, label string, x ast.Expr) {
 	case TypeCase(n):
 		d.line(depth, label, "TypeCase" + pos("Pos", n.pos))
 		d.typeRef(k, "Ref=", n.ref)
+	case ConstRef(n):
+		d.line(depth, label, "ConstRef" + pos("Pos", n.pos))
 	}
 }

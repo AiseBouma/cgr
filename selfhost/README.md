@@ -15,6 +15,11 @@ files. So far:
    `map<K, V>`, `set<T>` and tuples made from their templates, and the constraints of type parameters. `decldump`
    prints what was declared (every struct with its fields and methods, every function with its C name and types), so
    it can be compared with the Go checker.
+4. **The bodies of functions** (under way): constants (evaluated at compile time or at start-up), scopes and
+   variables, the statements (without switch, range, select, run and defer so far) and most expressions and calls.
+   `bodydump` prints the trace of checking: per function and constant, the kind and type of every expression in the
+   order the checker checks them, and the errors where they are found; a function with a construct that is not ported
+   yet says so, and is left out of the comparison.
 
 | cgr           | ported from                                   | lines (cgr / Go) |
 |---------------|-----------------------------------------------|------------------|
@@ -27,8 +32,9 @@ files. So far:
 | `astdump.cgr` | (a test tool; `godump/main.go` is its Go twin) | 495 / 165       |
 | `types.cgr`   | `internal/types`                              | 806 / 709        |
 | `load.cgr`    | `internal/load/load.go` (without packages and tests) and the tables of `internal/std` | 783 / 632 |
-| `check/`      | `internal/check`: the declaring phases (about 1,700 of its 10,700 lines) | 1759 / about 1,700 |
+| `check/`      | `internal/check`: the declaring phases, and the bodies of functions in part (about 4,100 of its 10,900 lines) | 4697 / about 4,100 |
 | `decldump.cgr`| (a test tool; `check.DeclDump` and `godecl/main.go` are its Go twin) | 184 / 237 |
+| `bodydump.cgr`, `cmptrace.py` | (test tools; `check.BodyDump` and `gobody/main.go` are the Go twin) | 41 + 92 / 110 |
 
 ```sh
 cgrc -o cgrfmt cgrfmt.cgr
@@ -36,6 +42,7 @@ cgrc -o cgrfmt cgrfmt.cgr
 ./compare.sh                                   # compare with cgrc fmt on every .cgr file of the repository
 ./compare-ast.sh [file ...]                    # compare the trees and errors with those of the Go parser
 ./compare-decl.sh [file ...]                   # compare the declarations and errors with those of the Go checker
+./compare-body.sh [file ...]                   # compare the checking of the bodies with that of the Go checker
 ```
 
 ## How it was checked
@@ -55,6 +62,11 @@ cgrc -o cgrfmt cgrfmt.cgr
   phases and the loader (map keys, constraints, unions that contain themselves, cycles of imports, folder modules, C
   functions, ...), and 15,000 of the mutants (k1, m1, k4). The Go side is `check.DeclDump`, which runs the same phases of
   the Go checker and prints its result in the same form.
+- **Bodies**: `compare-body.sh` compares the traces of the two checkers per function and constant (the Go checker
+  writes its trace when `check.BodyDump` turns it on; otherwise it costs one test of a nil pointer per expression). On
+  the 347 files of the repository (each with the whole standard library) 161,400 functions and constants are compared,
+  all the same; 64,800 are skipped because they use a construct that is not ported yet (most of them a switch or a
+  range loop). The same on the programs of `errors.txt` and the 118 error programs written earlier, errors included.
 
 ## Speed and memory
 
@@ -136,9 +148,15 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
   records its error. Where Go restores the checker's state in a `defer`, the cgr code saves it, runs the step,
   restores, and then passes the error on.
 
+- **The checker changes the tree as it goes** (a method call becomes a call with the receiver as its first argument,
+  `{...}` becomes a literal of the expected type, `a == b` on an enum compares the tags). In cgr the nodes are structs,
+  which are references, so that works the same way: `e.args = ...` on the `Call` inside an `Expr` changes the tree.
+  An `Expr` gets its type in a field `t` of every kind of node (`typeOf`, `setType`), where Go has a `Base` struct.
+- **A constant's value** is an enum (`CInt`, `CFloat`, `CBool`, `CChar`, `CStr`) where Go uses `any`; a set of them
+  (duplicate keys in a map literal) is keyed by a text per value.
+
 ## Next
 
-The rest of the checker (the bodies of functions: statements, expressions, constants, closures, the generated
-functions for `==`, printing and JSON, about 9,000 lines) and the code generator (`internal/codegen`, about 4,500 lines;
-the runtime stays in C). The next step is the bodies of functions, compared with the Go checker on the type of every
-expression and on the error messages.
+The rest of the checker (switch and range, closures, select/run/defer, generic functions, interfaces, the generated
+functions for `==`, printing and JSON, about 7,500 lines) and the code generator (`internal/codegen`, about 4,500
+lines; the runtime stays in C). Next: switch and range loops, which most of the skipped functions use.

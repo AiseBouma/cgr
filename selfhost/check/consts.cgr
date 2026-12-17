@@ -1,0 +1,644 @@
+// Constants (a port of internal/check/consts.go).
+//
+// A constant of a simple type (int, byte, float, bool, char, string) whose value can be computed from literals and
+// other such constants is evaluated at compile time. After that it is a literal: every place that uses it gets that
+// literal (Ident.lit, Selector.lit). Any other constant at the top of a module is computed when the program starts:
+// its expression becomes the body of a function (ConstDecl.initFn), and its uses get a ConstRef. The arithmetic
+// follows the rules of the program itself (int wraps on overflow, int(f) rounds, shifting past 63 gives 0), so an
+// expression has the same value as a constant as it has at run time.
+
+import "ast"
+import "diag"
+import "lexer"
+import "types"
+
+// A CVal is the value of a constant expression.
+type CVal enum {
+	CInt(v int) // int, byte and an untyped integer constant
+	CFloat(v float)
+	CBool(v bool)
+	CChar(v char)
+	CStr(v string)
+}
+
+// key gives a text that is the same for two equal values (and differs between kinds), for a set of values.
+func (v CVal) key() string {
+	switch v {
+	case CInt(i):
+		return "i" + strings.itoa(i)
+	case CFloat(f):
+		return "f" + strings.ftoa(f)
+	case CBool(b):
+		return pick(b, "btrue", "bfalse")
+	case CChar(r):
+		return "c" + string(r)
+	case CStr(s):
+		return "s" + s
+	}
+}
+
+// show gives the value as in a message (as showConst in Go).
+func (v CVal) show() string {
+	switch v {
+	case CInt(i):
+		return strings.itoa(i)
+	case CFloat(f):
+		return strings.ftoa(f)
+	case CBool(b):
+		return pick(b, "true", "false")
+	case CChar(r):
+		return "'" + string(r) + "'"
+	case CStr(s):
+		return "\"" + s + "\""
+	}
+}
+
+private func pick(b bool, x, y string) string {
+	if b {
+		return x
+	}
+	return y
+}
+
+// constType: the types a constant can have.
+func constType(t types.Type) bool {
+	switch t.kind {
+	case types.INT, types.BYTE, types.UNTYPED_INT, types.FLOAT, types.BOOL, types.CHAR, types.STRING:
+		return true
+	}
+	return false
+}
+
+// topConst gives the constant d at the top of module m as a variable, and evaluates it the first time (in the context
+// of m: a constant may refer to constants later in the file, or in another module).
+func (c Checker) topConst(m ast.Module, d ast.ConstDecl) Result<ast.Var, Fail> {
+	if v := d.v {
+		return Ok(v)
+	}
+	if d.failed {
+		return Err(Fail{silent: true})
+	}
+	if d.busy {
+		return Err(fail(d.pos, "constant '" + d.name + "' refers to itself (through other constants)"))
+	}
+	d.busy = true
+	c.traceBegin("const", m.name + "." + d.name, d.pos)
+	saved := c.saveBody()
+	savedMod := c.mod
+	c.enter(m)
+	c.vars, c.loops, c.hint, c.nvar = []map<string, ast.Var>{}, 0, None, 0
+	c.push()
+	// the function that computes the constant if it is not known at compile time (the calls are recorded in it)
+	c.fn = Some(ast.FuncDecl{pos: d.pos, name: d.name, module: Some(m), konst: Some(d), ret: c.u.tVoid,
+		cName: "cgr_kinit_" + m.cPrefix() + d.name})
+	r := c.evalConst(d, true)
+	c.restoreBody(saved)
+	c.enter(savedMod)
+	d.busy = false
+	switch r {
+	case Err(f):
+		if f.unsup && c.tracing {
+			c.trace.append("unsupported: " + c.posText(f.pos) + ": " + f.msg)
+		}
+	default:
+	}
+	c.traceEnd()
+	switch r {
+	case Ok(v):
+		d.v = Some(v)
+		return Ok(v)
+	case Err(f):
+		if !f.unsup {
+			d.failed = true
+		}
+		return Err(f)
+	}
+}
+
+// localConst declares a constant inside a function (in the current block).
+func (c Checker) localConst(d ast.ConstDecl) Result<bool, Fail> {
+	top := c.vars[c.vars.len() - 1]
+	if top.has(d.name) {
+		return Err(fail(d.pos, "'" + d.name + "' is already declared in this block"))
+	}
+	if RESERVED.has(d.name) {
+		return Err(fail(d.pos, "'" + d.name + "' is a reserved name"))
+	}
+	c.noShadow(d.pos, d.name)?
+	top[d.name] = c.evalConst(d, false)? // visible only afterwards: const x = x + 1 refers to an outer x
+	return Ok(true)
+}
+
+// evalConst checks and computes the value of d. top: a constant at the top of a module, which may also be computed
+// when the program starts (c.fn is then its initFn).
+func (c Checker) evalConst(d ast.ConstDecl, top bool) Result<ast.Var, Fail> {
+	saveIota, saveIn := c.iota, c.inConst
+	c.iota, c.inConst = d.iota, true
+	r := c.evalConst0(d, top)
+	c.iota, c.inConst = saveIota, saveIn
+	return r
+}
+
+private func (c Checker) evalConst0(d ast.ConstDecl, top bool) Result<ast.Var, Fail> {
+	var t Option<types.Type>
+	if tr := d.typ {
+		rt := c.resolve(tr)?
+		if !constType(rt) && !top {
+			return Err(fail(tr.pos, "a constant inside a function is an int, byte, float, bool, char or string, not " +
+				rt.text() + "; put the constant at the top of the module"))
+		}
+		t = Some(rt)
+	}
+	vt := c.valueToOpt(d.value, t)?
+	var ct types.Type
+	if tt := t {
+		c.assignable(tt, vt, d.value)?
+		ct = tt
+	} else {
+		ct = vt
+		if ct.kind == types.VOID {
+			return Err(fail(d.value.pos(), "constant '" + d.name + "' has no value: the function returns nothing"))
+		}
+		if !constType(ct) && !top {
+			return Err(fail(d.value.pos(), "a constant inside a function is an int, byte, float, bool, char or string, not " +
+				ct.text() + "; put the constant at the top of the module"))
+		}
+	}
+	if val := c.eval(d.value)? {
+		if constType(ct) {
+			return Ok(ast.Var{pos: d.pos, name: d.name, t: ct, konst: makeLit(d.pos, ct, val)})
+		}
+	}
+	if !top {
+		return Err(fail(d.value.pos(), "the value of constant '" + d.name + "' is not known at compile time " +
+			"(use numbers, strings, chars, true/false, other constants, operators and int()/byte()/float()); " +
+				"a constant computed when the program starts belongs at the top of the module"))
+	}
+	// computed when the program starts
+	if ct.kind == types.UNTYPED_INT {
+		ct = c.u.tInt
+	}
+	if ct.kind == types.CHAN || ct.kind == types.LINK {
+		return Err(fail(d.value.pos(), "a constant cannot be a " + ct.text() + ": a channel or link changes when it is used"))
+	}
+	if ct.kind == types.RESULT {
+		return Err(fail(d.value.pos(), "a constant cannot be a " + ct.text() +
+			": unpack it first (with ? in a function, or a switch)"))
+	}
+	if why := c.notSendable(ct); why != "" {
+		return Err(fail(d.value.pos(), "constant '" + d.name + "' cannot be of type " + ct.text() +
+			": every worker gets a copy of a constant, and " + why))
+	}
+	fn := c.fn else {
+		panic("check: a constant without its function")
+	}
+	fn.ret = ct
+	ret := ast.Return{pos: d.value.pos(), x: d.value}
+	fn.body = Some(ast.Block{pos: d.pos, stmts: []ast.Stmt{ast.Stmt.Return(ret)}})
+	d.runtime, d.initFn = true, Some(fn)
+	mod := d.module else {
+		panic("check: a constant without a module")
+	}
+	d.cName = "cgr_k_" + mod.cPrefix() + d.name
+	mod.file.funcs.append(fn)
+	return Ok(ast.Var{pos: d.pos, name: d.name, t: ct, konst: ast.Expr.ConstRef(ast.ConstRef{pos: d.pos, t: ct, decl: d})})
+}
+
+// useConst records that the current function reads a constant that is computed at start-up.
+func (c Checker) useConst(v ast.Var) {
+	switch v.konst {
+	case ConstRef(r):
+		if fn := c.fn {
+			fn.consts.append(r.decl)
+		}
+	default:
+	}
+}
+
+// constBase: the constant (computed at start-up) that an assignment target or the receiver of a changing method
+// belongs to (X in X[0], X.field.items[i], mod.X.f), or "".
+func constBase(e ast.Expr) string {
+	for {
+		switch e {
+		case Index(x):
+			e = x.x
+		case Selector(x):
+			if isConstRef(x.lit) {
+				switch x.x {
+				case Ident(m):
+					return m.name + "." + x.name
+				default:
+					return x.name
+				}
+			}
+			e = x.x
+		case Ident(x):
+			if isConstRef(x.lit) {
+				return x.name
+			}
+			return ""
+		default:
+			return ""
+		}
+	}
+}
+
+private func isConstRef(e ast.Expr) bool {
+	switch e {
+	case ConstRef(_):
+		return true
+	default:
+		return false
+	}
+}
+
+// noChange fails if e (a target that is written, or a receiver that is changed) is (part of) a constant.
+func (c Checker) noChange(e ast.Expr) Result<bool, Fail> {
+	if name := constBase(e); name != "" {
+		return Err(fail(e.pos(), "'" + name + "' is a constant and cannot change"))
+	}
+	return Ok(true)
+}
+
+// makeLit makes a literal with value v and type t (v comes from eval).
+func makeLit(pos diag.Pos, t types.Type, v CVal) ast.Expr {
+	switch t.kind {
+	case types.FLOAT:
+		return ast.Expr.FloatLit(ast.FloatLit{pos: pos, t: t, value: toFloat(v)})
+	case types.BOOL:
+		switch v {
+		case CBool(b):
+			return ast.Expr.BoolLit(ast.BoolLit{pos: pos, t: t, value: b})
+		default:
+		}
+	case types.CHAR:
+		switch v {
+		case CChar(r):
+			return ast.Expr.CharLit(ast.CharLit{pos: pos, t: t, value: r})
+		default:
+		}
+	case types.STRING:
+		switch v {
+		case CStr(s):
+			return ast.Expr.StringLit(ast.StringLit{pos: pos, t: t, value: []byte(s)})
+		default:
+		}
+	default: // int, byte, untyped int
+		switch v {
+		case CInt(i):
+			return ast.Expr.IntLit(ast.IntLit{pos: pos, t: t, value: i})
+		default:
+		}
+	}
+	panic("check: a constant of type " + t.text() + " with another kind of value")
+}
+
+private func toFloat(v CVal) float {
+	switch v {
+	case CInt(i):
+		return float(i)
+	case CFloat(f):
+		return f
+	default:
+		panic("check: not a number")
+	}
+}
+
+// constVal evaluates untyped constant integer expressions (literals, constants and what is made from them).
+func (c Checker) constVal(e ast.Expr) Result<Option<int>, Fail> {
+	t := e.typeOf()
+	if t.id == 0 || t.kind != types.UNTYPED_INT {
+		return Ok(None)
+	}
+	if v := c.eval(e)? {
+		switch v {
+		case CInt(i):
+			return Ok(Some(i))
+		default:
+		}
+	}
+	return Ok(None)
+}
+
+// eval computes an (already checked) expression if that is possible at compile time.
+func (c Checker) eval(e ast.Expr) Result<Option<CVal>, Fail> {
+	switch e {
+	case IntLit(n):
+		if n.unsigned { // a uint: not computed at compile time
+			return Ok(None)
+		}
+		return Ok(Some(CVal.CInt(n.value)))
+	case FloatLit(n):
+		return Ok(Some(CVal.CFloat(n.value)))
+	case BoolLit(n):
+		return Ok(Some(CVal.CBool(n.value)))
+	case CharLit(n):
+		return Ok(Some(CVal.CChar(n.value)))
+	case StringLit(n):
+		return Ok(Some(CVal.CStr(string(n.value))))
+	case Ident(n):
+		return c.eval(n.lit)
+	case Selector(n):
+		return c.eval(n.lit)
+	case Unary(n):
+		x := c.eval(n.x)? else {
+			return Ok(None)
+		}
+		switch n.op {
+		case lexer.NOT:
+			switch x {
+			case CBool(b):
+				return Ok(Some(CVal.CBool(!b)))
+			default:
+			}
+		case lexer.SUB:
+			switch x {
+			case CFloat(f):
+				return Ok(Some(CVal.CFloat(-f)))
+			case CInt(i):
+				return Ok(Some(CVal.CInt(wrapConst(n.t, -i))))
+			default:
+			}
+		case lexer.XOR:
+			switch x {
+			case CInt(i):
+				return Ok(Some(CVal.CInt(wrapConst(n.t, ^i))))
+			default:
+			}
+		}
+	case Binary(n):
+		x := c.eval(n.x)? else {
+			return Ok(None)
+		}
+		switch x {
+		case CBool(b):
+			if n.op == lexer.LAND && !b { // as at run time: the right side only when needed
+				return Ok(Some(CVal.CBool(false)))
+			}
+			if n.op == lexer.LOR && b {
+				return Ok(Some(CVal.CBool(true)))
+			}
+		default:
+		}
+		y := c.eval(n.y)? else {
+			return Ok(None)
+		}
+		return c.evalBinary(n, x, y)
+	case Call(n):
+		if n.args.len() != 1 {
+			return Ok(None)
+		}
+		switch n.builtin {
+		case "int", "byte", "float":
+			x := c.eval(n.args[0])? else {
+				return Ok(None)
+			}
+			var i int
+			switch x {
+			case CFloat(f):
+				if n.builtin == "float" {
+					return Ok(Some(x))
+				}
+				i = int(f)
+			case CChar(r):
+				i = int(r)
+			case CInt(v):
+				i = v
+			default:
+			}
+			switch n.builtin {
+			case "float":
+				return Ok(Some(CVal.CFloat(float(i))))
+			case "byte":
+				return Ok(Some(CVal.CInt(i & 255)))
+			}
+			return Ok(Some(CVal.CInt(i)))
+		}
+	default:
+	}
+	return Ok(None)
+}
+
+private func (c Checker) evalBinary(e ast.Binary, x, y CVal) Result<Option<CVal>, Fail> {
+	if e.op == lexer.LAND || e.op == lexer.LOR {
+		return Ok(Some(y))
+	}
+	// strings and chars
+	switch x {
+	case CStr(xs):
+		switch y {
+		case CStr(ys):
+			if e.op == lexer.ADD {
+				return Ok(Some(CVal.CStr(xs + ys)))
+			}
+			return Ok(compareOrd(e.op, pick3(xs < ys, -1, pick3(xs == ys, 0, 1)), 0))
+		case CChar(yc):
+			return Ok(Some(CVal.CStr(xs + yc)))
+		default:
+		}
+	case CChar(xc):
+		switch y {
+		case CStr(ys):
+			return Ok(Some(CVal.CStr(string(xc) + ys)))
+		case CChar(yc):
+			return Ok(compareOrd(e.op, int(xc), int(yc)))
+		default:
+		}
+	case CBool(xb):
+		yb := false
+		switch y {
+		case CBool(b):
+			yb = b
+		default:
+		}
+		switch e.op {
+		case lexer.EQL:
+			return Ok(Some(CVal.CBool(xb == yb)))
+		case lexer.NEQ:
+			return Ok(Some(CVal.CBool(xb != yb)))
+		}
+		return Ok(None)
+	default:
+	}
+	// numbers: an untyped int next to a float counts as a float
+	if isFloatVal(x) || isFloatVal(y) {
+		a, b := toFloat(x), toFloat(y)
+		switch e.op {
+		case lexer.ADD:
+			return Ok(Some(CVal.CFloat(a + b)))
+		case lexer.SUB:
+			return Ok(Some(CVal.CFloat(a - b)))
+		case lexer.MUL:
+			return Ok(Some(CVal.CFloat(a * b)))
+		case lexer.QUO:
+			return Ok(Some(CVal.CFloat(a / b)))
+		case lexer.EQL:
+			return Ok(Some(CVal.CBool(a == b)))
+		case lexer.NEQ:
+			return Ok(Some(CVal.CBool(a != b)))
+		case lexer.LSS:
+			return Ok(Some(CVal.CBool(a < b)))
+		case lexer.LEQ:
+			return Ok(Some(CVal.CBool(a <= b)))
+		case lexer.GTR:
+			return Ok(Some(CVal.CBool(a > b)))
+		case lexer.GEQ:
+			return Ok(Some(CVal.CBool(a >= b)))
+		}
+		return Ok(None)
+	}
+	a, b := intVal(x), intVal(y)
+	var r int
+	switch e.op {
+	case lexer.EQL, lexer.NEQ, lexer.LSS, lexer.LEQ, lexer.GTR, lexer.GEQ:
+		return Ok(compareOrd(e.op, a, b))
+	case lexer.ADD:
+		r = a + b
+	case lexer.SUB:
+		r = a - b
+	case lexer.MUL:
+		r = a * b
+	case lexer.QUO, lexer.REM:
+		if b == 0 {
+			return Err(fail(e.y.pos(), "division by constant zero"))
+		}
+		if b == -1 && e.op == lexer.QUO {
+			r = -a // wraps, like cgr_div
+		} else if b == -1 {
+			r = 0
+		} else if e.op == lexer.QUO {
+			r = a / b
+		} else {
+			r = a % b
+		}
+	case lexer.AND:
+		r = a & b
+	case lexer.OR:
+		r = a | b
+	case lexer.XOR:
+		r = a ^ b
+	case lexer.AND_NOT:
+		r = a &^ b
+	case lexer.SHL, lexer.SHR:
+		if b < 0 {
+			return Err(fail(e.y.pos(), "negative shift count " + strings.itoa(b)))
+		}
+		r = shiftConst(e.op, a, b)
+	default:
+		return Ok(None)
+	}
+	return Ok(Some(CVal.CInt(wrapConst(e.t, r))))
+}
+
+private func pick3(b bool, x, y int) int {
+	if b {
+		return x
+	}
+	return y
+}
+
+private func isFloatVal(v CVal) bool {
+	switch v {
+	case CFloat(_):
+		return true
+	default:
+		return false
+	}
+}
+
+private func intVal(v CVal) int {
+	switch v {
+	case CInt(i):
+		return i
+	default:
+		panic("check: not an integer")
+	}
+}
+
+// shiftConst shifts like the runtime (cgr_shl/cgr_shr): 64 or more to the left gives 0, to the right 0 or -1 (the
+// sign).
+private func shiftConst(op int, a, n int) int {
+	if op == lexer.SHL {
+		if n >= 64 {
+			return 0
+		}
+		return a << n
+	}
+	if n >= 64 {
+		if a < 0 {
+			return -1
+		}
+		return 0
+	}
+	return a >> n
+}
+
+// wrapConst: a byte result wraps to 0..255, as at run time.
+private func wrapConst(t types.Type, v int) int {
+	if t.id != 0 && t.kind == types.BYTE {
+		return v & 255
+	}
+	return v
+}
+
+private func compareOrd(op int, a, b int) Option<CVal> {
+	switch op {
+	case lexer.EQL:
+		return Some(CVal.CBool(a == b))
+	case lexer.NEQ:
+		return Some(CVal.CBool(a != b))
+	case lexer.LSS:
+		return Some(CVal.CBool(a < b))
+	case lexer.LEQ:
+		return Some(CVal.CBool(a <= b))
+	case lexer.GTR:
+		return Some(CVal.CBool(a > b))
+	case lexer.GEQ:
+		return Some(CVal.CBool(a >= b))
+	}
+	return None
+}
+
+// ---------- Bit operators ----------
+
+// bitop checks & | ^ &^ : two integers of the same type (a constant adapts).
+private func (c Checker) bitop(pos diag.Pos, op int, x, y ast.Expr, lt, rt types.Type) Result<types.Type, Fail> {
+	if !lt.isInteger() || !rt.isInteger() {
+		return Err(fail(pos, "operator " + lexer.kindName(op) + " works on int, uint and byte, not on " + lt.text() + " and " +
+			rt.text()))
+	}
+	return c.arith(pos, op, x, y, lt, rt)
+}
+
+// shift checks << and >>: on the left an integer (that decides the type), on the right a count (int or byte, not
+// negative). A constant on the left with a variable count on the right becomes an int: 1 << n.
+private func (c Checker) shift(pos diag.Pos, op int, y ast.Expr, lt, rt types.Type) Result<types.Type, Fail> {
+	if !lt.isInteger() || !rt.isInteger() {
+		return Err(fail(pos, "operator " + lexer.kindName(op) + " works on int, uint and byte, not on " + lt.text() + " and " +
+			rt.text()))
+	}
+	if v := c.eval(y)? {
+		switch v {
+		case CInt(n):
+			if n < 0 {
+				return Err(fail(y.pos(), "negative shift count " + strings.itoa(n)))
+			}
+		default:
+		}
+	}
+	if lt.kind == types.UNTYPED_INT && rt.kind != types.UNTYPED_INT {
+		return Ok(c.u.tInt)
+	}
+	return Ok(lt)
+}
+
+// binop checks a binary operator that produces a number (also for x op= y).
+func (c Checker) binop(pos diag.Pos, op int, x, y ast.Expr, lt, rt types.Type) Result<types.Type, Fail> {
+	switch op {
+	case lexer.AND, lexer.OR, lexer.XOR, lexer.AND_NOT:
+		return c.bitop(pos, op, x, y, lt, rt)
+	case lexer.SHL, lexer.SHR:
+		return c.shift(pos, op, y, lt, rt)
+	}
+	return c.arith(pos, op, x, y, lt, rt)
+}

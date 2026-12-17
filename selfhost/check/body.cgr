@@ -1,0 +1,765 @@
+// The bodies of functions: scopes, statements and the type rules (a port of the second half of internal/check/check.go).
+//
+// The port is not complete yet. What is missing (closures, switch, select, run, defer, range loops, the operators of
+// bigint, interfaces as values, generic functions, the conversions the compiler writes, ...) fails with an
+// unsupported Fail: the trace of the function then says "unsupported", and the comparison with Go skips it.
+
+import "ast"
+import "diag"
+import "lexer"
+import "types"
+
+// unsupported makes the Fail for a construct that is not ported yet.
+private func unsupported(pos diag.Pos, what string) Fail {
+	return Fail{pos: pos, msg: what, unsup: true}
+}
+
+// The state of checking a body, saved and restored around a constant at the top of a module (which is checked in the
+// middle of another body).
+private type BodyState struct {
+	vars    []map<string, ast.Var>
+	nvar    int
+	fn      Option<ast.FuncDecl>
+	loops   int
+	hint    Option<types.Type>
+	inConst bool
+	iota    int
+}
+
+private func (c Checker) saveBody() BodyState {
+	return BodyState{vars: c.vars, nvar: c.nvar, fn: c.fn, loops: c.loops, hint: c.hint, inConst: c.inConst, iota: c.iota}
+}
+
+private func (c Checker) restoreBody(s BodyState) {
+	c.vars, c.nvar, c.fn, c.loops, c.hint, c.inConst, c.iota = s.vars, s.nvar, s.fn, s.loops, s.hint, s.inConst, s.iota
+}
+
+// cur gives the function being checked.
+private func (c Checker) cur() ast.FuncDecl {
+	return c.fn else {
+		panic("check: no function is being checked")
+	}
+}
+
+// display is the name of a function in messages: f for a function, P.f for a method.
+func display(fn ast.FuncDecl) string {
+	if si := fn.recv {
+		return si.typ.text() + "." + fn.name
+	}
+	if fn.shown != "" {
+		return fn.shown
+	}
+	return fn.name
+}
+
+// ---------- The trace (see bodydump.cgr) ----------
+
+private func (c Checker) traceBegin(what, name string, pos diag.Pos) {
+	if c.tracing {
+		c.trace.append("begin " + what + " " + name + " " + c.posText(pos))
+	}
+}
+
+private func (c Checker) traceEnd() {
+	if c.tracing {
+		c.trace.append("end")
+	}
+}
+
+// ---------- Scopes ----------
+
+private func (c Checker) push() {
+	c.vars.append(map<string, ast.Var>{})
+}
+
+private func (c Checker) pop() {
+	c.vars.truncate(c.vars.len() - 1)
+}
+
+private func (c Checker) declareVar(pos diag.Pos, name string, t types.Type) Result<ast.Var, Fail> {
+	top := c.vars[c.vars.len() - 1]
+	if top.has(name) {
+		return Err(fail(pos, "'" + name + "' is already declared in this block"))
+	}
+	c.noShadow(pos, name)?
+	// hidden variables (of a range loop) start with #; that cannot be part of a C name
+	v := ast.Var{pos: pos, name: name, t: t, cName: "v_" + strings.replace(name, "#", "_h") + "_" + strings.itoa(c.nvar)}
+	c.nvar++
+	top[name] = v
+	return Ok(v)
+}
+
+// noShadow: a name may not hide a variable or constant of an outer block of the same function (closures included), as
+// total := total + x in a loop, which makes a new total instead of changing the outer one. Names at the top of a module
+// may be hidden; so may _ and the hidden names (#...) of the compiler.
+private func (c Checker) noShadow(pos diag.Pos, name string) Result<bool, Fail> {
+	if name == "_" || name.len() > 0 && name[0] == '#' {
+		return Ok(true)
+	}
+	for i := c.vars.len() - 2; i >= 0; i-- {
+		if v := c.vars[i].get(name) {
+			where := ""
+			if v.pos.line > 0 {
+				where = " at line " + strings.itoa(v.pos.line)
+				if v.pos.file != pos.file && v.pos.file != 0 {
+					where = " at " + c.files[v.pos.file - 1] + ":" + strings.itoa(v.pos.line)
+				}
+			}
+			return Err(fail(pos, "'" + name + "' is already declared" + where + "; use = to change it, or choose another name"))
+		}
+	}
+	return Ok(true)
+}
+
+// lookup gives the variable (or local constant) with this name, if there is one.
+private func (c Checker) lookup(name string) Result<Option<ast.Var>, Fail> {
+	for i := c.vars.len() - 1; i >= 0; i-- {
+		if v := c.vars[i].get(name) {
+			if v.failed { // its declaration had an error (see stmtSafe)
+				return Err(Fail{silent: true})
+			}
+			return Ok(Some(v))
+		}
+	}
+	return Ok(None)
+}
+
+// ---------- Functions and statements ----------
+
+// funcBody checks the body of a function.
+func (c Checker) funcBody(fn ast.FuncDecl) Result<bool, Fail> {
+	c.traceBegin("func", display(fn), fn.pos)
+	r := c.funcBody0(fn)
+	c.traceEnd()
+	return r
+}
+
+private func (c Checker) funcBody0(fn ast.FuncDecl) Result<bool, Fail> {
+	// the C names of the variables count within the function, so they do not depend on the rest of the program
+	nvar := c.nvar
+	c.nvar = 0
+	c.fn = Some(fn)
+	c.vars = []map<string, ast.Var>{}
+	c.push()
+	r := c.funcBody1(fn)
+	c.nvar = nvar
+	return r
+}
+
+private func (c Checker) funcBody1(fn ast.FuncDecl) Result<bool, Fail> {
+	for _, p := range fn.params {
+		p.v = Some(c.declareVar(p.pos, p.name, p.t)?)
+	}
+	body := fn.body else {
+		return Ok(true)
+	}
+	nunsup := c.nunsup
+	c.block(body)?
+	// (after an unsupported statement, such as a switch, it cannot be told yet whether the body terminates)
+	if fn.ret.kind != types.VOID && c.nunsup == nunsup && !terminates(ast.Stmt.Block(body)) {
+		return Err(fail(body.pos, "function '" + display(fn) + "' is missing a return at the end"))
+	}
+	c.pop()
+	return Ok(true)
+}
+
+// terminates follows the Go rule for a "terminating statement".
+func terminates(s ast.Stmt) bool {
+	switch s {
+	case Return(_):
+		return true
+	case ExprStmt(x): // panic(...)
+		switch x.x {
+		case Call(call):
+			return call.builtin == "panic"
+		default:
+			return false
+		}
+	case Block(b):
+		return b.stmts.len() > 0 && terminates(b.stmts[b.stmts.len() - 1])
+	case If(x):
+		return x.els != ast.Stmt.Nil && terminates(ast.Stmt.Block(x.then)) && terminates(x.els)
+	case For(x):
+		return x.cond == ast.Expr.Nil && !hasBreak(ast.Stmt.Block(x.body))
+	case SelectStmt(x):
+		// terminating if every branch terminates (an empty select waits forever); break belongs to the enclosing loop
+		for _, cl := range x.clauses {
+			if cl.body.len() == 0 || !terminates(cl.body[cl.body.len() - 1]) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false // (a switch: not ported yet, see switchStmt)
+	}
+}
+
+// hasBreak: does s contain a break that leaves the enclosing loop (breaks in nested loops do not count)?
+func hasBreak(s ast.Stmt) bool {
+	switch s {
+	case Break(_):
+		return true
+	case Block(b):
+		return hasBreakIn(b.stmts)
+	case If(x):
+		return hasBreakIn(x.then.stmts) || x.els != ast.Stmt.Nil && hasBreak(x.els)
+	case SelectStmt(x):
+		// as with switch, a break in a select leaves the enclosing loop
+		for _, cl := range x.clauses {
+			if hasBreakIn(cl.body) {
+				return true
+			}
+		}
+		return false
+	case Switch(x):
+		// a break in a switch leaves the enclosing loop (as in Rust), not the switch
+		for _, cc := range x.clauses {
+			if hasBreakIn(cc.body) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+private func hasBreakIn(ss []ast.Stmt) bool {
+	for _, x := range ss {
+		if hasBreak(x) {
+			return true
+		}
+	}
+	return false
+}
+
+private func (c Checker) block(b ast.Block) Result<bool, Fail> {
+	c.push()
+	for _, s := range b.stmts {
+		c.stmtSafe(s)?
+	}
+	c.pop()
+	return Ok(true)
+}
+
+// stmtSafe checks a statement in its own try: after an error the scopes are as before it, and the names it declares
+// exist (marked as failed), so their uses do not give errors of their own.
+private func (c Checker) stmtSafe(s ast.Stmt) Result<bool, Fail> {
+	nvars, loops, fn := c.vars.len(), c.loops, c.fn
+	if c.try(c.stmt(s))? {
+		return Ok(true)
+	}
+	c.vars.truncate(nvars)
+	c.loops, c.fn, c.hint, c.inConst = loops, fn, None, false
+	top := c.vars[c.vars.len() - 1]
+	poison := func(name string) {
+		if !top.has(name) {
+			top[name] = ast.Var{name: name, failed: true}
+		}
+	}
+	switch s {
+	case VarDecl(d):
+		poison(d.name)
+	case ConstStmt(d):
+		for _, x := range d.decls {
+			poison(x.name)
+		}
+	default:
+	}
+	return Ok(false)
+}
+
+private func (c Checker) stmt(s ast.Stmt) Result<bool, Fail> {
+	switch s {
+	case Nil:
+		return Ok(true)
+	case Block(b):
+		return c.block(b)
+	case VarDecl(d):
+		return c.varDecl(d)
+	case ConstStmt(d):
+		for _, x := range d.decls {
+			c.localConst(x)?
+		}
+		return Ok(true)
+	case Seq(q):
+		for _, x := range q.stmts {
+			c.stmt(x)?
+		}
+		return Ok(true)
+	case MultiAssign(m):
+		// first all targets and values (each value with the type of its target as a hint), then one Assign per target
+		var lts []types.Type
+		for _, l := range m.lhs {
+			lts.append(c.assignTarget(l)?)
+		}
+		m.assigns = []ast.Assign{}
+		for i, r := range m.rhs {
+			c.assignable(lts[i], c.valueTo(r, lts[i])?, r)?
+			m.assigns.append(ast.Assign{pos: m.lhs[i].pos(), lhs: m.lhs[i], rhs: r})
+		}
+		return Ok(true)
+	case Assign(a):
+		return c.assign(a)
+	case If(x):
+		c.push()
+		c.stmt(x.init)?
+		c.condition(x.cond, "if")?
+		c.block(x.then)?
+		c.stmt(x.els)?
+		c.pop()
+		return Ok(true)
+	case For(x):
+		c.push()
+		c.stmt(x.init)?
+		if x.cond != ast.Expr.Nil {
+			c.condition(x.cond, "for")?
+		}
+		switch x.post {
+		case Seq(_), VarDecl(_):
+			return Err(fail(x.post.pos(), "the post statement of a for loop cannot be a declaration"))
+		default:
+		}
+		c.stmt(x.post)?
+		c.loops++
+		c.block(x.body)?
+		c.loops--
+		c.pop()
+		return Ok(true)
+	case Break(b):
+		if c.loops == 0 {
+			return Err(fail(b.pos, "'break' outside a for loop"))
+		}
+		return Ok(true)
+	case Continue(b):
+		if c.loops == 0 {
+			return Err(fail(b.pos, "'continue' outside a for loop"))
+		}
+		return Ok(true)
+	case ExprStmt(x):
+		switch x.x {
+		case Unary(u):
+			if u.op == lexer.ARROW {
+				c.value(x.x)? // <-c as a statement: receive and discard the value
+				return Ok(true)
+			}
+		case Question(q):
+			switch q.x {
+			case Call(_):
+				c.value(x.x)? // f()? as a statement: return on an error, discard the value
+				return Ok(true)
+			default:
+			}
+		default:
+		}
+		switch x.x {
+		case Call(_):
+			c.expr(x.x)?
+			return Ok(true)
+		default:
+			return Err(fail(x.pos, "expression is not used"))
+		}
+	case Return(r):
+		fn := c.cur()
+		if fn.ret.kind == types.VOID {
+			if r.x != ast.Expr.Nil {
+				return Err(fail(r.pos, "too many return values: '" + display(fn) + "' has no result"))
+			}
+			return Ok(true)
+		}
+		if r.x == ast.Expr.Nil {
+			return Err(fail(r.pos, "return value of type " + fn.ret.text() + " is missing"))
+		}
+		c.assignable(fn.ret, c.valueTo(r.x, fn.ret)?, r.x)?
+		return Ok(true)
+	case Send(x):
+		return Err(unsupported(x.pos, "send"))
+	case SelectStmt(x):
+		return Err(unsupported(x.pos, "select"))
+	case DeferStmt(x):
+		return Err(unsupported(x.pos, "defer"))
+	case RunStmt(x):
+		return Err(unsupported(x.pos, "run"))
+	case Switch(x):
+		return Err(unsupported(x.pos, "switch"))
+	case RangeFor(x):
+		return Err(unsupported(x.pos, "range"))
+	case LetElse(x):
+		return Err(unsupported(x.pos, "let-else"))
+	}
+}
+
+private func (c Checker) varDecl(s ast.VarDecl) Result<bool, Fail> {
+	var t Option<types.Type>
+	if tr := s.typ {
+		t = Some(c.resolve(tr)?)
+	}
+	if s.init != ast.Expr.Nil {
+		if tt := t {
+			c.assignable(tt, c.valueTo(s.init, tt)?, s.init)?
+		} else {
+			it := c.value(s.init)?
+			if it.kind == types.UNTYPED_INT {
+				it = c.u.tInt
+			}
+			t = Some(it)
+		}
+	}
+	vt := t else {
+		panic("check: a variable without a type or a value")
+	}
+	if s.init == ast.Expr.Nil && !types.hasDefault(vt) {
+		return Err(fail(s.pos, s.name + " has no default value (" + noDefaultWhy(vt) + "); give it a value: var " + s.name +
+			" " + vt.text() + " = ..., or use Option<" + vt.text() + ">"))
+	}
+	if s.cap != ast.Expr.Nil {
+		if s.init != ast.Expr.Nil {
+			return Err(fail(s.cap.pos(), "an expected size cannot be combined with an initial value: write `var " + s.name + " " +
+				vt.text() + "(n)` without `= ...`"))
+		}
+		c.index(s.cap)?
+	}
+	// Declare only after the initializer: x := x + 1 refers to the outer x.
+	s.v = Some(c.declareVar(s.pos, s.name, vt)?)
+	return Ok(true)
+}
+
+private func (c Checker) assign(s ast.Assign) Result<bool, Fail> {
+	lt := c.assignTarget(s.lhs)?
+	rt := c.valueTo(s.rhs, lt)?
+	if s.op != lexer.EOF && c.hasOperators(lt) { // a += b: a = a.add(b) (see bigops.go)
+		return Err(unsupported(s.pos, "operator methods"))
+	}
+	if s.op != lexer.EOF {
+		// x op= e : x must be an integer and x op e must produce the type of x again
+		if !c.binop(s.pos, s.op, s.lhs, s.rhs, lt, rt)?.is(lt) {
+			return Err(fail(s.pos, "cannot assign " + lt.text() + " " + lexer.kindName(s.op) + "= " + rt.text()))
+		}
+		return Ok(true)
+	}
+	return c.assignable(lt, rt, s.rhs)
+}
+
+// assignTarget checks the left side of an assignment and gives its type.
+private func (c Checker) assignTarget(lhs ast.Expr) Result<types.Type, Fail> {
+	switch lhs {
+	case Ident(_), Selector(_), Index(_):
+	default:
+		return Err(fail(lhs.pos(), "this cannot be assigned to"))
+	}
+	lt := c.value(lhs)?
+	c.tupleFrozen(lhs)?
+	switch lhs {
+	case Index(ix):
+		if _ := ix.mapAt { // m[k] = v and m[k] op= v
+			set := c.methodOf(ix.x.typeOf(), "set")
+			c.cur().calls.append(set)
+		}
+		if ix.x.typeOf().kind == types.STRING {
+			return Err(fail(lhs.pos(), "a string is immutable: s[i] = c is not possible; make a new string (for example with +)"))
+		}
+	case Ident(l):
+		if l.lit != ast.Expr.Nil {
+			return Err(fail(l.pos, "'" + l.name + "' is a constant and cannot change"))
+		}
+		v := l.v else { // a function (f = g): its name is not a variable
+			return Err(fail(l.pos, "'" + l.name + "' is a function, not a variable: it cannot be assigned to"))
+		}
+		v.assigned = true
+	case Selector(l):
+		if l.lit != ast.Expr.Nil {
+			name := ""
+			switch l.x {
+			case Ident(m):
+				name = m.name
+			default:
+			}
+			return Err(fail(l.pos, name + "." + l.name + " is a constant and cannot change"))
+		}
+	default:
+	}
+	c.noChange(lhs)?
+	switch lhs {
+	case Selector(sel):
+		if sel.x.typeOf().isPrimitive() && !c.addressable(sel.x) {
+			xt := sel.x.typeOf().text()
+			return Err(fail(lhs.pos(), xt + " is a primitive, a value: this changes a copy that is thrown away; assign a new " + xt +
+				" instead"))
+		}
+		if f := sel.field {
+			if f.typ.isHeap() {
+				c.cur().impure = true // overwrites a reference field
+			}
+		}
+	case Index(ix):
+		if ix.t.isHeap() {
+			c.cur().impure = true // overwrites a reference in an array
+		}
+	default:
+	}
+	return Ok(lt)
+}
+
+// methodOf gives method name of the struct type t (which has it).
+private func (c Checker) methodOf(t types.Type, name string) ast.FuncDecl {
+	return c.method(t.info(), name) else {
+		panic("check: " + t.text() + " has no method " + name)
+	}
+}
+
+// addressable: can e be changed in place (a variable, a field of one, an element of an array)?
+private func (c Checker) addressable(e ast.Expr) bool {
+	switch e {
+	case Ident(x):
+		return x.v.isSome() && x.lit == ast.Expr.Nil
+	case Selector(x):
+		if x.field.isNone() || x.lit != ast.Expr.Nil {
+			return false
+		}
+		return !x.x.typeOf().isPrimitive() || c.addressable(x.x)
+	case Index(x):
+		return x.mapAt.isNone() && x.x.typeOf().kind == types.ARRAY
+	default:
+		return false
+	}
+}
+
+// tupleFrozen refuses a change of an element of a tuple (t.0 = x, t.0 += 1).
+private func (c Checker) tupleFrozen(lhs ast.Expr) Result<bool, Fail> {
+	switch lhs {
+	case Selector(sel):
+		if xt := sel.x.typeOf(); xt.id != 0 && xt.isTuple() {
+			return Err(fail(sel.pos, "a tuple cannot change: make a new one, as t = (x, t.1)"))
+		}
+	default:
+	}
+	return Ok(true)
+}
+
+// ---------- Type rules ----------
+
+func (c Checker) assignable(dst, src types.Type, e ast.Expr) Result<bool, Fail> {
+	if dst.is(src) {
+		return Ok(true)
+	}
+	if dst.kind == types.INTERFACE {
+		return c.toIface(dst.ifaceInfo(), src, e)
+	}
+	if src.kind == types.UNTYPED_INT {
+		switch dst.kind {
+		case types.INT, types.FLOAT: // an integer constant may be used as a float: var f float = 1, f * 2
+			return Ok(true)
+		case types.BYTE:
+			return c.checkByteConst(e)
+		case types.UINT:
+			if v := c.constVal(e)? {
+				if v < 0 {
+					return Err(fail(e.pos(), "constant " + strings.itoa(v) + " does not fit in a uint (it is not negative)"))
+				}
+			}
+			return Ok(true)
+		}
+		return Err(fail(e.pos(), "cannot use an integer constant as " + dst.text()))
+	}
+	return Err(fail(e.pos(), "cannot use a value of type " + src.text() + " as " + dst.text()))
+}
+
+private func (c Checker) checkByteConst(e ast.Expr) Result<bool, Fail> {
+	if v := c.constVal(e)? {
+		if v < 0 || v > 255 {
+			return Err(fail(e.pos(), "constant " + strings.itoa(v) + " does not fit in a byte (0..255)"))
+		}
+	}
+	return Ok(true)
+}
+
+private func (c Checker) condition(e ast.Expr, what string) Result<bool, Fail> {
+	c.boolScan(e)?
+	if t := c.value(e)?; !t.is(c.u.tBool) {
+		return Err(fail(e.pos(), "the condition of " + what + " must be a bool, not " + t.text()))
+	}
+	return Ok(true)
+}
+
+// boolScan: a call of fmt.sscanf or fmt.scanf used as a bool (not ported yet).
+private func (c Checker) boolScan(e ast.Expr) Result<bool, Fail> {
+	switch e {
+	case Call(call):
+		switch call.fun {
+		case Selector(sel):
+			if sel.name == "sscanf" || sel.name == "scanf" {
+				switch sel.x {
+				case Ident(id):
+					if id.name == "fmt" {
+						return Err(unsupported(call.pos, "fmt.scanf"))
+					}
+				default:
+				}
+			}
+		default:
+		}
+	default:
+	}
+	return Ok(true)
+}
+
+// arith checks an arithmetic or ordering operation on two numbers (integers or floats) and gives the operand type.
+private func (c Checker) arith(pos diag.Pos, op int, x, y ast.Expr, lt, rt types.Type) Result<types.Type, Fail> {
+	if op == lexer.ADD && (lt.kind == types.STRING || rt.kind == types.STRING) {
+		// s + t, s + c and c + s make a new string
+		textual := func(t types.Type) bool {
+			return t.kind == types.STRING || t.kind == types.CHAR
+		}
+		if !textual(lt) || !textual(rt) {
+			return Err(fail(pos, "+ on a string works with a string or char, not with " + lt.text() + " and " + rt.text()))
+		}
+		return Ok(c.u.tString)
+	}
+	if !lt.isNumeric() || !rt.isNumeric() {
+		return Err(fail(pos, "operator " + lexer.kindName(op) + " cannot be applied to " + lt.text() + " and " + rt.text()))
+	}
+	if op == lexer.REM && (lt.isFloat() || rt.isFloat()) {
+		return Err(fail(pos, "operator % cannot be applied to float"))
+	}
+	var t types.Type
+	if lt.is(rt) {
+		t = lt
+	} else if lt.kind == types.UNTYPED_INT {
+		t = rt
+		c.assignable(rt, lt, x)?
+	} else if rt.kind == types.UNTYPED_INT {
+		t = lt
+		c.assignable(lt, rt, y)?
+	} else {
+		return Err(fail(pos, "mismatched types: " + lt.text() + " " + lexer.kindName(op) + " " + rt.text()))
+	}
+	if op == lexer.QUO || op == lexer.REM {
+		if v := c.constVal(y)? {
+			if v == 0 {
+				return Err(fail(y.pos(), "division by constant zero"))
+			}
+		}
+	}
+	return Ok(t)
+}
+
+// comparable checks == and !=.
+private func (c Checker) comparable(pos diag.Pos, op int, x, y ast.Expr, lt, rt types.Type, bin ast.Binary) Result<bool, Fail> {
+	if lt.isNumeric() && rt.isNumeric() {
+		c.arith(pos, op, x, y, lt, rt)?
+		return Ok(true)
+	}
+	if lt.kind == types.STRING && rt.kind == types.STRING || lt.kind == types.CHAR && rt.kind == types.CHAR ||
+		lt.is(c.u.tBool) && rt.is(c.u.tBool) {
+		return Ok(true)
+	}
+	if lt.kind == types.LINK && rt.is(lt) {
+		return Err(fail(pos, "links cannot be compared with " + lexer.kindName(op) +
+			" (a link has its own handle in every worker)"))
+	}
+	if lt.is(rt) && !lt.rules().noEq && lt.kind != types.OPTION && lt.kind != types.RESULT {
+		switch types.eqOf(lt) {
+		case types.EQ_IDENTITY: // a channel, a handle: the same object
+			return Ok(true)
+		case types.EQ_VALUE: // a primitive: its fields (in C), or its own equals
+			if c.ownMethod(lt, "equals", true, c.u.tBool).isNone() {
+				return Ok(true)
+			}
+		}
+		return Err(unsupported(pos, "== on " + lt.text()))
+	}
+	if lt.kind == types.INTERFACE || rt.kind == types.INTERFACE {
+		return Err(unsupported(pos, "== on an interface"))
+	}
+	if (lt.kind == types.OPTION || lt.kind == types.RESULT) && lt.is(rt) {
+		return Err(unsupported(pos, "== on " + lt.text()))
+	}
+	return Err(fail(pos, "cannot compare " + lt.text() + " and " + rt.text() + " with " + lexer.kindName(op)))
+}
+
+// noDefaultWhy: why a type has no default value.
+func noDefaultWhy(t types.Type) string {
+	switch t.kind {
+	case types.INTERFACE:
+		return "an interface always points to an object; there is no nil"
+	case types.FUNC:
+		return "a function value always is a function; there is no nil"
+	case types.RESULT:
+		return "the default value would be Ok(default value of " + t.elem().text() + ")"
+	case types.STRUCT:
+		for _, f := range t.info().fields {
+			if !types.hasDefault(f.typ) {
+				return "field '" + f.name + "' is a " + f.typ.text()
+			}
+		}
+	}
+	return "no default value"
+}
+
+// hasOperators: does t have the methods of the operators (add, sub, ..., as bigint.Int)?
+private func (c Checker) hasOperators(t types.Type) bool {
+	for _, n := range []string{"add", "sub", "mul", "div", "rem", "cmp"} {
+		if c.opMethod(t, n, 2).isSome() {
+			return true
+		}
+	}
+	return c.opMethod(t, "neg", 1).isSome()
+}
+
+// toIface checks that a value of type src can be the interface value i.
+private func (c Checker) toIface(i types.IfaceInfo, src types.Type, e ast.Expr) Result<bool, Fail> {
+	switch src.kind {
+	case types.STRUCT:
+		si := src.info()
+		if si.primitive {
+			return Err(fail(e.pos(), src.text() + " is a primitive, a value: it cannot be an interface value (an interface refers to an object; make " +
+				src.text() + " a struct)"))
+		}
+		if why := c.implements(si, i); why != "" {
+			return Err(fail(e.pos(), src.text() + " does not implement interface " + i.typ.text() + ": " + why))
+		}
+		var list []types.StructInfo
+		if l := c.impls.get(i.id) {
+			list = l
+		}
+		for _, x := range list {
+			if x.id == si.id {
+				return Ok(true)
+			}
+		}
+		list.append(si)
+		c.impls[i.id] = list
+		return Ok(true)
+	case types.INTERFACE:
+		si := src.ifaceInfo()
+		if !ifaceHas(si, i) {
+			for _, m := range i.methods {
+				mj := si.method(m.name) else {
+					return Err(fail(e.pos(), src.text() + " does not fit in " + i.typ.text() + ": " + src.text() + " has no method " +
+						m.signature()))
+				}
+				if mj.signature() != m.signature() {
+					return Err(fail(e.pos(), src.text() + " does not fit in " + i.typ.text() + ": " + src.text() + " has no method " +
+						m.signature()))
+				}
+			}
+		}
+		var list []types.IfaceInfo
+		if l := c.flows.get(i.id) {
+			list = l
+		}
+		for _, x := range list {
+			if x.id == si.id {
+				return Ok(true)
+			}
+		}
+		list.append(si)
+		c.flows[i.id] = list
+		return Ok(true)
+	}
+	if src.kind == types.UNTYPED_INT {
+		return Err(fail(e.pos(), "cannot use an integer constant as " + i.typ.text()))
+	}
+	return Err(fail(e.pos(), "cannot use a value of type " + src.text() + " as " + i.typ.text() + " (only structs with the methods of " +
+		i.typ.text() + ")"))
+}

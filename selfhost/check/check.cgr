@@ -27,12 +27,14 @@ const BLOCKING_EXTERNS = set<string>{"time.sleep", "net.sysDial", "net.sysListen
 	"net.sysLookup"}
 
 // A Fail is an error: a message at a position. silent: an error that follows from one that has been reported already
-// (nothing to report). stop: the checker stops (too many errors).
+// (nothing to report). stop: the checker stops (too many errors). unsup: a construct that is not ported yet (see
+// body.cgr); it is not an error of the program.
 type Fail struct {
 	pos    diag.Pos
 	msg    string
 	silent bool
 	stop   bool
+	unsup  bool
 }
 
 // ModScope: the names of one module (types, functions and the modules it imports).
@@ -66,6 +68,23 @@ type Checker struct {
 	tooMany    bool
 	errCtx     string // added to an error: for which instance of a generic, and where it is used
 	library    bool   // the last module needs no main
+	// Checking a body (see body.cgr): the blocks of the function (innermost last), the number of variables so far (for
+	// their C names), the function, the number of enclosing loops, the expected type of the expression being checked
+	// (expr takes it), and in a constant (inConst) the value of iota.
+	vars    []map<string, ast.Var>
+	nvar    int
+	fn      Option<ast.FuncDecl>
+	loops   int
+	hint    Option<types.Type>
+	inConst bool
+	iota    int
+	// The structs and interfaces that are used as each interface (by the number of its type), for the dispatch.
+	impls map<int, []types.StructInfo>
+	flows map<int, []types.IfaceInfo>
+	// The trace of checking the bodies, if tracing (see bodydump.cgr).
+	tracing bool
+	trace   []string
+	nunsup  int // the number of unsupported constructs so far
 }
 
 // The result of checking: the modules (those of the program, then those the checker made), and the errors.
@@ -86,6 +105,47 @@ func declareProgram(mods []ast.Module, files []string, stdDir string) Checked {
 	c.declarePhases(mods) else {
 	}
 	return Checked{mods: mods, insts: c.inst.mods, errs: c.errs, tooMany: c.tooMany, checker: c}
+}
+
+// checkBodies runs the declaring phases and then checks the constants and the bodies of the functions of the modules
+// of a program, with the trace on (see bodydump.cgr). The instances of generics are not checked yet.
+func checkBodies(mods []ast.Module, files []string, stdDir string) Checked {
+	c := Checker{u: types.newUniverse(), files: files, stdDir: stdDir}
+	c.inst.nextID = mods.len()
+	c.inst.mainMod = mods[mods.len() - 1]
+	c.bodyPhases(mods) else {
+	}
+	return Checked{mods: mods, insts: c.inst.mods, errs: c.errs, tooMany: c.tooMany, checker: c}
+}
+
+private func (c Checker) bodyPhases(mods []ast.Module) Result<bool, Fail> {
+	if !c.declarePhases(mods)? {
+		return Ok(false)
+	}
+	c.tracing = true
+	// Evaluate all constants (also unused ones, so their errors are reported).
+	for _, m := range mods {
+		for _, d := range m.file.consts {
+			c.try(c.topConstOK(m, d))?
+		}
+	}
+	for _, m := range mods {
+		c.enter(m)
+		n := m.file.funcs.len()
+		for i := 0; i < n; i++ {
+			fn := m.file.funcs[i]
+			if !fn.extern && fn.typeArgs.len() == 0 && !fn.isInst && fn.konst.isNone() { // a constant's function was checked with it
+				c.enter(m)
+				c.try(c.funcBody(fn))?
+			}
+		}
+	}
+	return Ok(c.errs.len() == 0)
+}
+
+private func (c Checker) topConstOK(m ast.Module, d ast.ConstDecl) Result<bool, Fail> {
+	c.topConst(m, d)?
+	return Ok(true)
 }
 
 private func (c Checker) declarePhases(mods []ast.Module) Result<bool, Fail> {
@@ -123,6 +183,13 @@ func (c Checker) try(r Result<bool, Fail>) Result<bool, Fail> {
 		if f.silent {
 			return Ok(false)
 		}
+		if f.unsup {
+			c.nunsup++
+			if c.tracing {
+				c.trace.append("unsupported: " + c.posText(f.pos) + ": " + f.msg)
+			}
+			return Ok(false)
+		}
 		c.add(f.pos, f.msg + c.errCtx)?
 		return Ok(false)
 	}
@@ -140,6 +207,9 @@ private func (c Checker) add(pos diag.Pos, msg string) Result<bool, Fail> {
 	}
 	c.errSet.add(e)
 	c.errs.append(e)
+	if c.tracing {
+		c.trace.append("error: " + e)
+	}
 	return Ok(true)
 }
 
