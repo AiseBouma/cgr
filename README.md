@@ -108,7 +108,7 @@ in VS Code (F5) builds the program with `cgrc -g` and runs it under gdb, through
 breakpoints (also with conditions in cgr), stepping that skips the runtime, panics as exceptions, the call stack with
 cgr names and variables as cgr values (`Point{x: 3, name: "ann"}`, `Some(5)`, `{"one": 1}`). Run Without Debugging
 (Ctrl+F5) needs no gdb: it builds the program next to its source and runs it in the terminal. Install the
-extension with `code --install-extension cgr-0.4.15.vsix` and put `cgrc` in your `PATH` (or set `cgr.compilerPath`); see
+extension with `code --install-extension cgr-0.9.0.vsix` and put `cgrc` in your `PATH` (or set `cgr.compilerPath`); see
 `editors/vscode/README.md`.
 
 **Windows.** cgr also runs on Windows (64-bit): `cgrc.exe` (`GOOS=windows go build -o cgrc.exe ./cmd/cgrc`) uses the

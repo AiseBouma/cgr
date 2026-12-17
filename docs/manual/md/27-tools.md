@@ -285,7 +285,7 @@ its own.
 **Installing.**
 
 1. Build `cgrc` and put it in your `PATH`.
-2. `code --install-extension cgr-0.4.10.vsix`, or in VS Code *Extensions* → `...` → *Install from VSIX...*.
+2. `code --install-extension cgr-0.9.0.vsix`, or in VS Code *Extensions* → `...` → *Install from VSIX...*.
 3. If `cgrc` is not in your `PATH`, set **cgr.compilerPath** to its full path. The server restarts by itself.
 
 ## Debugging in VS Code {#debugging}
