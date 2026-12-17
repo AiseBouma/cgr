@@ -10,6 +10,7 @@ import (
 
 	"cgr/internal/ast"
 	"cgr/internal/diag"
+	"cgr/internal/lang"
 	"cgr/internal/lexer"
 	"cgr/internal/parser"
 	"cgr/internal/types"
@@ -139,7 +140,7 @@ func (c *checker) instantiate(name, src string, aliases map[string]*types.Type, 
 		panic(err)
 	}
 	f.Name = file
-	m := &ast.Module{Path: name, Name: name, Std: true, Map: isMap, ID: c.inst.nextID, Tag: instanceTag(name, src, aliases), File: f, Deps: map[*ast.Import]*ast.Module{},
+	m := &ast.Module{Path: name, Name: name, Std: true, Map: isMap, ID: c.inst.nextID, Tag: instanceTag(name, src, aliases), File: f, Deps: map[*ast.Import]*ast.Module{}, Lang: lang.Current,
 		Scope: &modScope{structs: map[string]*types.StructInfo{}, funcs: map[string]*ast.FuncDecl{}, imports: map[string]*ast.Module{},
 			consts: map[string]*ast.ConstDecl{}, aliases: aliases}}
 	c.inst.nextID++

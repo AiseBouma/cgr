@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"cgr/internal/diag"
+	"cgr/internal/lang"
 	"cgr/internal/lexer"
 	"cgr/internal/types"
 )
@@ -752,6 +753,7 @@ type Module struct {
 	Parts []string // a folder module: the files it is made of (File has their declarations together)
 	Std   bool     // from the standard library
 	Map   bool     // a map<K, V>, made from the template (also Std)
+	Lang  lang.V   // the language version it is written for (cgr.mod of its project or package; see package lang)
 	ID    int      // sequence number (0 = the main program)
 	// Tag makes the C names of the module unique and stable: the same module gets the same names in every program, so
 	// its C code does not change when the rest of the program does (s_strings for a module of the standard library,

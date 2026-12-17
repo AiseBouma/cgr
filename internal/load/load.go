@@ -20,6 +20,7 @@ import (
 
 	"cgr/internal/ast"
 	"cgr/internal/diag"
+	"cgr/internal/lang"
 	"cgr/internal/lexer"
 	"cgr/internal/parser"
 	"cgr/internal/pkgs"
@@ -44,6 +45,9 @@ type loader struct {
 	// file of the project that has been read, so that one file cannot be part of two modules
 	folders map[string]*ast.Module
 	files   map[string]*ast.Module
+	// lang: the language version of the project (its cgr.mod); pkgLang: that of each package, by directory
+	lang    lang.V
+	pkgLang map[string]lang.V
 }
 
 // initPkgs reads the packages of the project (cgr.mod): fetched when they are missing if pkgs.AutoDownload is set.
@@ -58,7 +62,42 @@ func (l *loader) initPkgs() error {
 		return err
 	}
 	l.pkgs = b
+	l.lang, l.pkgLang = lang.Current, map[string]lang.V{}
+	if b != nil && b.Mod.Lang != "" {
+		v, _ := lang.Parse(b.Mod.Lang) // (checked when cgr.mod was read)
+		if err := lang.Check(v); err != nil {
+			return fmt.Errorf("%s: the project is %v", b.Mod.File, err)
+		}
+		l.lang = v
+	}
 	return nil
+}
+
+// langOf gives the language version of a file of the project or of a package (the version in the cgr.mod of the
+// package; the current one without it). pos is where a package that is too new is reported.
+func (l *loader) langOf(file string, pos diag.Pos) lang.V {
+	if l.pkgs != nil {
+		for _, p := range l.pkgs.Pkgs {
+			if !strings.HasPrefix(file, p.Dir+string(filepath.Separator)) {
+				continue
+			}
+			v, ok := l.pkgLang[p.Dir]
+			if !ok {
+				v = lang.Current
+				if s := pkgs.LangOf(p.Dir); s != "" {
+					if pv, err := lang.Parse(s); err == nil {
+						v = pv
+					}
+				}
+				l.pkgLang[p.Dir] = v
+			}
+			if err := lang.Check(v); err != nil {
+				panic(diag.Errorf(pos, "package %s %s is %v", p.Path, p.Version, err))
+			}
+			return v
+		}
+	}
+	return l.lang
 }
 
 // Program reads the main file at path and all modules it needs. The result is in dependency order: a module
@@ -92,7 +131,7 @@ func SourceWith(name string, src []byte, root string, overlay map[string][]byte)
 	}
 	langs, trs := readTranslations(root)
 	l.trs = trs
-	main := l.parse(name, src)
+	main := l.parse(name, src, l.lang)
 	main.Name = "main"
 	main.Translations, main.TableLangs = trs, langs
 	// First the whole standard library (usable without an import), then the main program with its modules.
@@ -112,9 +151,12 @@ func SourceWith(name string, src []byte, root string, overlay map[string][]byte)
 	return l.order, nil
 }
 
-func (l *loader) parse(file string, src []byte) *ast.Module {
+func (l *loader) parse(file string, src []byte, v lang.V) *ast.Module {
 	f := &ast.File{}
 	toks, err := lexer.LexFile(file, src)
+	if err == nil {
+		reservedNames(toks, v, &l.errs)
+	}
 	if err != nil {
 		l.errs.Add(err.(*diag.Error))
 	} else if f, err = parser.Parse(toks); err != nil { // the part that could be read is used (for its imports)
@@ -127,7 +169,43 @@ func (l *loader) parse(file string, src []byte) *ast.Module {
 		}
 	}
 	f.Name = file
-	return &ast.Module{File: f, Deps: map[*ast.Import]*ast.Module{}}
+	return &ast.Module{File: f, Deps: map[*ast.Import]*ast.Module{}, Lang: v}
+}
+
+// reservedNames reports the words that are reserved for later versions of the language (see package lang) where they
+// are used as a name, once per word: after a dot they may be used (x.try()), and so may the name of a method
+// (func (j Job) try()), which is only used after a dot.
+func reservedNames(toks []lexer.Token, v lang.V, errs *diag.List) {
+	seen := map[string]bool{}
+	for i, t := range toks {
+		if t.Kind != lexer.IDENT || seen[t.Text] || i > 0 && toks[i-1].Kind == lexer.DOT || isMethodName(toks, i) {
+			continue
+		}
+		if msg := lang.ReservedIn(t.Text, v); msg != "" {
+			seen[t.Text] = true
+			errs.Add(diag.Errorf(t.Pos, "%s", msg))
+		}
+	}
+}
+
+// isMethodName: is token i the name in func (receiver) name?
+func isMethodName(toks []lexer.Token, i int) bool {
+	if i == 0 || toks[i-1].Kind != lexer.RPAREN {
+		return false
+	}
+	depth := 0
+	for j := i - 1; j >= 0; j-- {
+		switch toks[j].Kind {
+		case lexer.RPAREN:
+			depth++
+		case lexer.LPAREN:
+			depth--
+			if depth == 0 {
+				return j > 0 && toks[j-1].Kind == lexer.FUNC
+			}
+		}
+	}
+	return false
 }
 
 // visit loads the imports of m (depth first) and then appends m to the order. A module that is already on the current
@@ -359,7 +437,11 @@ func (l *loader) module(key, file, p string, isStd bool) *ast.Module {
 		}
 		src = b
 	}
-	m := l.parse(file, src)
+	v := lang.Current // (the standard library is always of the current version)
+	if !isStd {
+		v = l.langOf(file, diag.Pos{File: file})
+	}
+	m := l.parse(file, src, v)
 	if tf, ok := l.extra[file]; ok {
 		l.merge(m, l.parseFile(tf), false)
 	}
@@ -383,7 +465,7 @@ func (l *loader) parseFile(file string) *ast.Module {
 		}
 		src = b
 	}
-	return l.parse(file, src)
+	return l.parse(file, src, l.langOf(file, diag.Pos{File: file}))
 }
 
 // merge adds the declarations of the file of other to module m (a test file becomes part of the module it tests). With
@@ -433,14 +515,14 @@ func Tests(root, mainFile, module, testFile string, runner []byte) (mods []*ast.
 	case module != "":
 		l.extra[filepath.Join(root, filepath.FromSlash(module)+".cgr")] = testFile
 		l.extra[filepath.Join(root, filepath.FromSlash(module))] = testFile // (a folder module)
-		main = l.parse("cgr test runner", runner)
+		main = l.parse("cgr test runner", runner, lang.Current)
 	case mainFile != "":
 		main = l.parseFile(mainFile)
 		l.merge(main, l.parseFile(testFile), true)
-		l.merge(main, l.parse("cgr test runner", runner), false)
+		l.merge(main, l.parse("cgr test runner", runner, lang.Current), false)
 	default:
 		main = l.parseFile(testFile)
-		l.merge(main, l.parse("cgr test runner", runner), true)
+		l.merge(main, l.parse("cgr test runner", runner, lang.Current), true)
 	}
 	main.Name = "main"
 	main.Translations, main.TableLangs = trs, langs

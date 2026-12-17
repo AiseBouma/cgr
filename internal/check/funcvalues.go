@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"cgr/internal/ast"
+	"cgr/internal/lang"
 	"cgr/internal/types"
 )
 
@@ -93,7 +94,7 @@ func (c *checker) finishFuncValues() *ast.Module {
 		p.Calls = append(p.Calls, s.taken[t]...)
 		fns = append(fns, p)
 	}
-	m := &ast.Module{Path: "#funcvalues", Name: "funcvalues", ID: c.inst.nextID, Tag: "x_funcvalues", File: &ast.File{Funcs: fns}}
+	m := &ast.Module{Path: "#funcvalues", Name: "funcvalues", ID: c.inst.nextID, Tag: "x_funcvalues", File: &ast.File{Funcs: fns}, Lang: lang.Current}
 	c.inst.nextID++
 	return m
 }

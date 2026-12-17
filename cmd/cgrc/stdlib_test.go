@@ -92,7 +92,7 @@ func TestFlag(t *testing.T) {
 	}
 }
 
-func try(args []string) {
+func parseArgs(args []string) {
 	switch flag.parse(args, defs()) {
 	case Ok(f):
 		println(f.integer("port"), f.str("name"), f.boolean("v"), f.number("ratio"), f.isSet("port"), f.args())
@@ -102,13 +102,13 @@ func try(args []string) {
 }
 
 func main() {
-	try([]string{})
-	try([]string{"-port", "9000", "--name=Ann", "-v", "rest", "-x"})
-	try([]string{"-v=false", "-ratio", "2.25", "--", "-port"})
-	try([]string{"-port", "abc"})
-	try([]string{"-nope"})
-	try([]string{"-name"})
-	try([]string{"-h"})
+	parseArgs([]string{})
+	parseArgs([]string{"-port", "9000", "--name=Ann", "-v", "rest", "-x"})
+	parseArgs([]string{"-v=false", "-ratio", "2.25", "--", "-port"})
+	parseArgs([]string{"-port", "abc"})
+	parseArgs([]string{"-nope"})
+	parseArgs([]string{"-name"})
+	parseArgs([]string{"-h"})
 }
 `
 	usage := "Usage of p:\n  -port int\n    \tthe port to listen on (default 8080)\n  -name string\n    \twho to greet (default \"world\")\n  -v\tverbose output\n  -ratio float\n    \ta fraction (default 0.5)\n"

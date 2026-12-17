@@ -134,6 +134,21 @@ func TestServer(t *testing.T) {
 	if got := c.diagnostics(main); len(got) != 0 {
 		t.Errorf("fixed: got %v", got)
 	}
+	// a word that is reserved for a later version of the language, as a name (after a dot it may be used)
+	c.send("textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": pathToURI(main), "version": 3},
+		"contentChanges": []any{map[string]any{"text": "func main() {\n\tasync := 1\n\tprintln(async)\n}\n"}}}, false)
+	got = c.diagnostics(main)
+	for i := 0; i < 3 && len(got) == 0; i++ { // (a check of the version before may still come first)
+		got = c.diagnostics(main)
+	}
+	if len(got) != 1 || !strings.HasPrefix(got[0], "1:1-1:6 'async' is reserved") {
+		t.Errorf("reserved word: got %v", got)
+	}
+	c.send("textDocument/didChange", map[string]any{"textDocument": map[string]any{"uri": pathToURI(main), "version": 4},
+		"contentChanges": []any{map[string]any{"text": "import \"lib/calc\"\nfunc main() {\n\tprintln(calc.double(2))\n}\n"}}}, false)
+	if got := c.diagnostics(main); len(got) != 0 {
+		t.Errorf("fixed again: got %v", got)
+	}
 	c.send("textDocument/didOpen", map[string]any{"textDocument": map[string]any{"uri": pathToURI(lib), "languageId": "cgr", "version": 1,
 		"text": "func double(x int) int {\n\treturn x * \"2\"\n}\n"}}, false)
 	if got := c.diagnostics(lib); len(got) != 1 || !strings.Contains(got[0], "1:10-1:11") {

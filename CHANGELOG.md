@@ -1,0 +1,24 @@
+# Changelog
+
+The version is that of the language (`cgrc version`; the line `cgr 0.9` in `cgr.mod`). Until 1.0 the language may
+still change; every change that can break code is marked **Breaking** here. A module is compiled with the rules of the
+version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
+or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
+
+## 0.9
+
+The first version with a number.
+
+* Language versions: `cgr.mod` says which version of the language a project is written for (`cgr 0.9`); `cgrc version`
+  shows the version `cgrc` knows. `cgrc app new`, the GUI Designer and `cgrc get` write it in a new `cgr.mod`. A
+  project or package that asks for a newer version than `cgrc` knows is an error that says to update `cgrc`.
+* **Breaking:** reserved words, for later versions of the language: `async`, `await`, `impl`, `macro`, `trait`, `try`,
+  `unsafe`, `nil` and `while` cannot be names (of variables, functions, types, fields, ...). After a dot they can be
+  used, so also as the name of a method (`func (j Job) try()`, `j.try()`). A project whose `cgr.mod` asks for an older
+  version (`cgr 0.8`) may still use them as names.
+* `cgrc -incremental`: a build in parts with `-O2`; VS Code's Run Without Debugging uses it.
+* `CGR_TIME=1`: how long each step of a build takes, and how long a program takes to start (with its window).
+* A GUI program whose last window the user closes while it is busy in a function called from the page is stopped
+  after 3 seconds; a panic in a handler of a GUI made with the Designer shows in a red bar in the window.
+* Windows: the runtime works with GCC 16 and its native thread-local storage (thread-local variables were placed
+  outside their block, which corrupted memory).

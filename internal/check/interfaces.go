@@ -5,6 +5,7 @@ import (
 
 	"cgr/internal/ast"
 	"cgr/internal/diag"
+	"cgr/internal/lang"
 	"cgr/internal/lexer"
 	"cgr/internal/types"
 )
@@ -215,7 +216,7 @@ func (c *checker) finishDispatch() *ast.Module {
 		}
 		walk(i)
 	}
-	m := &ast.Module{Path: "#interfaces", Name: "interfaces", ID: c.inst.nextID, Tag: "x_interfaces", File: &ast.File{Funcs: d.dispatchs}}
+	m := &ast.Module{Path: "#interfaces", Name: "interfaces", ID: c.inst.nextID, Tag: "x_interfaces", File: &ast.File{Funcs: d.dispatchs}, Lang: lang.Current}
 	c.inst.nextID++
 	return m
 }

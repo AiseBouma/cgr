@@ -36,6 +36,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"cgr/internal/lang"
 )
 
 // Mode says what Load may do when a package is not in the cache.
@@ -60,6 +62,7 @@ type Replace struct{ Path, Target string }
 type ModFile struct {
 	File     string
 	Module   string
+	Lang     string // the language version the project is written for (the line cgr 0.9), or ""
 	Requires []Require
 	Replaces []Replace
 }
@@ -162,6 +165,14 @@ func ParseMod(file string) (*ModFile, error) {
 		switch {
 		case f[0] == "module" && len(f) == 2:
 			m.Module = f[1]
+		case f[0] == "cgr" && len(f) == 2:
+			if m.Lang != "" {
+				return nil, bad("cgr is given twice")
+			}
+			if _, err := lang.Parse(f[1]); err != nil {
+				return nil, bad(err.Error())
+			}
+			m.Lang = f[1]
 		case f[0] == "require" && len(f) == 3:
 			if err := CheckPath(f[1]); err != nil {
 				return nil, bad(err.Error())
@@ -173,7 +184,7 @@ func ParseMod(file string) (*ModFile, error) {
 		case f[0] == "replace" && len(f) == 4 && f[2] == "=>":
 			m.Replaces = append(m.Replaces, Replace{f[1], f[3]})
 		default:
-			return nil, bad("expected module <path>, require <path> <version> or replace <path> => <dir or git URL>")
+			return nil, bad("expected module <path>, cgr <language version>, require <path> <version> or replace <path> => <dir or git URL>")
 		}
 	}
 	return m, nil
@@ -185,6 +196,9 @@ func (m *ModFile) Write() error {
 	b.WriteString("// The packages of this project: cgrc get adds and updates them (see cgr.sum for what they are exactly).\n")
 	if m.Module != "" {
 		fmt.Fprintf(&b, "module %s\n", m.Module)
+	}
+	if m.Lang != "" {
+		fmt.Fprintf(&b, "cgr %s\n", m.Lang)
 	}
 	sort.Slice(m.Requires, func(i, j int) bool { return m.Requires[i].Path < m.Requires[j].Path })
 	if len(m.Requires) > 0 {
@@ -619,6 +633,15 @@ func load(mod *ModFile, mode Mode, forget map[string]bool) (*BuildList, error) {
 	return b, nil
 }
 
+// LangOf gives the language version that the cgr.mod in dir asks for ("" without one, or without a cgr line).
+func LangOf(dir string) string {
+	m, err := ParseMod(filepath.Join(dir, "cgr.mod"))
+	if err != nil {
+		return ""
+	}
+	return m.Lang
+}
+
 // requiresOf: the requirements in the cgr.mod of a package (none without one; its replaces do not count).
 func requiresOf(dir string) []Require {
 	m, err := ParseMod(filepath.Join(dir, "cgr.mod"))
@@ -645,7 +668,7 @@ func RunGet(dir string, args []string, opt GetOptions) error {
 		if len(args) == 0 && !opt.Update {
 			return fmt.Errorf("there is no cgr.mod here (cgrc get <package> makes one)")
 		}
-		mod = &ModFile{File: filepath.Join(dir, "cgr.mod")}
+		mod = &ModFile{File: filepath.Join(dir, "cgr.mod"), Lang: lang.Version} // (a new project: the language of now)
 	} else {
 		var err error
 		if mod, err = ParseMod(file); err != nil {

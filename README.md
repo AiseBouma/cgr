@@ -12,6 +12,9 @@ The compiler (`cgrc`) is written in Go and generates C, which you build into an 
 source.cgr → lexer → parser → checker → codegen → source.c → cc → executable
 ```
 
+**Version.** This is cgr 0.9 (`cgrc version`). Until 1.0 the language may still change: see [CHANGELOG.md](CHANGELOG.md)
+for every change, and *Compatibility* in the manual for how `cgr 0.9` in `cgr.mod` keeps older code compiling.
+
 ## Usage
 
 ```sh

@@ -18,6 +18,22 @@ func (c Counter) next() Option<int> {
 	return Some(c.n + 1)
 }
 
+// A reserved word (see the manual, Compatibility) can be the name of a method: it is only used after a dot.
+func (c Counter) try() int {
+	return c.n * 10
+}
+
+func testReservedAfterDot(t testing.T) {
+	c := Counter{n: 4}
+	if c.try() != 40 {
+		t.error("a method named try")
+	}
+	f := c.try // a method value
+	if f() != 40 {
+		t.error("c.try as a value")
+	}
+}
+
 func makeCounter() func() int {
 	n := 0
 	return func() int {

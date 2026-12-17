@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"cgr/internal/check"
+	"cgr/internal/lang"
 	"cgr/internal/load"
 )
 
@@ -163,6 +164,9 @@ func appNew(args []string) int {
 	if err == nil {
 		err = os.WriteFile(filepath.Join(dir, "appicon.png"), defaultIcon(name), 0o644)
 	}
+	if err == nil { // the version of the language the project is written for (see the manual, Compatibility)
+		err = os.WriteFile(filepath.Join(dir, "cgr.mod"), []byte(newModFile), 0o644)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "cgrc app new:", err)
 		return 1
@@ -172,10 +176,10 @@ func appNew(args []string) int {
 		return 1
 	}
 	fmt.Printf("made %s:\n", dir)
-	files := []string{"main.cgr", "app.json", "appicon.png", "frontend/index.html", "frontend/style.css",
+	files := []string{"main.cgr", "cgr.mod", "app.json", "appicon.png", "frontend/index.html", "frontend/style.css",
 		"frontend/app.js", "frontend/bindings.js", "README.md"}
 	if *tmpl == "vite" {
-		files = []string{"main.cgr", "app.json", "appicon.png", "frontend/package.json", "frontend/vite.config.js",
+		files = []string{"main.cgr", "cgr.mod", "app.json", "appicon.png", "frontend/package.json", "frontend/vite.config.js",
 			"frontend/index.html", "frontend/src/main.js", "frontend/src/style.css", "frontend/src/bindings.js", "README.md"}
 	}
 	for _, f := range files {
@@ -188,6 +192,10 @@ func appNew(args []string) int {
 	}
 	return 0
 }
+
+// newModFile is the cgr.mod of a new project: the version of the language it is written for.
+var newModFile = "// The version of the cgr language this project is written for (and, after cgrc get, the packages it uses).\ncgr " +
+	lang.Version + "\n"
 
 // defaultIcon draws a 256 x 256 icon: a rounded square with a gradient and a ring, in a colour derived from name.
 func defaultIcon(name string) []byte {

@@ -965,3 +965,26 @@ func main() {
 	n := grid.new(2, 2, 7)
 	print(n.show())
 }
+=== a word reserved for a later version as a name
+--- main.cgr:2:2: 'trait' is reserved for a later version of cgr and cannot be a name; choose another name
+func main() {
+	trait := 1
+	println(trait)
+}
+=== while does not exist: the hint says what to write
+--- main.cgr:3:2: cgr has no while: write for condition { ... }
+func main() {
+	n := 0
+	while n < 3 {
+		n++
+	}
+}
+=== nil does not exist
+--- main.cgr:2:9: cgr has no nil: use Option<T> and None for a value that may be absent
+func f() Option<int> {
+	return nil
+}
+
+func main() {
+	println(f())
+}

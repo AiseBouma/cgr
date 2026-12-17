@@ -1,6 +1,7 @@
 package pkgs
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,9 +31,25 @@ func TestParseMod(t *testing.T) {
 		len(m.Replaces) != 1 || m.Replaces[0].Target != "../geom" {
 		t.Fatalf("%+v %v", m, err)
 	}
-	for _, bad := range []string{"require geom v1.0.0", "require github.com/a/b 1.0", "requires github.com/a/b v1.0.0", "replace a b"} {
+	// the language version: read, kept by Write, checked
+	os.WriteFile(f, []byte("module example.com/me/app\ncgr 0.9\n"), 0o644)
+	if m, err = ParseMod(f); err != nil || m.Lang != "0.9" || LangOf(dir) != "0.9" {
+		t.Fatalf("cgr line: %+v %v", m, err)
+	}
+	if err := m.Write(); err != nil {
+		t.Fatal(err)
+	}
+	if m, err = ParseMod(f); err != nil || m.Lang != "0.9" || m.Module != "example.com/me/app" {
+		t.Fatalf("cgr line after Write: %+v %v", m, err)
+	}
+	if LangOf(t.TempDir()) != "" {
+		t.Error("LangOf without cgr.mod")
+	}
+	for _, bad := range []string{"require geom v1.0.0", "require github.com/a/b 1.0", "requires github.com/a/b v1.0.0", "replace a b",
+		"cgr 1", "cgr v0.9", "cgr 0.9.1", "cgr 0.8\ncgr 0.9"} {
 		os.WriteFile(f, []byte(bad+"\n"), 0o644)
-		if _, err := ParseMod(f); err == nil || !strings.Contains(err.Error(), "cgr.mod:1:") {
+		line := fmt.Sprintf("cgr.mod:%d:", strings.Count(bad, "\n")+1)
+		if _, err := ParseMod(f); err == nil || !strings.Contains(err.Error(), line) {
 			t.Errorf("%q: %v", bad, err)
 		}
 	}

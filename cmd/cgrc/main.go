@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"cgr/internal/ast"
 	"cgr/internal/check"
 	"cgr/internal/codegen"
+	"cgr/internal/lang"
 	"cgr/internal/load"
 	"cgr/internal/lsp"
 	"cgr/internal/pkgs"
@@ -89,6 +91,14 @@ func main() {
 	pkgs.AutoDownload = true // builds fetch the packages of cgr.mod that are missing (not the language server)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "version", "-version", "--version":
+			fmt.Printf("cgrc for cgr %s (%s/%s)\n", lang.Version, runtime.GOOS, runtime.GOARCH)
+			if f := pkgs.FindMod("."); f != "" {
+				if m, err := pkgs.ParseMod(f); err == nil && m.Lang != "" {
+					fmt.Printf("this project (%s) is written for cgr %s\n", f, m.Lang)
+				}
+			}
+			return
 		case "get":
 			os.Exit(getMain(os.Args[2:]))
 		case "fmt":
@@ -123,6 +133,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "       cgrc doc [-all] [-src] [-u] [what]         show documentation (cgrc doc -h)")
 		fmt.Fprintln(os.Stderr, "       cgrc bindings [-o file] main.cgr           write bindings.js for the structs bound with w.bindAll")
 		fmt.Fprintln(os.Stderr, "       cgrc app new|dev|build|doctor              desktop apps with the module webview (cgrc app)")
+		fmt.Fprintln(os.Stderr, "       cgrc version                               the version of the language that this cgrc implements")
 		fmt.Fprintln(os.Stderr, "       cgrc -lsp")
 		flag.PrintDefaults()
 	}
