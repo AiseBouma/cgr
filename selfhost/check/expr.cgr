@@ -153,7 +153,7 @@ private func (c Checker) expr0(e ast.Expr, hint Option<types.Type>) Result<types
 	case ArrayLit(_), MapLit(_), SetLit(_), ElidedLit(_):
 		return c.literal(e)
 	case TypeAssert(n):
-		return Err(unsupported(n.pos, "type assertion"))
+		return c.typeAssert(n)
 	case FuncLit(n):
 		return c.funcLit(n)
 	case RunExpr(n):
@@ -253,8 +253,8 @@ private func (c Checker) unary(e ast.Unary) Result<types.Type, Fail> {
 		c.boolScan(e.x)?
 	}
 	t := c.value(e.x)?
-	if e.op == lexer.SUB && c.hasOperators(t) { // -a: a.neg() (see bigops.go)
-		return Err(unsupported(e.pos, "operator methods"))
+	if rt := c.opUnary(e, t)? { // -a: a.neg() (see bigops.cgr)
+		return Ok(rt)
 	}
 	if e.op == lexer.ARROW {
 		if !t.isChanLike() {
@@ -299,8 +299,10 @@ private func (c Checker) binary(e ast.Binary) Result<types.Type, Fail> {
 		rt = c.value(e.y)?
 	}
 	if (c.hasOperators(lt) || c.hasOperators(rt)) && e.op != lexer.LAND && e.op != lexer.LOR &&
-		!((e.op == lexer.EQL || e.op == lexer.NEQ) && lt.is(rt)) { // operators through methods (see bigops.go)
-		return Err(unsupported(e.pos, "operator methods"))
+		!((e.op == lexer.EQL || e.op == lexer.NEQ) && lt.is(rt)) { // operators through methods (see bigops.cgr)
+		if t := c.opBinary(e, lt, rt)? {
+			return Ok(t)
+		}
 	}
 	switch e.op {
 	case lexer.LAND, lexer.LOR:
@@ -375,8 +377,8 @@ private func (c Checker) selector(e ast.Selector, hint Option<types.Type>) Resul
 		return Err(fail(e.pos, "type " + xt.text() + " has no fields: unpack the value with a switch or the ? operator"))
 	}
 	if xt.kind == types.INTERFACE {
-		if _ := xt.ifaceInfo().method(e.name) {
-			return Err(unsupported(e.pos, "a method as a value"))
+		if im := xt.ifaceInfo().method(e.name) {
+			return c.boundMethod(e, xt, im.params, im.ret)
 		}
 		return Err(fail(e.pos, "an interface has no fields: " + xt.text() +
 			" only has methods (get the concrete type with a type switch or x.(T))"))
@@ -407,7 +409,11 @@ private func (c Checker) selector(e ast.Selector, hint Option<types.Type>) Resul
 				return Err(fail(e.pos, "method " + xt.text() + "." + e.name + " is private: it can only be used in module " +
 					moduleName(m.module)))
 			}
-			return Err(unsupported(e.pos, "a method as a value"))
+			var ps []types.Type
+			for k := 1; k < m.params.len(); k++ {
+				ps.append(m.params[k].t)
+			}
+			return c.boundMethod(e, xt, ps, m.ret)
 		}
 		return Err(fail(e.pos, xt.text() + " has no field '" + e.name + "'"))
 	}

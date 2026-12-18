@@ -3,6 +3,7 @@
 
 import "ast"
 import "diag"
+import "lexer"
 import "types"
 
 private func (c Checker) switchStmt(s ast.Switch) Result<bool, Fail> {
@@ -11,7 +12,9 @@ private func (c Checker) switchStmt(s ast.Switch) Result<bool, Fail> {
 	switch s.tag {
 	case TypeAssert(ta):
 		if ta.isType {
-			return Err(unsupported(s.pos, "type switch"))
+			c.typeSwitch(s, ta)?
+			c.pop()
+			return Ok(true)
 		}
 	default:
 	}
@@ -451,6 +454,169 @@ private func (c Checker) enumSwitch(s ast.Switch, tt types.Type) Result<bool, Fa
 	}
 	stmts.append(ast.Stmt.VarDecl(rx))
 	stmts.append(ast.Stmt.Switch(inner))
+	s.lowered = ast.Stmt.Block(ast.Block{pos: pos, stmts: stmts})
+	return Ok(true)
+}
+
+// ---------- Type switches and type assertions (a port of internal/check/interfaces.go) ----------
+
+// typeAssert checks x.(T): Option<T>, or internally (mode 1/2) a test or conversion.
+private func (c Checker) typeAssert(e ast.TypeAssert) Result<types.Type, Fail> {
+	if e.isType {
+		return Err(fail(e.pos, "x.(type) is only possible in a switch: switch v := x.(type) { case T: ... }"))
+	}
+	xt := c.value(e.x)?
+	if xt.kind != types.INTERFACE {
+		return Err(fail(e.pos, "x.(T) only works on an interface, not on " + xt.text()))
+	}
+	if e.info.isNone() {
+		tr := e.target else {
+			panic("check: x.(T) without T")
+		}
+		t := c.resolve(tr)?
+		if t.kind != types.STRUCT {
+			return Err(fail(tr.pos, "x.(T) works with a struct type, not with " + t.text()))
+		}
+		e.info = Some(t.info())
+	}
+	si := e.info else {
+		panic("check: no struct")
+	}
+	if why := c.implements(si, xt.ifaceInfo()); why != "" {
+		return Err(fail(e.pos, si.typ.text() + " does not implement " + xt.text() + ", so a " + xt.text() + " can never be a " +
+			si.typ.text() + ": " + why))
+	}
+	switch e.mode {
+	case 1:
+		return Ok(c.u.tBool)
+	case 2:
+		return Ok(si.typ)
+	}
+	return Ok(c.u.option(si.typ))
+}
+
+// caseType reads the type in `case Circle:` or `case shape.Circle:` of a type switch.
+private func caseType(e ast.Expr) Option<ast.TypeRef> {
+	switch e {
+	case TypeCase(x):
+		return Some(x.ref)
+	case Ident(x):
+		return Some(ast.TypeRef{pos: x.pos, name: x.name})
+	case Selector(x):
+		switch x.x {
+		case Ident(m):
+			return Some(ast.TypeRef{pos: x.pos, module: m.name, name: x.name})
+		default:
+		}
+	default:
+	}
+	return None
+}
+
+// A TypeBranch is a case of a type switch: its condition and body.
+private type TypeBranch struct {
+	cond ast.Expr
+	body ast.Block
+}
+
+// typeSwitch lowers `switch c := v.(type) { case A: ...; case B, C: ...; default: ... }` into (s.lowered):
+//
+//	{
+//		init                                   // if there is one
+//		#ts := v
+//		if #ts is A { c := #ts as A; ... }     // TypeAssert mode 1 and 2
+//		else if #ts is B || #ts is C { c := #ts; ... }   // several types: c is the interface
+//		else { c := #ts; ... }                 // default
+//	}
+//
+// (c.push() and the init statement have been done by switchStmt.)
+private func (c Checker) typeSwitch(s ast.Switch, ta ast.TypeAssert) Result<bool, Fail> {
+	pos := s.pos
+	id := func(n string) ast.Expr {
+		return ast.Expr.Ident(ast.Ident{pos: pos, name: n})
+	}
+	rx := ast.VarDecl{pos: pos, name: "#ts", init: ta.x}
+	c.stmt(ast.Stmt.VarDecl(rx))?
+	rv := rx.v else {
+		panic("check: #ts without a variable")
+	}
+	it := rv.t
+	if it.kind != types.INTERFACE {
+		return Err(fail(ta.pos, "a type switch works on an interface, not on " + it.text()))
+	}
+	var branches []TypeBranch
+	var def Option<ast.Block>
+	seen := set<int>{}
+	bind := func(init ast.Expr) []ast.Stmt {
+		if s.typeBind == "" || s.typeBind == "_" {
+			return []ast.Stmt{}
+		}
+		return []ast.Stmt{ast.Stmt.VarDecl(ast.VarDecl{pos: s.typeBindPos, name: s.typeBind, init: init})}
+	}
+	for _, cc := range s.clauses {
+		if cc.isDefault {
+			if def.isSome() {
+				return Err(fail(cc.pos, "a switch can have only one default"))
+			}
+			stmts := bind(id("#ts"))
+			for _, st := range cc.body {
+				stmts.append(st)
+			}
+			def = Some(ast.Block{pos: pos, stmts: stmts})
+			continue
+		}
+		cond := ast.Expr.Nil
+		var only Option<types.StructInfo>
+		for _, e := range cc.exprs {
+			tr := caseType(e) else {
+				return Err(fail(e.pos(), "a case in a type switch is followed by a type: case Circle:"))
+			}
+			t := c.resolve(tr)?
+			if t.kind != types.STRUCT {
+				return Err(fail(e.pos(), "a case in a type switch is followed by a struct type, not " + t.text()))
+			}
+			if why := c.implements(t.info(), it.ifaceInfo()); why != "" {
+				return Err(fail(e.pos(), t.text() + " does not implement " + it.text() + ", so this case can never match: " + why))
+			}
+			if seen.has(t.info().id) {
+				return Err(fail(e.pos(), "type " + t.text() + " occurs twice in this switch"))
+			}
+			seen.add(t.info().id)
+			test := ast.Expr.TypeAssert(ast.TypeAssert{pos: pos, x: id("#ts"), info: Some(t.info()), mode: 1})
+			if cond == ast.Expr.Nil {
+				cond = test
+				only = Some(t.info())
+			} else {
+				cond = ast.Expr.Binary(ast.Binary{pos: pos, op: lexer.LOR, x: cond, y: test})
+				only = None
+			}
+		}
+		init := id("#ts") // several types: the value stays the interface
+		if o := only {
+			init = ast.Expr.TypeAssert(ast.TypeAssert{pos: pos, x: id("#ts"), info: Some(o), mode: 2})
+		}
+		stmts := bind(init)
+		for _, st := range cc.body {
+			stmts.append(st)
+		}
+		branches.append(TypeBranch{cond: cond, body: ast.Block{pos: pos, stmts: stmts}})
+	}
+	chain := ast.Stmt.Nil
+	if d := def {
+		chain = ast.Stmt.Block(d)
+	}
+	for k := branches.len() - 1; k >= 0; k-- {
+		chain = ast.Stmt.If(ast.If{pos: pos, cond: branches[k].cond, then: branches[k].body, els: chain})
+	}
+	var stmts []ast.Stmt
+	if s.init != ast.Stmt.Nil {
+		stmts.append(s.init)
+	}
+	stmts.append(ast.Stmt.VarDecl(rx))
+	if chain != ast.Stmt.Nil {
+		c.stmt(chain)?
+		stmts.append(chain)
+	}
 	s.lowered = ast.Stmt.Block(ast.Block{pos: pos, stmts: stmts})
 	return Ok(true)
 }

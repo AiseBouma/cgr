@@ -18,6 +18,8 @@ type TypeRef struct {
 	module string
 	// ret is the result of a func type.
 	ret Option<TypeRef>
+	// resolved: the type itself, for a reference the checker makes (then name only says what it is).
+	resolved Option<types.Type>
 }
 
 // A Constraint is the constraint of a type parameter, `T: Ordered` or `T: int | float | Stringer`.
@@ -191,6 +193,8 @@ type Selector struct {
 	field   Option<types.Field>
 	lit     Expr
 	funcRef Option<FuncDecl>
+	// (checker) x.method as a value: func(r R) func(...) { return func(...) { return r.method(...) } }(x)
+	bound Expr
 }
 
 type Index struct {
@@ -292,6 +296,10 @@ type TypeAssert struct {
 	x      Expr
 	target Option<TypeRef>
 	isType bool
+	// (checker) the target type, and what the assertion gives: 0 Option<T>, 1 a bool (is it a T? in a type switch),
+	// 2 the T (in a type switch, known to be one)
+	info Option<types.StructInfo>
+	mode int
 }
 
 // A Slice is a[lo..hi] (a copy); lo and hi may be missing.
@@ -1185,7 +1193,8 @@ private func cloneCall(c Call) Call {
 }
 
 func cloneType(t TypeRef) TypeRef {
-	return TypeRef{pos: t.pos, name: t.name, args: cloneTypes(t.args), module: t.module, ret: cloneOptType(t.ret)}
+	return TypeRef{pos: t.pos, name: t.name, args: cloneTypes(t.args), module: t.module, ret: cloneOptType(t.ret),
+		resolved: t.resolved}
 }
 
 private func cloneTypes(ts []TypeRef) []TypeRef {

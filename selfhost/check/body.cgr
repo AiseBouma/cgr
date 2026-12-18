@@ -429,8 +429,20 @@ private func (c Checker) varDecl(s ast.VarDecl) Result<bool, Fail> {
 private func (c Checker) assign(s ast.Assign) Result<bool, Fail> {
 	lt := c.assignTarget(s.lhs)?
 	rt := c.valueTo(s.rhs, lt)?
-	if s.op != lexer.EOF && c.hasOperators(lt) { // a += b: a = a.add(b) (see bigops.go)
-		return Err(unsupported(s.pos, "operator methods"))
+	if s.op != lexer.EOF && c.hasOperators(lt) { // a += b: a = a.add(b) (see bigops.cgr)
+		b := ast.Binary{pos: s.pos, op: s.op, x: s.lhs, y: s.rhs}
+		name := OP_METHODS.get(s.op) else {
+			return Err(fail(s.pos, "operator " + lexer.kindName(s.op) + "= is not defined on " + lt.text()))
+		}
+		t := c.opBinary(b, lt, rt)?.or(c.u.tVoid)
+		b.t = t
+		if !t.is(lt) {
+			return Err(fail(s.pos, "cannot assign " + lt.text() + " " + lexer.kindName(s.op) + "= " + rt.text() + ": " + lt.text() +
+				"." + name + " gives " + t.text() + ", not " + lt.text()))
+		}
+		s.rhs = ast.Expr.Binary(b)
+		s.op = lexer.EOF
+		return Ok(true)
 	}
 	if s.op != lexer.EOF {
 		// x op= e : x must be an integer and x op e must produce the type of x again

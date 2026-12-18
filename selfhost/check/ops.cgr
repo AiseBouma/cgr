@@ -437,3 +437,36 @@ private func (c Checker) deferStmt(s ast.DeferStmt) Result<bool, Fail> {
 	c.cur().hasDefer = true
 	return Ok(true)
 }
+
+// boundMethod makes x.m (a method used as a value) into
+//
+//	func(#r R) func(#p0 P0, ...) T { return func(#p0 P0, ...) T { return #r.m(#p0, ...) } }(x)
+//
+// so the receiver is taken now (as in Go), and the result is an ordinary closure.
+private func (c Checker) boundMethod(e ast.Selector, xt types.Type, params []types.Type, ret types.Type) Result<types.Type, Fail> {
+	pos := e.pos
+	tref := func(t types.Type) ast.TypeRef {
+		return ast.TypeRef{pos: pos, name: t.text(), resolved: Some(t)}
+	}
+	var inner []ast.Param
+	var args []ast.Expr
+	for i, t := range params {
+		name := "#p" + strings.itoa(i)
+		inner.append(ast.Param{pos: pos, name: name, typ: tref(t)})
+		args.append(ast.Expr.Ident(ast.Ident{pos: pos, name: name}))
+	}
+	call := ast.Expr.Call(ast.Call{pos: pos, fun: ast.Expr.Selector(ast.Selector{pos: pos, x: ast.Expr.Ident(ast.Ident{pos: pos, name: "#r"}),
+		name: e.name, namePos: e.namePos}), args: args})
+	body := ast.Stmt.ExprStmt(ast.ExprStmt{pos: pos, x: call})
+	var result Option<ast.TypeRef>
+	if ret.kind != types.VOID {
+		body = ast.Stmt.Return(ast.Return{pos: pos, x: call})
+		result = Some(tref(ret))
+	}
+	ft := c.u.funcType(params, ret)
+	closure := ast.Expr.FuncLit(ast.FuncLit{pos: pos, params: inner, result: result, body: ast.Block{pos: pos, stmts: []ast.Stmt{body}}})
+	outer := ast.Expr.FuncLit(ast.FuncLit{pos: pos, params: []ast.Param{ast.Param{pos: pos, name: "#r", typ: tref(xt)}},
+		result: Some(tref(ft)), body: ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.Return(ast.Return{pos: pos, x: closure})}}})
+	e.bound = ast.Expr.Call(ast.Call{pos: pos, fun: outer, args: []ast.Expr{e.x}})
+	return c.value(e.bound)
+}

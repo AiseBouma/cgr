@@ -1,0 +1,165 @@
+// Operators through methods (a port of internal/check/bigops.go).
+//
+// A struct or enum can give itself the arithmetic operators and the ordering with methods of these names:
+//
+//	a + b   a.add(b)        a - b   a.sub(b)        -a   a.neg()
+//	a * b   a.mul(b)        a / b   a.div(b)        a % b   a.rem(b)
+//	a < b   a.cmp(b) < 0    (also <=, >, >=; cmp returns a negative number, 0 or a positive number)
+//
+// The parameter of the method decides what the right side can be, its result what the expression gives. a += b is
+// a = a.add(b). An int on either side (or an integer constant) becomes a value of the type when its module has a
+// function of(n int) T (bigint.Int has that). The checker writes the call into Binary.lowered or Unary.lowered
+// (comparisons: the cmp call as the left side, 0 as the right side).
+
+import "ast"
+import "lexer"
+import "types"
+
+const OP_METHODS = map<int, string>{lexer.ADD: "add", lexer.SUB: "sub", lexer.MUL: "mul", lexer.QUO: "div", lexer.REM: "rem"}
+
+// ofFunc: the function of(n int) T of the module of t, if it has one.
+private func (c Checker) ofFunc(t types.Type) Option<ast.FuncDecl> {
+	if t.kind != types.STRUCT {
+		return None
+	}
+	si := t.info()
+	for _, m := range c.inst.all {
+		sc := c.scopes.get(m.id) else {
+			continue
+		}
+		s := sc.structs.get(si.name) else {
+			continue
+		}
+		if !sameObject(s, si) {
+			continue
+		}
+		fn := sc.funcs.get("of") else {
+			continue
+		}
+		if fn.params.len() == 1 && fn.params[0].t.is(c.u.tInt) && fn.ret.is(t) && (!fn.priv || sameObject(m, c.mod)) {
+			return Some(fn)
+		}
+	}
+	return None
+}
+
+// opCall makes a call of fn with these arguments.
+private func (c Checker) opCall(at ast.Expr, fn ast.FuncDecl, args []ast.Expr) ast.Expr {
+	c.cur().calls.append(fn)
+	return ast.Expr.Call(ast.Call{pos: at.pos(), t: fn.ret, callee: Some(fn), args: args})
+}
+
+// fromInt: x (an int, byte or integer constant) as a value of type t through of(n), if that is possible.
+private func (c Checker) fromInt(x ast.Expr, xt, t types.Type) Option<ast.Expr> {
+	of := c.ofFunc(t) else {
+		return None
+	}
+	switch xt.kind {
+	case types.INT, types.UNTYPED_INT:
+		if xt.kind == types.UNTYPED_INT {
+			x.setType(c.u.tInt)
+		}
+		return Some(c.opCall(x, of, []ast.Expr{x}))
+	case types.BYTE:
+		conv := ast.Expr.Call(ast.Call{pos: x.pos(), t: c.u.tInt, builtin: "int", args: []ast.Expr{x}})
+		return Some(c.opCall(x, of, []ast.Expr{conv}))
+	}
+	return None
+}
+
+// operand: y (of type yt) as the argument of the operator method fn: as it is, a constant of the parameter's type, or
+// an int converted with of(n).
+private func (c Checker) operand(e ast.Binary, fn ast.FuncDecl, y ast.Expr, yt, xt types.Type) Result<ast.Expr, Fail> {
+	pt := fn.params[1].t
+	if pt.is(xt) && !yt.is(xt) {
+		if conv := c.fromInt(y, yt, xt) {
+			return Ok(conv)
+		}
+	}
+	if !yt.is(pt) && !(yt.kind == types.UNTYPED_INT && (pt.isNumeric() || pt.kind == types.CHAR)) {
+		shown := yt.text()
+		hint := ""
+		if yt.kind == types.UNTYPED_INT {
+			shown = "int"
+		}
+		if pt.is(xt) && c.ofFunc(xt).isSome() {
+			hint = "; an int works: it becomes of(n)"
+		} else if pt.is(xt) && (yt.isInteger() || yt.kind == types.UNTYPED_INT) {
+			hint = "; an int becomes a " + xt.text() + " when its module has func of(n int) " + xt.text()
+		}
+		return Err(fail(e.pos, "operator " + lexer.kindName(e.op) + " cannot combine " + xt.text() + " with " + shown + " (" +
+			xt.text() + "." + fn.name + " takes a " + pt.text() + hint + ")"))
+	}
+	if yt.kind == types.UNTYPED_INT {
+		c.assignable(pt, yt, y)?
+	}
+	return Ok(y)
+}
+
+// opBinary: x op y where a side has operator methods (both sides have been checked). None: not an operator that a
+// method gives (the caller goes on as usual).
+private func (c Checker) opBinary(e ast.Binary, lt0, rt types.Type) Result<Option<types.Type>, Fail> {
+	x := e.x
+	y := e.y
+	lt := lt0
+	if !c.hasOperators(lt) { // 2 * a: the int becomes a value of the type of a
+		conv := c.fromInt(x, lt, rt) else {
+			if name := OP_METHODS.get(e.op) {
+				if c.opMethod(rt, name, 2).isSome() {
+					return Err(fail(e.pos, "operator " + lexer.kindName(e.op) + " cannot combine " + lt.text() + " with " + rt.text() +
+						" (the method " + name + " of " + rt.text() + " needs the " + rt.text() + " on the left)"))
+				}
+			}
+			return Ok(None)
+		}
+		x = conv
+		lt = rt
+	}
+	switch e.op {
+	case lexer.ADD, lexer.SUB, lexer.MUL, lexer.QUO, lexer.REM:
+		name := OP_METHODS[e.op]
+		fn := c.opMethod(lt, name, 2) else {
+			return Err(fail(e.pos, "operator " + lexer.kindName(e.op) + " is not defined on " + lt.text() + " (it needs a method " +
+				name + ")"))
+		}
+		arg := c.operand(e, fn, y, rt, lt)?
+		e.lowered = c.opCall(ast.Expr.Binary(e), fn, []ast.Expr{x, arg})
+		return Ok(Some(fn.ret))
+	case lexer.LSS, lexer.LEQ, lexer.GTR, lexer.GEQ:
+		fn := c.opMethod(lt, "cmp", 2) else {
+			return Err(fail(e.pos, "operator " + lexer.kindName(e.op) + " is not defined on " + lt.text() +
+				" (it needs a method cmp(o " + lt.text() + ") int)"))
+		}
+		arg := c.operand(e, fn, y, rt, lt)?
+		e.x = c.opCall(ast.Expr.Binary(e), fn, []ast.Expr{x, arg})
+		e.y = ast.Expr.IntLit(ast.IntLit{pos: e.pos, t: c.u.tInt, value: 0})
+		return Ok(Some(c.u.tBool))
+	case lexer.EQL, lexer.NEQ: // with an int on one side: that int as a value of the type, then == as usual
+		if !lt.is(rt) {
+			if conv := c.fromInt(y, rt, lt) {
+				y = conv
+			}
+		}
+		e.x = x
+		e.y = y
+		c.comparable(e.pos, e.op, e.x, e.y, lt, e.y.typeOf(), e)?
+		return Ok(Some(c.u.tBool))
+	}
+	return Err(fail(e.pos, "operator " + lexer.kindName(e.op) + " is not defined on " + lt.text() +
+		" (methods can give + - * / %, unary - and < <= > >=)"))
+}
+
+// opUnary: -a through a.neg().
+private func (c Checker) opUnary(e ast.Unary, t types.Type) Result<Option<types.Type>, Fail> {
+	if e.op != lexer.SUB {
+		return Ok(None)
+	}
+	fn := c.opMethod(t, "neg", 1) else {
+		if c.hasOperators(t) {
+			return Err(fail(e.pos, "operator - is not defined on " + t.text() + " (it needs a method neg())"))
+		}
+		return Ok(None)
+	}
+	e.lowered = c.opCall(ast.Expr.Unary(e), fn, []ast.Expr{e.x})
+	return Ok(Some(fn.ret))
+}

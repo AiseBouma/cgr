@@ -19,10 +19,11 @@ files. So far:
    variables, all statements (switch on values, patterns and enums, range over arrays, strings, maps, sets, channels
    and iterators, select, run, defer) and most expressions and calls (function values, closures with their cells,
    calls of generic functions with the inference of their type arguments, the methods of arrays from `slices`,
-   sorting, the methods of Result and of interfaces, == on every type, `embed`) and the functions the compiler writes
+   sorting, the methods of Result and of interfaces, type switches and assertions, operators through methods (`+`
+   and `<` on `bigint.Int`), methods as values, == on every type, `embed`) and the functions the compiler writes
    for a type (printing with `println` and `%v`, `json.encode` and `json.decode`, ==), and `fmt.sprintf`, `printf`
-   and `sscanf` with their formats checked. Not yet: type switches and assertions, operator methods, a method as a
-   value, `sqlite` and `bindAll`, and the checking of the instances of generics.
+   and `sscanf` with their formats checked. Not yet: `sqlite`, `bindAll` and `hashOf`, and the checking of the
+   instances of generics.
    `bodydump` prints the trace of checking: per function and constant, the kind and type of every expression in the
    order the checker checks them, and the errors where they are found; a function with a construct that is not ported
    yet says so, and is left out of the comparison.
@@ -38,7 +39,7 @@ files. So far:
 | `astdump.cgr` | (a test tool; `godump/main.go` is its Go twin) | 495 / 165       |
 | `types.cgr`   | `internal/types`                              | 806 / 709        |
 | `load.cgr`    | `internal/load/load.go` (without packages and tests) and the tables of `internal/std` | 783 / 632 |
-| `check/`      | `internal/check`: the declaring phases, and the bodies of functions in part (about 8,000 of its 11,000 lines) | 9286 / about 8,000 |
+| `check/`      | `internal/check`: the declaring phases, and the bodies of functions in part (about 8,500 of its 11,000 lines) | 9671 / about 8,500 |
 | `decldump.cgr`| (a test tool; `check.DeclDump` and `godecl/main.go` are its Go twin) | 184 / 237 |
 | `bodydump.cgr`, `cmptrace.py` | (test tools; `check.BodyDump` and `gobody/main.go` are the Go twin) | 41 + 92 / 110 |
 
@@ -70,10 +71,10 @@ cgrc -o cgrfmt cgrfmt.cgr
   the Go checker and prints its result in the same form.
 - **Bodies**: `compare-body.sh` compares the traces of the two checkers per function and constant (the Go checker
   writes its trace when `check.BodyDump` turns it on; otherwise it costs one test of a nil pointer per expression). On
-  the 357 files of the repository (each with the whole standard library) 228,100 functions and constants are compared,
-  all the same; 21 are skipped because they use a construct that is not ported yet (`sqlite`, operator methods,
-  `bindAll`, a method as a value, type switches). The same on the programs of `errors.txt` and the 118 error programs
-  written earlier (173,800 compared), errors included.
+  the 362 files of the repository (each with the whole standard library) 228,100 functions and constants are compared,
+  all the same; 12 are skipped because they use a construct that is not ported yet (`sqlite`, `bindAll`). The same on
+  the programs of `errors.txt`, the 118 error programs written earlier and the test programs of the port (182,700
+  compared), errors included.
 - **Derived functions**: printing, JSON and == are cgr code that the checker writes per type (one module per type,
   with a function per type it contains), so the port writes the same text as cgrc, character for character, and the
   comparison covers the generated modules too.
@@ -174,7 +175,6 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 
 ## Next
 
-The rest of the checker (type switches and assertions, operator methods, methods as values, `sqlite`, `bindAll`, the
-checking of the instances of generics and of the methods of generic structs that are used, about 3,000 lines) and the
-code generator (`internal/codegen`, about 4,500 lines; the runtime stays in C). Next: type switches and assertions,
-operator methods and methods as values, which most of the few skipped functions use.
+The rest of the checker (`sqlite`, `bindAll`, `hashOf`, the checking of the instances of generics and of the methods
+of generic structs that are used, about 2,500 lines) and the code generator (`internal/codegen`, about 4,500 lines;
+the runtime stays in C). Next: `sqlite`, `bindAll` and `hashOf`, the last constructs that functions are skipped for.
