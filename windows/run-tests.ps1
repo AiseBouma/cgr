@@ -142,7 +142,7 @@ public static class CgrConsole {
     [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
     [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr h, uint code);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    [DllImport("kernel32.dll")] static extern uint GetConsoleCP();
     [DllImport("kernel32.dll")] static extern bool AllocConsole();
 
     static string Lines(string file) {
@@ -163,7 +163,8 @@ public static class CgrConsole {
     }
 
     public static string Run(string exe, string outFile) {
-        if (GetConsoleWindow() == IntPtr.Zero && !AllocConsole()) return "no console, and none could be made";
+        // (a console without a window, as in CI, is a console too: GetConsoleCP is 0 only without one)
+        if (GetConsoleCP() == 0 && !AllocConsole()) return "no console, and none could be made";
         using (var f = new FileStream(outFile, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) {
             IntPtr h = f.SafeFileHandle.DangerousGetHandle();
             SetHandleInformation(h, 1, 1); // inheritable
