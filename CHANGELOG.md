@@ -22,6 +22,11 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   constraint allows again (`x % 2` is an error because `Number` allows float, also when only int is used). In a module
   with several generic functions or structs this check was mostly skipped, or done for the wrong generic, depending
   on the order of a Go map.
+* A string literal that contains `_ucF` (such as `"cgr_ucall = _ucF;"`) no longer stops the build with an error of
+  the C compiler: in a function that calls nothing of the standard library, the compiler left out every line of C with
+  that name, also the one that made the string.
+* The C of a function no longer depends on the code generated before it: its first statement sometimes got a
+  superfluous gc check, because the flag for it was still set.
 
 ## 0.9
 
