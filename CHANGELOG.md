@@ -27,6 +27,10 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   that name, also the one that made the string.
 * The C of a function no longer depends on the code generated before it: its first statement sometimes got a
   superfluous gc check, because the flag for it was still set.
+* `os.stopSignals()`: a program can catch Ctrl+C and the requests to end it (SIGINT and SIGTERM on Unix; Ctrl+C,
+  Ctrl+Break, closing the console window, logging off and shutting down on Windows), which then come in a channel
+  (`"interrupt"`, `"terminate"`), so that it can stop what it started and end itself. Without it they end the program
+  at once, as before.
 
 ## 0.9
 

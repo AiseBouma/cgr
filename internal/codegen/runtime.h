@@ -6431,6 +6431,39 @@ static void *cgr_killer(void *arg) {
     return NULL;
 }
 #endif
+/* os.stopSignals: from sysCatchStop on, Ctrl+C and the requests to end the program no longer end it; the handler
+   only notes the last one (1: interrupt, 2: terminate), which sysTakeStop takes (a coroutine of os asks every 50 ms).
+   Unix: SIGINT and SIGTERM. Windows: Ctrl+C and Ctrl+Break are interrupts; closing the console window, logging off
+   and shutting down are terminate, and for those the handler does not return (Windows would end the program right
+   after it): the program ends itself, or Windows ends it after a few seconds. */
+static atomic_int cgr_stop_sig;
+#ifdef _WIN32
+static BOOL WINAPI cgr_stop_handler(DWORD ev) {
+    if (ev == CTRL_C_EVENT || ev == CTRL_BREAK_EVENT) {
+        atomic_store(&cgr_stop_sig, 1);
+        return TRUE;
+    }
+    atomic_store(&cgr_stop_sig, 2);
+    for (;;) Sleep(1000);
+}
+#else
+static void cgr_stop_handler(int sig) { atomic_store(&cgr_stop_sig, sig == SIGINT ? 1 : 2); }
+#endif
+static void cgr_ext_os_sysCatchStop(void) {
+#ifdef _WIN32
+    SetConsoleCtrlHandler(cgr_stop_handler, TRUE);
+#else
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = cgr_stop_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+#endif
+}
+static int64_t cgr_ext_os_sysTakeStop(void) { return atomic_exchange(&cgr_stop_sig, 0); }
+
 static int64_t cgr_ext_os_sysKillGroup(int64_t pid) {
 #ifdef _WIN32
     (void)pid;

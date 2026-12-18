@@ -114,6 +114,91 @@ function Build([string]$src, [string]$exe) {
     return ""
 }
 
+# CgrConsole.Run starts exe in a process group of its own (CREATE_NEW_PROCESS_GROUP) with its output in a file, sends
+# it Ctrl+Break twice (after it says ready, and after it says what it got) and gives its lines and exit code, joined
+# with |: "ready|got interrupt|got interrupt|done|exit 3" for tests/std/progs/stops.cgr. ("no console ...": the kit
+# runs without a console, which the events need.)
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+public static class CgrConsole {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct StartupInfo {
+        public int cb; public string reserved, desktop, title;
+        public int x, y, xSize, ySize, xChars, yChars, fill, flags;
+        public short show, reserved2; public IntPtr reserved3, stdIn, stdOut, stdErr;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct ProcessInfo { public IntPtr process, thread; public int pid, tid; }
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcessW(string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags,
+        IntPtr env, string dir, ref StartupInfo si, out ProcessInfo pi);
+    [DllImport("kernel32.dll")] static extern bool SetHandleInformation(IntPtr h, uint mask, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool GenerateConsoleCtrlEvent(uint ev, uint group);
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr h, out uint code);
+    [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr h, uint code);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern IntPtr GetConsoleWindow();
+    [DllImport("kernel32.dll")] static extern bool AllocConsole();
+
+    static string Lines(string file) {
+        try {
+            using (var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var r = new StreamReader(f)) {
+                return r.ReadToEnd().Replace("\r", "").Trim().Replace("\n", "|");
+            }
+        } catch (IOException) { return ""; }
+    }
+
+    static bool WaitFor(string file, string text, int ms) {
+        for (int t = 0; t < ms; t += 50) {
+            if (Lines(file).Contains(text)) return true;
+            Thread.Sleep(50);
+        }
+        return false;
+    }
+
+    public static string Run(string exe, string outFile) {
+        if (GetConsoleWindow() == IntPtr.Zero && !AllocConsole()) return "no console, and none could be made";
+        using (var f = new FileStream(outFile, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) {
+            IntPtr h = f.SafeFileHandle.DangerousGetHandle();
+            SetHandleInformation(h, 1, 1); // inheritable
+            var si = new StartupInfo();
+            si.cb = Marshal.SizeOf(si);
+            si.flags = 0x100; // STARTF_USESTDHANDLES
+            si.stdOut = h; si.stdErr = h;
+            ProcessInfo pi;
+            if (!CreateProcessW(null, new StringBuilder("\"" + exe + "\""), IntPtr.Zero, IntPtr.Zero, true, 0x200,
+                    IntPtr.Zero, null, ref si, out pi)) // CREATE_NEW_PROCESS_GROUP
+                return "cannot start: error " + Marshal.GetLastWin32Error();
+            CloseHandle(pi.thread);
+            string result;
+            if (!WaitFor(outFile, "ready", 30000)) result = "no ready: " + Lines(outFile);
+            else if (!GenerateConsoleCtrlEvent(1, (uint)pi.pid)) result = "no console: GenerateConsoleCtrlEvent: error " + Marshal.GetLastWin32Error();
+            else if (!WaitFor(outFile, "got", 10000)) result = "nothing after the first Ctrl+Break: " + Lines(outFile);
+            else {
+                GenerateConsoleCtrlEvent(1, (uint)pi.pid);
+                result = null;
+            }
+            if (WaitForSingleObject(pi.process, 10000) != 0) {
+                TerminateProcess(pi.process, 1);
+                WaitForSingleObject(pi.process, 5000);
+                if (result == null) result = "did not end: " + Lines(outFile);
+            }
+            uint code;
+            GetExitCodeProcess(pi.process, out code);
+            CloseHandle(pi.process);
+            if (result == null) result = Lines(outFile) + "|exit " + code;
+            return result;
+        }
+    }
+}
+'@
+
 # ---------- preparation ----------
 Set-Content -Path $log -Value "cgr test kit, $(Get-Date)" -Encoding UTF8
 if (-not (Test-Path $cgrc)) { Say "cgrc.exe is missing next to this script"; exit 1 }
@@ -362,6 +447,28 @@ if (-not $Only) {
             $detail = ""
             if (-not $good) { $detail = (FirstDifference $r[1] $want) + "`n" + $r[2] }
             Result "clib ($mode)" $good $detail
+        }
+    }
+
+    # ---------- Ctrl+Break and os.stopSignals ----------
+    Say ""
+    Say "== stop signals (os.stopSignals: Ctrl+Break to a program in a process group of its own)"
+    $stops = [System.IO.Path]::Combine($kit, "tests", "std", "progs", "stops.cgr")
+    if (Test-Path $stops) {
+        $exe = [System.IO.Path]::Combine($work, "bin", "stops.exe")
+        $msgs = Build $stops $exe
+        if ($msgs) {
+            Result "stop signals (built)" $false $msgs
+        } else {
+            $out = [System.IO.Path]::Combine($work, "run", "stops.txt")
+            $r = [CgrConsole]::Run($exe, $out)
+            if ($r.StartsWith("no console")) {
+                $script:skipped++
+                $script:skips += "stop signals"
+                Say "  skip stop signals ($r)"
+            } else {
+                Result "stop signals (Ctrl+Break twice: the program sees it and ends itself)" ($r -eq "ready|got interrupt|got interrupt|done|exit 3") $r
+            }
         }
     }
 
