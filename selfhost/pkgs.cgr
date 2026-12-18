@@ -1,0 +1,868 @@
+// The package manager, written in cgr: a port of internal/pkgs (pkgs.go) and of the language versions of
+// internal/lang. A project lists the packages it uses in cgr.mod (require path version, replace path => target); cgr.sum
+// records the commit and a hash of the files of every package of the build. Packages are fetched with git into the
+// cache (CGR_CACHE, or cgr in the cache directory of the user), under pkg/<path>@<version>; when packages require other
+// packages, the highest version that anything requires is used (minimal version selection).
+//
+// The errors are those of cgrc, word for word: a function that fails gives the message as its Err.
+
+import "ast"
+
+// ---------- language versions (internal/lang) ----------
+
+// VERSION is the version of the language that this compiler implements (lang.Version).
+const VERSION = "0.9"
+
+// Lang is a language version: major.minor.
+type Lang struct {
+	major int
+	minor int
+}
+
+// parseLang reads a version such as "0.9" or "1.2" (lang.Parse).
+func parseLang(s string) Result<Lang, string> {
+	bad := ast.goQuote(s) + " is not a language version (like " + VERSION + ")"
+	parts := strings.cut(s, ".") else {
+		return Err(bad)
+	}
+	if strings.contains(s, "+") || strings.contains(s, "-") || strings.contains(s, " ") || !digits(parts[0]) ||
+		!digits(parts[1]) {
+		return Err(bad)
+	}
+	return Ok(Lang{major: strings.atoi(parts[0]).or(0), minor: strings.atoi(parts[1]).or(0)})
+}
+
+// current is VERSION as a Lang.
+func current() Lang {
+	return parseLang(VERSION).or(Lang{})
+}
+
+func (v Lang) text() string {
+	return strings.itoa(v.major) + "." + strings.itoa(v.minor)
+}
+
+// less: is v older than w?
+func (v Lang) less(w Lang) bool {
+	return v.major < w.major || v.major == w.major && v.minor < w.minor
+}
+
+// since says whether a module of version v gets a change that came with version since (lang.Since).
+func (v Lang) since(since string) bool {
+	return !v.less(parseLang(since).or(Lang{}))
+}
+
+// checkLang: can this compiler compile a module that asks for version v? (lang.Check)
+func checkLang(v Lang) Option<string> {
+	if current().less(v) {
+		return Some("written for cgr " + v.text() + ", and this cgrc knows cgr " + VERSION + ": update cgrc")
+	}
+	return None
+}
+
+// digits: is s a number of decimal digits (not empty)?
+private func digits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// ---------- cgr.mod ----------
+
+// The modes of load: what it may do when a package is not in the cache.
+const OFFLINE = 0  // report it (the editor)
+const DOWNLOAD = 1 // fetch it when cgr.sum knows it (a build)
+const GET = 2      // fetch it and record it in cgr.sum (cgrc get)
+
+// Require is a line "require path version".
+type Require struct {
+	path    string
+	version string
+}
+
+// Replace is a line "replace path => target" (a directory, relative to cgr.mod, or a git URL).
+type Replace struct {
+	path   string
+	target string
+}
+
+// ModFile is cgr.mod.
+type ModFile struct {
+	file     string
+	module   string
+	lang     string // the language version the project is written for (the line cgr 0.9), or ""
+	requires []Require
+	replaces []Replace
+}
+
+// SumEntry is a line of cgr.sum.
+type SumEntry struct {
+	path    string
+	version string
+	commit  string
+	hash    string
+}
+
+// Package is a package of the build: where its files are.
+type Package struct {
+	path    string
+	version string
+	dir     string
+	local   bool // replaced by a directory
+}
+
+// BuildList is the set of packages of a project.
+type BuildList struct {
+	mod  ModFile
+	pkgs []Package
+}
+
+// lookup gives the package an import path belongs to (the longest package path that is a prefix of it) and the rest
+// of the path in the package ("" for the package itself).
+func (b BuildList) lookup(importPath string) Option<Package> {
+	var best Option<Package>
+	for _, p := range b.pkgs {
+		if importPath == p.path || strings.hasPrefix(importPath, p.path + "/") {
+			if q := best {
+				if p.path.len() > q.path.len() {
+					best = Some(p)
+				}
+			} else {
+				best = Some(p)
+			}
+		}
+	}
+	return best
+}
+
+// rest is the part of importPath inside package p ("" for the package itself).
+func rest(p Package, importPath string) string {
+	return strings.trimPrefix(strings.trimPrefix(importPath, p.path), "/")
+}
+
+// isPackagePath: does the import path name a package (its first part has a dot)?
+func isPackagePath(p string) bool {
+	first := p
+	if parts := strings.cut(p, "/") {
+		first = parts[0]
+	}
+	return strings.contains(first, ".")
+}
+
+// cacheDir is the cache of cgr: CGR_CACHE, or cgr in the cache directory of the user (as Go's os.UserCacheDir on
+// Linux: $XDG_CACHE_HOME or ~/.cache).
+func cacheDir() string {
+	if d := os.getenv("CGR_CACHE") {
+		if d != "" {
+			return d
+		}
+	}
+	if d := os.getenv("XDG_CACHE_HOME") {
+		if d != "" {
+			return path.join(d, "cgr")
+		}
+	}
+	if h := os.getenv("HOME") {
+		if h != "" {
+			return path.join(h, ".cache/cgr")
+		}
+	}
+	return path.join(os.tempDir(), "cgr-cache")
+}
+
+// absPath makes a path absolute (from the working directory).
+func absPath(p string) string {
+	if path.isAbs(p) {
+		return path.clean(p)
+	}
+	return path.join(os.workingDir().or("."), p)
+}
+
+// findMod gives the cgr.mod of the project in dir: in dir or a directory above it, or None.
+func findMod(dir string) Option<string> {
+	d := absPath(dir)
+	for {
+		f := path.join(d, "cgr.mod")
+		if os.exists(f) && !os.isDir(f) {
+			return Some(f)
+		}
+		parent := path.dir(d)
+		if parent == d {
+			return None
+		}
+		d = parent
+	}
+	return None
+}
+
+// validPath: ^[a-zA-Z0-9.\-_~]+(/[a-zA-Z0-9.\-_~]+)+$
+private func validPath(p string) bool {
+	parts := strings.split(p, "/")
+	if parts.len() < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for _, c := range part {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == '_' ||
+				c == '~') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// checkPath reports whether p can be the path of a package (host/path, with a dot in the host).
+func checkPath(p string) Option<string> {
+	if !validPath(p) || !isPackagePath(p) || strings.contains(p, "..") || strings.hasSuffix(p, ".cgr") {
+		return Some(ast.goQuote(p) + " is not a package path (like github.com/ann/geom)")
+	}
+	return None
+}
+
+// parseMod reads cgr.mod.
+func parseMod(file string) Result<ModFile, string> {
+	data := os.readFile(file)?
+	m := ModFile{file: file}
+	for i, raw := range strings.split(data, "\n") {
+		line := raw
+		if c := strings.index(line, "//"); c >= 0 {
+			line = strings.substr(line, 0, c)
+		}
+		f := strings.fields(line)
+		if f.len() == 0 {
+			continue
+		}
+		at := file + ":" + strings.itoa(i + 1) + ": "
+		if f[0] == "module" && f.len() == 2 {
+			m.module = f[1]
+		} else if f[0] == "cgr" && f.len() == 2 {
+			if m.lang != "" {
+				return Err(at + "cgr is given twice")
+			}
+			if e := parseLang(f[1]).err() {
+				return Err(at + e)
+			}
+			m.lang = f[1]
+		} else if f[0] == "require" && f.len() == 3 {
+			if e := checkPath(f[1]) {
+				return Err(at + e)
+			}
+			if !validVersion(f[2]) {
+				return Err(at + ast.goQuote(f[2]) + " is not a version (v1.2.0, or v0.0.0-<commit> as cgrc get writes it)")
+			}
+			m.requires.append(Require{path: f[1], version: f[2]})
+		} else if f[0] == "replace" && f.len() == 4 && f[2] == "=>" {
+			m.replaces.append(Replace{path: f[1], target: f[3]})
+		} else {
+			return Err(at + "expected module <path>, cgr <language version>, require <path> <version> or replace <path> => <dir or git URL>")
+		}
+	}
+	return Ok(m)
+}
+
+// write writes cgr.mod back (sorted, with a comment that says what it is).
+func (m ModFile) write() Result<bool, string> {
+	var b []string
+	b.append("// The packages of this project: cgrc get adds and updates them (see cgr.sum for what they are exactly).\n")
+	if m.module != "" {
+		b.append("module " + m.module + "\n")
+	}
+	if m.lang != "" {
+		b.append("cgr " + m.lang + "\n")
+	}
+	m.requires.sort(func(x, y Require) bool { return x.path < y.path })
+	if m.requires.len() > 0 {
+		b.append("\n")
+	}
+	for _, r := range m.requires {
+		b.append("require " + r.path + " " + r.version + "\n")
+	}
+	if m.replaces.len() > 0 {
+		b.append("\n")
+	}
+	for _, r := range m.replaces {
+		b.append("replace " + r.path + " => " + r.target + "\n")
+	}
+	os.writeFile(m.file, b.join(""))?
+	return Ok(true)
+}
+
+private func (m ModFile) replaceOf(p string) Option<string> {
+	for _, r := range m.replaces {
+		if r.path == p {
+			return Some(r.target)
+		}
+	}
+	return None
+}
+
+private func isURL(t string) bool {
+	return strings.contains(t, "://") || strings.hasSuffix(t, ".git") || strings.hasPrefix(t, "git@")
+}
+
+// ---------- versions ----------
+
+// tagParts reads a version ^v(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.\-]+)?$ into its numbers and its pre-release ("" or
+// "-rc1"), or None.
+private func tagParts(v string) Option<[]string> {
+	if !strings.hasPrefix(v, "v") {
+		return None
+	}
+	s := strings.trimPrefix(v, "v")
+	pre := ""
+	if parts := strings.cut(s, "-") {
+		s, pre = parts[0], "-" + parts[1]
+		if parts[1] == "" {
+			return None
+		}
+		for _, c := range parts[1] {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-') {
+				return None
+			}
+		}
+	}
+	nums := strings.split(s, ".")
+	if nums.len() != 3 || !digits(nums[0]) || !digits(nums[1]) || !digits(nums[2]) {
+		return None
+	}
+	return Some([]string{nums[0], nums[1], nums[2], pre})
+}
+
+private func validVersion(v string) bool {
+	return tagParts(v).isSome()
+}
+
+// isHex: is s made of lowercase hex digits, from min to max of them?
+private func isHex(s string, min, max int) bool {
+	n := 0
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+		n++
+	}
+	return n >= min && n <= max
+}
+
+// isPseudo: v0.0.0-<12 hex>, a commit without a tag
+private func isPseudo(v string) bool {
+	return strings.hasPrefix(v, "v0.0.0-") && isHex(strings.trimPrefix(v, "v0.0.0-"), 12, 12)
+}
+
+// compare compares two versions: -1, 0 or 1. Pre-releases (v1.2.0-rc1, and commits) come before their release.
+func compare(a, b string) int {
+	ma := tagParts(a) else {
+		return cmpStrings(a, b)
+	}
+	mb := tagParts(b) else {
+		return cmpStrings(a, b)
+	}
+	for i := 0; i < 3; i++ {
+		x, y := strings.atoi(ma[i]).or(0), strings.atoi(mb[i]).or(0)
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	if ma[3] == mb[3] {
+		return 0
+	}
+	if ma[3] == "" {
+		return 1
+	}
+	if mb[3] == "" {
+		return -1
+	}
+	return cmpStrings(ma[3], mb[3])
+}
+
+private func cmpStrings(a, b string) int {
+	if a < b {
+		return -1
+	}
+	if a > b {
+		return 1
+	}
+	return 0
+}
+
+// ---------- cgr.sum ----------
+
+private func sumFile(mod ModFile) string {
+	return path.join(path.dir(mod.file), "cgr.sum")
+}
+
+private func readSum(file string) Result<map<string, SumEntry>, string> {
+	var sums map<string, SumEntry>
+	if !os.exists(file) {
+		return Ok(sums)
+	}
+	data := os.readFile(file)?
+	for i, line := range strings.split(data, "\n") {
+		f := strings.fields(line)
+		if f.len() == 0 || strings.hasPrefix(f[0], "//") {
+			continue
+		}
+		if f.len() != 4 {
+			return Err(file + ":" + strings.itoa(i + 1) + ": expected <path> <version> <commit> <hash>")
+		}
+		sums[f[0] + " " + f[1]] = SumEntry{path: f[0], version: f[1], commit: f[2], hash: f[3]}
+	}
+	return Ok(sums)
+}
+
+private func writeSum(file string, entries []SumEntry) Result<bool, string> {
+	entries.sort(func(x, y SumEntry) bool {
+		if x.path != y.path {
+			return x.path < y.path
+		}
+		return compare(x.version, y.version) < 0
+	})
+	var b []string
+	b.append("// Written by cgrc get: the commit and the hash of the files of every package of the build. Keep it with cgr.mod.\n")
+	for _, e := range entries {
+		b.append(e.path + " " + e.version + " " + e.commit + " " + e.hash + "\n")
+	}
+	os.writeFile(file, b.join(""))?
+	return Ok(true)
+}
+
+// hashDir is the hash of the files in dir (their paths and contents; the directories .git are left out).
+func hashDir(dir string) Result<string, string> {
+	var files []string
+	regularFiles(dir, "", files)?
+	files.sort(func(x, y string) bool { return x < y })
+	var lines []byte
+	for _, f := range files {
+		data := os.readBytes(path.join(dir, f))?
+		lines.append([]byte(f))
+		lines.append(byte(0))
+		lines.append([]byte(hash.hex(hash.sha256Bytes(data)) + "\n"))
+	}
+	return Ok("h1:" + base64.encode(hash.sha256Bytes(lines)))
+}
+
+// regularFiles adds the regular files below dir/rel to files (as paths from dir), without the directories .git and
+// without symbolic links.
+private func regularFiles(dir, rel string, files []string) Result<bool, string> {
+	full := dir
+	if rel != "" {
+		full = path.join(dir, rel)
+	}
+	for _, n := range os.listDir(full)? {
+		r := n
+		if rel != "" {
+			r = rel + "/" + n
+		}
+		p := path.join(dir, r)
+		if os.isLink(p) {
+			continue
+		}
+		if os.isDir(p) {
+			if n != ".git" {
+				regularFiles(dir, r, files)?
+			}
+		} else {
+			files.append(r)
+		}
+	}
+	return Ok(true)
+}
+
+// ---------- git ----------
+
+private func git(dir string, args []string) Result<string, string> {
+	if os.lookPath("git").isNone() {
+		return Err("packages are fetched with git, which is not installed")
+	}
+	var env map<string, string>
+	env["GIT_TERMINAL_PROMPT"] = "0"
+	o := os.Command{name: "git", args: args, dir: dir, env: env}.output()?
+	out := strings.trim(o.stdout + o.stderr)
+	if !o.ok() {
+		return Err("git " + args.join(" ") + ": exit status " + strings.itoa(o.code) + "\n" + out)
+	}
+	return Ok(strings.trim(o.stdout))
+}
+
+// remote is the git URL of package p (a replace with a URL, otherwise https://p).
+private func remote(mod ModFile, p string) string {
+	if t := mod.replaceOf(p) {
+		if isURL(t) {
+			return t
+		}
+	}
+	return "https://" + p
+}
+
+// Refs are the tags and branches of a repository (name -> commit), and the commit of HEAD.
+private type Refs struct {
+	tags  map<string, string>
+	heads map<string, string>
+	head  string
+}
+
+private func refs(url string) Result<Refs, string> {
+	out := git("", []string{"ls-remote", url, "HEAD", "refs/tags/*", "refs/heads/*"})?
+	r := Refs{}
+	for _, line := range strings.split(out, "\n") {
+		f := strings.fields(line)
+		if f.len() != 2 {
+			continue
+		}
+		if strings.hasPrefix(f[1], "refs/tags/") {
+			name := strings.trimPrefix(f[1], "refs/tags/")
+			if strings.hasSuffix(name, "^{}") { // the commit of an annotated tag
+				r.tags[strings.trimSuffix(name, "^{}")] = f[0]
+			} else if !r.tags.has(name) {
+				r.tags[name] = f[0]
+			}
+		} else if strings.hasPrefix(f[1], "refs/heads/") {
+			r.heads[strings.trimPrefix(f[1], "refs/heads/")] = f[0]
+		} else if f[1] == "HEAD" {
+			r.head = f[0]
+		}
+	}
+	return Ok(r)
+}
+
+// Resolved is a version and its commit.
+type Resolved struct {
+	version string
+	commit  string
+}
+
+// resolve turns a query (latest, a tag, a branch or a commit) into a version and its commit.
+func resolve(mod ModFile, p, query string) Result<Resolved, string> {
+	url := remote(mod, p)
+	r := refs(url)?
+	if query == "" || query == "latest" {
+		best := ""
+		for _, t := range r.tags.keys() {
+			if m := tagParts(t) {
+				if m[3] == "" && (best == "" || compare(t, best) > 0) {
+					best = t
+				}
+			}
+		}
+		if best != "" {
+			return Ok(Resolved{version: best, commit: r.tags[best]})
+		}
+		if r.head == "" {
+			return Err(url + " has no commits")
+		}
+		return Ok(Resolved{version: "v0.0.0-" + strings.substr(r.head, 0, 12), commit: r.head})
+	}
+	if c := r.tags.get(query) {
+		if c != "" {
+			if !validVersion(query) {
+				return Err("the tag " + query + " of " + p + " is not a version like v1.2.0")
+			}
+			return Ok(Resolved{version: query, commit: c})
+		}
+	}
+	if c := r.heads.get(query) {
+		if c != "" {
+			return Ok(Resolved{version: "v0.0.0-" + strings.substr(c, 0, 12), commit: c})
+		}
+	}
+	if isHex(query, 7, 40) {
+		c := query
+		if c.len() < 40 { // a short hash: find the full one
+			tmp := os.makeTempDir("cgr-get")?
+			res := fullCommit(url, tmp, p, query)
+			os.removeAll(tmp)
+			c = res?
+		}
+		return Ok(Resolved{version: "v0.0.0-" + strings.substr(c, 0, 12), commit: c})
+	}
+	return Err(p + " has no version, branch or commit " + ast.goQuote(query))
+}
+
+private func fullCommit(url, tmp, p, query string) Result<string, string> {
+	git("", []string{"clone", "--quiet", "--bare", url, tmp})?
+	c := git(tmp, []string{"rev-parse", "--verify", query + "^{commit}"}) else {
+		return Err(p + " has no commit " + query)
+	}
+	return Ok(c)
+}
+
+// pkgDir is where a version of a package is kept.
+private func pkgDir(p, version string) string {
+	return path.join(cacheDir(), "pkg/" + p + "@" + version)
+}
+
+// Fetched is the commit and the hash of a package that was fetched.
+private type Fetched struct {
+	commit string
+	hash   string
+}
+
+// fetch puts version of package p (with commit, when it is known) into the cache, and gives its commit and hash. A tag
+// that now points to another commit than commit is an error.
+private func fetch(mod ModFile, p, version, commit string) Result<Fetched, string> {
+	final := pkgDir(p, version)
+	os.mkdirAll(path.dir(final))?
+	tmp := path.join(path.dir(final), ".fetch" + strings.itoa(time.now().unixNano()))
+	os.mkdir(tmp)?
+	r := fetchInto(mod, p, version, commit, tmp, final)
+	os.removeAll(tmp)
+	return r
+}
+
+private func fetchInto(mod ModFile, p, version, commit, tmp, final string) Result<Fetched, string> {
+	url := remote(mod, p)
+	git(tmp, []string{"init", "--quiet"})?
+	// all: everything, for a commit that is known by the start of its hash only, or a server that does not give a
+	// commit by its hash
+	all := []string{"fetch", "--quiet", url, "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*"}
+	checkout := "FETCH_HEAD"
+	if !isPseudo(version) {
+		git(tmp, []string{"fetch", "--quiet", "--depth", "1", url, "refs/tags/" + version})?
+	} else if commit == "" {
+		git(tmp, all)?
+		short := strings.trimPrefix(version, "v0.0.0-")
+		checkout = git(tmp, []string{"rev-parse", "--verify", "--quiet", short + "^{commit}"}) else {
+			return Err(p + " has no commit " + short)
+		}
+	} else {
+		checkout = commit
+		if e := git(tmp, []string{"fetch", "--quiet", "--depth", "1", url, commit}).err() {
+			if git(tmp, all).err().isSome() {
+				return Err(e)
+			}
+		}
+	}
+	git(tmp, []string{"-c", "advice.detachedHead=false", "checkout", "--quiet", checkout})?
+	got := git(tmp, []string{"rev-parse", "HEAD"})?
+	if commit != "" && got != commit {
+		moved := p + " " + version + " is now commit " + strings.substr(got, 0, 12) + ", but cgr.sum has " +
+			strings.substr(commit, 0, 12)
+		return Err(moved + ": the tag was moved (a security risk); check it, and run cgrc get " + p + "@" + version +
+			" to accept it")
+	}
+	os.removeAll(path.join(tmp, ".git"))
+	h := hashDir(tmp)?
+	os.removeAll(final)
+	os.rename(tmp, final)?
+	return Ok(Fetched{commit: got, hash: h})
+}
+
+// ---------- the build list ----------
+
+// load reads the cgr.mod of the project in root (None without one) and gives its packages, fetching what is missing as
+// mode allows. With mode GET it also writes cgr.sum.
+func load(root string, mode int) Result<Option<BuildList>, string> {
+	file := findMod(root) else {
+		return Ok(None)
+	}
+	mod := parseMod(file)?
+	var forget set<string>
+	return Ok(Some(buildList(mod, mode, forget)?))
+}
+
+// buildList computes the build list; the packages in forget are fetched again and their cgr.sum entries replaced
+// (cgrc get of a package by name: also to accept a tag that was moved).
+private func buildList(mod ModFile, mode int, forget set<string>) Result<BuildList, string> {
+	sums := readSum(sumFile(mod))?
+	for _, k := range sums.keys() {
+		e := sums[k]
+		if forget.has(e.path) {
+			sums.delete(k)
+			os.removeAll(pkgDir(e.path, e.version))
+		}
+	}
+	var selected map<string, string>
+	var dirs map<string, string>
+	var local set<string>
+	var used []SumEntry
+	queue := mod.requires.clone()
+	for queue.len() > 0 {
+		r := queue[0]
+		queue = queue[1..]
+		if t := mod.replaceOf(r.path) {
+			if !isURL(t) { // a directory
+				if local.has(r.path) {
+					continue
+				}
+				dir := t
+				if !path.isAbs(dir) {
+					dir = path.join(path.dir(mod.file), t)
+				}
+				if !os.isDir(dir) {
+					return Err(mod.file + ": replace " + r.path + " => " + t + ": no such directory")
+				}
+				local.add(r.path)
+				selected[r.path], dirs[r.path] = "local", dir
+				queue.append(requiresOf(dir))
+				continue
+			}
+		}
+		if v := selected.get(r.path) {
+			if local.has(r.path) || compare(v, r.version) >= 0 {
+				continue
+			}
+		}
+		dir := pkgDir(r.path, r.version)
+		key := r.path + " " + r.version
+		known := sums.has(key)
+		entry := sums.get(key).or(SumEntry{})
+		if !os.exists(dir) {
+			if mode == OFFLINE {
+				return Err("package " + r.path + " " + r.version + " is not downloaded: run cgrc get")
+			}
+			if mode == DOWNLOAD && !known {
+				return Err("package " + r.path + " " + r.version + " is not in cgr.sum: run cgrc get")
+			}
+			f := fetch(mod, r.path, r.version, entry.commit)?
+			if known && f.hash != entry.hash {
+				os.removeAll(dir)
+				return Err("package " + r.path + " " + r.version + " has other files than cgr.sum says (" + f.hash + ", not " +
+					entry.hash + ")")
+			}
+			entry = SumEntry{path: r.path, version: r.version, commit: f.commit, hash: f.hash}
+			sums[key] = entry
+		} else if !known && mode != GET {
+			return Err("package " + r.path + " " + r.version + " is not in cgr.sum: run cgrc get")
+		} else if !known { // in the cache, but not yet in cgr.sum (cgrc get): fetch it again to learn the commit
+			os.removeAll(dir)
+			f := fetch(mod, r.path, r.version, "")?
+			entry = SumEntry{path: r.path, version: r.version, commit: f.commit, hash: f.hash}
+			sums[key] = entry
+		}
+		selected[r.path], dirs[r.path] = r.version, dir
+		used.append(entry)
+		queue.append(requiresOf(dir))
+	}
+	b := BuildList{mod: mod}
+	for _, p := range selected.sortedKeys() {
+		b.pkgs.append(Package{path: p, version: selected[p], dir: dirs[p], local: local.has(p)})
+	}
+	if mode == GET { // cgr.sum: the packages of the build (also the versions that lost: their requirements counted)
+		var entries []SumEntry
+		var seen set<string>
+		for _, e := range used {
+			if seen.add(e.path + " " + e.version) {
+				entries.append(e)
+			}
+		}
+		writeSum(sumFile(mod), entries)?
+	}
+	return Ok(b)
+}
+
+// langOf gives the language version that the cgr.mod in dir asks for ("" without one, or without a cgr line).
+func langOf(dir string) string {
+	if m := parseMod(path.join(dir, "cgr.mod")).ok() {
+		return m.lang
+	}
+	return ""
+}
+
+// requiresOf: the requirements in the cgr.mod of a package (none without one; its replaces do not count).
+private func requiresOf(dir string) []Require {
+	if m := parseMod(path.join(dir, "cgr.mod")).ok() {
+		return m.requires
+	}
+	return []Require{}
+}
+
+// ---------- cgrc get ----------
+
+// runGet is cgrc get in the project dir: add, change or remove requirements (path, path@version, path@none), then fetch
+// everything and write cgr.sum. With update: the newest version of every package that cgr.mod requires. The messages go
+// to out.
+func runGet(dir string, args []string, update bool, out os.File) Result<bool, string> {
+	var mod ModFile
+	if file := findMod(dir) {
+		mod = parseMod(file)?
+	} else {
+		if args.len() == 0 && !update {
+			return Err("there is no cgr.mod here (cgrc get <package> makes one)")
+		}
+		mod = ModFile{file: path.join(dir, "cgr.mod"), lang: VERSION} // (a new project: the language of now)
+	}
+	if update {
+		for _, r := range mod.requires.clone() {
+			if t := mod.replaceOf(r.path) {
+				if !isURL(t) {
+					continue
+				}
+			}
+			v := resolve(mod, r.path, "latest")?
+			if compare(v.version, r.version) > 0 {
+				setRequire(mod, r.path, v.version, out)
+			}
+		}
+	}
+	var forget set<string>
+	for _, a := range args {
+		p, query := a, ""
+		if parts := strings.cut(a, "@") {
+			p, query = parts[0], parts[1]
+		}
+		p = strings.trimSuffix(strings.trimPrefix(strings.trimPrefix(p, "https://"), "http://"), ".git")
+		if e := checkPath(p) {
+			return Err(e)
+		}
+		if query == "none" {
+			var kept []Require
+			for _, r := range mod.requires {
+				if r.path != p {
+					kept.append(r)
+				} else {
+					out.write("removed " + p + "\n")
+				}
+			}
+			mod.requires = kept
+			continue
+		}
+		v := resolve(mod, p, query)?
+		setRequire(mod, p, v.version, out)
+		forget.add(p)
+	}
+	b := buildList(mod, GET, forget)?
+	mod.write()? // (only when everything could be fetched)
+	for _, p := range b.pkgs {
+		where := p.version
+		if p.local {
+			where = "=> " + p.dir
+		}
+		out.write("  " + p.path + " " + where + "\n")
+	}
+	return Ok(true)
+}
+
+private func setRequire(mod ModFile, p, version string, out os.File) {
+	for _, r := range mod.requires {
+		if r.path == p {
+			if r.version != version {
+				out.write(p + " " + r.version + " -> " + version + "\n")
+			}
+			r.version = version
+			return
+		}
+	}
+	out.write("added " + p + " " + version + "\n")
+	mod.requires.append(Require{path: p, version: version})
+}
+
+// moduleFile gives the file of import path rest ("" for the package itself) in package p.
+func moduleFile(p Package, rest string) string {
+	r := rest
+	if r == "" {
+		r = path.base(p.path)
+	}
+	return path.join(p.dir, r + ".cgr")
+}

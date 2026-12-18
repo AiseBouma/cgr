@@ -16,7 +16,7 @@ func main() {
 		println("usage: cgen main.cgr std-dir")
 		os.exit(2)
 	}
-	prog := load.load(args[1], args[2])
+	prog := load.load(args[1], args[2], false)
 	if prog.errs.len() > 0 {
 		for _, e := range prog.errs {
 			println("error: " + e)

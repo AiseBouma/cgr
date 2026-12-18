@@ -1,0 +1,3 @@
+func testSyntax(t testing.T) {
+	x := (
+}

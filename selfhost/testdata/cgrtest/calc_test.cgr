@@ -1,0 +1,29 @@
+func testAdd(t testing.T) {
+	if add(1, 2) != 3 {
+		t.error("add")
+	}
+}
+
+func testSecret(t testing.T) {
+	if secret() != 8 {
+		t.errorf("secret is {secret()}, not 8")
+	}
+	println("some output")
+}
+
+func testSkip(t testing.T) {
+	t.skip("not today")
+}
+
+func testPanic(t testing.T) {
+	var a []int
+	println(a[3])
+}
+
+func testExit(t testing.T) {
+	os.exit(5)
+}
+
+func helper(x int) int {
+	return x
+}

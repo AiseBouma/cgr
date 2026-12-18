@@ -2,8 +2,8 @@
 
 An experiment in writing `cgrc` in cgr itself, one part at a time. Every part is a port of the Go code that gives
 exactly the same result, checked against the Go version on the whole repository and on many thousands of broken
-files. A program can now be built from start to end with the cgr parts alone (`cgrc.cgr`, see 6), and that compiler
-compiles itself. So far:
+files. A program can now be built from start to end with the cgr parts alone (`cgrc.cgr`, see 6), with its packages
+and tests (see 7), and that compiler compiles itself. So far:
 
 1. **`cgrfmt`**: the formatter (`cgrc fmt`), with the lexer and the parser it needs: the same output byte for byte,
    the same error messages and the same exit status.
@@ -48,10 +48,17 @@ compiles itself. So far:
    compiles it in one piece or in parts (at the same time, as many as there are cores), with `-S`, `-run`, `-check`,
    `-g`, `-parts`, `-incremental`, `-o` and `-cc` as `cgrc` has them, and SQLite compiled once into the cache. Its
    caches are those of `cgrc`, with the same keys: a program or part that one of the two compiled, the other one takes
-   from the cache. Not ported: packages (`cgr.mod`), the warnings and the translation options, the hints for Windows,
-   and the other commands (`test`, `fmt`, `doc`, `app`, the language server). With `-run` the program's output comes
+   from the cache. Not ported: the warnings and the translation options, the hints for Windows, and the commands
+   `fmt` (that is `cgrfmt`), `doc`, `bindings`, `app` and the language server. With `-run` the program's output comes
    through line by line and the program gets no input (the standard library cannot yet start a program with the
    input and output of its own).
+7. **Packages and tests**: `pkgs.cgr` is the package manager (`internal/pkgs`): `cgr.mod` and `cgr.sum`, versions and
+   minimal version selection, fetching with git into the cache of `cgrc` (with the same hash of the files), replaces,
+   and the language versions of `internal/lang`. The loader finds the modules of packages and gives every module the
+   language version of its project or package (the reserved words). `cgrc.cgr` has the commands `get` (also `-u`,
+   `@version`, `@branch`, `@commit` and `@none`), `test` (as `cgrc test`: `-v`, `-run`, `-timeout`, `-asan`, `-cc`,
+   `dir/...`; a test file joins its module, its folder module or its main program, and every test runs in a process of
+   its own, stopped after the timeout) and `version`.
 
 | cgr           | ported from                                   | lines (cgr / Go) |
 |---------------|-----------------------------------------------|------------------|
@@ -63,14 +70,15 @@ compiles itself. So far:
 | `cgrfmt.cgr`  | `fmtMain` in `cmd/cgrc/tools.go`              | 109 / 96         |
 | `astdump.cgr` | (a test tool; `godump/main.go` is its Go twin) | 495 / 165       |
 | `types.cgr`   | `internal/types`                              | 806 / 709        |
-| `load.cgr`    | `internal/load/load.go` (without packages and tests) and the tables of `internal/std` | 783 / 632 |
+| `load.cgr`    | `internal/load/load.go` and the tables of `internal/std` | 935 / 632 |
+| `pkgs.cgr`    | `internal/pkgs/pkgs.go` and `internal/lang`   | 867 / 754 + 100  |
 | `check/`      | `internal/check`: the declaring phases, the bodies of functions, the instances and the finishing of the program (about 10,200 of its 11,000 lines) | 11370 / about 10,200 |
 | `decldump.cgr`| (a test tool; `check.DeclDump` and `godecl/main.go` are its Go twin) | 184 / 237 |
 | `bodydump.cgr`, `cmptrace.py` | (test tools; `check.BodyDump` and `gobody/main.go` are the Go twin) | 41 + 92 / 110 |
 | `codegen/`    | `internal/codegen`: `codegen.go`, `foreign.go`, `primitive.go` (not `split.go`) | 4132 / 3828 |
 | `cgen.cgr`, `cmpc.py` | (test tools; `gocgen/main.go` is the Go twin) | 42 + 98 / 39 |
 | `codegen/split.cgr` | `internal/codegen/split.go`, `LineDirectives`, `LibsFor` and `ForeignBuild` | 1184 / about 870 |
-| `cgrc.cgr`    | the build in `cmd/cgrc` (`main.go`, `cbuild.go`) and `internal/sqlite3.Object` | 645 / about 650 |
+| `cgrc.cgr`    | the build in `cmd/cgrc` (`main.go`, `cbuild.go`), `internal/sqlite3.Object`, `cgrc get` and `cgrc test` (`tools.go`) | 1282 / about 1,050 |
 | `csplit.cgr`  | (a test tool; `gosplit/main.go` is its Go twin) | 37 / 38 |
 
 ```sh
@@ -82,6 +90,8 @@ cgrc -o cgrfmt cgrfmt.cgr
 ./compare-body.sh [file ...]                   # compare the checking of the bodies with that of the Go checker
 ./compare-c.sh [file ...]                      # compare the C with that of the Go code generator
 ./compare-split.sh [file ...]                  # compare the line directives, build settings and parts
+./compare-pkgs.sh                              # compare cgrc get and builds with packages (git repositories on disk)
+./compare-test.sh [directory ...]              # compare cgrc test on testdata/cgrtest and the directories
 cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./scgrc [-run] program.cgr
 ```
 
@@ -125,6 +135,16 @@ cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./sc
   249 error programs. The keys of its caches are those of `cgrc`, which also shows that the C files it writes are the
   same. And the bootstrap: `scgrc` built by `cgrc` compiles `cgrc.cgr` (in parts) into a second `scgrc`, which writes
   exactly the same C for itself, the C that `cgrc` writes too; the third one built that way compiles and runs programs.
+- **Packages and tests**: `compare-pkgs.sh` runs the scenario of `TestPackages` and more with both compilers, with git
+  repositories on disk standing in for `example.com` and fixed commit dates (so both get the same commits): `cgrc get`
+  of a tag, a commit (also by a short hash), a branch, `-u` and `@none`, minimal version selection between two
+  packages, a build into an empty cache, a moved tag, a replace by a directory, the files of a package that import each
+  other, the errors (no `cgr.mod`, a package that is not required, a missing file, a bad version or path, a repository
+  that is not there) and the language versions (`try` as a name in a `cgr 0.8` project, a project too new): the same
+  output, exit codes, `cgr.mod` and `cgr.sum` (with the hashes of the files) in all 27 steps. `compare-test.sh` runs
+  `cgrc test` of both on `testdata/cgrtest` (tests that pass, fail, panic, exit, are skipped or time out, a module, a
+  folder module, a main program, a test file on its own, wrong signatures, compile and syntax errors) with several
+  flags, and on `tests/lang`, `tests/std`, `designer/codegen` and `designer/project`: the same output, times aside.
 - **Derived functions**: printing, JSON and == are cgr code that the checker writes per type (one module per type,
   with a function per type it contains), so the port writes the same text as cgrc, character for character; since
   `check.BodyDump` runs the instance phases too, the comparison covers the bodies of those modules.
@@ -234,7 +254,6 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 
 ## Next
 
-The compiler is complete in cgr for programs without packages. What `cgrc` has besides: packages (`cgr.mod`,
-`cgrc get`), `cgrc test`, the warnings about translations and the translation tables (`-strings`), the information for
-the editor (`info.go`) and the language server, `cgrc doc` and `cgrc app`, and building for Windows. The runtime
-stays in C.
+The compiler is complete in cgr, with packages and `cgrc test`. What `cgrc` has besides: the warnings about
+translations and the translation tables (`-strings`), the information for the editor (`info.go`) and the language
+server, `cgrc doc`, `cgrc bindings` and `cgrc app`, and building for Windows. The runtime stays in C.

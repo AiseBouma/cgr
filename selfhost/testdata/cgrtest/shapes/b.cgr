@@ -1,0 +1,3 @@
+private func sideOf(n int) int {
+	return n
+}

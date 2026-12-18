@@ -1,0 +1,10 @@
+func main() {
+	println("not used")
+}
+
+func testLone(t testing.T) {
+	t.log("alone")
+}
+
+func testAlsoLone(t testing.T) {
+}

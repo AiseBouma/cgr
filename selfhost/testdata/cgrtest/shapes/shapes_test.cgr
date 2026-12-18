@@ -1,0 +1,5 @@
+func testSide(t testing.T) {
+	if side() != sideOf(3) {
+		t.fatal("side")
+	}
+}

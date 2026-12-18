@@ -1,0 +1,9 @@
+func testBad(x int) {
+}
+
+func testAlsoBad(t testing.T) int {
+	return 1
+}
+
+func testFine(t testing.T) {
+}

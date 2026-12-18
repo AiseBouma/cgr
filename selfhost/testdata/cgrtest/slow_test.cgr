@@ -1,0 +1,7 @@
+func testSlow(t testing.T) {
+	println("starting")
+	time.sleep(30 * time.SECOND)
+}
+
+func testQuick(t testing.T) {
+}

@@ -1,0 +1,13 @@
+func testTwice(t testing.T) {
+	if twice(2) != 4 {
+		t.error("twice")
+	}
+	t.log("twice is fine")
+}
+
+func testDir(t testing.T) {
+	d := t.tempDir()
+	if !os.isDir(d) {
+		t.fatal("no dir")
+	}
+}

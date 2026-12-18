@@ -1,0 +1,10 @@
+import "calc"
+import "shapes"
+
+func twice(n int) int {
+	return calc.add(n, n)
+}
+
+func main() {
+	println(twice(shapes.side()))
+}

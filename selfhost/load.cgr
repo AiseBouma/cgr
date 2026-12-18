@@ -1,5 +1,5 @@
-// The loader, written in cgr: a port of internal/load (load.go) without packages (cgr.mod), translation tables and
-// test files. It reads the main file and, recursively, everything it imports: the modules of the project (a file, or a
+// The loader, written in cgr: a port of internal/load (load.go), with the packages of cgr.mod (see pkgs.cgr), the
+// language version of every module and the test files of cgrc test. It reads the main file and, recursively, everything it imports: the modules of the project (a file, or a
 // folder whose .cgr files form one module) and the whole standard library, which is read from a directory (the
 // internal/std of the repository; cgrc has it built in). The result is in dependency order, the main program last.
 //
@@ -10,6 +10,7 @@ import "ast"
 import "diag"
 import "lexer"
 import "parser"
+import "pkgs"
 
 // MAX_ERRORS: at most this many errors are reported (as diag.MaxErrors).
 const MAX_ERRORS = 12
@@ -17,8 +18,8 @@ const MAX_ERRORS = 12
 // STOP is the error of a function that stopped the loading; the error itself is in the list of the loader.
 const STOP = "stop"
 
-// The words reserved for a later version of the language (lang.ReservedWords), with the message for those that
-// have one of their own.
+// The words reserved for a later version of the language (lang.ReservedWords; all since 0.9), with the message for
+// those that have one of their own.
 const RESERVED = map<string, string>{
 	"async":  "",
 	"await":  "",
@@ -55,19 +56,44 @@ private type Loader struct {
 	fileMods map<string, ast.Module> // the module of every file of the project that has been read
 	trs      []ast.Translation       // the translation tables of the program
 	langs    []string
+	// the packages of the project (cgr.mod), and fetching what is missing (a build) or not (the editor)
+	pkgs     Option<pkgs.BuildList>
+	download bool
+	rootOf   map<int, string>       // by module number: the directory the imports of a module of a package are looked up in
+	pkgOf    map<int, pkgs.Package> // by module number: the package of a module of a package
+	// lang: the language version of the project (its cgr.mod); pkgLang: that of each package, by directory
+	lang    pkgs.Lang
+	pkgLang map<string, pkgs.Lang>
+	// for cgrc test: module file (or folder) -> its test file, which becomes part of the module
+	extra map<string, string>
 }
 
 // load reads the program with main file mainPath; the standard library comes from stdDir (with lib/*.cgr and
-// lang/*.txt).
-func load(mainPath string, stdDir string) Program {
-	l := Loader{root: path.dir(mainPath), stdDir: stdDir}
+// lang/*.txt). With download the packages of cgr.mod that are missing are fetched (a build), otherwise they are
+// reported (the editor).
+func load(mainPath string, stdDir string, download bool) Program {
+	l := Loader{root: path.dir(mainPath), stdDir: stdDir, download: download}
 	l.run(mainPath) else {
 	}
 	l.prog.stdPaths = l.stdPaths
 	return l.prog
 }
 
-private func (l Loader) run(mainPath string) Result<bool, string> {
+// tests loads a program for cgrc test. The test file testFile becomes part of the module it tests: with module "" that
+// is the main program in mainFile (its function main is replaced by the one of runner), otherwise the module with this
+// import path, which runner (then the main program) imports. Without a mainFile ("") the test file is the main program
+// itself (with runner). root is the project directory.
+func tests(root, mainFile, module, testFile string, runner []byte, stdDir string) Program {
+	l := Loader{root: root, stdDir: stdDir, download: true}
+	l.runTests(mainFile, module, testFile, runner) else {
+	}
+	l.prog.stdPaths = l.stdPaths
+	return l.prog
+}
+
+// start reads the packages and the names of the standard library.
+private func (l Loader) start() Result<bool, string> {
+	l.initPkgs()?
 	names := os.listDir(path.join(l.stdDir, "lib")) else err {
 		return Err(l.plain(err))
 	}
@@ -76,6 +102,82 @@ private func (l Loader) run(mainPath string) Result<bool, string> {
 			l.stdPaths.append(strings.trimSuffix(n, ".cgr"))
 		}
 	}
+	return Ok(true)
+}
+
+// initPkgs reads the packages of the project (cgr.mod).
+private func (l Loader) initPkgs() Result<bool, string> {
+	mode := pkgs.OFFLINE
+	if l.download {
+		mode = pkgs.DOWNLOAD
+	}
+	b := pkgs.load(l.root, mode) else err {
+		return Err(l.plain(err))
+	}
+	l.pkgs = b
+	l.lang = pkgs.current()
+	if p := b {
+		if p.mod.lang != "" {
+			v := pkgs.parseLang(p.mod.lang).or(pkgs.current()) // (checked when cgr.mod was read)
+			if e := pkgs.checkLang(v) {
+				return Err(l.plain(p.mod.file + ": the project is " + e))
+			}
+			l.lang = v
+		}
+	}
+	return Ok(true)
+}
+
+// langOf gives the language version of a file of the project or of a package (the version in the cgr.mod of the
+// package; the current one without it). A package that is too new is reported at the file.
+private func (l Loader) langOf(file string) Result<pkgs.Lang, string> {
+	if b := l.pkgs {
+		for _, p := range b.pkgs {
+			if !strings.hasPrefix(file, p.dir + "/") {
+				continue
+			}
+			if v := l.pkgLang.get(p.dir) {
+				return l.checkPkgLang(p, v, file)
+			}
+			v := pkgs.current()
+			if s := pkgs.langOf(p.dir); s != "" {
+				v = pkgs.parseLang(s).or(v)
+			}
+			l.pkgLang[p.dir] = v
+			return l.checkPkgLang(p, v, file)
+		}
+	}
+	return Ok(l.lang)
+}
+
+private func (l Loader) checkPkgLang(p pkgs.Package, v pkgs.Lang, file string) Result<pkgs.Lang, string> {
+	if e := pkgs.checkLang(v) {
+		return Err(l.fail(l.fileOnly(file), "package " + p.path + " " + p.version + " is " + e))
+	}
+	return Ok(v)
+}
+
+private func (l Loader) runTests(mainFile, module, testFile string, runner []byte) Result<bool, string> {
+	l.start()?
+	l.readTranslations()?
+	var main ast.Module
+	if module != "" {
+		l.extra[path.join(l.root, module + ".cgr")] = testFile
+		l.extra[path.join(l.root, module)] = testFile // (a folder module)
+		main = l.parse("cgr test runner", runner, pkgs.current())?
+	} else if mainFile != "" {
+		main = l.parseFile(mainFile)?
+		mergeDrop(main, l.parseFile(testFile)?, true)
+		merge(main, l.parse("cgr test runner", runner, pkgs.current())?)
+	} else {
+		main = l.parseFile(testFile)?
+		mergeDrop(main, l.parse("cgr test runner", runner, pkgs.current())?, true)
+	}
+	return l.finish(main)
+}
+
+private func (l Loader) run(mainPath string) Result<bool, string> {
+	l.start()?
 	for _, p := range l.stdPaths {
 		if f := path.join(l.root, path.base(p) + ".cgr"); exists(f) {
 			return Err(l.plain("the file " + f + " has the same name as module " + path.base(p) +
@@ -86,7 +188,12 @@ private func (l Loader) run(mainPath string) Result<bool, string> {
 	src := os.readBytes(mainPath) else err {
 		return Err(l.plain(err))
 	}
-	main := l.parse(mainPath, src)?
+	main := l.parse(mainPath, src, l.lang)?
+	return l.finish(main)
+}
+
+// finish loads the standard library and the main program with its modules, and numbers the modules.
+private func (l Loader) finish(main ast.Module) Result<bool, string> {
 	main.name = "main"
 	main.translations, main.tableLangs = l.trs, l.langs
 	for _, p := range l.stdPaths {
@@ -156,7 +263,7 @@ private func (l Loader) fileOnly(file string) diag.Pos {
 
 // parse reads a file into a new module; its syntax errors are recorded (the part that could be read is used, for its
 // imports).
-private func (l Loader) parse(file string, src []byte) Result<ast.Module, string> {
+private func (l Loader) parse(file string, src []byte, v pkgs.Lang) Result<ast.Module, string> {
 	l.prog.files.append(file)
 	no := l.prog.files.len()
 	f := ast.File{}
@@ -167,7 +274,9 @@ private func (l Loader) parse(file string, src []byte) Result<ast.Module, string
 		for _, t := range toks {
 			t.file = no
 		}
-		l.reservedNames(toks, file)?
+		if v.since("0.9") { // (every reserved word is reserved since 0.9)
+			l.reservedNames(toks, file)?
+		}
 		g, errs := parser.parse(toks)
 		f = g
 		for _, e := range errs.list {
@@ -300,17 +409,18 @@ private func (l Loader) resolve(from ast.Module, imp ast.Import) Result<ast.Modu
 				"\""))
 		}
 	}
-	if !from.std && isPackagePath(p) { // (packages are not supported here)
-		if exists(path.join(l.root, "cgr.mod")) {
-			return Err(l.fail(imp.pos, "import \"" + p + "\": no package of cgr.mod has it: run cgrc get " + guessPkg(p)))
-		}
-		return Err(l.fail(imp.pos, "import \"" + p + "\" is a package, but the project has no cgr.mod: run cgrc get " +
-			guessPkg(p)))
+	if !from.std && pkgs.isPackagePath(p) { // a module of a package (cgr.mod)
+		return l.resolvePkg(imp, p, name)
 	}
 	inStd := l.isStd(p)
-	projFile := path.join(l.root, p + ".cgr")
+	base := l.root
+	pkg := l.pkgOf.get(from.id) // (inside a package: its own files)
+	if pkg.isSome() {
+		base = l.rootOf[from.id]
+	}
+	projFile := path.join(base, p + ".cgr")
 	inProj := !from.std && exists(projFile)
-	projDir := path.join(l.root, p)
+	projDir := path.join(base, p)
 	var dirFiles []string
 	if !from.std {
 		dirFiles = folderFiles(projDir)
@@ -332,6 +442,11 @@ private func (l Loader) resolve(from ast.Module, imp ast.Import) Result<ast.Modu
 		if l.isStdName(name) {
 			return Err(l.fail(imp.pos, "'" + name + "' is the name of a module of the standard library; choose another name"))
 		}
+		if k := pkg {
+			m := l.folderModule(imp, "pkg:" + k.path + "@" + k.version + ":" + p, projDir, dirFiles, k.path + "/" + p)?
+			l.rootOf[m.id], l.pkgOf[m.id] = base, k
+			return Ok(m)
+		}
 		return l.folderModule(imp, "proj:" + p, projDir, dirFiles, p)
 	}
 	if inStd {
@@ -345,6 +460,11 @@ private func (l Loader) resolve(from ast.Module, imp ast.Import) Result<ast.Modu
 			}
 			return Err(l.fail(imp.pos, "'" + name + "' is the name of a module of the standard library; choose another name"))
 		}
+		if k := pkg {
+			m := l.module("pkg:" + k.path + "@" + k.version + ":" + p, projFile, k.path + "/" + p, false)?
+			l.rootOf[m.id], l.pkgOf[m.id] = base, k
+			return Ok(m)
+		}
 		return l.module("proj:" + p, projFile, p, false)
 	}
 	if p == "conv" {
@@ -354,13 +474,42 @@ private func (l Loader) resolve(from ast.Module, imp ast.Import) Result<ast.Modu
 	return Err(l.fail(imp.pos, "module \"" + p + "\" not found (looked in: " + projFile + " and the standard library)"))
 }
 
-// isPackagePath: does the import path name a package (its first part is a host name with a dot, as pkgs.IsPackagePath)?
-private func isPackagePath(p string) bool {
-	first := p
-	if parts := strings.cut(p, "/") {
-		first = parts[0]
+// resolvePkg finds the module of import path p in the packages of the project.
+private func (l Loader) resolvePkg(imp ast.Import, p, name string) Result<ast.Module, string> {
+	b := l.pkgs else {
+		return Err(l.fail(imp.pos, "import \"" + p + "\" is a package, but the project has no cgr.mod: run cgrc get " +
+			guessPkg(p)))
 	}
-	return strings.contains(first, ".")
+	pkg := b.lookup(p) else {
+		return Err(l.fail(imp.pos, "import \"" + p + "\": no package of cgr.mod has it: run cgrc get " + guessPkg(p)))
+	}
+	rest := pkgs.rest(pkg, p)
+	file := pkgs.moduleFile(pkg, rest)
+	key := "pkg:" + pkg.path + "@" + pkg.version + ":" + rest
+	dir := strings.trimSuffix(file, ".cgr")
+	if !exists(file) && folderFiles(dir).len() > 0 { // a folder module
+		if l.isStdName(name) && imp.alias == "" {
+			return Err(l.fail(imp.pos, "module \"" + p + "\" has the same name as module " + name +
+				" of the standard library; give it another name: import name \"" + p + "\""))
+		}
+		m := l.folderModule(imp, key, dir, folderFiles(dir), p)?
+		l.rootOf[m.id], l.pkgOf[m.id] = pkg.dir, pkg
+		return Ok(m)
+	}
+	if !exists(file) {
+		return Err(l.fail(imp.pos, "import \"" + p + "\": package " + pkg.path + " " + pkg.version + " has no " +
+			strings.trimPrefix(file, pkg.dir + "/")))
+	}
+	if l.isStdName(name) {
+		if imp.alias == "" {
+			return Err(l.fail(imp.pos, "module \"" + p + "\" has the same name as module " + name +
+				" of the standard library; give it another name: import name \"" + p + "\""))
+		}
+		return Err(l.fail(imp.pos, "'" + name + "' is the name of a module of the standard library; choose another name"))
+	}
+	m := l.module(key, file, p, false)?
+	l.rootOf[m.id], l.pkgOf[m.id] = pkg.dir, pkg
+	return Ok(m)
 }
 
 // guessPkg: the package an import path probably belongs to (host/owner/repository).
@@ -411,6 +560,9 @@ private func (l Loader) folderModule(imp ast.Import, key, dir string, files []st
 	m := mod else {
 		panic("load: a folder module without files")
 	}
+	if tf := l.extra.get(dir) { // cgrc test: a test file of the folder
+		merge(m, l.parseFile(tf)?)
+	}
 	m.path, m.name = p, path.base(p)
 	m.parts = files
 	l.byKey[key] = m
@@ -445,7 +597,14 @@ private func (l Loader) module(key, file, p string, isStd bool) Result<ast.Modul
 			return Err(l.fail(l.fileOnly(file), err))
 		}
 	}
-	m := l.parse(file, src)?
+	v := pkgs.current() // (the standard library is always of the current version)
+	if !isStd {
+		v = l.langOf(file)?
+	}
+	m := l.parse(file, src, v)?
+	if tf := l.extra.get(file) {
+		merge(m, l.parseFile(tf)?)
+	}
 	m.path, m.name, m.std = p, path.base(p), isStd
 	l.byKey[key] = m
 	if !isStd {
@@ -458,12 +617,26 @@ private func (l Loader) parseFile(file string) Result<ast.Module, string> {
 	src := os.readBytes(file) else err {
 		return Err(l.fail(l.fileOnly(file), err))
 	}
-	return l.parse(file, src)
+	return l.parse(file, src, l.langOf(file)?)
 }
 
-// merge adds the declarations of the file of other to module m (the files of a folder module).
+// merge adds the declarations of the file of other to module m (the files of a folder module, a test file).
 private func merge(m, other ast.Module) {
+	mergeDrop(m, other, false)
+}
+
+// mergeDrop is merge; with dropMain the function main of m goes (the test runner has its own).
+private func mergeDrop(m, other ast.Module, dropMain bool) {
 	f, o := m.file, other.file
+	if dropMain {
+		var funcs []ast.FuncDecl
+		for _, fn := range f.funcs {
+			if fn.name != "main" || fn.method {
+				funcs.append(fn)
+			}
+		}
+		f.funcs = funcs
+	}
 	for _, imp := range o.imports {
 		dup := false
 		for _, have := range f.imports {
