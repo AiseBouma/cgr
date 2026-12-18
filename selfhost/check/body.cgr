@@ -103,7 +103,7 @@ private func (c Checker) noShadow(pos diag.Pos, name string) Result<bool, Fail> 
 			if v.pos.line > 0 {
 				where = " at line " + strings.itoa(v.pos.line)
 				if v.pos.file != pos.file && v.pos.file != 0 {
-					where = " at " + c.files[v.pos.file - 1] + ":" + strings.itoa(v.pos.line)
+					where = " at " + diag.native(c.files[v.pos.file - 1]) + ":" + strings.itoa(v.pos.line)
 				}
 			}
 			return Err(fail(pos, "'" + name + "' is already declared" + where + "; use = to change it, or choose another name"))

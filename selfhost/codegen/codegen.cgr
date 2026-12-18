@@ -534,7 +534,7 @@ func generate(u types.Universe, mods []ast.Module, files []string, stdPaths []st
 	g.constFuncs(consts)
 	var names []string
 	for _, n := range g.fileNames {
-		names.append(cstring([]byte(n)))
+		names.append(cstring([]byte(diag.native(n))))
 	}
 	g.line("static const char *const cgr_file_table[] = { " + names.join(", ") + " };")
 	g.line("int main(int argc, char **argv) {")

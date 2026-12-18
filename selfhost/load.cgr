@@ -274,7 +274,7 @@ private func (l Loader) plain(msg string) string {
 // posText gives a position as diag.Pos.String does: file:line:col (line:col without a file).
 func posText(files []string, pos diag.Pos) string {
 	if pos.file > 0 {
-		return files[pos.file - 1] + ":" + pos.text()
+		return diag.native(files[pos.file - 1]) + ":" + pos.text()
 	}
 	return pos.text()
 }

@@ -46,6 +46,7 @@ jobs:
           pacboy: >-
             toolchain:p openssl:p zlib:p
       - name: build the test kit and the port
+        id: build
         run: |
           KIT="$(cygpath -u "$RUNNER_TEMP")/kit"
           sh windows/makekit.sh "$KIT"
@@ -66,6 +67,7 @@ jobs:
           cmp go.nolines cgr.nolines || { diff go.nolines cgr.nolines | head -40; exit 1; }
           echo "the same C ($(wc -l < go.c) lines)"
       - name: the test kit with the port as cgrc.exe
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }} # (also when the C of the bootstrap differs)
         run: |
           PORT="$(cygpath -u "$RUNNER_TEMP")/portkit"
           rm -rf "$PORT"

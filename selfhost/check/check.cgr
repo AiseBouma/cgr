@@ -298,7 +298,7 @@ private func (c Checker) add(pos diag.Pos, msg string) Result<bool, Fail> {
 // posText gives a position as file:line:col (as diag.Pos.String).
 func (c Checker) posText(pos diag.Pos) string {
 	if pos.file > 0 {
-		return c.files[pos.file - 1] + ":" + pos.text()
+		return diag.native(c.files[pos.file - 1]) + ":" + pos.text()
 	}
 	return pos.text()
 }

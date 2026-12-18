@@ -88,7 +88,7 @@ private func (g Gen) posText(p diag.Pos) string {
 	if f == "" {
 		return itoa(p.line) + ":" + itoa(p.col)
 	}
-	return f + ":" + itoa(p.line) + ":" + itoa(p.col)
+	return diag.native(f) + ":" + itoa(p.line) + ":" + itoa(p.col)
 }
 
 // doneCall is the C that calls f (call) in a coroutine or worker started by done := run/worker f(...) and reports how

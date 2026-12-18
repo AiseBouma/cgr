@@ -12,3 +12,13 @@ type Pos primitive {
 func (p Pos) text() string {
 	return strings.itoa(p.line) + ":" + strings.itoa(p.col)
 }
+
+// native writes a file name as Go's cgrc shows it: with \ on Windows. The port keeps the names with / (as the std
+// modules write paths), and turns them into this form where they are shown: in messages, comments and the file table
+// of the runtime messages.
+func native(name string) string {
+	if os.platform() == "windows" {
+		return strings.replace(name, "/", "\\")
+	}
+	return name
+}
