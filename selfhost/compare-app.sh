@@ -38,6 +38,7 @@ one() {
 	[ -f "$tmp/in" ] || : >"$tmp/in"
 	(cd "$dir" && "$CGRC" "$@" <"$tmp/in" >"$tmp/go" 2>"$tmp/go.err"; echo "exit $?" >>"$tmp/go.err")
 	(cd "$dir" && "$SCGRC" "$@" <"$tmp/in" >"$tmp/cgr" 2>"$tmp/cgr.err"; echo "exit $?" >>"$tmp/cgr.err")
+	sed -i 's|/cgrc-parts[0-9]*/|/cgrc-parts/|g' "$tmp/go.err" "$tmp/cgr.err" # (temporary folders)
 	if cmp -s "$tmp/go" "$tmp/cgr" && cmp -s "$tmp/go.err" "$tmp/cgr.err"; then
 		result "$*" ok
 	else
@@ -186,6 +187,20 @@ if command -v x86_64-w64-mingw32-gcc >/dev/null; then
 			diff "$tmp/r.a" "$tmp/r.b" | head
 		fi
 	done
+fi
+
+# ---------- the hints of a failed build ----------
+
+# A compiler that is not there, and a program with OpenSSL and zlib built with a MinGW-w64 cross compiler that has
+# neither (the hints for Windows with MSYS2 are in cbuild_test.cgr).
+if [ "$mode" != -dev-only ]; then
+	mkdir -p "$tmp/hint"
+	printf 'func main() {\n\tr := http.get("https://example.com") else e {\n\t\tprintln(e)\n\t\treturn\n\t}\n\tprintln(r.status, gzip.compress([]byte("x")).len())\n}\n' >"$tmp/hint/main.cgr"
+	one "$tmp/hint" -cc nosuch-cc main.cgr
+	if command -v x86_64-w64-mingw32-gcc >/dev/null; then
+		one "$tmp/hint" -cc x86_64-w64-mingw32-gcc main.cgr
+		one "$tmp/hint" -cc x86_64-w64-mingw32-gcc -g main.cgr
+	fi
 fi
 
 # ---------- cgrc app dev ----------

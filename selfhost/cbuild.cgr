@@ -64,7 +64,8 @@ private func pathJoin(a, b string) string {
 
 // ---------- the C compiler ----------
 
-// cCompiler gives the C compiler: the -cc flag, otherwise $CC, otherwise cc.
+// cCompiler gives the C compiler: the -cc flag, otherwise $CC, otherwise cc (gcc on Windows, where MinGW-w64 has no
+// cc).
 func cCompiler(flag string) string {
 	if flag != "" {
 		return flag
@@ -74,17 +75,37 @@ func cCompiler(flag string) string {
 			return cc
 		}
 	}
+	if os.platform() == "windows" {
+		return "gcc"
+	}
 	return "cc"
 }
 
-// windowsTarget: does compiler make Windows programs (a MinGW-w64 cross compiler)?
+// windowsTarget: does compiler make Windows programs? On Windows itself, or a MinGW-w64 cross compiler (such as
+// x86_64-w64-mingw32-gcc on Linux).
 func windowsTarget(compiler string) bool {
-	return strings.contains(strings.lower(path.base(compiler)), "mingw")
+	return os.platform() == "windows" || strings.contains(strings.lower(path.base(toSlash(compiler))), "mingw")
 }
 
-// exeName gives a Windows program the .exe it gets anyway.
+// goOS names the system as Go does (runtime.GOOS): the build cache of cgrc has it in its keys.
+func goOS() string {
+	if os.platform() == "macos" {
+		return "darwin"
+	}
+	return os.platform()
+}
+
+// toSlash gives a path with / for \ on Windows (where a path that was typed may have either).
+func toSlash(p string) string {
+	if os.platform() == "windows" {
+		return strings.replace(p, "\\", "/")
+	}
+	return p
+}
+
+// exeName gives a Windows program the .exe it gets anyway (so that cgrc can run it under that name).
 func exeName(exe, compiler string) string {
-	if windowsTarget(compiler) && !strings.hasSuffix(strings.lower(exe), ".exe") {
+	if windowsTarget(compiler) && strings.lower(path.ext(toSlash(exe))) != ".exe" {
 		return exe + ".exe"
 	}
 	return exe
@@ -182,7 +203,7 @@ private func (b Build) buildKey(args []string, exe, cpath, csrc string) Option<s
 	}
 	cf := b.compilerFile()?
 	var h []string
-	h.append(cf + "\nlinux\n")
+	h.append(cf + "\n" + goOS() + "\n")
 	for _, a := range args {
 		if a == exe {
 			h.append("<exe>\n")
@@ -259,16 +280,20 @@ func pkgConfig(flag, lib string) []string {
 // gets a hint.
 func (b Build) ccError(err string, csrc string) string {
 	if os.lookPath(b.compiler).isNone() {
-		return "C compiler \"" + b.compiler + "\" not found: install a C compiler (gcc or clang) or name one with -cc"
+		hint := "install a C compiler (gcc or clang) or name one with -cc"
+		if os.platform() == "windows" {
+			hint = "install MinGW-w64 (for example with MSYS2: pacman -S mingw-w64-ucrt-x86_64-gcc) and put its bin " +
+				"directory in PATH, or name a compiler with -cc"
+		}
+		return "C compiler " + ast.goQuote(b.compiler) + " not found: " + hint
 	}
 	msg := "C compilation failed: " + err
-	if codegen.usesOpenSSL(csrc) && !b.hasHeader("openssl/ssl.h") {
-		msg += "\ncgrc: the program uses OpenSSL, which the C compiler " + b.compiler +
-			" cannot find (openssl/ssl.h): install libssl-dev (Debian/Ubuntu) or openssl-devel (Fedora)"
-	}
-	if codegen.usesZlib(csrc) && !b.hasHeader("zlib.h") {
-		msg += "\ncgrc: the program uses zlib, which the C compiler " + b.compiler +
-			" cannot find (zlib.h): install zlib1g-dev (Debian/Ubuntu) or zlib-devel (Fedora)"
+	for _, lib := range C_LIBRARIES {
+		used := lib.name == "OpenSSL" && codegen.usesOpenSSL(csrc) || lib.name == "zlib" && codegen.usesZlib(csrc)
+		if used && !b.hasHeader(lib.header) {
+			msg += "\ncgrc: the program uses " + lib.name + ", which the C compiler " + compilerPath(b.compiler) +
+				" cannot find (" + lib.header + "): " + libraryHint(b.compiler, lib.name)
+		}
 	}
 	return msg
 }
@@ -430,7 +455,7 @@ private func (b Build) compilePart(p Part, cflags, gtkC []string) {
 
 // cstringPath is a path as lineDirectives writes it in a #line directive.
 private func cstringPath(p string) string {
-	return "\"" + strings.replace(p, "\\", "\\\\") + "\""
+	return "\"" + strings.replace(toSlash(p), "\\", "\\\\") + "\""
 }
 
 // cores gives the number of processors (nproc), at least 1.
@@ -537,13 +562,140 @@ func errorText(errs []string, tooMany bool) string {
 	return msg
 }
 
-// libraryHint says how to install a C library the compiler does not find (name: OpenSSL or zlib).
+// ---------- the hints about C libraries (and MSYS2 on Windows) ----------
+
+// CLibrary is a library that some programs are linked with.
+type CLibrary struct {
+	name   string // as people know it
+	header string // its header, to try with the compiler
+	pkg    string // the name of its MSYS2 package, without the prefix of the environment
+	linux  string // how to install it on Linux
+}
+
+const C_LIBRARIES = []CLibrary{
+	CLibrary{name: "OpenSSL", header: "openssl/ssl.h", pkg: "openssl",
+		linux: "install libssl-dev (Debian/Ubuntu) or openssl-devel (Fedora)"},
+	CLibrary{name: "zlib", header: "zlib.h", pkg: "zlib", linux: "install zlib1g-dev (Debian/Ubuntu) or zlib-devel (Fedora)"},
+}
+
+// MsysEnv is an MSYS2 environment with MinGW-w64, and the prefix of its packages.
+private type MsysEnv struct {
+	dir, prefix string
+}
+
+const MSYS_ENVIRONMENTS = []MsysEnv{MsysEnv{dir: "ucrt64", prefix: "mingw-w64-ucrt-x86_64-"},
+	MsysEnv{dir: "mingw64", prefix: "mingw-w64-x86_64-"}, MsysEnv{dir: "clang64", prefix: "mingw-w64-clang-x86_64-"}}
+
+// Host is what the hints need from the system: whether it is Windows, the PATH, and where a program is (the system
+// itself, or a made-up one for the tests).
+type Host struct {
+	windows  bool
+	pathEnv  string
+	lookPath func(string) Option<string>
+}
+
+// thisHost is the system cgrc runs on.
+func thisHost() Host {
+	return Host{windows: os.platform() == "windows", pathEnv: os.getenv("PATH").or(""), lookPath: os.lookPath}
+}
+
+// compilerPath is where the compiler is, as far as the PATH says (with \ on Windows, as Go writes it).
+func compilerPath(compiler string) string {
+	return thisHost().compilerPath(compiler)
+}
+
+private func (h Host) compilerPath(compiler string) string {
+	return h.native(h.lookPath(compiler).or(compiler))
+}
+
+// native writes a path as the system does: with \ on Windows.
+private func (h Host) native(p string) string {
+	if h.windows {
+		return strings.replace(p, "/", "\\")
+	}
+	return p
+}
+
+// slash writes a path with /.
+private func (h Host) slash(p string) string {
+	if h.windows {
+		return strings.replace(p, "\\", "/")
+	}
+	return p
+}
+
+// msysRoots are the places MSYS2 is usually installed, and before them the one whose shell tools are in the PATH.
+private func (h Host) msysRoots() []string {
+	var roots []string
+	sep := ":"
+	if h.windows {
+		sep = ";"
+	}
+	for _, dir := range strings.split(h.pathEnv, sep) {
+		d := h.slash(strings.trimChars(dir, "\""))
+		if d != "" && os.exists(path.join(d, "msys-2.0.dll")) { // <root>/usr/bin
+			roots.append(path.dir(path.dir(d)))
+		}
+	}
+	roots.reverse() // (Go puts each one found first)
+	roots.append("C:/msys64", "C:/msys2", "C:/tools/msys64")
+	return roots
+}
+
+// msysEnvironmentOf gives the MSYS2 environment directory (C:/msys64/ucrt64) and package prefix of a compiler that
+// belongs to one.
+private func (h Host) msysEnvironmentOf(compiler string) (string, string) {
+	bin := strings.lower(path.dir(h.slash(h.compilerPath(compiler))))
+	for _, root := range h.msysRoots() {
+		for _, env := range MSYS_ENVIRONMENTS {
+			dir := path.join(root, env.dir)
+			if bin == strings.lower(path.join(dir, "bin")) {
+				return dir, env.prefix
+			}
+		}
+	}
+	return "", ""
+}
+
+// libraryHint says how to get the library named name (OpenSSL or zlib) for the compiler. On Windows with MSYS2 it names
+// the package of the compiler's own environment; for a compiler that is not MSYS2's, it says where the library is
+// installed already (for another gcc) and how to use that gcc.
 func libraryHint(compiler, name string) string {
-	if windowsTarget(compiler) {
-		return "install " + name + " for the MinGW-w64 cross compiler"
+	for _, lib := range C_LIBRARIES {
+		if lib.name == name {
+			return thisHost().libraryHint(compiler, lib)
+		}
 	}
-	if name == "OpenSSL" {
-		return "install libssl-dev (Debian/Ubuntu) or openssl-devel (Fedora)"
+	return ""
+}
+
+private func (h Host) libraryHint(compiler string, lib CLibrary) string {
+	if !h.windows && !strings.contains(strings.lower(path.base(compiler)), "mingw") {
+		return lib.linux
 	}
-	return "install zlib1g-dev (Debian/Ubuntu) or zlib-devel (Fedora)"
+	if !h.windows {
+		return "install " + lib.name + " for the MinGW-w64 cross compiler"
+	}
+	if _, prefix := h.msysEnvironmentOf(compiler); prefix != "" {
+		return "in the MSYS2 shell: pacman -S " + prefix + lib.pkg
+	}
+	for _, root := range h.msysRoots() {
+		for _, env := range MSYS_ENVIRONMENTS {
+			dir := path.join(root, env.dir)
+			if !os.exists(path.join(dir, "include/" + lib.header)) {
+				continue
+			}
+			gcc := path.join(dir, "bin/gcc.exe")
+			if os.exists(gcc) {
+				return "it is installed for MSYS2's gcc in " + h.native(dir) + ", not for this one. Use that gcc: put " +
+					h.native(path.join(dir, "bin")) + " first in PATH, or set CC=" + h.native(gcc)
+			}
+			return "it is installed for MSYS2's gcc in " + h.native(dir) + ", not for this one, and that gcc is not " +
+				"installed: in the MSYS2 shell: pacman -S " + env.prefix + "gcc, then put " + h.native(path.join(dir, "bin")) +
+				" first in PATH"
+		}
+	}
+	return "this gcc does not come from MSYS2, whose packages have the libraries. The simplest: install MSYS2, then in its " +
+		"shell pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-" + lib.pkg + ", and put C:\\msys64\\ucrt64\\bin " +
+		"first in PATH"
 }

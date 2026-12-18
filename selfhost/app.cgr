@@ -325,7 +325,7 @@ private func shellCommand(line, dir string) os.Command {
 
 // runFrontend runs a command of the frontend (install, build) with its output shown; what says what it is.
 private func (a App) runFrontend(what, line, dir string) Result<bool, string> {
-	a.say("cgrc app: " + what + ": " + line + " (in " + dir + ")")
+	a.say("cgrc app: " + what + ": " + line + " (in " + native(dir) + ")")
 	p := shellCommand(line, dir).start() else e {
 		return Err(what + " (" + line + ") failed: " + e)
 	}
@@ -398,7 +398,7 @@ const LOCAL_URL = "https?://(localhost|127\\.0\\.0\\.1|\\[::1\\]|0\\.0\\.0\\.0)(
 // startDevServer starts the dev command, shows its output (as [frontend] ...), and waits until its server answers.
 private func (a App) startDevServer(project string, f Frontend) Result<DevServer, string> {
 	dir := path.join(project, f.dir)
-	a.say("cgrc app dev: starting the frontend: " + f.dev + " (in " + dir + ")")
+	a.say("cgrc app dev: starting the frontend: " + f.dev + " (in " + native(dir) + ")")
 	cmd := shellCommand(f.dev, dir)
 	cmd.env = map<string, string>{"BROWSER": "none", "FORCE_COLOR": "0", "NO_COLOR": "1"}
 	p := guarded(cmd).start() else e {
@@ -577,7 +577,7 @@ private func (a App) watch(dir, mainFile, tmp, cc string, conf Config, frontend 
 
 private func (a App) watchLoop(dir, mainFile, tmp string, b cbuild.Build, fc Frontend, frontend string,
 	server Option<DevServer>, versionFile string, version int, app Option<Running>) int {
-	a.say("cgrc app dev: watching " + cbuild.absPath(dir) + " (Ctrl+C to stop)")
+	a.say("cgrc app dev: watching " + native(cbuild.absPath(dir)) + " (Ctrl+C to stop)")
 	cgrState, frontState := devScan(dir, frontend)
 	distDir := ""
 	if server.isSome() && fc.dist != "" {
@@ -866,7 +866,7 @@ private func (a App) release(dir, mainFile, tmp, outDir string, conf Config, b c
 	if info := os.stat(exe).ok() {
 		size = info.size
 	}
-	a.say("built " + exe + " (" + conf.title + " " + conf.version + ", " + fmt.sprintf("%.1f", float(size) / 1e6) + " MB)")
+	a.say("built " + native(exe) + " (" + conf.title + " " + conf.version + ", " + fmt.sprintf("%.1f", float(size) / 1e6) + " MB)")
 	return 0
 }
 
@@ -1046,8 +1046,12 @@ private func (a App) doctor(args []string) int {
 		d.header("Windows headers (WebView2 through COM, dialogs)", "#include <windows.h>\n#include <objbase.h>\n#include <commdlg.h>\n#include <shlobj.h>",
 			"reinstall MinGW-w64")
 		w := os.lookPath(windresFor(compiler))
-		d.report(w.isSome(), "windres (icon and version information for cgrc app build)", " " + w.or(""),
+		d.report(w.isSome(), "windres (icon and version information for cgrc app build)", " " + native(w.or("")),
 			"it comes with MinGW-w64 binutils")
+		if os.platform() == "windows" {
+			d.report(webview2Installed(), "Microsoft Edge WebView2 Runtime", "",
+				"install it from https://developer.microsoft.com/microsoft-edge/webview2 (Windows 10 and 11 normally have it)")
+		}
 	} else {
 		o := os.exec("pkg-config", []string{"--modversion", "webkit2gtk-4.1"})
 		found := o.isOk() && o.ok().or(os.Output{code: 1}).ok()
@@ -1108,15 +1112,42 @@ private func (d Doctor) header(name, code, hint string) {
 	d.report(o.isOk() && o.ok().or(os.Output{code: 1}).ok(), name, "", hint)
 }
 
+// webview2Installed looks for the Edge WebView2 Runtime in the registry (as the program itself does).
+private func webview2Installed() bool {
+	for _, root := range []string{"HKLM\\SOFTWARE\\WOW6432Node", "HKLM\\SOFTWARE", "HKCU\\SOFTWARE"} {
+		key := root + "\\Microsoft\\EdgeUpdate\\ClientState\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+		if o := os.exec("reg", []string{"query", key, "/v", "EBWebView"}).ok() {
+			if o.ok() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// native writes a path as the system does: with \ on Windows (where the standard library gives / ).
+private func native(p string) string {
+	if os.platform() == "windows" {
+		return strings.replace(p, "/", "\\")
+	}
+	return p
+}
+
 // goOS and goArch name the system as Go does (runtime.GOOS, runtime.GOARCH).
 private func goOS() string {
-	if os.platform() == "macos" {
-		return "darwin"
-	}
-	return os.platform()
+	return cbuild.goOS()
 }
 
 private func goArch() string {
+	if os.platform() == "windows" {
+		switch os.getenv("PROCESSOR_ARCHITECTURE").or("AMD64") {
+		case "ARM64":
+			return "arm64"
+		case "x86":
+			return "386"
+		}
+		return "amd64"
+	}
 	m := "amd64"
 	if o := os.exec("uname", []string{"-m"}).ok() {
 		m = strings.trim(o.stdout)

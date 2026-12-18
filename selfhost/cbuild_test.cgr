@@ -1,0 +1,122 @@
+// Tests of the hints that cbuild gives on Windows, where they depend on MSYS2: with a made-up Windows host (its PATH
+// and where its programs are) and MSYS2 installations in a temporary folder. The texts are those of
+// cmd/cgrc/cbuild.go (libraryHint, msysEnvironmentOf, msysRoots); compare-app.sh compares the hints for Linux and for a
+// MinGW-w64 cross compiler with cgrc itself.
+
+// win is how Windows writes a path.
+func win(p string) string {
+	return strings.replace(p, "/", "\\")
+}
+
+// fakeHost is a Windows host with PATH, where a compiler named by its full path is found as it is.
+func fakeHost(pathEnv string) Host {
+	return Host{windows: true, pathEnv: pathEnv, lookPath: func(name string) Option<string> {
+		if strings.contains(name, "/") {
+			return Some(name)
+		}
+		return None
+	}}
+}
+
+func touch(t testing.T, p string) {
+	os.mkdirAll(path.dir(p)) else e {
+		t.fatal(e)
+	}
+	os.writeFile(p, "") else e {
+		t.fatal(e)
+	}
+}
+
+func lib(name string) CLibrary {
+	for _, l := range C_LIBRARIES {
+		if l.name == name {
+			return l
+		}
+	}
+	return CLibrary{}
+}
+
+func testMsysOwnEnvironment(t testing.T) {
+	root := path.join(t.tempDir(), "msys64")
+	touch(t, path.join(root, "usr/bin/msys-2.0.dll"))
+	h := fakeHost("C:\\Windows;" + win(path.join(root, "usr/bin")))
+	for _, c := range [](string, string){("ucrt64", "mingw-w64-ucrt-x86_64-"), ("mingw64", "mingw-w64-x86_64-"),
+		("clang64", "mingw-w64-clang-x86_64-")} {
+		gcc := path.join(root, c.0 + "/bin/gcc.exe")
+		dir, prefix := h.msysEnvironmentOf(gcc)
+		if dir != path.join(root, c.0) || prefix != c.1 {
+			t.errorf("msysEnvironmentOf(%s) = %s, %s", gcc, dir, prefix)
+		}
+		if got, want := h.libraryHint(gcc, lib("OpenSSL")), "in the MSYS2 shell: pacman -S " + c.1 + "openssl"; got != want {
+			t.errorf("got %q, want %q", got, want)
+		}
+	}
+	// the same in other letter case and with the \ of Windows (Windows ignores case)
+	gcc := win(strings.upper(path.join(root, "ucrt64/bin/gcc.exe")))
+	if _, prefix := h.msysEnvironmentOf(gcc); prefix != "mingw-w64-ucrt-x86_64-" {
+		t.errorf("msysEnvironmentOf(%s): %q", gcc, prefix)
+	}
+	if got, want := h.libraryHint(path.join(root, "ucrt64/bin/gcc.exe"), lib("zlib")),
+	"in the MSYS2 shell: pacman -S mingw-w64-ucrt-x86_64-zlib"; got != want {
+		t.errorf("got %q, want %q", got, want)
+	}
+}
+
+func testMsysAnotherGcc(t testing.T) {
+	tmp := t.tempDir()
+	root := path.join(tmp, "msys64")
+	touch(t, path.join(root, "usr/bin/msys-2.0.dll"))
+	touch(t, path.join(root, "mingw64/include/zlib.h"))
+	touch(t, path.join(root, "mingw64/bin/gcc.exe"))
+	touch(t, path.join(root, "clang64/include/openssl/ssl.h"))
+	h := fakeHost(win(path.join(root, "usr/bin")))
+	other := path.join(tmp, "w64devkit/bin/gcc.exe")
+	dir := path.join(root, "mingw64")
+	want := "it is installed for MSYS2's gcc in " + win(dir) + ", not for this one. Use that gcc: put " +
+		win(path.join(dir, "bin")) + " first in PATH, or set CC=" + win(path.join(dir, "bin/gcc.exe"))
+	if got := h.libraryHint(other, lib("zlib")); got != want {
+		t.errorf("zlib: got %q, want %q", got, want)
+	}
+	dir = path.join(root, "clang64")
+	want = "it is installed for MSYS2's gcc in " + win(dir) + ", not for this one, and that gcc is not installed: " +
+		"in the MSYS2 shell: pacman -S mingw-w64-clang-x86_64-gcc, then put " + win(path.join(dir, "bin")) + " first in PATH"
+	if got := h.libraryHint(other, lib("OpenSSL")); got != want {
+		t.errorf("OpenSSL: got %q, want %q", got, want)
+	}
+	if got := h.compilerPath(other); got != win(other) {
+		t.errorf("compilerPath: got %q", got)
+	}
+}
+
+func testNoMsys(t testing.T) {
+	h := fakeHost("C:\\Windows")
+	want := "this gcc does not come from MSYS2, whose packages have the libraries. The simplest: install MSYS2, then in " +
+		"its shell pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl, and put C:\\msys64\\ucrt64\\bin " +
+		"first in PATH"
+	if got := h.libraryHint("Z:/nowhere/gcc.exe", lib("OpenSSL")); got != want {
+		t.errorf("got %q, want %q", got, want)
+	}
+}
+
+// testMsysRoots: the roots from the PATH come first, the last one found first, then the usual places.
+func testMsysRoots(t testing.T) {
+	tmp := t.tempDir()
+	a, b := path.join(tmp, "a"), path.join(tmp, "b")
+	touch(t, path.join(a, "usr/bin/msys-2.0.dll"))
+	touch(t, path.join(b, "usr/bin/msys-2.0.dll"))
+	h := fakeHost(win(path.join(a, "usr/bin")) + ";\"" + win(path.join(b, "usr/bin")) + "\";C:\\Windows")
+	got := h.msysRoots().join(" ")
+	if want := b + " " + a + " C:/msys64 C:/msys2 C:/tools/msys64"; got != want {
+		t.errorf("got %q, want %q", got, want)
+	}
+}
+
+func testNotWindows(t testing.T) {
+	h := Host{windows: false, lookPath: os.lookPath}
+	if got := h.libraryHint("cc", lib("zlib")); got != "install zlib1g-dev (Debian/Ubuntu) or zlib-devel (Fedora)" {
+		t.errorf("got %q", got)
+	}
+	if got := h.libraryHint("x86_64-w64-mingw32-gcc", lib("OpenSSL")); got != "install OpenSSL for the MinGW-w64 cross compiler" {
+		t.errorf("got %q", got)
+	}
+}

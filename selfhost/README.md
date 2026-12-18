@@ -53,8 +53,10 @@ and tests (see 7), and that compiler compiles itself; it also serves an editor (
    caches are those of `cgrc`, with the same keys: a program or part that one of the two compiled, the other one takes
    from the cache. It reports the warnings about translations (with `-translations` also those about the tables) and
    writes the table of a language with `-strings`, as `cgrc` does. The build itself (the C compiler, the caches,
-   building in parts, SQLite) is the module `cbuild.cgr`, which `cgrc app` uses too. Not ported: the hints for
-   Windows. With `-run` the program's output comes
+   building in parts, SQLite) is the module `cbuild.cgr`, which `cgrc app` uses too, with the hints of a failed
+   build as `cgrc` gives them: on Windows gcc by default, and for OpenSSL and zlib the MSYS2 package of the compiler's
+   own environment, or where another MSYS2 environment has the library and how to use its gcc. With `-run` the
+   program's output comes
    through line by line and the program gets no input (the standard library cannot yet start a program with the
    input and output of its own).
 7. **Packages and tests**: `pkgs.cgr` is the package manager (`internal/pkgs`): `cgr.mod` and `cgr.sum`, versions and
@@ -119,8 +121,9 @@ and tests (see 7), and that compiler compiles itself; it also serves an editor (
 | `infodump.cgr`, `compare-lsp.py` | (test tools; `goinfo/main.go` is the Go twin of `infodump`) | 66 + 232 / 57 |
 | `doc.cgr`     | `internal/doc/doc.go`                          | 414 / 372        |
 | `tools.cgr`   | `cmd/cgrc/doc.go`, `cmd/cgrc/bindings.go` and `cgrc fmt` (`tools.go`) | 878 / 589 + 130 |
-| `cbuild.cgr`  | `cmd/cgrc/cbuild.go` and `internal/sqlite3.Object` (from `cgrc.cgr`) | 549 / about 500 |
-| `app.cgr`     | `cmd/cgrc/app.go` and `frontend.go` (with PNG and ICO, which Go takes from its library) | 1461 / 1088 |
+| `cbuild.cgr`  | `cmd/cgrc/cbuild.go` (with the hints for Windows) and `internal/sqlite3.Object` | 701 / about 540 |
+| `cbuild_test.cgr` | (tests of the hints for Windows with MSYS2, on a made-up Windows host) | 122 / - |
+| `app.cgr`     | `cmd/cgrc/app.go` and `frontend.go` (with PNG and ICO, which Go takes from its library) | 1492 / 1088 |
 | `compare-app.sh`, `peresources.py` | (test tools) | 242 + 72 / - |
 
 ```sh
@@ -226,8 +229,11 @@ cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./sc
   their pixels, the icon group, the version information and the manifest), of a Vite project (`npm install`, the
   build of the frontend and its `dist/`), `doctor` (also for MinGW and a missing compiler), and `dev` on Xvfb: the
   first build, a change in a `.cgr` file, a change in the frontend, a syntax error and its fix, and that the app has
-  stopped after `cgrc app dev` was stopped. All 1,664 the same (and the dev session). Not the same: on a signal Go
-  says "stopped", the port cannot catch it.
+  stopped after `cgrc app dev` was stopped; and the hints of a failed build (a compiler that is not there, a program
+  with OpenSSL and zlib built with the MinGW-w64 cross compiler, which has neither). All 1,675 the same (and the dev
+  session). Not the same: on a signal Go says "stopped", the port cannot catch it. The hints that depend on MSYS2 on
+  Windows are tested in `cbuild_test.cgr` (`cgrc test cbuild_test.cgr`) with MSYS2 installations in a temporary
+  folder. Porting them showed that the port named the compiler as given where `cgrc` names its full path.
 - **Derived functions**: printing, JSON and == are cgr code that the checker writes per type (one module per type,
   with a function per type it contains), so the port writes the same text as cgrc, character for character; since
   `check.BodyDump` runs the instance phases too, the comparison covers the bodies of those modules.
@@ -338,5 +344,6 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 ## Next
 
 `cgrc` is complete in cgr: the compiler, packages, `cgrc test`, the translation options, the language server, and the
-commands `fmt`, `doc`, `bindings` and `app`. What remains is Windows: the hints that `cgrc` gives there (MSYS2, the
-compilers it finds) and running the port itself on Windows (the shell around `cgrc app dev` is for Unix). The runtime stays in C.
+commands `fmt`, `doc`, `bindings` and `app`, with the hints that `cgrc` gives on Windows. What remains is running the
+port itself on Windows, which only CI can try (the shell around `cgrc app dev` is for Unix: on Windows the app does not
+stop when `cgrc app dev` is killed). The runtime stays in C.
