@@ -41,6 +41,10 @@ private func (c Checker) call(e ast.Call, hint Option<types.Type>) Result<types.
 	switch e.fun {
 	case Selector(sel):
 		if dep := c.importedModule(sel.x)? { // module.function(...)
+			c.refModule(sel.x.pos(), identName(sel.x), dep)
+			if sel.name == PLACEHOLDER {
+				return Err(c.complete(c.moduleMembers(dep)))
+			}
 			if dep.std && dep.name == "json" && JSON_MAGIC.has(sel.name) {
 				return c.jsonCall(e, sel.name)
 			}
@@ -52,6 +56,7 @@ private func (c Checker) call(e ast.Call, hint Option<types.Type>) Result<types.
 			}
 			sc := c.scopeOf(dep)
 			if g := sc.genFuncs.get(sel.name) {
+				c.refFunc(sel.namePos, sel.name, g.decl)
 				if g.decl.priv {
 					return Err(fail(sel.pos, "function " + dep.name + "." + sel.name + " is private: it can only be used in module " +
 						dep.name))
@@ -76,6 +81,7 @@ private func (c Checker) call(e ast.Call, hint Option<types.Type>) Result<types.
 				return Err(fail(sel.pos, "function " + dep.name + "." + sel.name + " is private: it can only be used in module " +
 					dep.name))
 			}
+			c.refFunc(sel.namePos, sel.name, fn)
 			return c.callFunc(e, fn, identName(sel.x) + "." + sel.name)
 		}
 		if e.typeArgs.len() > 0 {
@@ -92,7 +98,11 @@ private func (c Checker) call(e ast.Call, hint Option<types.Type>) Result<types.
 // namedCall checks name(args): a variable with a function, a builtin, or a function of the module.
 private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.Type>) Result<types.Type, Fail> {
 	name := id.name
+	if name == PLACEHOLDER {
+		return Err(c.complete(c.scopeMembers()))
+	}
 	if v := c.lookup(name)? {
+		c.refVar(id.pos, name, v)
 		if v.t.kind == types.FUNC && v.konst == ast.Expr.Nil { // f(x) with f a variable
 			id.v = Some(v)
 			id.t = v.t
@@ -224,6 +234,7 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		return Ok(c.u.tInt)
 	}
 	if g := c.sc.genFuncs.get(name) {
+		c.refFunc(id.pos, name, g.decl)
 		return c.genericCall(e, g, name)
 	}
 	if e.typeArgs.len() > 0 {
@@ -245,6 +256,7 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		}
 		return Err(fail(id.pos, "unknown function '" + name + "'"))
 	}
+	c.refFunc(id.pos, name, fn)
 	return c.callFunc(e, fn, name)
 }
 
@@ -287,11 +299,19 @@ private func (c Checker) callFunc(e ast.Call, fn ast.FuncDecl, name string) Resu
 private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.Type, Fail> {
 	markData(sel.x) // "abc".len(): the receiver is data
 	xt := c.value(sel.x)?
+	if sel.name == PLACEHOLDER {
+		return Err(c.complete(c.members(xt)))
+	}
 	if (sel.name == "bindAll" || sel.name == "bindAllAs") && isNamed(xt, "webview.Window") { // w.bindAll(x): see webview.cgr
 		return c.bindAllCall(e, sel)
 	}
 	if SQLITE_MAGIC.has(sel.name) && sqlModule(xt) != "" { // db.exec(sql, values...): see sqlite.cgr
 		return c.sqliteCall(e, sel, sqlModule(xt))
+	}
+	if d := BUILTIN_DOCS.get(sel.name) {
+		if xt.kind != types.STRUCT && xt.kind != types.INTERFACE {
+			c.ref(sel.namePos, sel.name, diag.Pos{}, "method", xt.text() + "." + d)
+		}
 	}
 	if (sel.name == "copy" || sel.name == "clone") && c.builtinCopy(xt, sel.name) {
 		return c.copyCall(e, sel, xt)
@@ -401,6 +421,7 @@ private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.T
 				args.append(e.args)
 				e.args = args
 				e.callee = Some(fn)
+				c.refFunc(sel.namePos, sel.name, fn)
 				c.cur().calls.append(fn)
 				return Ok(fn.ret)
 			}
@@ -427,6 +448,7 @@ private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.T
 	args.append(e.args)
 	e.args = args
 	e.callee = Some(fn)
+	c.refFunc(sel.namePos, sel.name, fn)
 	e.changes = xt.isMap() && (sel.name == "set" || sel.name == "delete" || sel.name == "clear") || xt.isSet() &&
 		SET_CHANGES.has(sel.name)
 	c.cur().calls.append(fn)
@@ -506,10 +528,14 @@ private func (c Checker) copyCall(e ast.Call, sel ast.Selector, xt types.Type) R
 		return Err(fail(e.pos, sel.name + " takes no arguments"))
 	}
 	if sel.name == "copy" {
+		c.ref(sel.namePos, sel.name, diag.Pos{}, "method", xt.text() + ".copy() " + xt.text() +
+			": a shallow copy (the references in it are shared; clone() copies everything)")
 		if why := xt.rules().noCopy; why != "" {
 			return Err(fail(sel.pos, types.msg(why, xt)))
 		}
 	} else {
+		c.ref(sel.namePos, sel.name, diag.Pos{}, "method", xt.text() + ".clone() " + xt.text() +
+			": a deep copy (everything it refers to; shared objects and cycles are kept)")
 		if xt.isPrimitive() {
 			return Err(fail(sel.pos, xt.text() + " is a primitive, a value: b := a already is a copy"))
 		}
@@ -617,6 +643,9 @@ private func (c Checker) sliceMethod(e ast.Call, sel ast.Selector, xt types.Type
 	g := c.scopeOf(m).genFuncs.get(sel.name) else {
 		panic("check: no slices." + sel.name)
 	}
+	if d := BUILTIN_DOCS.get(sel.name) {
+		c.ref(sel.namePos, sel.name, g.decl.pos, "method", xt.text() + "." + d)
+	}
 	fn := c.instFunc(e.pos, g, []types.Type{xt.elem()})?
 	if e.args.len() != fn.params.len() - 1 {
 		return Err(fail(e.pos, sel.name + " expects " + strings.itoa(fn.params.len() - 1) + " argument(s), got " +
@@ -640,6 +669,7 @@ private func (c Checker) ifaceCall(e ast.Call, sel ast.Selector, i types.IfaceIn
 	m := i.method(sel.name) else {
 		return Err(fail(sel.pos, "interface " + i.typ.text() + " has no method '" + sel.name + "'"))
 	}
+	c.ref(sel.namePos, sel.name, m.pos, "method", m.signature() + " (method of " + i.name + ")")
 	if e.args.len() != m.params.len() {
 		return Err(fail(e.pos, i.typ.text() + "." + m.name + " expects " + strings.itoa(m.params.len()) + " argument(s), got " +
 			strings.itoa(e.args.len())))

@@ -1,0 +1,66 @@
+// infodump loads a program, checks it with the checker written in cgr (check/) and the information for an editor
+// (check.checkInfo), and prints the names the checker recorded, followed by the errors, in the text form that goinfo
+// prints for the Go checker: the two are compared to check the port (see compare-info.sh).
+//
+//	infodump [-lib] main.cgr std-dir          (std-dir: internal/std of the repository)
+
+import "ast"
+import "check"
+import "diag"
+import "load"
+
+func main() {
+	var args []string
+	library := false
+	for _, a := range os.args()[1..] {
+		if a == "-lib" {
+			library = true
+		} else {
+			args.append(a)
+		}
+	}
+	if args.len() != 2 {
+		println("usage: infodump [-lib] main.cgr std-dir")
+		os.exit(2)
+	}
+	prog := load.load(args[0], args[1], false)
+	if prog.errs.len() > 0 {
+		for _, e := range prog.errs {
+			println("error: " + e)
+		}
+		if prog.tooMany {
+			println("error: too many errors")
+		}
+		return
+	}
+	info := check.Info{}
+	r := check.checkInfo(prog.mods, prog.files, args[1], library, info)
+	var out []string
+	for _, ref := range info.refs {
+		def := "-"
+		if ref.def.line > 0 {
+			def = posText(prog.files, ref.def)
+		}
+		isDef := "false"
+		if ref.isDef {
+			isDef = "true"
+		}
+		out.append(posText(prog.files, ref.pos) + " " + ref.name + " " + ref.kind + " " + def + " " + isDef + " " +
+			ast.goQuote(ref.detail) + "\n")
+	}
+	for _, e := range r.errs {
+		out.append("error: " + e + "\n")
+	}
+	if r.tooMany {
+		out.append("error: too many errors\n")
+	}
+	print(out.join(""))
+}
+
+func posText(files []string, p diag.Pos) string {
+	f := ""
+	if p.file > 0 {
+		f = files[p.file - 1]
+	}
+	return f + ":" + p.text()
+}

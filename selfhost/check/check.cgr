@@ -99,6 +99,8 @@ type Checker struct {
 	text  Option<TextState>
 	// The modules of the finished program, for the code generator (see finishProgram).
 	program []ast.Module
+	// For an editor (see info.cgr): the names the checker resolves, and what fits at the placeholder.
+	info Option<Info>
 }
 
 // The result of checking: the modules (those of the program, then those the checker made), and the errors.
@@ -451,7 +453,7 @@ private func (c Checker) declare(f ast.File) Result<bool, Fail> {
 	}
 	// Field types only after all structs are registered, so they may refer to each other (and to themselves).
 	for _, s := range f.structs {
-		c.try(c.declareFields(s))?
+		c.try(c.declareStruct(s))?
 	}
 	c.checkDefaultCycles(f.structs)?
 	for _, d := range f.ifaces {
@@ -525,6 +527,7 @@ private func (c Checker) declareFunc(fn ast.FuncDecl) Result<bool, Fail> {
 	if fn.foreign.isSome() {
 		checkForeign(fn)?
 	}
+	c.refFunc(fn.namePos, fn.name, fn)
 	return Ok(true)
 }
 
@@ -537,6 +540,12 @@ private func (c Checker) declareSignature(fn ast.FuncDecl) Result<bool, Fail> {
 	if r := fn.result {
 		fn.ret = c.resolve(r)?
 	}
+	return Ok(true)
+}
+
+private func (c Checker) declareStruct(s ast.StructDecl) Result<bool, Fail> {
+	c.declareFields(s)?
+	c.refStruct(s.namePos, s.name, s.info)
 	return Ok(true)
 }
 
@@ -565,7 +574,11 @@ private func (c Checker) declareFields(s ast.StructDecl) Result<bool, Fail> {
 				return Err(fail(fd.pos, si.display() + " has too many reference fields (at most 255)"))
 			}
 		}
-		si.fields.append(types.Field{pos: fd.pos, name: fd.name, typ: ft, cName: "f_" + fd.name, heapIdx: idx})
+		fl := types.Field{pos: fd.pos, name: fd.name, typ: ft, cName: "f_" + fd.name, heapIdx: idx}
+		si.fields.append(fl)
+		if s.variants.len() == 0 {
+			c.refField(fd.pos, fl, si.typ)
+		}
 	}
 	if s.variants.len() > 0 {
 		si.isEnum = true
@@ -584,6 +597,7 @@ private func (c Checker) declareFields(s ast.StructDecl) Result<bool, Fail> {
 				tv.fields.append(fl)
 			}
 			si.variants.append(tv)
+			c.ref(v.pos, v.name, v.pos, "variant", si.display() + "." + variantSig(tv))
 		}
 	}
 	return Ok(true)
@@ -724,8 +738,24 @@ private func (c Checker) structPrefix() string {
 
 // ---------- Type names ----------
 
-// resolve gives the type a type name stands for.
+// resolve gives the type a type name stands for (and records the name for an editor).
 func (c Checker) resolve(tr ast.TypeRef) Result<types.Type, Fail> {
+	if tr.name == PLACEHOLDER {
+		if tr.module != "" {
+			if dep := c.moduleNamed(tr.module) {
+				return Err(c.complete(c.moduleMembers(dep)))
+			}
+		}
+		return Err(c.complete(c.typeMembers()))
+	}
+	t := c.resolve0(tr)?
+	if c.info.isSome() && (tr.args.len() == 0 || t.kind == types.STRUCT && t.info().generic != 0) {
+		c.refTypeRef(tr, t)
+	}
+	return Ok(t)
+}
+
+private func (c Checker) resolve0(tr ast.TypeRef) Result<types.Type, Fail> {
 	if t := tr.resolved {
 		return Ok(t)
 	}
@@ -901,7 +931,9 @@ private func (c Checker) declareIface(d ast.InterfaceDecl) Result<bool, Fail> {
 			m.ret = c.resolve(r)?
 		}
 		d.info.methods.append(m)
+		c.ref(md.pos, md.name, md.pos, "method", m.signature() + " (method of " + d.name + ")")
 	}
+	c.ref(d.namePos, d.name, d.namePos, "interface", ifaceDetail(d.info))
 	return Ok(true)
 }
 
@@ -922,7 +954,9 @@ private func (c Checker) declarePrimitive(s ast.StructDecl) Result<bool, Fail> {
 					": a primitive has fields of type int, uint, byte, float, bool, char or another primitive"))
 			}
 		}
-		si.fields.append(types.Field{pos: fd.pos, name: fd.name, typ: ft, cName: "f_" + fd.name, heapIdx: -1})
+		fl := types.Field{pos: fd.pos, name: fd.name, typ: ft, cName: "f_" + fd.name, heapIdx: -1}
+		si.fields.append(fl)
+		c.refField(fd.pos, fl, si.typ)
 	}
 	return Ok(true)
 }

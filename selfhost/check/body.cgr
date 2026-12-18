@@ -86,6 +86,7 @@ private func (c Checker) declareVar(pos diag.Pos, name string, t types.Type) Res
 	v := ast.Var{pos: pos, name: name, t: t, cName: "v_" + strings.replace(name, "#", "_h") + "_" + strings.itoa(c.nvar)}
 	c.nvar++
 	top[name] = v
+	c.refVar(pos, name, v)
 	return Ok(v)
 }
 

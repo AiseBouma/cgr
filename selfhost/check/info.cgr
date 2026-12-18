@@ -1,0 +1,664 @@
+// Information for an editor (see internal/check/info.go): with checkInfo the checker records, while it checks, every
+// name it resolves: where it is used, where it is declared and what it is (Ref). The language server (lsp/) uses that
+// for hover, go to definition, references and rename. For completion the editor's text gets the name PLACEHOLDER at
+// the cursor: where the checker meets it, it records what could be there (Members) and goes on silently.
+
+import "ast"
+import "diag"
+import "types"
+
+// PLACEHOLDER is the name the language server puts at the cursor to ask what can be completed there.
+const PLACEHOLDER = "cgr__complete__"
+
+// Info is what checkInfo found out.
+type Info struct {
+	refs       []Ref
+	completion []Member // what fits at the placeholder
+	completed  bool     // the placeholder was reached
+}
+
+// Ref is a name in the program: a use (or with isDef its declaration) of something declared at def.
+type Ref struct {
+	pos    diag.Pos // the start of the name
+	name   string
+	def    diag.Pos // where it is declared (line 0: built in, nowhere to go)
+	kind   string   // "variable", "constant", "function", "method", "field", "type", "interface", "module"
+	detail string   // for hover: "x int", "func f(a int) int", ...
+	isDef  bool
+}
+
+// Member is a possible completion.
+type Member struct {
+	name   string
+	kind   string
+	detail string
+}
+
+// checkInfo checks a program as checkProgram does (with library: the last module needs no main), and fills in info.
+func checkInfo(mods []ast.Module, files []string, stdDir string, library bool, info Info) Checked {
+	c := Checker{u: types.newUniverse(), files: files, stdDir: stdDir, library: library, info: Some(info)}
+	c.inst.nextID = mods.len()
+	c.inst.all = mods
+	c.inst.mainMod = mods[mods.len() - 1]
+	c.bodyPhases(mods, false) else {
+	}
+	return Checked{mods: mods, insts: c.inst.mods, errs: c.errs, tooMany: c.tooMany, checker: c}
+}
+
+private func samePos(a, b diag.Pos) bool {
+	return a.file == b.file && a.line == b.line && a.col == b.col
+}
+
+private func (c Checker) ref(pos diag.Pos, name string, def diag.Pos, kind, detail string) {
+	info := c.info else {
+		return
+	}
+	if name == "" || name[0] == '#' || name == "_" || pos.line == 0 {
+		return
+	}
+	info.refs.append(Ref{pos: pos, name: name, def: def, kind: kind, detail: detail, isDef: samePos(pos, def)})
+}
+
+private func (c Checker) refVar(pos diag.Pos, name string, v ast.Var) {
+	if c.info.isNone() {
+		return
+	}
+	if v.konst != ast.Expr.Nil {
+		c.ref(pos, name, v.pos, "constant", constDetail(name, v))
+		return
+	}
+	c.ref(pos, name, v.pos, "variable", name + " " + v.t.text())
+}
+
+private func constDetail(name string, v ast.Var) string {
+	switch v.konst {
+	case StringLit(l):
+		return "const " + name + " = " + goQuoteText(string(l.value))
+	case IntLit(l):
+		return "const " + name + " = " + strings.itoa(l.value)
+	case FloatLit(l):
+		return "const " + name + " = " + strings.ftoa(l.value) // (as Go's %v)
+	case BoolLit(l):
+		return "const " + name + " = " + boolText(l.value)
+	case CharLit(l):
+		return "const " + name + " = " + goQuoteChar(l.value)
+	default:
+	}
+	return "const " + name + " " + v.t.text() + " (computed at start-up)"
+}
+
+// goQuoteText quotes s as Go's %q does: control characters and characters that are not printable become escapes
+// (\x00, \u0085, \U0010ffff). Which characters Go counts as printable comes from the Unicode tables; this knows the
+// usual ones that are not (controls, format characters, private use, noncharacters, unassigned planes).
+func goQuoteText(s string) string {
+	var b []string
+	b.append("\"")
+	for _, ch := range s {
+		b.append(escapeChar(ch, '"'))
+	}
+	b.append("\"")
+	return b.join("")
+}
+
+// goQuoteChar quotes c as Go's %q does for a rune.
+func goQuoteChar(c char) string {
+	return "'" + escapeChar(c, '\'') + "'"
+}
+
+// escapeChar writes ch as it appears between quotes q in Go's %q.
+private func escapeChar(ch, q char) string {
+	c := int(ch)
+	if ch == q || ch == '\\' {
+		return "\\" + string(ch)
+	}
+	switch c {
+	case 7:
+		return "\\a"
+	case 8:
+		return "\\b"
+	case 9:
+		return "\\t"
+	case 10:
+		return "\\n"
+	case 11:
+		return "\\v"
+	case 12:
+		return "\\f"
+	case 13:
+		return "\\r"
+	}
+	if c < 32 || c == 127 {
+		return "\\x" + hexDigits(c, 2)
+	}
+	if !printableChar(c) {
+		if c < 0x10000 {
+			return "\\u" + hexDigits(c, 4)
+		}
+		return "\\U" + hexDigits(c, 8)
+	}
+	return string(ch)
+}
+
+private func printableChar(c int) bool {
+	if c >= 0x80 && c <= 0xa0 || c == 0xad || c >= 0x200b && c <= 0x200f || c >= 0x2028 && c <= 0x202e {
+		return false // controls, the soft hyphen, zero widths, marks of direction
+	}
+	if c >= 0x2060 && c <= 0x206f || c >= 0xd800 && c <= 0xf8ff || c == 0xfeff || c >= 0xfff0 && c <= 0xfffb {
+		return false // invisible operators, surrogates and private use, the byte order mark, specials
+	}
+	return !(c == 0xfffe || c == 0xffff || c >= 0x323b0 && c <= 0xe00ff || c >= 0xe01f0)
+}
+
+// hexDigits writes n in lower case hexadecimal with at least width digits.
+private func hexDigits(n, width int) string {
+	digits := "0123456789abcdef"
+	var out []string
+	for n > 0 || out.len() < width {
+		out.append(strings.substr(digits, n % 16, n % 16 + 1))
+		n /= 16
+	}
+	out.reverse()
+	return out.join("")
+}
+
+private func (c Checker) refFunc(pos diag.Pos, name string, fn ast.FuncDecl) {
+	if c.info.isNone() {
+		return
+	}
+	kind := "function"
+	if fn.method {
+		kind = "method"
+	}
+	if m := fn.module {
+		if m.isMap { // a method of a map: from the template, nowhere to go
+			c.ref(pos, name, diag.Pos{}, kind, funcDetail(fn))
+			return
+		}
+	}
+	c.ref(pos, name, fn.namePos, kind, funcDetail(fn))
+}
+
+private func (c Checker) refStruct(pos diag.Pos, name string, si types.StructInfo) {
+	if c.info.isNone() || si.mapKey.isSome() || si.setElem.isSome() {
+		return
+	}
+	c.ref(pos, name, si.pos, "type", structDetail(si))
+}
+
+private func (c Checker) refField(pos diag.Pos, f types.Field, of types.Type) {
+	if c.info.isNone() {
+		return
+	}
+	if s := of.st {
+		if s.mapKey.isSome() || s.setElem.isSome() {
+			return
+		}
+	}
+	c.ref(pos, f.name, f.pos, "field", f.name + " " + f.typ.text() + " (field of " + of.text() + ")")
+}
+
+private func (c Checker) refModule(pos diag.Pos, name string, m ast.Module) {
+	if c.info.isNone() {
+		return
+	}
+	var def diag.Pos
+	for i, imp := range c.mod.file.imports {
+		if i < c.mod.deps.len() {
+			dep := c.mod.deps[i]
+			if sameObject(dep, m) && (imp.alias == name || imp.alias == "" && dep.name == name) {
+				def = imp.pos
+			}
+		}
+	}
+	what := "the standard library"
+	if !m.std {
+		what = "the project"
+	}
+	c.ref(pos, name, def, "module", "module " + name + " (\"" + m.path + "\", " + what + ")")
+}
+
+// refTypeRef records the name of a resolved type reference (Name or module.Name).
+private func (c Checker) refTypeRef(tr ast.TypeRef, t types.Type) {
+	if c.info.isNone() || t.id == 0 {
+		return
+	}
+	pos := tr.pos
+	if tr.module != "" {
+		pos.col += tr.module.size() + 1
+	}
+	switch t.kind {
+	case types.STRUCT:
+		c.refStruct(pos, tr.name, t.info())
+	case types.INTERFACE:
+		if i := t.iface {
+			c.ref(pos, tr.name, i.pos, "interface", ifaceDetail(i))
+		}
+	}
+}
+
+// typeParamsText is <T: Ordered, U> (ast.TypeParamsText).
+func typeParamsText(names []string, cons []Option<ast.Constraint>) string {
+	var s []string
+	for i, n := range names {
+		x := n
+		if i < cons.len() {
+			if k := cons[i] {
+				x += ": " + k.text()
+			}
+		}
+		s.append(x)
+	}
+	return "<" + s.join(", ") + ">"
+}
+
+func funcDetail(fn ast.FuncDecl) string {
+	var b []string
+	b.append("func ")
+	params := fn.params
+	if fn.method && params.len() > 0 {
+		b.append("(" + params[0].name + " " + typeOr(params[0].t, params[0].typ) + ") ")
+		params = params[1..]
+	}
+	b.append(fn.name)
+	if fn.shown != "" && strings.contains(fn.shown, "<") {
+		b.append(strings.substr(fn.shown, strings.index(fn.shown, "<"), fn.shown.len()))
+	} else if fn.typeParams.len() > 0 && !fn.method {
+		b.append(typeParamsText(fn.typeParams, fn.constraints))
+	}
+	b.append("(")
+	if m := fn.module {
+		if m.std && m.name == "testing" && TESTING_MSG.has(fn.name) {
+			// t.error(msg), t.errorf(format, args...): the compiler adds the place of the call itself
+			params = params[..params.len() - 1]
+			if strings.hasSuffix(fn.name, "f") {
+				b.append("format string, args ...)")
+				return b.join("")
+			}
+		}
+	}
+	for i, p := range params {
+		if i > 0 {
+			b.append(", ")
+		}
+		b.append(p.name + " " + typeOr(p.t, p.typ))
+	}
+	b.append(")")
+	if fn.ret.id != 0 && fn.ret.kind != types.VOID {
+		b.append(" " + fn.ret.text())
+	} else if fn.ret.id == 0 {
+		if r := fn.result {
+			b.append(" " + r.text())
+		}
+	}
+	return b.join("")
+}
+
+private func typeOr(t types.Type, tr ast.TypeRef) string {
+	if t.id != 0 {
+		return t.text()
+	}
+	return tr.text()
+}
+
+private func structDetail(si types.StructInfo) string {
+	var b []string
+	b.append("type " + si.display() + " struct {")
+	for _, f := range si.fields {
+		b.append("\n\t" + f.name + " " + f.typ.text())
+	}
+	if si.fields.len() > 0 {
+		b.append("\n")
+	}
+	b.append("}")
+	return b.join("")
+}
+
+private func ifaceDetail(i types.IfaceInfo) string {
+	var b []string
+	b.append("type " + i.name + " interface {")
+	for _, m := range i.methods {
+		b.append("\n\t" + m.signature())
+	}
+	if i.union {
+		b.append("\n\t" + i.unionText)
+	}
+	if i.methods.len() > 0 || i.union {
+		b.append("\n")
+	}
+	b.append("}")
+	return b.join("")
+}
+
+// ---------- completion ----------
+
+// complete records the members (if this is the first time the placeholder is reached), and stops the statement
+// silently.
+private func (c Checker) complete(ms []Member) Fail {
+	if info := c.info {
+		if !info.completed {
+			ms.sort(func(a, b Member) bool { return a.name < b.name }) // (stable, as sort.SliceStable)
+			info.completion, info.completed = ms, true
+		}
+	}
+	return Fail{silent: true}
+}
+
+const BUILTIN_DOCS = map<string, string>{
+	"len":         "len() int",
+	"size":        "size() int",
+	"append":      "append(x, ...) []T: adds x to the array itself, and gives it back",
+	"sort":        "sort(less?, stable?) []T: sorts the array itself, and gives it back",
+	"shuffle":     "shuffle()",
+	"join":        "join(sep?) string",
+	"close":       "close()",
+	"isSome":      "isSome() bool",
+	"isNone":      "isNone() bool",
+	"or":          "or(default) T: the value, or default for None (or Err)",
+	"isOk":        "isOk() bool",
+	"isErr":       "isErr() bool",
+	"ok":          "ok() Option<T>: the value of Ok, None for Err",
+	"err":         "err() Option<E>: the error of Err, None for Ok",
+	"contains":    "contains(x) bool: whether x is an element",
+	"index":       "index(x) int: the position of the first x, or -1",
+	"count":       "count(x) int: how often x is an element",
+	"equals":      "equals(b) bool: the same elements in the same order (as ==)",
+	"reverse":     "reverse() []T: the elements in the opposite order (the array itself changes), and gives it back",
+	"sum":         "sum() T: the sum of the elements (numbers)",
+	"min":         "min() Option<T>: the smallest element, None for an empty array",
+	"max":         "max() Option<T>: the largest element, None for an empty array",
+	"unique":      "unique() []T: the elements without repeats, in order of first appearance",
+	"sortedKeys":  "sortedKeys() []K: the keys, sorted",
+	"toSet":       "toSet() set<T>: a new set with the elements (each once, in order of first appearance)",
+	"sorted":      "sorted() []T: the elements in their natural order (a new array)",
+	"sortByValue": "sortByValue(less?): puts the entries in the order of their values (their natural order, or less(a, b V) bool), equal values in their old order",
+	"pop":         "pop() Option<T>: removes the last element and returns it (None for an empty array)",
+	"truncate":    "truncate(n): keeps the first n elements (n at most len)",
+	"copy":        "copy(): a shallow copy (the references in it are shared)",
+	"clone":       "clone(): a deep copy of everything it refers to (shared objects and cycles are kept)",
+	"digit":       "digit() int: the value of a digit: '0'..'9' gives 0..9, 'a'..'z' and 'A'..'Z' give 10..35, other characters -1",
+	"isDigit":     "isDigit() bool: '0' to '9'",
+	"isLetter":    "isLetter() bool: a letter (any script)",
+	"isSpace":     "isSpace() bool: a space, tab, newline or other white space",
+	"isUpper":     "isUpper() bool: an upper case letter",
+	"isLower":     "isLower() bool: a lower case letter",
+	"isPunct":     "isPunct() bool: a punctuation mark or symbol (!, ., ?, -, ...)",
+	"upper":       "upper() char: the upper case form (Latin, Greek, Cyrillic)",
+	"lower":       "lower() char: the lower case form (Latin, Greek, Cyrillic)",
+}
+
+// The documentation of the functions of fmt that the compiler writes itself: the declaration, an empty line, the text.
+const FMT_DOCS = map<string, string>{
+	"printf": "func printf(format string, args ...)\n\nprintf writes the arguments formatted as the format says " +
+		"(as Go's fmt.Printf): %v, %d, %s, %q, %f, %x, ... with flags, width and precision (%-8s, %06.2f, %*d from an " +
+		"argument), and argument indexes (%[2]d).",
+	"sprintf": "func sprintf(format string, args ...) string\n\nsprintf gives the arguments formatted as the format says " +
+		"(as Go's fmt.Sprintf).",
+	"sscanf": "func sscanf(text string, format string, variables ...) Result<int, string>\n\nsscanf reads values from " +
+		"text into the variables (fields, array elements) when the whole text matches the format: Ok(the number of " +
+		"values), otherwise Err(where it went wrong).",
+	"scanf": "func scanf(format string, variables ...) Result<int, string>\n\nscanf reads one line of standard input as " +
+		"sscanf does.",
+}
+
+const EMBED_DETAIL = map<string, string>{
+	"file": "func file(path string) []byte",
+	"text": "func text(path string) string",
+	"dir":  "func dir(path string) map<string, []byte>",
+}
+
+const JSON_DETAIL = map<string, string>{
+	"encode":    "func encode(x T) string",
+	"pretty":    "func pretty(x T) string",
+	"toValue":   "func toValue(x T) Value",
+	"decode":    "func decode<T>(s string) Result<T, string>",
+	"fromValue": "func fromValue<T>(v Value) Result<T, string>",
+}
+
+const SQLITE_DETAIL = map<string, string>{
+	"exec":     "func (db DB) exec(sql string, values ...) Result<int, string>",
+	"insert":   "func (db DB) insert(sql string, values ...) Result<int, string>",
+	"query":    "func (db DB) query(sql string, values ...) Result<[]Row, string>",
+	"queryRow": "func (db DB) queryRow(sql string, values ...) Result<Option<Row>, string>",
+}
+
+private func builtinMembers(ms []Member, names []string) {
+	for _, n := range names {
+		ms.append(Member{name: n, kind: "method", detail: BUILTIN_DOCS.get(n).or("")})
+	}
+}
+
+// members: the fields and methods of a value of type t.
+private func (c Checker) members(t types.Type) []Member {
+	var ms []Member
+	switch t.kind {
+	case types.STRING:
+		builtinMembers(ms, []string{"len", "size"})
+	case types.ARRAY:
+		builtinMembers(ms, []string{"len", "size", "append", "pop", "truncate", "sort", "shuffle"})
+		builtinMembers(ms, c.arrayMethods())
+		builtinMembers(ms, []string{"copy", "clone"})
+		if t.elem().kind == types.STRING {
+			builtinMembers(ms, []string{"join"})
+		}
+	case types.CHAN, types.LINK:
+		builtinMembers(ms, []string{"len", "close"})
+	case types.OPTION:
+		builtinMembers(ms, []string{"isSome", "isNone", "or", "clone"})
+	case types.RESULT:
+		builtinMembers(ms, []string{"isOk", "isErr", "or", "ok", "err", "clone"})
+	case types.CHAR:
+		builtinMembers(ms, []string{"digit", "isDigit", "isLetter", "isSpace", "isUpper", "isLower", "isPunct", "upper",
+			"lower"})
+	case types.INTERFACE:
+		if i := t.iface {
+			for _, m := range i.methods {
+				ms.append(Member{name: m.name, kind: "method", detail: m.signature()})
+			}
+		}
+	case types.STRUCT:
+		si := t.info()
+		if t.isTuple() { // t.0, t.1, ...
+			for i, e := range si.tuple {
+				ms.append(Member{name: strings.itoa(i), kind: "field", detail: e.text()})
+			}
+			return ms
+		}
+		if !t.isMapOrSet() && !t.rules().opaque {
+			for _, f := range si.fields {
+				ms.append(Member{name: f.name, kind: "field", detail: f.typ.text()})
+			}
+		}
+		if fs := c.methods.get(si.id) {
+			for _, name := range fs.keys() {
+				fn := fs[name]
+				if fn.priv {
+					if m := fn.module {
+						if !sameObject(m, c.mod) {
+							continue
+						}
+					}
+				}
+				ms.append(Member{name: name, kind: "method", detail: funcDetail(fn)})
+			}
+		}
+		if t.isMap() { // (sortedKeys and sort are methods of Map; sortByValue is two private ones, see sortWith)
+			builtinMembers(ms, []string{"sortByValue"})
+		}
+		for _, n := range []string{"copy", "clone"} {
+			if c.builtinCopy(t, n) && (n == "copy" && t.rules().noCopy == "" ||
+				n == "clone" && c.notSendable(t) == "") {
+				builtinMembers(ms, []string{n})
+			}
+		}
+		if sqlModule(t) != "" { // made by the compiler (sqlite.cgr)
+			for _, name := range SQLITE_DETAIL.keys() {
+				ms.append(Member{name: name, kind: "method", detail: SQLITE_DETAIL[name]})
+			}
+		}
+		if isNamed(t, "webview.Window") { // made by the compiler (webview.cgr)
+			ms.append(Member{name: "bindAll", kind: "method", detail: "func (w Window) bindAll(x S) Result<bool, string>"})
+			ms.append(Member{name: "bindAllAs", kind: "method",
+				detail: "func (w Window) bindAllAs(name string, x S) Result<bool, string>"})
+		}
+	default:
+	}
+	return ms
+}
+
+// moduleMembers: what module m offers to the current module.
+private func (c Checker) moduleMembers(m ast.Module) []Member {
+	sc := c.scopeOf(m)
+	own := sameObject(m, c.mod)
+	var ms []Member
+	// the functions the compiler writes itself (json.encode, fmt.printf, ...)
+	if m.std && m.name == "fmt" {
+		for _, name := range FMT_DOCS.keys() {
+			ms.append(Member{name: name, kind: "function", detail: strings.split(FMT_DOCS[name], "\n")[0]})
+		}
+	}
+	if m.std && m.name == "embed" {
+		for _, name := range EMBED_DETAIL.keys() {
+			ms.append(Member{name: name, kind: "function", detail: EMBED_DETAIL[name]})
+		}
+	}
+	if m.std && m.name == "json" {
+		for _, name := range JSON_DETAIL.keys() {
+			ms.append(Member{name: name, kind: "function", detail: JSON_DETAIL[name]})
+		}
+	}
+	for _, name := range sc.funcs.keys() {
+		fn := sc.funcs[name]
+		if !fn.priv || own {
+			ms.append(Member{name: name, kind: "function", detail: funcDetail(fn)})
+		}
+	}
+	for _, name := range sc.genFuncs.keys() {
+		g := sc.genFuncs[name]
+		if !g.decl.priv || own {
+			ms.append(Member{name: name, kind: "function", detail: funcDetail(g.decl)})
+		}
+	}
+	for _, name := range sc.structs.keys() {
+		si := sc.structs[name]
+		if !si.priv || own {
+			ms.append(Member{name: name, kind: "type", detail: "type " + name})
+		}
+	}
+	for _, name := range sc.genStructs.keys() {
+		g := sc.genStructs[name]
+		if !g.decl.priv || own {
+			ms.append(Member{name: name, kind: "type", detail: "type " + name + typeParamsText(g.decl.typeParams,
+				g.decl.constraints)})
+		}
+	}
+	for _, name := range sc.ifaces.keys() {
+		i := sc.ifaces[name]
+		if !i.priv || own {
+			ms.append(Member{name: name, kind: "interface", detail: "type " + name + " interface"})
+		}
+	}
+	for _, name := range sc.consts.keys() {
+		d := sc.consts[name]
+		if !d.priv || own {
+			ms.append(Member{name: name, kind: "constant", detail: "const " + name})
+		}
+	}
+	return ms
+}
+
+const KEYWORD_LIST = []string{"func", "var", "const", "type", "struct", "interface", "if", "else", "for", "range",
+	"switch", "case", "default", "break", "continue", "return", "select", "run", "worker", "defer", "import", "private",
+	"true", "false"}
+
+const BUILTIN_NAMES = map<string, string>{
+	"println":    "println(x, ...)",
+	"panic":      "panic(message)",
+	"print":      "print(x, ...)",
+	"Some":       "Some(x)",
+	"None":       "None",
+	"Ok":         "Ok(x)",
+	"Err":        "Err(e)",
+	"make":       "make(T, n)",
+	"yield":      "yield()",
+	"string":     "string(x)",
+	"int":        "int(x)",
+	"byte":       "byte(x)",
+	"uint":       "uint(x)",
+	"float":      "float(x)",
+	"char":       "char(x)",
+	"bool":       "bool",
+	"map":        "map<K, V>",
+	"set":        "set<T>",
+	"sameObject": "sameObject(a, b) bool: the same object (== compares the content)",
+	"hashOf":     "hashOf(x) int: the hash of a value that can be a map key (for writing a method hash)",
+	"chan":       "chan T",
+	"link":       "link T",
+	"Option":     "Option<T>",
+	"Result":     "Result<T, E>",
+}
+
+private func addMember(ms []Member, seen set<string>, m Member) {
+	if m.name != "" && m.name[0] != '#' && seen.add(m.name) {
+		ms.append(m)
+	}
+}
+
+// scopeMembers: every name that can be used here (variables, functions, types, constants, modules, keywords).
+private func (c Checker) scopeMembers() []Member {
+	var seen set<string>
+	var ms []Member
+	for i := c.vars.len() - 1; i >= 0; i-- {
+		for _, name := range c.vars[i].keys() {
+			v := c.vars[i][name]
+			if v.t.id == 0 {
+				continue
+			}
+			kind := "variable"
+			if v.konst != ast.Expr.Nil {
+				kind = "constant"
+			}
+			addMember(ms, seen, Member{name: name, kind: kind, detail: v.t.text()})
+		}
+	}
+	for _, m := range c.moduleMembers(c.mod) {
+		addMember(ms, seen, m)
+	}
+	for _, name := range c.sc.imports.keys() {
+		addMember(ms, seen, Member{name: name, kind: "module", detail: "module \"" + c.sc.imports[name].path + "\""})
+	}
+	for _, name := range c.std.keys() {
+		addMember(ms, seen, Member{name: name, kind: "module", detail: "module \"" + c.std[name].path +
+			"\" (standard library)"})
+	}
+	for _, name := range BUILTIN_NAMES.keys() {
+		addMember(ms, seen, Member{name: name, kind: "builtin", detail: BUILTIN_NAMES[name]})
+	}
+	for _, k := range KEYWORD_LIST {
+		addMember(ms, seen, Member{name: k, kind: "keyword"})
+	}
+	return ms
+}
+
+// typeMembers: the type names that can be used here.
+private func (c Checker) typeMembers() []Member {
+	var ms []Member
+	for _, n := range []string{"int", "byte", "uint", "float", "bool", "char", "string", "Option", "Result", "map", "set",
+		"chan", "link", "func"} {
+		ms.append(Member{name: n, kind: "type"})
+	}
+	for _, m := range c.moduleMembers(c.mod) {
+		if m.kind == "type" || m.kind == "interface" {
+			ms.append(m)
+		}
+	}
+	for _, name := range c.aliases.keys() {
+		ms.append(Member{name: name, kind: "type", detail: "type parameter"})
+	}
+	for _, name := range c.sc.imports.keys() {
+		ms.append(Member{name: name, kind: "module", detail: "module \"" + c.sc.imports[name].path + "\""})
+	}
+	for _, name := range c.std.keys() {
+		ms.append(Member{name: name, kind: "module", detail: "module \"" + c.std[name].path + "\""})
+	}
+	return ms
+}

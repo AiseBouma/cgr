@@ -166,7 +166,9 @@ private func (c Checker) evalConst0(d ast.ConstDecl, top bool) Result<ast.Var, F
 	}
 	if val := c.eval(d.value)? {
 		if constType(ct) {
-			return Ok(ast.Var{pos: d.pos, name: d.name, t: ct, konst: makeLit(d.pos, ct, val)})
+			v := ast.Var{pos: d.pos, name: d.name, t: ct, konst: makeLit(d.pos, ct, val)}
+			c.refVar(d.pos, d.name, v)
+			return Ok(v)
 		}
 	}
 	if !top {
@@ -201,7 +203,9 @@ private func (c Checker) evalConst0(d ast.ConstDecl, top bool) Result<ast.Var, F
 	}
 	d.cName = "cgr_k_" + mod.cPrefix() + d.name
 	mod.file.funcs.append(fn)
-	return Ok(ast.Var{pos: d.pos, name: d.name, t: ct, konst: ast.Expr.ConstRef(ast.ConstRef{pos: d.pos, t: ct, decl: d})})
+	v := ast.Var{pos: d.pos, name: d.name, t: ct, konst: ast.Expr.ConstRef(ast.ConstRef{pos: d.pos, t: ct, decl: d})}
+	c.refVar(d.pos, d.name, v)
+	return Ok(v)
 }
 
 // useConst records that the current function reads a constant that is computed at start-up.

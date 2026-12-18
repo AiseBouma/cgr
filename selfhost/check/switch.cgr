@@ -390,6 +390,7 @@ private func (c Checker) enumSwitch(s ast.Switch, tt types.Type) Result<bool, Fa
 			v := si.variant(name) else {
 				return Err(fail(npos, "enum " + si.display() + " has no variant '" + name + "' (variants: " + variantNames(si) + ")"))
 			}
+			c.ref(npos, name, v.pos, "variant", si.display() + "." + variantSig(v))
 			if seen.has(name) {
 				return Err(fail(npos, "variant " + name + " occurs twice in this switch"))
 			}

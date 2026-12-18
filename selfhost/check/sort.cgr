@@ -213,6 +213,13 @@ private func lowerASCII(c char) char {
 private func (c Checker) sortWith(e ast.Call, sel ast.Selector, xt types.Type) Result<types.Type, Fail> {
 	fn := c.methodOf(xt, sel.name + "With")
 	c.methodUsedAt(Some(fn), sel.pos)
+	if xt.isSet() {
+		c.ref(sel.namePos, sel.name, fn.pos, "method", xt.text() +
+			".sort(less?): puts the elements in their natural order, or that of less(a, b T) bool; gives the set back")
+	} else if sel.name == "sort" {
+		c.ref(sel.namePos, sel.name, fn.pos, "method", xt.text() +
+			".sort(less?): puts the entries in the order of their keys (less(a, b K) bool: your own order); keys added later go at the end")
+	}
 	if e.args.len() == 0 { // m.sortByValue(): the natural order of the values
 		t := xt.info().mapVal else {
 			panic("check: sortByValue on a set")

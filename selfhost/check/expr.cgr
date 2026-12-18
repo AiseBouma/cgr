@@ -208,6 +208,9 @@ private func (c Checker) ident(e ast.Ident, hint Option<types.Type>) Result<type
 		e.builtin = "None"
 		return Ok(h)
 	}
+	if e.name == PLACEHOLDER {
+		return Err(c.complete(c.scopeMembers()))
+	}
 	v := c.lookup(e.name)?
 	if v.isNone() && e.name == "iota" && c.inConst {
 		e.lit = ast.Expr.IntLit(ast.IntLit{pos: e.pos, t: c.u.tUntypedInt, value: c.iota})
@@ -227,6 +230,7 @@ private func (c Checker) ident(e ast.Ident, hint Option<types.Type>) Result<type
 		}
 		if fn := c.sc.funcs.get(e.name) { // a function as a value
 			e.funcRef = Some(fn)
+			c.refFunc(e.pos, e.name, fn)
 			return c.funcValue(fn)
 		}
 		if g := c.sc.genFuncs.get(e.name) { // a generic function as a value: the expected type binds T
@@ -245,9 +249,11 @@ private func (c Checker) ident(e ast.Ident, hint Option<types.Type>) Result<type
 	if vv.konst != ast.Expr.Nil {
 		e.lit = vv.konst
 		c.useConst(vv)
+		c.refVar(e.pos, e.name, vv)
 		return Ok(vv.t)
 	}
 	e.v = Some(vv)
+	c.refVar(e.pos, e.name, vv)
 	return Ok(vv.t)
 }
 
@@ -344,6 +350,10 @@ private func (c Checker) selector(e ast.Selector, hint Option<types.Type>) Resul
 		return Ok(en.si.typ)
 	}
 	if dep := c.importedModule(e.x)? {
+		c.refModule(e.x.pos(), identName(e.x), dep)
+		if e.name == PLACEHOLDER {
+			return Err(c.complete(c.moduleMembers(dep)))
+		}
 		sc := c.scopeOf(dep)
 		if d := sc.consts.get(e.name) {
 			if d.priv {
@@ -353,9 +363,11 @@ private func (c Checker) selector(e ast.Selector, hint Option<types.Type>) Resul
 			v := c.topConst(dep, d)?
 			e.lit = v.konst
 			c.useConst(v)
+			c.refVar(e.namePos, e.name, v)
 			return Ok(v.t)
 		}
 		if fn := sc.funcs.get(e.name) { // module.function as a value
+			c.refFunc(e.namePos, e.name, fn)
 			if fn.priv {
 				return Err(fail(e.pos, "function " + dep.name + "." + e.name + " is private: it can only be used in module " + dep.name))
 			}
@@ -373,6 +385,9 @@ private func (c Checker) selector(e ast.Selector, hint Option<types.Type>) Resul
 		return Err(fail(e.pos, "module " + dep.name + " has no '" + e.name + "'"))
 	}
 	xt := c.value(e.x)?
+	if e.name == PLACEHOLDER {
+		return Err(c.complete(c.members(xt)))
+	}
 	if t := c.tupleElem(e, xt)? {
 		return Ok(t)
 	}
@@ -421,6 +436,7 @@ private func (c Checker) selector(e ast.Selector, hint Option<types.Type>) Resul
 		return Err(fail(e.pos, xt.text() + " has no field '" + e.name + "'"))
 	}
 	e.field = Some(f)
+	c.refField(e.namePos, f, xt)
 	return Ok(f.typ)
 }
 
@@ -541,11 +557,19 @@ private func (c Checker) compositeOf(e ast.Composite, si types.StructInfo, named
 	if si.isEnum && !e.isEnum && !c.mod.std {
 		return Err(fail(e.pos, si.display() + " is an enum: make a value with " + si.display() + "." + variantSig(si.variants[0])))
 	}
+	if named && !e.isEnum {
+		pos := e.pos
+		if e.module != "" {
+			pos.col += e.module.size() + 1
+		}
+		c.refStruct(pos, e.typeName, si)
+	}
 	var seen set<string>
 	for _, kv := range e.elems {
 		f := si.field(kv.key) else {
 			return Err(fail(kv.pos, si.display() + " has no field '" + kv.key + "'"))
 		}
+		c.refField(kv.pos, f, si.typ)
 		if seen.has(kv.key) {
 			return Err(fail(kv.pos, "field '" + kv.key + "' is given twice"))
 		}
@@ -732,6 +756,7 @@ private func (c Checker) enumNamed(e ast.Expr, hint Option<types.Type>) Result<O
 		}
 		if si := c.sc.structs.get(x.name) {
 			if si.isEnum {
+				c.ref(x.pos, x.name, si.pos, "type", "type " + si.display() + " enum")
 				return Ok(Some(EnumRef{si: si}))
 			}
 		}
@@ -743,6 +768,7 @@ private func (c Checker) enumNamed(e ast.Expr, hint Option<types.Type>) Result<O
 					if g.decl.priv {
 						return Err(fail(x.pos, "type " + dep.name + "." + x.name + " is private: it can only be used in module " + dep.name))
 					}
+					c.refModule(x.x.pos(), identName(x.x), dep)
 					return Ok(Some(EnumRef{si: c.genericEnum(x.pos, g, dep.name + "." + x.name, x.typeArgs, hint)?, mod: identName(x.x)}))
 				}
 			}
@@ -751,6 +777,8 @@ private func (c Checker) enumNamed(e ast.Expr, hint Option<types.Type>) Result<O
 					if si.priv {
 						return Err(fail(x.pos, "type " + dep.name + "." + x.name + " is private: it can only be used in module " + dep.name))
 					}
+					c.refModule(x.x.pos(), identName(x.x), dep)
+					c.ref(x.namePos, x.name, si.pos, "type", "type " + si.display() + " enum")
 					return Ok(Some(EnumRef{si: si, mod: identName(x.x)}))
 				}
 			}
@@ -788,9 +816,17 @@ private func variantNames(si types.StructInfo) string {
 
 // enumValue makes the value Shape.Circle(args) (args empty and parens false: Shape.Empty).
 private func (c Checker) enumValue(pos diag.Pos, si types.StructInfo, module, name string, namePos diag.Pos, args []ast.Expr, parens bool) Result<ast.Expr, Fail> {
+	if name == PLACEHOLDER {
+		var ms []Member
+		for _, v := range si.variants {
+			ms.append(Member{name: v.name, kind: "variant", detail: si.display() + "." + variantSig(v)})
+		}
+		return Err(c.complete(ms))
+	}
 	v := si.variant(name) else {
 		return Err(fail(namePos, "enum " + si.display() + " has no variant '" + name + "' (variants: " + variantNames(si) + ")"))
 	}
+	c.ref(namePos, name, v.pos, "variant", si.display() + "." + variantSig(v))
 	if args.len() != v.params.len() || v.params.len() > 0 && !parens {
 		if v.params.len() == 0 {
 			return Err(fail(pos, si.display() + "." + name + " has no fields: write " + si.display() + "." + name))

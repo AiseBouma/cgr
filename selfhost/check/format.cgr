@@ -267,6 +267,9 @@ private func (c Checker) fmtCall(e ast.Call, sel ast.Selector) Result<types.Type
 	if name == "sscanf" || name == "scanf" {
 		return c.scanCall(e, sel)
 	}
+	if sel.namePos.line > 0 {
+		c.ref(sel.namePos, name, diag.Pos{}, "function", FMT_DOCS[name])
+	}
 	if e.typeArgs.len() != 0 {
 		return Err(fail(e.pos, "fmt." + name + " takes no type arguments"))
 	}
@@ -494,6 +497,9 @@ private func (c Checker) fmtFunc(fm ast.Module, name string) ast.FuncDecl {
 
 private func (c Checker) scanCall(e ast.Call, sel ast.Selector) Result<types.Type, Fail> {
 	name := sel.name
+	if sel.namePos.line > 0 {
+		c.ref(sel.namePos, name, diag.Pos{}, "function", FMT_DOCS[name])
+	}
 	fm := c.std.get("fmt") else {
 		panic("check: no module fmt")
 	}
