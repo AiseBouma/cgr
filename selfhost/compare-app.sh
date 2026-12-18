@@ -227,8 +227,8 @@ dev() {
 	until_count 2 "a .cgr file changed"
 	cp "$tmp/main.saved" "$d/main.cgr"
 	until_count 3 "built in"
-	# stop it as Ctrl+C would (Go catches the signal and stops the app; in the port, the shell around the app stops it
-	# when cgrc has gone). (SIGTERM: a background job of a script ignores SIGINT.)
+	# stop it as Ctrl+C would: both catch the signal (the port with os.stopSignals), stop the app and say "stopped".
+	# (SIGTERM: a background job of a script ignores SIGINT.)
 	pkill -TERM -f "^$c app dev"
 	wait $pid
 	sleep 2
@@ -236,9 +236,9 @@ dev() {
 		echo "the app still runs" >>"$d/dev.raw"
 		pkill -f "cgrc-dev.*/app[0-9]"
 	fi
-	# (Go says "stopped" when it catches the signal; the port cannot, and the shell of xvfb-run says "Terminated".)
+	# (The shell of xvfb-run may say "Terminated".)
 	sed 's/built in [0-9.]*s/built in <time>/; s/([0-9]* of [0-9]* parts compiled)/(<n> parts compiled)/' "$d/dev.raw" |
-		sed "s|$d|<dir>|" | grep -v '^$' | grep -v '^cgrc app dev: stopped$' | grep -v '^Terminated$' | grep -v 'Gtk-\|libEGL\|MESA\|dbus\|AT-SPI\|WebKit\|GLib' >"$d/dev.log"
+		sed "s|$d|<dir>|" | grep -v '^$' | grep -v '^Terminated$' | grep -v 'Gtk-\|libEGL\|MESA\|dbus\|AT-SPI\|WebKit\|GLib' >"$d/dev.log"
 }
 
 if [ "$mode" = -dev ] || [ "$mode" = -dev-only ]; then

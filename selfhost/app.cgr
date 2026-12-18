@@ -7,8 +7,10 @@
 //	cgrc app doctor        check what is needed to build apps
 //
 // The templates come from the repository (cmd/cgrc/apptemplate and apptemplate_vite), as the standard library does.
-// Unlike cgrc, the port cannot catch Ctrl+C (the standard library has no signals): the app and the dev server of the
-// frontend run under a small shell that stops them when cgrc app dev has gone. The app gets no input (as with -run).
+// Ctrl+C (and a request to end) stops the app and the dev server of the frontend, as in cgrc (os.stopSignals): the
+// programs that the port starts do not get Ctrl+C themselves (on Unix they have a process group of their own, on
+// Windows no console). On Unix they also run under a small shell that stops them when cgrc app dev has gone in another
+// way (killed). The app gets no input (as with -run).
 
 import "cbuild"
 import "tools"
@@ -536,7 +538,38 @@ private type Running struct {
 	done chan int
 }
 
+// Session is a session of cgrc app dev, for the stop signals (Ctrl+C): before the watch loop takes over they end the
+// dev server and cgrc (cgrc in Go simply ends, and the dev server with it, as it gets Ctrl+C too); then they go to
+// the watch loop on stops.
+private type Session struct {
+	tmp      string
+	server   Option<DevServer>
+	watching bool
+	stops    chan string
+}
+
+// relayStops handles the stop signals of the session (see Session).
+private func relayStops(signals chan string, s Session) {
+	for {
+		sig := <-signals
+		if s.watching {
+			s.stops <- sig
+			continue
+		}
+		if srv := s.server {
+			srv.stop()
+		}
+		os.removeAll(s.tmp)
+		if sig == "interrupt" {
+			os.exit(130) // (128 + SIGINT, as a shell reports a program that Ctrl+C ended)
+		}
+		os.exit(143) // (128 + SIGTERM)
+	}
+}
+
 private func (a App) devIn(dir, mainFile, tmp, cc string) int {
+	session := Session{tmp: tmp, stops: make(chan string, 16)}
+	run relayStops(os.stopSignals(), session)
 	conf := readConfig(dir)
 	fc := conf.frontend
 	frontend := cbuild.absPath(path.join(dir, fc.dir))
@@ -552,15 +585,17 @@ private func (a App) devIn(dir, mainFile, tmp, cc string) int {
 			return 1
 		}
 		server = Some(s)
+		session.server = server
 	}
-	code := a.watch(dir, mainFile, tmp, cc, conf, frontend, server)
+	code := a.watch(dir, mainFile, tmp, cc, conf, frontend, session)
 	if s := server {
 		s.stop()
 	}
 	return code
 }
 
-private func (a App) watch(dir, mainFile, tmp, cc string, conf Config, frontend string, server Option<DevServer>) int {
+private func (a App) watch(dir, mainFile, tmp, cc string, conf Config, frontend string, session Session) int {
+	server := session.server
 	fc := conf.frontend
 	versionFile := path.join(tmp, "version")
 	version := 0
@@ -568,15 +603,18 @@ private func (a App) watch(dir, mainFile, tmp, cc string, conf Config, frontend 
 	b := cbuild.Build{root: a.root, compiler: cbuild.cCompiler(cc), cacheDir: cbuild.cacheDir(), stderr: a.err}
 	var app Option<Running>
 	exe := a.devBuild(dir, mainFile, tmp, b) else {
+		session.watching = true
 		a.fail("cgrc app dev: fix the errors; it builds again when a .cgr file changes")
-		return a.watchLoop(dir, mainFile, tmp, b, fc, frontend, server, versionFile, version, app)
+		return a.watchLoop(dir, mainFile, tmp, b, fc, frontend, session, versionFile, version, app)
 	}
+	session.watching = true // (from here on the watch loop stops the app)
 	app = a.startApp(exe, dir, frontend, versionFile, server)
-	return a.watchLoop(dir, mainFile, tmp, b, fc, frontend, server, versionFile, version, app)
+	return a.watchLoop(dir, mainFile, tmp, b, fc, frontend, session, versionFile, version, app)
 }
 
 private func (a App) watchLoop(dir, mainFile, tmp string, b cbuild.Build, fc Frontend, frontend string,
-	server Option<DevServer>, versionFile string, version int, app Option<Running>) int {
+	session Session, versionFile string, version int, app Option<Running>) int {
+	server := session.server
 	a.say("cgrc app dev: watching " + native(cbuild.absPath(dir)) + " (Ctrl+C to stop)")
 	cgrState, frontState := devScan(dir, frontend)
 	distDir := ""
@@ -597,6 +635,10 @@ private func (a App) watchLoop(dir, mainFile, tmp string, b cbuild.Build, fc Fro
 			exited = r.done
 		}
 		select {
+		case <-session.stops: // Ctrl+C or a request to end: the app stops too
+			stopApp(app)
+			a.say("cgrc app dev: stopped")
+			return 0
 		case <-serverDone:
 			stopApp(app)
 			a.fail("cgrc app dev: the dev server of the frontend has ended")
