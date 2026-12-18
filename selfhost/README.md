@@ -234,6 +234,17 @@ cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./sc
   session). Not the same: on a signal Go says "stopped", the port cannot catch it. The hints that depend on MSYS2 on
   Windows are tested in `cbuild_test.cgr` (`cgrc test cbuild_test.cgr`) with MSYS2 installations in a temporary
   folder. Porting them showed that the port named the compiler as given where `cgrc` names its full path.
+- **On Windows** (`.github/workflows/selfhost.yml`, on every change in `selfhost/`): with the three compilers of the
+  Windows CI (MSYS2 ucrt64 and mingw64 with gcc, clang64 with clang), the `cgrc.exe` of the test kit compiles
+  `cgrc.cgr` into `scgrc.exe` (1.5 minutes with clang, 4.5 and 7 with gcc), which compiles `cgrc.cgr` in 3 to 4
+  seconds into the same C as `cgrc.exe` (619,094 lines, apart from `#line`); then the whole Windows test kit runs with
+  `scgrc.exe` in the place of `cgrc.exe`: the examples, `wintest`, `cgrc test`, `cgrc app` (new, doctor, a release
+  build with the icon and the version information, a Vite project), the GUI Designer's tests and its app build, builds
+  in parts, C libraries, `cgrc fmt` and `cgrc doc`. 100 passed, 0 failed, with each compiler. The first runs showed
+  that Go's `cgrc` writes the files of the program with `\` on Windows (`lsp\server.cgr` in the file table of runtime
+  messages and in comments; the std files stay `std/os.cgr`): the port keeps `/` inside and shows the names as Go does.
+  It also takes the paths from the command line and `CGR_ROOT` with `\`, puts its cache in `%LocalAppData%\cgr` and
+  counts the cores with `NUMBER_OF_PROCESSORS`.
 - **Derived functions**: printing, JSON and == are cgr code that the checker writes per type (one module per type,
   with a function per type it contains), so the port writes the same text as cgrc, character for character; since
   `check.BodyDump` runs the instance phases too, the comparison covers the bodies of those modules.
@@ -344,6 +355,7 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 ## Next
 
 `cgrc` is complete in cgr: the compiler, packages, `cgrc test`, the translation options, the language server, and the
-commands `fmt`, `doc`, `bindings` and `app`, with the hints that `cgrc` gives on Windows. What remains is running the
-port itself on Windows, which only CI can try (the shell around `cgrc app dev` is for Unix: on Windows the app does not
-stop when `cgrc app dev` is killed). The runtime stays in C.
+commands `fmt`, `doc`, `bindings` and `app`, with the hints that `cgrc` gives on Windows, and the port passes the whole
+Windows test kit with all three compilers. What is left are details: on a signal `cgrc app dev` in cgr cannot say
+"stopped" (std has no signal handling), and on Windows the app does not stop when `cgrc app dev` is killed (the shell
+around it is for Unix). The runtime stays in C.
