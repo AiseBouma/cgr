@@ -18,6 +18,10 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 * A variable that a closure changes, declared inside a function literal that is itself stored in a variable that
   another closure captures and that is assigned later, no longer gives "unknown name '#cell4_y'": the declaration
   inside the literal now goes into its cell as well.
+* The body of a generic whose type parameters have constraints such as `T: Number` is checked with every type the
+  constraint allows again (`x % 2` is an error because `Number` allows float, also when only int is used). In a module
+  with several generic functions or structs this check was mostly skipped, or done for the wrong generic, depending
+  on the order of a Go map.
 
 ## 0.9
 

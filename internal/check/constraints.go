@@ -297,11 +297,13 @@ func (c *checker) probeGenerics(m *ast.Module) {
 	}
 	var gens []gen
 	for _, g := range sc.genFuncs {
+		g := g // (the closures below keep this generic, not the last one of the loop)
 		gens = append(gens, gen{g.decl.Pos, g.decl.Name, g.decl.TypeParams,
 			func() []*constraint { return c.constraints(&g.cons, g.decl.TypeParams, g.decl.Constraints, g.mod) },
 			func(args []*types.Type) { c.instFunc(g.decl.Pos, g, args) }, g, g.decl.Constraints != nil})
 	}
 	for _, g := range sc.genStructs {
+		g := g
 		gens = append(gens, gen{g.decl.Pos, g.decl.Name, g.decl.TypeParams,
 			func() []*constraint { return c.constraints(&g.cons, g.decl.TypeParams, g.decl.Constraints, g.mod) },
 			func(args []*types.Type) { c.instStruct(g.decl.Pos, g, args) }, g, g.decl.Constraints != nil})
