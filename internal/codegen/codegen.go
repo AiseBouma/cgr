@@ -984,7 +984,7 @@ func (g *gen) function(fn *ast.FuncDecl) {
 		g.cur = &g.out
 		code := fb.String()
 		if g.userFn && !g.ucalls { // no call of the standard library: nothing to give back (see cgr_ucall)
-			code = stripLines(code, "_ucF")
+			code = stripUcall(code)
 		}
 		g.userFn = false
 		g.out.WriteString(stripUnusedFrame(code, g.pushed))
@@ -2800,12 +2800,14 @@ func cstring(b []byte) string {
 
 // stripUnusedFrame removes the bookkeeping of the stack level from a function that puts nothing on the
 // shadow stack: the declaration of _spF, CGR_POPTO(_spF) and the cgr_gc() that directly follows it.
-// stripLines leaves out the lines of code that contain s.
-func stripLines(code, s string) string {
+// stripUcall leaves out the lines of code that save and restore cgr_ucall (see function): the declaration of _ucF
+// and cgr_ucall = _ucF. Only whole lines are matched: a string literal of the program may contain the same text.
+func stripUcall(code string) string {
 	lines := strings.Split(code, "\n")
 	out := lines[:0]
 	for _, l := range lines {
-		if !strings.Contains(l, s) {
+		t := strings.TrimSpace(l)
+		if t != "cgr_ucall = _ucF;" && !strings.HasPrefix(t, "int64_t _ucF = cgr_ucall;") {
 			out = append(out, l)
 		}
 	}
