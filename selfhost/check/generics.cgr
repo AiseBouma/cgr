@@ -56,6 +56,10 @@ type Instances struct {
 	dispatch     map<int, map<string, ast.FuncDecl>> // the dispatchers of the methods of interfaces, by interface number
 	dispatchs    []ast.FuncDecl                      // in the order they were made
 	equals       map<int, ast.FuncDecl>              // the functions of == on a type (see equal.cgr), by its number
+	sqlite       map<string, ast.Module>             // the modules of db.exec(sql, values...), by the types of the values
+	binders      map<string, ast.Module>             // the modules of w.bindAll(x), by type number and name
+	hashes       map<int, ast.FuncDecl>              // the functions of hashOf on a type (see hash.cgr), by its number
+	copies       map<int, ast.FuncDecl>              // the functions of keyCopy on a key type, by its number
 }
 
 const MAX_INSTANCES = 100

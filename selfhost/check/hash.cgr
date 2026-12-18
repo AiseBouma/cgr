@@ -1,0 +1,190 @@
+// Map keys and set elements: hashing (a port of hashOfCall, hashFunc, keyCopyCall and keyCopyFunc of
+// internal/check/hash.go).
+//
+// A map key needs a hash, a test for the same key and a copy that the map keeps. Map<K, V> and Set<K>
+// (std/templates/collections.cgr) use hashOf(k), k == k2 and keyCopy(k): hashOf and == are derived from the contents,
+// or a struct's own methods hash() int and equals(o T) bool decide. hashOf(x) is also a builtin for the program.
+
+import "ast"
+import "diag"
+import "types"
+
+// simpleFields: is t a number, bool, char or string, or a struct (or enum) of those? Then a copy of its fields is a
+// complete copy.
+private func simpleFields(t types.Type) bool {
+	if t.kind != types.STRUCT {
+		return t.rules().key == types.KEY_VALUE
+	}
+	if sh := t.shape(); sh != types.SH_STRUCT && sh != types.SH_ENUM && sh != types.SH_PRIMITIVE {
+		return false
+	}
+	for _, f := range t.info().fields {
+		if !simpleFields(f.typ) {
+			return false
+		}
+	}
+	return true
+}
+
+// hashOfCall checks the builtin hashOf(x).
+private func (c Checker) hashOfCall(e ast.Call) Result<types.Type, Fail> {
+	if e.args.len() != 1 {
+		return Err(fail(e.pos, "hashOf expects 1 argument, got " + strings.itoa(e.args.len())))
+	}
+	t := c.value(e.args[0])?
+	if t.kind == types.UNTYPED_INT {
+		t = c.u.tInt
+	}
+	if why0 := c.keyWhy(t); why0 != "" {
+		why := why0
+		if why == "no" {
+			why = "it cannot be a map key"
+		}
+		return Err(fail(e.args[0].pos(), "hashOf(" + t.text() + "): " + why))
+	}
+	fn := c.hashFunc(e.pos, t)?
+	e.callee = Some(fn)
+	if f := c.fn {
+		f.calls.append(fn)
+	}
+	return Ok(c.u.tInt)
+}
+
+// hashFunc gives the function hashValue(x T) int for type t (a type that can be a key), made the first time.
+private func (c Checker) hashFunc(pos diag.Pos, t types.Type) Result<ast.FuncDecl, Fail> {
+	if fn := c.inst.hashes.get(t.id) {
+		return Ok(fn)
+	}
+	d := c.deriveTypes(t, func(d Derivation, x types.Type) []Part {
+		if c.ownMethod(x, "hash", false, c.u.tInt).isSome() { // its own hash: not looked into
+			return []Part{}
+		}
+		if x.shape() == types.SH_INTERFACE {
+			return c.derivedParts(d, x)
+		}
+		return contentsOf(x, true)
+	}, noCheck)?
+	w := Writer{}
+	w.raw(`func hashValue(x T0) int {
+	return h0(x)
+}
+
+private func mix(x int) int {
+	x ^= x >> 33
+	x *= -49064778989728563
+	x ^= x >> 33
+	x *= -4265267296055464877
+	x ^= x >> 33
+	return x
+}
+`)
+	for i, x := range d.list {
+		n := strings.itoa(i)
+		w.raw("\nprivate func h" + n + "(x T" + n + ") int {\n")
+		sub := func(e types.Type, expr string) string {
+			return "h" + strings.itoa(d.at(e)) + "(" + expr + ")"
+		}
+		if c.ownMethod(x, "hash", false, c.u.tInt).isSome() {
+			w.line("return x.hash()")
+			w.raw("}\n")
+			continue
+		}
+		switch x.shape() {
+		case types.SH_NUMBER, types.SH_CHAR:
+			w.line("return mix(int(x))")
+		case types.SH_BOOL:
+			w.line("if x {\n\t\treturn 1\n\t}\n\treturn 2")
+		case types.SH_STRING: // FNV-1a over the characters
+			w.line("h := -3750763034362895579\n\tfor _, c := range x {\n\t\th = (h ^ int(c)) * 1099511628211\n\t}\n\treturn mix(h)")
+		case types.SH_STRUCT, types.SH_TUPLE, types.SH_PRIMITIVE:
+			w.line("h := 17")
+			for _, f := range x.info().fields {
+				w.line("h = (h ^ " + sub(f.typ, "x." + f.name) + ") * 1099511628211")
+			}
+			w.line("return mix(h)")
+		case types.SH_ENUM: // the variant and its values
+			w.line("h := 17 + x._tag")
+			if !x.info().hasData() {
+				w.line("return mix(h)")
+			} else {
+				w.line("switch x._tag {")
+				for _, v := range x.info().variants {
+					if v.fields.len() == 0 {
+						continue
+					}
+					w.line("case " + strings.itoa(v.tag) + ":")
+					for _, f := range v.fields {
+						w.line("\th = (h ^ " + sub(f.typ, "x." + f.name) + ") * 1099511628211")
+					}
+				}
+				w.line("}")
+				w.line("return mix(h)")
+			}
+		case types.SH_ARRAY:
+			w.line("h := x.len()")
+			w.line("for _, e := range x {")
+			w.line("\th = (h ^ " + sub(x.elem(), "e") + ") * 1099511628211")
+			w.line("}")
+			w.line("return mix(h)")
+		case types.SH_OPTION:
+			w.line("switch x {\n\tcase Some(v):\n\t\treturn mix(" + sub(x.elem(), "v") + " + 1)\n\tcase None:\n\t}\n\treturn 0")
+		default:
+			w.line("return 0")
+		}
+		w.raw("}\n")
+	}
+	m := c.instantiate("hashof", w.text(), d.aliases(), false, noBetween)?
+	fn := c.scopeOf(m).funcs.get("hashValue") else {
+		panic("check: a hashof module without hashValue")
+	}
+	c.inst.hashes[t.id] = fn
+	return Ok(fn)
+}
+
+// keyCopyCall checks keyCopy(k) (in Map and Set): the copy of a key that the map keeps.
+private func (c Checker) keyCopyCall(e ast.Call) Result<types.Type, Fail> {
+	if e.args.len() != 1 {
+		return Err(fail(e.pos, "keyCopy expects 1 argument"))
+	}
+	t := c.value(e.args[0])?
+	fn := c.keyCopyFunc(t)?
+	e.callee = Some(fn)
+	if f := c.fn {
+		f.calls.append(fn)
+	}
+	return Ok(t)
+}
+
+// keyLit writes the struct literal that copies the fields of t (all of them simple) from path.
+private func keyLit(t types.Type, path string) string {
+	var fs []string
+	for _, f := range t.info().fields {
+		v := path + "." + f.name
+		if f.typ.kind == types.STRUCT {
+			v = keyLit(f.typ, v)
+		}
+		fs.append(f.name + ": " + v)
+	}
+	return "{" + strings.join(fs, ", ") + "}"
+}
+
+// keyCopyFunc gives the function copyKey(x T) T for key type t: the value itself for a number, bool, char or string
+// (a string never changes), a new struct with the same fields for a struct of those, otherwise a clone.
+private func (c Checker) keyCopyFunc(t types.Type) Result<ast.FuncDecl, Fail> {
+	if fn := c.inst.copies.get(t.id) {
+		return Ok(fn)
+	}
+	body := "\treturn x.clone()\n"
+	if !t.isHeap() || t.kind == types.STRING {
+		body = "\treturn x\n"
+	} else if simpleFields(t) {
+		body = "\treturn T0" + keyLit(t, "x") + "\n"
+	}
+	m := c.instantiate("keycopy", "func copyKey(x T0) T0 {\n" + body + "}\n", map<string, types.Type>{"T0": t}, false,
+		noBetween)?
+	fn := c.scopeOf(m).funcs.get("copyKey") else {
+		panic("check: a keycopy module without copyKey")
+	}
+	c.inst.copies[t.id] = fn
+	return Ok(fn)
+}

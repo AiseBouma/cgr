@@ -161,11 +161,11 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		}
 		e.builtin = "sameObject"
 		return Ok(c.u.tBool)
-	case "hashOf":
-		return Err(unsupported(e.pos, "hashOf"))
-	case "keyCopy":
+	case "hashOf": // the hash of a value that can be a map key (see hash.cgr)
+		return c.hashOfCall(e)
+	case "keyCopy": // (only in Map and Set: the copy of a key that the map keeps, see hash.cgr)
 		if c.mod.std {
-			return Err(unsupported(e.pos, "keyCopy"))
+			return c.keyCopyCall(e)
 		}
 	case "eqEnter", "eqLeave": // (only in the generated == functions, see equal.go: a pair of objects being compared)
 		if c.mod.std {
@@ -287,11 +287,11 @@ private func (c Checker) callFunc(e ast.Call, fn ast.FuncDecl, name string) Resu
 private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.Type, Fail> {
 	markData(sel.x) // "abc".len(): the receiver is data
 	xt := c.value(sel.x)?
-	if (sel.name == "bindAll" || sel.name == "bindAllAs") && xt.kind == types.STRUCT && xt.text() == "webview.Window" {
-		return Err(unsupported(e.pos, "bindAll"))
+	if (sel.name == "bindAll" || sel.name == "bindAllAs") && isNamed(xt, "webview.Window") { // w.bindAll(x): see webview.cgr
+		return c.bindAllCall(e, sel)
 	}
-	if SQLITE_MAGIC.has(sel.name) && sqlModule(xt) != "" {
-		return Err(unsupported(e.pos, "sqlite"))
+	if SQLITE_MAGIC.has(sel.name) && sqlModule(xt) != "" { // db.exec(sql, values...): see sqlite.cgr
+		return c.sqliteCall(e, sel, sqlModule(xt))
 	}
 	if (sel.name == "copy" || sel.name == "clone") && c.builtinCopy(xt, sel.name) {
 		return c.copyCall(e, sel, xt)

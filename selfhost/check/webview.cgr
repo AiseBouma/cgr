@@ -1,0 +1,286 @@
+// w.bindAll(x): the methods of a struct, callable from JavaScript (module webview; a port of internal/check/webview.go).
+//
+// cgr has no reflection, so the checker writes the glue, as for the JSON conversion (json.cgr): per struct type a
+// module from a template with a function bindAll(w, o) that binds every public method as "Type.method" with w.bind.
+// The bound function checks the number of arguments, reads each one with json.fromValue<T> (an error names the
+// parameter), calls the method, and gives its result with json.toValue: a Result<T, string> becomes the value of Ok or
+// the error (a rejected Promise), a method without a result gives null. The types of the parameters and results must
+// be types that JSON can carry. The main module keeps a description of the bound structs for cgrc bindings.
+
+import "ast"
+import "diag"
+import "types"
+
+// The reserved words of JavaScript and the global objects of a page that a binding must not replace.
+const JS_RESERVED = set<string>{"break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
+	"do", "else", "enum", "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof",
+	"new", "null", "return", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with",
+	"yield", "let", "static", "await", "arguments", "eval", "implements", "interface", "package", "private", "protected",
+	"public", "undefined", "NaN", "Infinity", "Object", "Array", "String", "Number", "Boolean", "Symbol", "BigInt",
+	"Function", "Promise", "JSON", "Math", "Date", "Error", "RegExp", "Map", "Set", "WeakMap", "WeakSet", "Proxy",
+	"Reflect", "Intl", "console", "window", "document", "self", "top", "parent", "frames", "location", "navigator",
+	"history", "screen", "localStorage", "sessionStorage", "fetch", "alert", "confirm", "prompt", "setTimeout",
+	"setInterval", "Window", "Document", "Node", "Element", "Event", "HTMLElement", "URL", "Blob", "File", "Image",
+	"Audio", "WebSocket", "Worker", "chrome", "webkit"}
+
+// bindAllCall checks w.bindAll(x) and w.bindAllAs(name, x) (w a webview.Window) and makes them a call of bindAll(w, x)
+// of the template.
+private func (c Checker) bindAllCall(e ast.Call, sel ast.Selector) Result<types.Type, Fail> {
+	what := "bindAll expects 1 argument (a struct whose methods the page may call)"
+	want := 1
+	if sel.name == "bindAllAs" {
+		what = "bindAllAs expects 2 arguments (the name in JavaScript and a struct whose methods the page may call)"
+		want = 2
+	}
+	if e.args.len() != want {
+		return Err(fail(e.pos, what + ", got " + strings.itoa(e.args.len())))
+	}
+	name := ""
+	if want == 2 {
+		arg := e.args[0]
+		markData(arg)
+		c.assignable(c.u.tString, c.valueTo(arg, c.u.tString)?, arg)?
+		var lit Option<ast.StringLit>
+		switch arg {
+		case StringLit(l):
+			lit = Some(l)
+		case Ident(id):
+			switch id.lit {
+			case StringLit(l):
+				lit = Some(l)
+			default:
+			}
+		default:
+		}
+		l := lit else {
+			return Err(fail(arg.pos(), "bindAllAs: the name must be a string constant (cgrc bindings writes it into bindings.js)"))
+		}
+		name = string(l.value)
+		if !jsIdent(name) {
+			return Err(fail(arg.pos(), "bindAllAs: " + goQuote(name) + " is not a name in JavaScript (letters, digits, _ and $)"))
+		}
+	}
+	x := e.args[want - 1]
+	t := c.value(x)?
+	if t.kind == types.UNTYPED_INT {
+		t = c.u.tInt
+	}
+	if t.kind != types.STRUCT || t.isMapOrSet() || t.isEnum() || isNamed(t, "json.Value") || isNamed(t, "time.Time") {
+		return Err(fail(x.pos(), sel.name + " needs a struct whose methods the page may call, not " + t.text()))
+	}
+	m := c.binder(e.pos, t, name)?
+	fn := c.scopeOf(m).funcs.get("bindAll") else {
+		panic("check: a bindall module without bindAll")
+	}
+	e.args = []ast.Expr{sel.x, x}
+	e.callee = Some(fn)
+	c.cur().calls.append(fn)
+	return Ok(fn.ret)
+}
+
+// jsIdent: a name in JavaScript that a struct can be bound as (not one of the objects of the browser itself).
+private func jsIdent(s string) bool {
+	if s == "" || (s[0] >= '0' && s[0] <= '9') || JS_RESERVED.has(s) {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '$') {
+			return false
+		}
+	}
+	return true
+}
+
+// goQuote writes s between double quotes with \ before " and \ (as Go's %q does for the names and messages here).
+private func goQuote(s string) string {
+	return cgrString(s)
+}
+
+// binder returns the module with bindAll for struct type t under name (the name of the struct if ""; made the first
+// time).
+private func (c Checker) binder(pos diag.Pos, t types.Type, name0 string) Result<ast.Module, Fail> {
+	key := strings.itoa(t.id) + ":" + name0
+	if m := c.inst.binders.get(key) {
+		return Ok(m)
+	}
+	name := name0
+	si := t.info()
+	if si.generic != 0 {
+		return Err(fail(pos, "bindAll: " + t.text() +
+			" is an instance of a generic struct; bind a struct of its own (it may have a field of that type)"))
+	}
+	if name == "" {
+		name = t.text()
+		if i := strings.lastIndex(name, "."); i >= 0 {
+			name = name[i + 1..]
+		}
+		if !jsIdent(name) {
+			return Err(fail(pos, "bindAll: " + t.text() + " would replace " + name +
+				" of the page itself; give it another name with w.bindAllAs(\"name\", x)"))
+		}
+	}
+	var methods []ast.FuncDecl
+	for _, fn := range c.methods.get(si.id).or(map<string, ast.FuncDecl>{}).values() {
+		if !fn.priv && fn.typeParams.len() == 0 {
+			methods.append(fn)
+		}
+	}
+	methods.sort(func(a, b ast.FuncDecl) bool {
+		if a.pos.file != b.pos.file {
+			return a.pos.file < b.pos.file
+		}
+		if a.pos.line != b.pos.line {
+			return a.pos.line < b.pos.line
+		}
+		return a.pos.col < b.pos.col
+	})
+	if methods.len() == 0 {
+		return Err(fail(pos, "bindAll: " + t.text() + " has no public methods for the page to call"))
+	}
+
+	// the types of the template: T0 is the struct, then every type of a parameter or result
+	aliases := map<string, types.Type>{"T0": t}
+	alias := map<int, string>{t.id: "T0"}
+	aliasOf := func(x types.Type) string {
+		if a := alias.get(x.id) {
+			return a
+		}
+		a := "T" + strings.itoa(aliases.len())
+		aliases[a] = x
+		alias[x.id] = a
+		return a
+	}
+	api := ast.BoundAPI{name: name}
+	var jsStructs []types.Type
+	w := Writer{}
+	w.raw("func bindAll(w webview.Window, o T0) Result<bool, string> {\n")
+	for _, fn := range methods {
+		js := name + "." + fn.name
+		bm := ast.BoundMethod{name: fn.name, pos: fn.pos}
+		n := fn.params.len() - 1
+		w.raw("\tw.bind(" + goQuote(js) + ", func(args json.Value) Result<json.Value, string> {\n")
+		w.raw("\t\tif args.len() != " + strings.itoa(n) + " {\n")
+		w.raw("\t\t\treturn Err(" + goQuote(js + " expects " + strings.itoa(n) + " argument(s), got ") +
+			" + strings.itoa(args.len()))\n\t\t}\n")
+		var call []string
+		for i := 0; i < n; i++ {
+			p := fn.params[i + 1]
+			d := c.jsonTypes(pos, "bindAll: parameter " + p.name + " of " + display(fn), p.t)?
+			for _, x := range d.list {
+				jsStructs.append(x)
+			}
+			k := strings.itoa(i)
+			w.raw("\t\ta" + k + " := json.fromValue<" + aliasOf(p.t) + ">(args.at(" + k + ")) else err {\n")
+			// (the path in the error starts with $ for the argument itself: $.tags[0] becomes note.tags[0])
+			w.raw("\t\t\treturn Err(" + goQuote(js + ": argument " + p.name) + " + strings.trimPrefix(err, \"$\"))\n\t\t}\n")
+			call.append("a" + k)
+			pn := p.name // (a parameter called like a reserved word of JavaScript gets an _)
+			if JS_RESERVED.has(pn) {
+				pn += "_"
+			}
+			bm.params.append(ast.JSField{name: pn, typ: c.jsType(p.t)})
+		}
+		invoke := "o." + fn.name + "(" + strings.join(call, ", ") + ")"
+		ret := fn.ret
+		if ret.kind == types.VOID {
+			w.raw("\t\t" + invoke + "\n\t\treturn Ok(json.null())\n")
+			bm.result = "null"
+		} else if ret.kind == types.RESULT {
+			if !ret.errType().is(c.u.tString) {
+				return Err(fail(pos, "bindAll: " + display(fn) + " gives " + ret.text() +
+					"; the error of a bound method must be a string (it becomes the message of the rejected Promise)"))
+			}
+			d := c.jsonTypes(pos, "bindAll: the result of " + display(fn), ret.elem())?
+			for _, x := range d.list {
+				jsStructs.append(x)
+			}
+			aliasOf(ret.elem())
+			w.raw("\t\tswitch " + invoke +
+				" {\n\t\tcase Ok(v):\n\t\t\treturn Ok(json.toValue(v))\n\t\tcase Err(e):\n\t\t\treturn Err(e)\n\t\t}\n")
+			bm.result = c.jsType(ret.elem())
+		} else {
+			d := c.jsonTypes(pos, "bindAll: the result of " + display(fn), ret)?
+			for _, x := range d.list {
+				jsStructs.append(x)
+			}
+			aliasOf(ret)
+			w.raw("\t\treturn Ok(json.toValue(" + invoke + "))\n")
+			bm.result = c.jsType(ret)
+		}
+		w.raw("\t})?\n")
+		api.methods.append(bm)
+	}
+	w.raw("\treturn Ok(true)\n}\n")
+	m := c.instantiate("bindall", w.text(), aliases, false, noBetween)?
+	c.inst.binders[key] = m
+
+	main := c.inst.mainMod
+	main.bound.append(api)
+	seen := set<string>{}
+	for _, j := range main.jsTypes {
+		seen.add(j.name)
+	}
+	for _, st := range jsStructs {
+		if st.kind != types.STRUCT || st.isMapOrSet() || isNamed(st, "json.Value") || isNamed(st, "time.Time") ||
+			seen.has(c.jsType(st)) {
+			continue
+		}
+		seen.add(c.jsType(st))
+		jt := ast.JSType{name: c.jsType(st)}
+		if st.isEnum() { // as the JSON conversion writes it: "Leaf" or {Node: {...}}
+			var alts []string
+			for _, v := range st.info().variants {
+				if v.params.len() == 0 {
+					alts.append(goQuote(v.name))
+					continue
+				}
+				var fs []string
+				for k, p := range v.params {
+					fs.append(p + ": " + c.jsType(v.types[k]))
+				}
+				alts.append("{" + v.name + ": {" + strings.join(fs, ", ") + "}}")
+			}
+			jt.union = strings.join(alts, "|")
+			main.jsTypes.append(jt)
+			continue
+		}
+		for _, f := range st.info().fields {
+			jt.fields.append(ast.JSField{name: f.name, typ: c.jsType(f.typ)})
+		}
+		main.jsTypes.append(jt)
+	}
+	return Ok(m)
+}
+
+// jsType is the type of a value of t in JavaScript, as the JSON conversion gives it (the notation of JSDoc).
+private func (c Checker) jsType(t types.Type) string {
+	if isNamed(t, "json.Value") {
+		return "any"
+	} else if isNamed(t, "time.Time") || t.is(c.u.tBytes) {
+		return "string"
+	} else if t.isMap() {
+		return "Object<string, " + c.jsType(t.info().mapVal.or(t)) + ">"
+	} else if t.isSet() {
+		return "Array<" + c.jsType(t.info().setElem.or(t)) + ">"
+	} else if t.kind == types.ARRAY {
+		return "Array<" + c.jsType(t.elem()) + ">"
+	} else if t.kind == types.OPTION {
+		return "(" + c.jsType(t.elem()) + "|null)"
+	} else if t.kind == types.STRUCT {
+		s := t.text()
+		if i := strings.lastIndex(s, "."); i >= 0 && !strings.contains(s[i..], ">") {
+			s = s[i + 1..]
+		}
+		s = strings.replace(s, ", ", "_")
+		s = strings.replace(s, "<", "_")
+		s = strings.replace(s, ">", "")
+		return strings.replace(s, ".", "_")
+	} else if t.kind == types.INT || t.kind == types.BYTE || t.kind == types.UINT || t.kind == types.FLOAT {
+		return "number" // (above 2^53 JavaScript rounds: use a string for ids that large)
+	} else if t.kind == types.BOOL {
+		return "boolean"
+	} else if t.kind == types.CHAR || t.kind == types.STRING {
+		return "string"
+	}
+	return "any"
+}

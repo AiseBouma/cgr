@@ -22,8 +22,9 @@ files. So far:
    sorting, the methods of Result and of interfaces, type switches and assertions, operators through methods (`+`
    and `<` on `bigint.Int`), methods as values, == on every type, `embed`) and the functions the compiler writes
    for a type (printing with `println` and `%v`, `json.encode` and `json.decode`, ==), and `fmt.sprintf`, `printf`
-   and `sscanf` with their formats checked. Not yet: `sqlite`, `bindAll` and `hashOf`, and the checking of the
-   instances of generics.
+   and `sscanf` with their formats checked, `db.exec` and the other methods of `sqlite` and `sql` with values for
+   their `?`, `w.bindAll`, `hashOf` and `keyCopy`. Not yet: the checking of the instances of generics (the bodies
+   of generic functions and of the methods of `map<K, V>` and the other templates for each type they are used with).
    `bodydump` prints the trace of checking: per function and constant, the kind and type of every expression in the
    order the checker checks them, and the errors where they are found; a function with a construct that is not ported
    yet says so, and is left out of the comparison.
@@ -39,7 +40,7 @@ files. So far:
 | `astdump.cgr` | (a test tool; `godump/main.go` is its Go twin) | 495 / 165       |
 | `types.cgr`   | `internal/types`                              | 806 / 709        |
 | `load.cgr`    | `internal/load/load.go` (without packages and tests) and the tables of `internal/std` | 783 / 632 |
-| `check/`      | `internal/check`: the declaring phases, and the bodies of functions in part (about 8,500 of its 11,000 lines) | 9671 / about 8,500 |
+| `check/`      | `internal/check`: the declaring phases, and the bodies of functions in part (about 9,200 of its 11,000 lines) | 10268 / about 9,200 |
 | `decldump.cgr`| (a test tool; `check.DeclDump` and `godecl/main.go` are its Go twin) | 184 / 237 |
 | `bodydump.cgr`, `cmptrace.py` | (test tools; `check.BodyDump` and `gobody/main.go` are the Go twin) | 41 + 92 / 110 |
 
@@ -63,7 +64,7 @@ cgrc -o cgrfmt cgrfmt.cgr
 - **The tree**: `godump` prints every field of every node that the Go parser fills in, by reflection, so a field the
   port forgets or fills in differently shows up as a difference.
 - **Tokens**: the tokens of `lexer.cgr` (kind, position, offsets, text) are those of the Go lexer on every file.
-- **Declarations**: `compare-decl.sh` takes every `.cgr` file of the repository as the main file of a program (362,
+- **Declarations**: `compare-decl.sh` takes every `.cgr` file of the repository as the main file of a program (363,
   with the whole standard library each time; a test file without `main` gives an error, which is compared too): all
   the same. Also the programs of `errors.txt`, 38 small programs written to reach the errors of the declaring
   phases and the loader (map keys, constraints, unions that contain themselves, cycles of imports, folder modules, C
@@ -71,10 +72,10 @@ cgrc -o cgrfmt cgrfmt.cgr
   the Go checker and prints its result in the same form.
 - **Bodies**: `compare-body.sh` compares the traces of the two checkers per function and constant (the Go checker
   writes its trace when `check.BodyDump` turns it on; otherwise it costs one test of a nil pointer per expression). On
-  the 362 files of the repository (each with the whole standard library) 228,100 functions and constants are compared,
-  all the same; 12 are skipped because they use a construct that is not ported yet (`sqlite`, `bindAll`). The same on
-  the programs of `errors.txt`, the 118 error programs written earlier and the test programs of the port (182,700
-  compared), errors included.
+  the 363 files of the repository (each with the whole standard library) 228,200 functions and constants are compared,
+  all the same, none skipped. The same on the programs of `errors.txt`, the 118 error programs written earlier and
+  the test programs of the port (187,700 compared), errors included. (What `w.bindAll` records for `cgrc bindings`
+  is not in the trace.)
 - **Derived functions**: printing, JSON and == are cgr code that the checker writes per type (one module per type,
   with a function per type it contains), so the port writes the same text as cgrc, character for character, and the
   comparison covers the generated modules too.
@@ -175,6 +176,7 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 
 ## Next
 
-The rest of the checker (`sqlite`, `bindAll`, `hashOf`, the checking of the instances of generics and of the methods
-of generic structs that are used, about 2,500 lines) and the code generator (`internal/codegen`, about 4,500 lines;
-the runtime stays in C). Next: `sqlite`, `bindAll` and `hashOf`, the last constructs that functions are skipped for.
+The rest of the checker (the checking of the instances of generics and of the methods of generic structs that are
+used, the information for the editor (`info.go`), borrowing (`borrow.go`), translations; about 1,800 lines) and the
+code generator (`internal/codegen`, about 4,500 lines; the runtime stays in C). Next: the instances of generics, so
+that the whole program is checked, then the code generator.

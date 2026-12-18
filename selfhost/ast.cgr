@@ -1321,6 +1321,38 @@ type Module struct {
 	// Only in the main program: the contents of the files of embed.file, embed.text and embed.dir (number k for
 	// embed.sysBlob(k)).
 	embeds [][]byte
+	// Only in the main program: the structs the program makes callable from JavaScript with w.bindAll(x) (module
+	// webview), for cgrc bindings, which writes bindings.js; jsTypes: the structs those methods use, as JavaScript
+	// object types.
+	bound   []BoundAPI
+	jsTypes []JSType
+}
+
+// A BoundAPI is a struct bound with w.bindAll: in the page window.name.method(...) for every public method.
+type BoundAPI struct {
+	name    string
+	methods []BoundMethod
+}
+
+// A BoundMethod is one method of a bound struct, with the JavaScript types of its parameters and of what its Promise
+// resolves to (in the notation of JSDoc).
+type BoundMethod struct {
+	pos    diag.Pos // the declaration (its comment goes into bindings.js)
+	name   string
+	params []JSField
+	result string
+}
+
+// A JSField is a parameter or a field with its JavaScript type.
+type JSField struct {
+	name, typ string
+}
+
+// A JSType is a struct of cgr as a JavaScript object type.
+type JSType struct {
+	name   string
+	fields []JSField
+	union  string // an enum: the type as a union ("Leaf"|{Node: {left: Tree_int, value: number}})
 }
 
 // A Translation is a line of a translation table: the translation of source into lang.
