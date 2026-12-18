@@ -1,0 +1,62 @@
+// The requests about a whole document (see document.go): formatting (cgrc fmt) and the code lenses above the tests of
+// a _test.cgr file ("run test", which the editor runs as cgrc test -run '^name$' file).
+
+import "format"
+import "lexer"
+import "parser"
+
+func (s Server) document(method string, params json.Value) Result<json.Value, string> {
+	p := uriToPath(params.get("textDocument").get("uri").stringOr(""))?
+	d := s.docs.get(p) else {
+		return Ok(json.null())
+	}
+	text := d.text
+	switch method {
+	case "textDocument/formatting":
+		out := format.source([]byte(text)) else {
+			return Ok(json.array()) // a file with syntax errors stays as it is (the errors are shown already)
+		}
+		if string(out) == text {
+			return Ok(json.array())
+		}
+		lines := strings.count(text, "\n") + 1
+		r := Range{end: Position{line: lines}}
+		return Ok(json.array().add(json.object().set("range", r.json()).set("newText", json.str(string(out)))))
+	case "textDocument/codeLens":
+		if !strings.hasSuffix(p, "_test.cgr") {
+			return Ok(json.array())
+		}
+		return Ok(testLenses(p, []byte(text)))
+	}
+	return Ok(json.null())
+}
+
+// testLenses: a "run test" lens above every test function, and "run all tests" above the first one.
+private func testLenses(p string, text []byte) json.Value {
+	out := json.array()
+	toks := lexer.lex(text) else {
+		return out
+	}
+	f, _ := parser.parse(toks)
+	first := true
+	for _, fn := range f.funcs {
+		n := fn.name
+		b := []byte(n)
+		if fn.method || b.len() <= 4 || !strings.hasPrefix(n, "test") || b[4] < byte('A') || b[4] > byte('Z') {
+			continue
+		}
+		r := span(text, fn.pos.line, fn.pos.col).json()
+		if first {
+			out.add(lens(r, "▶ run all tests in " + path.base(p), p, ""))
+			first = false
+		}
+		out.add(lens(r, "▶ run test", p, n))
+	}
+	return out
+}
+
+private func lens(r json.Value, title, p, name string) json.Value {
+	cmd := json.object().set("title", json.str(title)).set("command", json.str("cgr.runTest")).set("arguments",
+		json.array().add(json.str(p)).add(json.str(name)))
+	return json.object().set("range", r).set("command", cmd)
+}

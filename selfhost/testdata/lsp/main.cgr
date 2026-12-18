@@ -1,0 +1,8 @@
+import "shapes"
+import "util"
+
+func main() {
+	c := shapes.Circle{r: 2.0}
+	println(shapes.area(c))
+	println(util.twice(3))
+}

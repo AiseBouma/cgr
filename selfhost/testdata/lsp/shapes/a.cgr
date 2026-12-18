@@ -1,0 +1,9 @@
+// Circle is round.
+type Circle struct {
+	r float // the radius
+}
+
+// area is the area of c.
+func area(c Circle) float {
+	return 3.14 * c.r * c.r
+}

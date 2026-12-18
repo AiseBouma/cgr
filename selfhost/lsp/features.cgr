@@ -1,0 +1,472 @@
+// The requests about names (see features.go): hover, definition, references, highlights, rename, completion and the
+// outline of a file.
+
+import "ast"
+import "check"
+import "diag"
+import "lexer"
+import "parser"
+
+// feature answers the requests about names: hover, definition, references, highlights, rename, completion, symbols.
+func (s Server) feature(method string, params json.Value) Result<json.Value, string> {
+	p := uriToPath(params.get("textDocument").get("uri").stringOr(""))?
+	pos := Position{line: params.get("position").get("line").intOr(0), character: params.get("position").get(
+		"character").intOr(0)}
+	var text string
+	if d := s.docs.get(p) {
+		text = d.text
+	} else {
+		text = os.readFile(p) else {
+			return Err(p + " is not open")
+		}
+	}
+	switch method {
+	case "textDocument/documentSymbol":
+		return Ok(symbols([]byte(text)))
+	case "textDocument/completion":
+		return Ok(s.completion(p, text, pos))
+	}
+	info := s.infoFor(p, text)
+	found := findRef(info, p, text, pos)
+	switch method {
+	case "textDocument/hover":
+		ref := found else {
+			return Ok(json.null())
+		}
+		return Ok(json.object().set("contents", json.object().set("kind", json.str("markdown")).set("value",
+			json.str(s.hoverText(ref)))).set("range", refRange(s.overlay(), ref).json()))
+	case "textDocument/definition":
+		ref := found else {
+			return Ok(json.null())
+		}
+		if ref.def.line == 0 {
+			return Ok(json.null())
+		}
+		file := s.realFile(ref.def.file)
+		if file == "" {
+			return Ok(json.null())
+		}
+		return Ok(location(file, span(readFile(file, s.overlay()), ref.def.line, ref.def.col)))
+	case "textDocument/references", "textDocument/documentHighlight":
+		ref := found else {
+			return Ok(json.array())
+		}
+		if ref.def.line == 0 {
+			return Ok(json.array())
+		}
+		refs := sameSymbol(info, ref)
+		out := json.array()
+		if method == "textDocument/documentHighlight" {
+			for _, r := range refs {
+				if r.pos.file == p {
+					kind := 2 // read
+					if r.isDef {
+						kind = 3 // write: the declaration
+					}
+					out.add(json.object().set("range", refRange(s.overlay(), r).json()).set("kind", json.integer(kind)))
+				}
+			}
+			return Ok(out)
+		}
+		withDecl := params.get("context").get("includeDeclaration").boolOr(false)
+		for _, r := range refs {
+			if r.isDef && !withDecl {
+				continue
+			}
+			if file := s.realFile(r.pos.file); file != "" {
+				out.add(location(file, refRange(s.overlay(), r)))
+			}
+		}
+		return Ok(out)
+	case "textDocument/prepareRename":
+		if why := renamable(found); why != "" {
+			return Err(why)
+		}
+		ref := found.or(Ref{})
+		return Ok(json.object().set("range", refRange(s.overlay(), ref).json()).set("placeholder", json.str(ref.name)))
+	case "textDocument/rename":
+		if why := renamable(found); why != "" {
+			return Err(why)
+		}
+		ref := found.or(Ref{})
+		newName := params.get("newName").stringOr("")
+		if !validName(newName) {
+			return Err(check.goQuoteText(newName) +
+				" is not a valid name (a letter or _, then letters, digits and _; not a keyword)")
+		}
+		changes := json.object()
+		for _, r := range sameSymbol(info, ref) {
+			uri := pathToURI(r.pos.file)
+			if !changes.has(uri) {
+				changes.set(uri, json.array())
+			}
+			changes.get(uri).add(json.object().set("range", refRange(s.overlay(), r).json()).set("newText",
+				json.str(newName)))
+		}
+		return Ok(json.object().set("changes", changes))
+	}
+	return Ok(json.null())
+}
+
+private func location(file string, r Range) json.Value {
+	return json.object().set("uri", json.str(pathToURI(file))).set("range", r.json())
+}
+
+// infoFor returns the names of the program of path, for exactly this text (analysed again if it changed since).
+private func (s Server) infoFor(p, text string) Info {
+	if a := s.cache.get(p) {
+		if a.text == text {
+			return a.info
+		}
+	}
+	o := s.overlay()
+	o[p] = []byte(text)
+	info := Info{}
+	analyze(p, o, info, s.stdDir)
+	if d := s.docs.get(p) {
+		if d.text == text {
+			s.cache[p] = Analysis{text: text, info: info}
+		}
+	}
+	return info
+}
+
+// findRef: the name at pos in the file at path.
+private func findRef(info Info, p, text string, pos Position) Option<Ref> {
+	col := byteCol([]byte(text), pos)
+	var best Option<Ref>
+	for _, r := range info.refs {
+		if r.pos.file != p || r.pos.line != pos.line + 1 || col < r.pos.col || col > r.pos.col + r.name.size() {
+			continue
+		}
+		if b := best {
+			if b.def.line == 0 && r.def.line != 0 {
+				best = Some(r)
+			}
+		} else {
+			best = Some(r)
+		}
+	}
+	return best
+}
+
+// byteCol: the column (from 1, in bytes) of an LSP position.
+func byteCol(text []byte, pos Position) int {
+	lines := splitLines(text)
+	if pos.line >= lines.len() {
+		return 1
+	}
+	l := lines[pos.line]
+	units := 0
+	i := 0
+	for i < l.len() && units < pos.character {
+		size := runeSize(l, i)
+		if size == 4 {
+			units += 2
+		} else {
+			units++
+		}
+		i += size
+	}
+	return i + 1
+}
+
+// sameSymbol: every place (uses and declaration) of the thing ref refers to, each place once.
+private func sameSymbol(info Info, ref Ref) []Ref {
+	var seen set<string>
+	var out []Ref
+	for _, r := range info.refs {
+		if r.def.is(ref.def) && r.name == ref.name && seen.add(r.pos.file + ":" + strings.itoa(r.pos.line) + ":" +
+			strings.itoa(r.pos.col)) {
+			out.append(r)
+		}
+	}
+	out.sort(func(a, b Ref) bool {
+		if a.pos.file != b.pos.file {
+			return a.pos.file < b.pos.file
+		}
+		if a.pos.line != b.pos.line {
+			return a.pos.line < b.pos.line
+		}
+		return a.pos.col < b.pos.col
+	})
+	return out
+}
+
+private func refRange(overlay map<string, []byte>, r Ref) Range {
+	lines := splitLines(readFile(r.pos.file, overlay))
+	if r.pos.line < 1 || r.pos.line > lines.len() {
+		return Range{}
+	}
+	l := lines[r.pos.line - 1]
+	a := r.pos.col - 1
+	b := a + r.name.size()
+	if a > l.len() {
+		a = l.len()
+	}
+	if b > l.len() {
+		b = l.len()
+	}
+	return Range{start: Position{line: r.pos.line - 1, character: utf16Len(l[..a])}, end: Position{line: r.pos.line - 1,
+		character: utf16Len(l[..b])}}
+}
+
+// renamable: why the name of ref cannot be renamed ("" if it can).
+private func renamable(found Option<Ref>) string {
+	ref := found else {
+		return "there is no name here that can be renamed"
+	}
+	if ref.def.line == 0 {
+		return "'" + ref.name + "' is built in"
+	}
+	if strings.hasPrefix(ref.def.file, "std/") {
+		return "'" + ref.name + "' belongs to the standard library"
+	}
+	if ref.kind == "module" {
+		return "a module is renamed by renaming its file (or with import name \"path\")"
+	}
+	return ""
+}
+
+const KEYWORDS = set<string>{"func", "var", "type", "struct", "return", "switch", "case", "default", "true", "false", "if",
+	"else", "for", "break", "continue", "range", "run", "select", "worker", "defer", "import", "private", "const"}
+
+func validName(s string) bool {
+	if s == "" || KEYWORDS.has(s) {
+		return false
+	}
+	for i, c := range s {
+		if !(c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || i > 0 && c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// ---------- hover ----------
+
+private func (s Server) hoverText(ref Ref) string {
+	t := "```cgr\n" + ref.detail + "\n```"
+	if doc := s.docComment(ref.def); doc != "" {
+		t += "\n\n" + doc
+	}
+	if ref.kind == "module" && ref.def.line == 0 {
+		t += "\n\nA module of the standard library: usable without an import."
+	}
+	return t
+}
+
+// docComment: the comment lines right above a declaration (and a comment at the end of its line).
+private func (s Server) docComment(def Pos) string {
+	if def.line == 0 {
+		return ""
+	}
+	text := s.source(def.file) else {
+		return ""
+	}
+	lines := strings.split(string(text), "\n")
+	if def.line > lines.len() {
+		return ""
+	}
+	var doc []string
+	for i := def.line - 2; i >= 0; i-- {
+		l := strings.trim(lines[i])
+		if !strings.hasPrefix(l, "//") {
+			break
+		}
+		doc.append(strings.trim(strings.trimPrefix(l, "//")))
+	}
+	doc.reverse()
+	line := lines[def.line - 1]
+	if i := strings.index(line, "// "); i >= 0 && !strings.contains(strings.substr(line, 0, i), "\"") {
+		doc.append(strings.trim(strings.substr(line, i + 3, line.len())))
+	}
+	return doc.join("\n")
+}
+
+// source: the text of a file of the program (std/x.cgr: from the standard library).
+private func (s Server) source(file string) Option<[]byte> {
+	if strings.hasPrefix(file, "std/") {
+		return os.readBytes(path.join(s.stdDir, "lib/" + strings.trimPrefix(file, "std/"))).ok()
+	}
+	return Some(readFile(file, s.overlay()))
+}
+
+// realFile: the path of a file on disk; a module of the standard library is written (read-only) to a directory of
+// its own the first time, so the editor can open it. "" if there is no such file.
+private func (s Server) realFile(file string) string {
+	if !strings.hasPrefix(file, "std/") {
+		return file
+	}
+	b := s.source(file) else {
+		return ""
+	}
+	p := path.join(userCacheDir(), "cgr/std/" + strings.trimPrefix(file, "std/"))
+	if old := os.readBytes(p).ok() {
+		if string(old) == string(b) {
+			return p
+		}
+	}
+	os.mkdirAll(path.dir(p)) else {
+	}
+	os.writeBytes(p, b) else {
+		return ""
+	}
+	return p
+}
+
+// userCacheDir is the cache directory of the user, as Go's os.UserCacheDir gives it on Linux.
+private func userCacheDir() string {
+	if d := os.getenv("XDG_CACHE_HOME") {
+		if d != "" {
+			return d
+		}
+	}
+	if h := os.getenv("HOME") {
+		if h != "" {
+			return path.join(h, ".cache")
+		}
+	}
+	return os.tempDir()
+}
+
+// ---------- completion ----------
+
+// GENERATED_PREFIX starts the names of the code cgr GUI Designer generates (gui/gui.cgr): fields such as wgd_state and
+// functions such as wgd_strings, which a program does not use itself.
+const GENERATED_PREFIX = "wgd_"
+
+const COMPLETION_KINDS = map<string, int>{"method": 2, "function": 3, "builtin": 3, "field": 5, "variable": 6,
+	"interface": 8, "module": 9, "keyword": 14, "constant": 21, "type": 22}
+
+// completion: what can be written at pos. The word at the cursor is replaced by check.PLACEHOLDER, and the checker
+// reports what it could be there (after a dot: the fields and methods, or what a module offers).
+private func (s Server) completion(p, text string, pos Position) json.Value {
+	lines := splitLines([]byte(text))
+	if pos.line >= lines.len() {
+		return json.array()
+	}
+	line := lines[pos.line]
+	col := byteCol([]byte(text), pos) - 1
+	if col > line.len() {
+		col = line.len()
+	}
+	start, end := col, col
+	for start > 0 && isWordByte(line[start - 1]) {
+		start--
+	}
+	for end < line.len() && isWordByte(line[end]) {
+		end++
+	}
+	if start > 0 && strings.contains(string(line[..start]), "//") { // in a comment
+		return json.array()
+	}
+	for _, variant := range []string{check.PLACEHOLDER, check.PLACEHOLDER + "()"} {
+		if variant != check.PLACEHOLDER && end < line.len() && line[end] == byte('(') {
+			break
+		}
+		var parts []string
+		for i, l := range lines {
+			if i == pos.line {
+				parts.append(string(line[..start]) + variant + string(line[end..]))
+			} else {
+				parts.append(string(l))
+			}
+		}
+		o := s.overlay()
+		o[p] = []byte(parts.join("\n"))
+		info := Info{}
+		analyze(p, o, info, s.stdDir)
+		if info.completed {
+			items := json.array()
+			typed := strings.lower(string(line[start..col]))
+			for _, m := range info.completion {
+				// Names starting with wgd_ belong to code generated by cgr GUI Designer, not to its user: they are not
+				// offered, unless the word being typed starts with wgd.
+				if strings.hasPrefix(strings.lower(m.name), GENERATED_PREFIX) && !strings.hasPrefix(typed, "wgd") {
+					continue
+				}
+				kind := COMPLETION_KINDS.get(m.kind).or(1)
+				items.add(json.object().set("label", json.str(m.name)).set("kind", json.integer(kind)).set("detail",
+					json.str(m.detail)))
+			}
+			return items
+		}
+	}
+	return json.array()
+}
+
+// ---------- document symbols (the outline) ----------
+
+func symbols(text []byte) json.Value {
+	out := json.array()
+	toks := lexer.lex(text) else {
+		return out
+	}
+	f, _ := parser.parse(toks)
+	for _, d := range f.consts {
+		out.add(sym(text, d.name, 14, d.pos, "", None))
+	}
+	for _, sd := range f.structs {
+		if sd.variants.len() > 0 { // an enum: its variants
+			vs := json.array()
+			for _, v := range sd.variants {
+				var ps []string
+				for _, p := range v.params {
+					ps.append(p.name + " " + typeName(p.typ))
+				}
+				detail := ""
+				if ps.len() > 0 {
+					detail = "(" + ps.join(", ") + ")"
+				}
+				vs.add(sym(text, v.name, 22, v.pos, detail, None))
+			}
+			out.add(sym(text, sd.name, 10, sd.namePos, "enum", Some(vs)))
+			continue
+		}
+		fields := json.array()
+		for _, fd := range sd.fields {
+			fields.add(sym(text, fd.name, 8, fd.pos, typeName(fd.typ), None))
+		}
+		name := sd.name
+		if sd.typeParams.len() > 0 {
+			name += check.typeParamsText(sd.typeParams, sd.constraints)
+		}
+		out.add(sym(text, name, 23, sd.namePos, "struct", Some(fields)))
+	}
+	for _, id := range f.ifaces {
+		ms := json.array()
+		for _, m := range id.methods {
+			ms.add(sym(text, m.name, 6, m.pos, "", None))
+		}
+		out.add(sym(text, id.name, 11, id.namePos, "interface", Some(ms)))
+	}
+	for _, fn := range f.funcs {
+		name, kind := fn.name, 12
+		if fn.method && fn.params.len() > 0 {
+			name, kind = typeName(fn.params[0].typ) + "." + fn.name, 6
+		}
+		out.add(sym(text, name, kind, fn.namePos, "", None))
+	}
+	return out
+}
+
+private func sym(text []byte, name string, kind int, pos diag.Pos, detail string, children Option<json.Value>) json.Value {
+	r := span(text, pos.line, pos.col).json()
+	m := json.object().set("name", json.str(name)).set("kind", json.integer(kind)).set("range", r).set("selectionRange",
+		r).set("detail", json.str(detail))
+	if c := children {
+		m.set("children", c)
+	}
+	return m
+}
+
+func typeName(tr ast.TypeRef) string {
+	if tr.module != "" {
+		return tr.module + "." + tr.name
+	}
+	if tr.name == "[]" && tr.args.len() == 1 {
+		return "[]" + typeName(tr.args[0])
+	}
+	return tr.name
+}

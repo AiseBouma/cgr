@@ -6,6 +6,7 @@
 //	cgrc test [-v] [-run regexp] [-timeout 10m] [-asan] [-cc compiler] [directory, dir/..., or file_test.cgr ...]
 //	cgrc get [-u] [-C dir] [package[@version] ...]
 //	cgrc version
+//	cgrc -lsp
 //
 // The C file is written next to the program (file.c, or the -o file with -S), compiled in one piece (with the build
 // cache of whole programs) or in parts (codegen.splitC: every part into an object file of the object cache, compiled at
@@ -15,8 +16,8 @@
 // folder upwards from the working directory or from the program that has internal/std.
 //
 // The packages of cgr.mod (pkgs.cgr) are fetched with git as cgrc does, into the same cache. -translations reports the
-// warnings about the translation tables, -strings writes a table with all translatable strings. Not ported: Windows
-// hints, the commands fmt, doc, bindings, app and the language server. With -run the program's output comes through line by line (standard output and
+// warnings about the translation tables, -strings writes a table with all translatable strings. -lsp runs the language
+// server (lsp/). Not ported: Windows hints, the commands fmt, doc, bindings and app. With -run the program's output comes through line by line (standard output and
 // error together) and it gets no input.
 
 import "check"
@@ -26,6 +27,7 @@ import "load"
 import "parser"
 import "ast"
 import "pkgs"
+import "lsp"
 
 // Build is what a build needs from the command line and the repository.
 type Build struct {
@@ -53,6 +55,15 @@ func main() {
 			os.exit(getMain(all[2..]))
 		case "test":
 			os.exit(testMain(all[2..]))
+		case "-lsp", "--lsp": // the language server (-stdio is accepted for editors that add it)
+			for _, a := range all[2..] {
+				if a != "-stdio" && a != "--stdio" {
+					println("usage: cgrc -lsp")
+					os.exit(2)
+				}
+			}
+			lsp.serve(pathJoin(findRoot(all[0]), "internal/std"))
+			return
 		}
 	}
 	f := flag.parse(all[1..], []flag.Flag{

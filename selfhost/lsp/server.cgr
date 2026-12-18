@@ -1,0 +1,392 @@
+// The language server of cgr (cgrc -lsp) written in cgr: a port of internal/lsp. An editor starts it and talks
+// JSON-RPC with it over stdin and stdout. It checks the program while you type (with the text of open files that have
+// not been saved yet) and reports the errors (textDocument/publishDiagnostics), and answers hover, go to definition,
+// references, highlights, rename, completion, the outline, formatting and the code lenses of tests.
+//
+// Reading stdin blocks the thread, so a worker reads the messages and passes them on over a link; the main loop takes
+// them one at a time, together with the timers that start the checks (a check waits a moment after a change, as typing
+// goes on). A check runs in the main loop, so requests wait for it (the Go server answers them meanwhile).
+
+import "check"
+
+// Server is one session with an editor.
+type Server struct {
+	stdDir    string
+	docs      map<string, Document>    // the open files, by path
+	gens      map<string, int>         // per file: the number of the timer that is to check it (see schedule)
+	ngen      int                      // the number of timers so far
+	ticks     chan Tick                // the timers that went off
+	published map<string, set<string>> // per analysed file: the files that got diagnostics from it
+	cache     map<string, Analysis>    // per open file: the names of the last analysis, and the text it was of
+	shutdown  bool
+}
+
+type Document struct {
+	path    string
+	text    string
+	version int
+}
+
+// A Tick is a timer that went off: check the file at path, unless a later change started another timer.
+type Tick struct {
+	path string
+	gen  int
+}
+
+// DELAY: the time between the last change and checking, in nanoseconds (typing goes on, so we wait a moment).
+const DELAY = 250000000
+
+// serve serves an editor on stdin and stdout until it says exit (or closes the connection). stdDir is internal/std of
+// the repository.
+func serve(stdDir string) {
+	s := Server{stdDir: stdDir, ticks: make(chan Tick, 64)}
+	msgs := make(link Option<string>, 64)
+	worker reader(msgs)
+	for {
+		select {
+		case m := <-msgs:
+			body := m else {
+				os.exit(0)
+				return
+			}
+			if s.handle(body) {
+				os.exit(0)
+			}
+		case t := <-s.ticks:
+			if s.gens.get(t.path).or(0) == t.gen {
+				s.gens.delete(t.path)
+				s.check(t.path)
+			}
+		}
+	}
+}
+
+// ---------- JSON-RPC ----------
+
+// reader reads the messages from stdin: headers ("Content-Length: n"), an empty line, n bytes of JSON. None at the end
+// (or after an error, which it reports).
+func reader(out link Option<string>) {
+	in := os.stdin()
+	for {
+		n := -1
+		for {
+			line := in.readLine() else {
+				out <- None
+				return
+			}
+			if line == "" {
+				break
+			}
+			if kv := strings.cut(line, ":") {
+				if strings.lower(strings.trim(kv[0])) == "content-length" {
+					v := strings.trim(kv[1])
+					n = strings.atoi(v) else {
+						logf("invalid Content-Length " + check.goQuoteText(v))
+						out <- None
+						return
+					}
+				}
+			}
+		}
+		if n < 0 {
+			logf("message without Content-Length")
+			out <- None
+			return
+		}
+		body := in.read(n) else err {
+			logf(err)
+			out <- None
+			return
+		}
+		if body.len() < n {
+			out <- None
+			return
+		}
+		out <- Some(string(body))
+	}
+}
+
+// logf writes a line to the log (stderr), as the Go server does.
+func logf(msg string) {
+	os.stderr().write("cgr-lsp: " + msg + "\n") else {
+	}
+}
+
+private func write(m json.Value) {
+	m.set("jsonrpc", json.str("2.0"))
+	b := m.encode()
+	out := os.stdout()
+	out.write("Content-Length: " + strings.itoa(b.size()) + "\r\n\r\n" + b) else {
+	}
+	out.flush() else {
+	}
+}
+
+private func reply(id json.Value, result json.Value) {
+	write(json.object().set("id", id).set("result", result))
+}
+
+private func replyError(id json.Value, code int, msg string) {
+	write(json.object().set("id", id).set("error", json.object().set("code", json.integer(code)).set("message",
+		json.str(msg))))
+}
+
+private func notify(method string, params json.Value) {
+	write(json.object().set("method", json.str(method)).set("params", params))
+}
+
+// ---------- methods ----------
+
+// handle handles one message; true means: stop (exit).
+func (s Server) handle(body string) bool {
+	m := json.parse(body) else err {
+		logf("invalid JSON: " + err)
+		os.exit(1)
+		return true
+	}
+	method := m.get("method").stringOr("")
+	hasID := m.has("id")
+	id := m.get("id")
+	params := m.get("params")
+	switch method {
+	case "initialize":
+		sync := json.object().set("openClose", json.boolean(true)).set("change", json.integer(1)).set("save",
+			json.object().set("includeText", json.boolean(false)))
+		caps := json.object().set("textDocumentSync", sync).set("hoverProvider", json.boolean(true))
+		caps.set("definitionProvider", json.boolean(true)).set("referencesProvider", json.boolean(true))
+		caps.set("documentHighlightProvider", json.boolean(true))
+		caps.set("renameProvider", json.object().set("prepareProvider", json.boolean(true)))
+		caps.set("completionProvider", json.object().set("triggerCharacters", json.array().add(json.str("."))))
+		caps.set("documentSymbolProvider", json.boolean(true)).set("documentFormattingProvider", json.boolean(true))
+		caps.set("codeLensProvider", json.object())
+		reply(id, json.object().set("capabilities", caps).set("serverInfo", json.object().set("name", json.str("cgr")).set(
+			"version", json.str("0.1"))))
+	case "initialized", "$/setTrace", "$/cancelRequest", "workspace/didChangeConfiguration",
+		"workspace/didChangeWatchedFiles":
+	case "shutdown":
+		s.shutdown = true
+		reply(id, json.null())
+	case "exit":
+		return true
+	case "textDocument/didOpen", "textDocument/didChange", "textDocument/didSave", "textDocument/didClose":
+		td := params.get("textDocument")
+		p := uriToPath(td.get("uri").stringOr("")) else err {
+			logf(method + ": " + err)
+			return false
+		}
+		switch method {
+		case "textDocument/didOpen":
+			s.docs[p] = Document{path: p, text: td.get("text").stringOr(""), version: td.get("version").intOr(0)}
+		case "textDocument/didChange":
+			changes := params.get("contentChanges")
+			if d := s.docs.get(p) {
+				if changes.len() > 0 {
+					d.text = changes.at(changes.len() - 1).get("text").stringOr("")
+					d.version = td.get("version").intOr(0)
+				}
+			}
+		case "textDocument/didClose":
+			s.docs.delete(p)
+		}
+		if method == "textDocument/didClose" {
+			s.clear(p)
+			return false
+		}
+		delay := DELAY
+		if method != "textDocument/didChange" {
+			delay = 0
+		}
+		s.schedule(p, delay)
+	case "textDocument/hover", "textDocument/definition", "textDocument/references", "textDocument/documentHighlight",
+		"textDocument/prepareRename", "textDocument/rename", "textDocument/completion", "textDocument/documentSymbol":
+		switch s.feature(method, params) {
+		case Ok(v):
+			reply(id, v)
+		case Err(e):
+			replyError(id, -32602, e)
+		}
+	case "textDocument/formatting", "textDocument/codeLens":
+		switch s.document(method, params) {
+		case Ok(v):
+			reply(id, v)
+		case Err(e):
+			replyError(id, -32602, e)
+		}
+	default:
+		if hasID { // a request we do not know (yet)
+			replyError(id, -32601, "method not supported: " + method)
+		}
+	}
+	return false
+}
+
+// schedule checks the file at path after delay (a new change in the meantime starts the delay again: the timer that
+// went off before is no longer the one of the file).
+private func (s Server) schedule(p string, delay int) {
+	s.ngen++
+	s.gens[p] = s.ngen
+	run timer(delay, Tick{path: p, gen: s.ngen}, s.ticks)
+}
+
+private func timer(delay int, t Tick, ticks chan Tick) {
+	time.sleep(delay)
+	ticks <- t
+}
+
+// overlay: the texts of the open files.
+private func (s Server) overlay() map<string, []byte> {
+	o := map<string, []byte>{}
+	for p, d := range s.docs {
+		o[p] = []byte(d.text)
+	}
+	return o
+}
+
+// check analyses the file at path (in its program, see analyze) and publishes the diagnostics of every file involved.
+private func (s Server) check(p string) {
+	d := s.docs.get(p) else {
+		return
+	}
+	if s.shutdown {
+		return
+	}
+	o := s.overlay()
+	info := Info{}
+	diags := analyze(p, o, info, s.stdDir)
+	s.cache[p] = Analysis{text: d.text, info: info}
+	old := s.published.get(p).or(set<string>{})
+	var now set<string>
+	for f, _ := range diags {
+		now.add(f)
+	}
+	s.published[p] = now
+	for f, ds := range diags {
+		publish(f, ds)
+	}
+	for _, f := range old.values() { // fixed meanwhile
+		if !diags.has(f) {
+			publish(f, []Diagnostic{})
+		}
+	}
+	if !diags.has(p) {
+		publish(p, []Diagnostic{})
+	}
+}
+
+// clear removes the diagnostics that came from the analysis of path (when the file is closed).
+private func (s Server) clear(p string) {
+	old := s.published.get(p).or(set<string>{})
+	s.published.delete(p)
+	s.gens.delete(p)
+	for _, f := range old.values() {
+		publish(f, []Diagnostic{})
+	}
+	publish(p, []Diagnostic{})
+}
+
+private func publish(p string, ds []Diagnostic) {
+	list := json.array()
+	for _, d := range ds {
+		list.add(json.object().set("range", d.rng.json()).set("severity", json.integer(d.severity)).set("source",
+			json.str("cgr")).set("message", json.str(d.message)))
+	}
+	notify("textDocument/publishDiagnostics", json.object().set("uri", json.str(pathToURI(p))).set("diagnostics", list))
+}
+
+// ---------- URIs ----------
+
+func uriToPath(uri string) Result<string, string> {
+	rest := ""
+	if parts := strings.cut(uri, ":") {
+		if strings.lower(parts[0]) != "file" {
+			return Err("only file: URIs are supported, not " + check.goQuoteText(uri))
+		}
+		rest = parts[1]
+	} else {
+		return Err("only file: URIs are supported, not " + check.goQuoteText(uri))
+	}
+	if strings.hasPrefix(rest, "//") { // the authority (empty for a local file)
+		rest = rest[2..]
+		i := strings.index(rest, "/")
+		if i < 0 {
+			rest = ""
+		} else {
+			rest = rest[i..]
+		}
+	}
+	if q := strings.cut(rest, "?") {
+		rest = q[0]
+	}
+	if q := strings.cut(rest, "#") {
+		rest = q[0]
+	}
+	p := unescape(rest)?
+	if p.len() >= 3 && p[0] == '/' && p[2] == ':' { // /c:/dir on Windows
+		p = p[1..]
+	}
+	return Ok(path.clean(p))
+}
+
+// unescape decodes %XX in the path of a URI.
+private func unescape(s string) Result<string, string> {
+	b := []byte(s)
+	var out []byte
+	for i := 0; i < b.len(); i++ {
+		if b[i] == byte('%') {
+			if i + 2 >= b.len() {
+				return Err("invalid URL escape " + check.goQuoteText(string(b[i..])))
+			}
+			h := hexVal(b[i + 1])
+			l := hexVal(b[i + 2])
+			if h < 0 || l < 0 {
+				return Err("invalid URL escape " + check.goQuoteText(string(b[i..i + 3])))
+			}
+			out.append(byte(h * 16 + l))
+			i += 2
+		} else {
+			out.append(b[i])
+		}
+	}
+	return Ok(string(out))
+}
+
+private func hexVal(c byte) int {
+	if c >= byte('0') && c <= byte('9') {
+		return int(c) - int(byte('0'))
+	}
+	if c >= byte('a') && c <= byte('f') {
+		return int(c) - int(byte('a')) + 10
+	}
+	if c >= byte('A') && c <= byte('F') {
+		return int(c) - int(byte('A')) + 10
+	}
+	return -1
+}
+
+// pathToURI is file:// and the path, escaped as Go's net/url does.
+func pathToURI(p string) string {
+	if !strings.hasPrefix(p, "/") {
+		p = "/" + p
+	}
+	hex := "0123456789ABCDEF"
+	var out []byte
+	for _, c := range []byte(p) {
+		if c >= byte('a') && c <= byte('z') || c >= byte('A') && c <= byte('Z') || c >= byte('0') && c <= byte('9') ||
+			strings.contains("-_.~$&+,/:;=@", string(char(c))) {
+			out.append(c)
+		} else {
+			out.append(byte('%'))
+			out.append([]byte(hex)[int(c) / 16])
+			out.append([]byte(hex)[int(c) % 16])
+		}
+	}
+	return "file://" + string(out)
+}
+
+// readFile is the text of a file: the open version, or the one on disk.
+func readFile(p string, overlay map<string, []byte>) []byte {
+	if b := overlay.get(p) {
+		return b
+	}
+	return os.readBytes(p).or([]byte{})
+}

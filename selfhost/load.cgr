@@ -66,6 +66,8 @@ private type Loader struct {
 	pkgLang map<string, pkgs.Lang>
 	// for cgrc test: module file (or folder) -> its test file, which becomes part of the module
 	extra map<string, string>
+	// files whose content is given (an editor with unsaved changes), by path
+	overlay map<string, []byte>
 }
 
 // load reads the program with main file mainPath; the standard library comes from stdDir (with lib/*.cgr and
@@ -74,6 +76,17 @@ private type Loader struct {
 func load(mainPath string, stdDir string, download bool) Program {
 	l := Loader{root: path.dir(mainPath), stdDir: stdDir, download: download}
 	l.run(mainPath) else {
+	}
+	l.prog.stdPaths = l.stdPaths
+	return l.prog
+}
+
+// source is load for a main file whose text is given (name is the file name for error messages, root the project
+// directory in which imports are looked up). The files in overlay (by path, as path.join(root, ...) gives it) are read
+// from there instead of from the disk: for an editor with files that have not been saved yet. Packages are not fetched.
+func source(name string, src []byte, root, stdDir string, overlay map<string, []byte>) Program {
+	l := Loader{root: root, stdDir: stdDir, overlay: overlay}
+	l.runSource(name, src) else {
 	}
 	l.prog.stdPaths = l.stdPaths
 	return l.prog
@@ -177,6 +190,22 @@ private func (l Loader) runTests(mainFile, module, testFile string, runner []byt
 }
 
 private func (l Loader) run(mainPath string) Result<bool, string> {
+	l.prepare()?
+	src := os.readBytes(mainPath) else err {
+		return Err(l.plain(err))
+	}
+	main := l.parse(mainPath, src, l.lang)?
+	return l.finish(main)
+}
+
+private func (l Loader) runSource(name string, src []byte) Result<bool, string> {
+	l.prepare()?
+	main := l.parse(name, src, l.lang)?
+	return l.finish(main)
+}
+
+// prepare reads the packages, the names of the standard library and the translations of the project.
+private func (l Loader) prepare() Result<bool, string> {
 	l.start()?
 	for _, p := range l.stdPaths {
 		if f := path.join(l.root, path.base(p) + ".cgr"); exists(f) {
@@ -184,12 +213,7 @@ private func (l Loader) run(mainPath string) Result<bool, string> {
 				" of the standard library; give it another name"))
 		}
 	}
-	l.readTranslations()?
-	src := os.readBytes(mainPath) else err {
-		return Err(l.plain(err))
-	}
-	main := l.parse(mainPath, src, l.lang)?
-	return l.finish(main)
+	return l.readTranslations()
 }
 
 // finish loads the standard library and the main program with its modules, and numbers the modules.
@@ -419,11 +443,11 @@ private func (l Loader) resolve(from ast.Module, imp ast.Import) Result<ast.Modu
 		base = l.rootOf[from.id]
 	}
 	projFile := path.join(base, p + ".cgr")
-	inProj := !from.std && exists(projFile)
+	inProj := !from.std && (l.overlay.has(projFile) || exists(projFile))
 	projDir := path.join(base, p)
 	var dirFiles []string
 	if !from.std {
-		dirFiles = folderFiles(projDir)
+		dirFiles = l.folderFiles(projDir)
 	}
 	inDir := dirFiles.len() > 0
 	if (inProj || inDir) && l.isStdName(name) && imp.alias == "" {
@@ -487,16 +511,17 @@ private func (l Loader) resolvePkg(imp ast.Import, p, name string) Result<ast.Mo
 	file := pkgs.moduleFile(pkg, rest)
 	key := "pkg:" + pkg.path + "@" + pkg.version + ":" + rest
 	dir := strings.trimSuffix(file, ".cgr")
-	if !exists(file) && folderFiles(dir).len() > 0 { // a folder module
+	open := l.overlay.has(file)
+	if !open && !exists(file) && l.folderFiles(dir).len() > 0 { // a folder module
 		if l.isStdName(name) && imp.alias == "" {
 			return Err(l.fail(imp.pos, "module \"" + p + "\" has the same name as module " + name +
 				" of the standard library; give it another name: import name \"" + p + "\""))
 		}
-		m := l.folderModule(imp, key, dir, folderFiles(dir), p)?
+		m := l.folderModule(imp, key, dir, l.folderFiles(dir), p)?
 		l.rootOf[m.id], l.pkgOf[m.id] = pkg.dir, pkg
 		return Ok(m)
 	}
-	if !exists(file) {
+	if !open && !exists(file) {
 		return Err(l.fail(imp.pos, "import \"" + p + "\": package " + pkg.path + " " + pkg.version + " has no " +
 			strings.trimPrefix(file, pkg.dir + "/")))
 	}
@@ -521,19 +546,24 @@ private func guessPkg(p string) string {
 	return parts.join("/")
 }
 
-// folderFiles gives the .cgr files of a folder module in dir (sorted, without test files); none when dir is not a
-// folder or has no .cgr files.
-private func folderFiles(dir string) []string {
-	var files []string
-	names := os.listDir(dir) else {
-		return files
-	}
-	for _, n := range names {
-		f := path.join(dir, n)
-		if strings.hasSuffix(n, ".cgr") && !strings.hasSuffix(n, "_test.cgr") && !strings.hasPrefix(n, ".") && !os.isDir(f) {
-			files.append(f)
+// folderFiles gives the .cgr files of a folder module in dir (sorted, without test files): from the disk and the
+// overlay. None when dir is not a folder or has no .cgr files.
+private func (l Loader) folderFiles(dir string) []string {
+	var seen set<string>
+	if names := os.listDir(dir).ok() {
+		for _, n := range names {
+			f := path.join(dir, n)
+			if strings.hasSuffix(n, ".cgr") && !strings.hasSuffix(n, "_test.cgr") && !strings.hasPrefix(n, ".") && !os.isDir(f) {
+				seen.add(f)
+			}
 		}
 	}
+	for _, f := range l.overlay.keys() {
+		if path.dir(f) == dir && strings.hasSuffix(f, ".cgr") && !strings.hasSuffix(f, "_test.cgr") {
+			seen.add(f)
+		}
+	}
+	files := seen.values()
 	files.sort(func(a, b string) bool { return a < b })
 	return files
 }
@@ -592,6 +622,8 @@ private func (l Loader) module(key, file, p string, isStd bool) Result<ast.Modul
 		if p == "text" {
 			src = []byte(fillTables(string(src), l.stdDir, l.trs))
 		}
+	} else if b := l.overlay.get(file) {
+		src = b
 	} else {
 		src = os.readBytes(file) else err {
 			return Err(l.fail(l.fileOnly(file), err))
@@ -614,6 +646,9 @@ private func (l Loader) module(key, file, p string, isStd bool) Result<ast.Modul
 }
 
 private func (l Loader) parseFile(file string) Result<ast.Module, string> {
+	if src := l.overlay.get(file) {
+		return l.parse(file, src, l.langOf(file)?)
+	}
 	src := os.readBytes(file) else err {
 		return Err(l.fail(l.fileOnly(file), err))
 	}

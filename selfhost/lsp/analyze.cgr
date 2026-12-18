@@ -1,0 +1,348 @@
+// Checking a file for the editor: in its program, with the open files as they are in the editor (see analyze.go).
+
+import "check"
+import "diag"
+import "load"
+
+// Position and Range are as in LSP: lines from 0, columns in UTF-16 code units from 0.
+type Position struct {
+	line      int
+	character int
+}
+
+type Range struct {
+	start Position
+	end   Position
+}
+
+func (p Position) json() json.Value {
+	return json.object().set("line", json.integer(p.line)).set("character", json.integer(p.character))
+}
+
+func (r Range) json() json.Value {
+	return json.object().set("start", r.start.json()).set("end", r.end.json())
+}
+
+// Diagnostic is an error (severity 1) at a range of a file.
+type Diagnostic struct {
+	rng      Range
+	severity int
+	message  string
+}
+
+// Pos is a place in a file of the program: the file by its path (std/x.cgr for the standard library), line and column
+// from 1 (the column in bytes); line 0: no place.
+type Pos struct {
+	file      string
+	line, col int
+}
+
+func (p Pos) is(q Pos) bool {
+	return p.file == q.file && p.line == q.line && p.col == q.col
+}
+
+// Ref and Info are check.Ref and check.Info with the files by their path (an analysis can check two programs, each with
+// its own numbers of files).
+type Ref struct {
+	pos    Pos
+	name   string
+	def    Pos
+	kind   string
+	detail string
+	isDef  bool
+}
+
+type Info struct {
+	refs       []Ref
+	completion []check.Member
+	completed  bool
+}
+
+// Analysis is what the last check of an open file found out about its names, and for which text.
+type Analysis struct {
+	text string
+	info Info
+}
+
+// projectRoot is the project directory of a file: the nearest directory upwards with a main.cgr (imports are paths
+// from there), otherwise the directory of the file itself.
+func projectRoot(p string, overlay map<string, []byte>) string {
+	dir := path.dir(p)
+	for {
+		m := path.join(dir, "main.cgr")
+		if overlay.has(m) || fileExists(m) {
+			return dir
+		}
+		up := path.dir(dir)
+		if up == dir {
+			return path.dir(p)
+		}
+		dir = up
+	}
+}
+
+func fileExists(p string) bool {
+	return os.exists(p) && !os.isDir(p)
+}
+
+// hasMain: does the text declare a function main (a line that starts with func main(, as ^func\s+main\s*\( in
+// multi-line mode)?
+func hasMain(text []byte) bool {
+	for i := 0; i < text.len(); i++ {
+		if i > 0 && text[i - 1] != byte('\n') {
+			continue
+		}
+		if !hasAt(text, i, "func") {
+			continue
+		}
+		j := i + 4
+		k := skipSpace(text, j)
+		if k == j || !hasAt(text, k, "main") {
+			continue
+		}
+		k = skipSpace(text, k + 4)
+		if k < text.len() && text[k] == byte('(') {
+			return true
+		}
+	}
+	return false
+}
+
+private func hasAt(text []byte, i int, s string) bool {
+	b := []byte(s)
+	if i + b.len() > text.len() {
+		return false
+	}
+	for k, c := range b {
+		if text[i + k] != c {
+			return false
+		}
+	}
+	return true
+}
+
+private func skipSpace(text []byte, i int) int {
+	for i < text.len() && (text[i] == byte(' ') || text[i] == byte('\t') || text[i] == byte('\n') || text[i] == byte('\r') ||
+		text[i] == byte(12)) {
+		i++
+	}
+	return i
+}
+
+// analyze checks the file at path and returns the diagnostics per file. A file with a function main is checked as a
+// program. Another file in a project with a main.cgr is checked as part of that program (so errors in its use show
+// too); if the program does not import it (yet), or there is no main.cgr, it is checked as a module on its own.
+// The names of the program (info) are collected too, for hover, definition, references, rename and completion.
+func analyze(p string, overlay map<string, []byte>, info Info, stdDir string) map<string, []Diagnostic> {
+	out := map<string, []Diagnostic>{}
+	text := readFile(p, overlay)
+	root := projectRoot(p, overlay)
+	if hasMain(text) {
+		runCheck(p, root, false, overlay, out, info, stdDir)
+		return out
+	}
+	entry := path.join(root, "main.cgr")
+	if entry != p && (fileExists(entry) || overlay.has(entry)) {
+		if loaded := runCheck(entry, root, false, overlay, out, info, stdDir) {
+			if loaded.has(p) {
+				return out
+			}
+		}
+	}
+	runCheck(p, root, true, overlay, out, info, stdDir)
+	return out
+}
+
+// runCheck checks the program (or with library a module on its own) with entry as its main file and adds the errors to
+// out. The result is the set of project files it read (None if the syntax was wrong).
+private func runCheck(entry, root string, library bool, overlay map<string, []byte>, out map<string, []Diagnostic>, info Info,
+	stdDir string) Option<set<string>> {
+	prog := load.source(entry, readFile(entry, overlay), root, stdDir, overlay)
+	var loaded Option<set<string>>
+	errs := prog.errs
+	tooMany := prog.tooMany
+	if errs.len() == 0 {
+		var files set<string>
+		for _, m := range prog.mods {
+			if !m.std {
+				files.add(m.file.name)
+				for _, f := range m.parts {
+					files.add(f)
+				}
+			}
+		}
+		loaded = Some(files)
+		ci := check.Info{}
+		r := check.checkInfo(prog.mods, prog.files, stdDir, library, ci)
+		for _, x := range ci.refs {
+			info.refs.append(Ref{pos: named(prog.files, x.pos), name: x.name, def: named(prog.files, x.def), kind: x.kind,
+				detail: x.detail, isDef: x.isDef})
+		}
+		if ci.completed && !info.completed {
+			info.completion, info.completed = ci.completion, true
+		}
+		errs, tooMany = r.errs, r.tooMany
+	}
+	for _, e := range errs {
+		add(out, overlay, entry, parseError(e, prog.files))
+	}
+	if tooMany && errs.len() > 0 {
+		last := parseError(errs[errs.len() - 1], prog.files)
+		last.msg = "too many errors: the compiler stopped after " + strings.itoa(check.MAX_ERRORS)
+		add(out, overlay, entry, last)
+	}
+	return loaded
+}
+
+private func named(files []string, p diag.Pos) Pos {
+	f := ""
+	if p.file > 0 {
+		f = files[p.file - 1]
+	}
+	return Pos{file: f, line: p.line, col: p.col}
+}
+
+// An Error is an error of the compiler taken apart again: file:line:col: msg (the file and the place may be missing).
+private type Error struct {
+	pos Pos
+	msg string
+}
+
+// parseError takes an error of the loader or the checker apart (they give it as text); files are the names of the
+// files of the program, so that a name with a colon is found too.
+private func parseError(e string, files []string) Error {
+	best := ""
+	for _, f := range files {
+		if f != "" && f.size() > best.size() && strings.hasPrefix(e, f + ":") {
+			best = f
+		}
+	}
+	rest := e
+	if best != "" {
+		rest = strings.trimPrefix(e, best + ":")
+	}
+	if a := strings.cut(rest, ":") {
+		if b := strings.cut(a[1], ": ") {
+			line := strings.atoi(a[0]).ok()
+			col := strings.atoi(b[0]).ok()
+			if l := line {
+				if c := col {
+					return Error{pos: Pos{file: best, line: l, col: c}, msg: b[1]}
+				}
+			}
+		}
+	}
+	if best != "" {
+		return Error{pos: Pos{file: best}, msg: strings.trim(rest)}
+	}
+	return Error{msg: e}
+}
+
+// add converts an error of the compiler into a diagnostic of its file. Errors in the standard library (which can only
+// be internal) are shown at the start of the file that was checked.
+private func add(out map<string, []Diagnostic>, overlay map<string, []byte>, entry string, e Error) {
+	file, line, col := e.pos.file, e.pos.line, e.pos.col
+	if file == "" || strings.hasPrefix(file, "std/") || !path.isAbs(file) {
+		if file != "" && !path.isAbs(file) && !strings.hasPrefix(file, "std/") {
+			if wd := os.workingDir().ok() {
+				file = path.join(wd, file)
+			}
+		} else {
+			file, line, col = entry, 1, 1
+		}
+	}
+	if line < 1 {
+		line = 1
+	}
+	if col < 1 {
+		col = 1
+	}
+	d := Diagnostic{rng: span(readFile(file, overlay), line, col), severity: 1, message: e.msg}
+	if ds := out.get(file) {
+		ds.append(d)
+	} else {
+		out[file] = []Diagnostic{d}
+	}
+}
+
+// splitLines splits text at \n (as bytes.Split).
+func splitLines(text []byte) [][]byte {
+	var lines [][]byte
+	start := 0
+	for i, c := range text {
+		if c == byte('\n') {
+			lines.append(text[start..i])
+			start = i + 1
+		}
+	}
+	lines.append(text[start..])
+	return lines
+}
+
+// span is the range of an error at line and col (from 1, col in bytes as the lexer counts): the word (a name or number)
+// that starts there, otherwise one character.
+func span(text []byte, line, col int) Range {
+	lines := splitLines(text)
+	if line > lines.len() {
+		return Range{start: Position{line: line - 1}, end: Position{line: line - 1}}
+	}
+	l := lines[line - 1]
+	if l.len() > 0 && l[l.len() - 1] == byte('\r') {
+		l = l[..l.len() - 1]
+	}
+	start := col - 1
+	if start > l.len() {
+		start = l.len()
+	}
+	end := start
+	for end < l.len() && isWordByte(l[end]) {
+		end++
+	}
+	if end == start && end < l.len() {
+		end += runeSize(l, end)
+	}
+	return Range{start: Position{line: line - 1, character: utf16Len(l[..start])}, end: Position{line: line - 1,
+		character: utf16Len(l[..end])}}
+}
+
+func isWordByte(c byte) bool {
+	return c == byte('_') || c >= byte('a') && c <= byte('z') || c >= byte('A') && c <= byte('Z') || c >= byte('0') && c <= byte('9')
+}
+
+// runeSize: the number of bytes of the UTF-8 character at b[i] (1 for an invalid one, as utf8.DecodeRune).
+func runeSize(b []byte, i int) int {
+	c := int(b[i])
+	n := 1
+	if c >= 0xc2 && c <= 0xdf {
+		n = 2
+	} else if c >= 0xe0 && c <= 0xef {
+		n = 3
+	} else if c >= 0xf0 && c <= 0xf4 {
+		n = 4
+	}
+	if i + n > b.len() {
+		return 1
+	}
+	for k := 1; k < n; k++ {
+		if int(b[i + k]) & 0xc0 != 0x80 {
+			return 1
+		}
+	}
+	return n
+}
+
+// utf16Len: the number of UTF-16 code units in b (LSP counts columns that way).
+func utf16Len(b []byte) int {
+	n := 0
+	i := 0
+	for i < b.len() {
+		size := runeSize(b, i)
+		if size == 4 {
+			n += 2
+		} else {
+			n++
+		}
+		i += size
+	}
+	return n
+}
