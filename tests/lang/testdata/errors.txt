@@ -114,6 +114,16 @@ func main() {}
 func f<T: Ordered>(x T) T { return x }
 type P struct {}
 func main() { println(f(P{})) }
+=== constraint checks the body of each generic
+--- main.cgr:2:11: operator % cannot be applied to float (in half<float>: T: Number allows float)
+func half<T: Number>(x T) T {
+	return x % 2
+}
+func a<T>(x T) T { return x }
+func b<T>(x T) T { return x }
+func c<T>(x T) T { return x }
+func d<T>(x T) T { return x }
+func main() { println(a(1), b(2), c(3), d(4)) }
 === const cycle
 --- main.cgr:1:7: constant 'A' refers to itself (through other constants)
 const A = B
