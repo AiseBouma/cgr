@@ -154,25 +154,51 @@ func isPackagePath(p string) bool {
 	return strings.contains(first, ".")
 }
 
-// cacheDir is the cache of cgr: CGR_CACHE, or cgr in the cache directory of the user (as Go's os.UserCacheDir on
-// Linux: $XDG_CACHE_HOME or ~/.cache).
+// cacheDir is the cache of cgr: CGR_CACHE, or cgr in the cache directory of the user (userCacheDir).
 func cacheDir() string {
 	if d := os.getenv("CGR_CACHE") {
 		if d != "" {
-			return d
+			return slash(d)
 		}
 	}
-	if d := os.getenv("XDG_CACHE_HOME") {
-		if d != "" {
-			return path.join(d, "cgr")
-		}
-	}
-	if h := os.getenv("HOME") {
-		if h != "" {
-			return path.join(h, ".cache/cgr")
-		}
+	if d := userCacheDir() {
+		return path.join(d, "cgr")
 	}
 	return path.join(os.tempDir(), "cgr-cache")
+}
+
+// userCacheDir is the cache directory of the user, as Go's os.UserCacheDir: %LocalAppData% on Windows,
+// ~/Library/Caches on macOS, otherwise $XDG_CACHE_HOME or ~/.cache.
+func userCacheDir() Option<string> {
+	switch os.platform() {
+	case "windows":
+		return nonEmpty("LocalAppData")
+	case "macos":
+		h := nonEmpty("HOME")?
+		return Some(path.join(h, "Library/Caches"))
+	}
+	if d := nonEmpty("XDG_CACHE_HOME") {
+		return Some(d)
+	}
+	h := nonEmpty("HOME")?
+	return Some(path.join(h, ".cache"))
+}
+
+// nonEmpty gives the environment variable name if it is set and not empty (a path: with / on Windows).
+private func nonEmpty(name string) Option<string> {
+	v := os.getenv(name)?
+	if v == "" {
+		return None
+	}
+	return Some(slash(v))
+}
+
+// slash writes a path with / on Windows, where one from outside (the command line, the environment) may have \.
+func slash(p string) string {
+	if os.platform() == "windows" {
+		return strings.replace(p, "\\", "/")
+	}
+	return p
 }
 
 // absPath makes a path absolute (from the working directory).

@@ -6,6 +6,7 @@ import "check"
 import "diag"
 import "lexer"
 import "parser"
+import "pkgs"
 
 // feature answers the requests about names: hover, definition, references, highlights, rename, completion, symbols.
 func (s Server) feature(method string, params json.Value) Result<json.Value, string> {
@@ -315,19 +316,9 @@ private func (s Server) realFile(file string) string {
 	return p
 }
 
-// userCacheDir is the cache directory of the user, as Go's os.UserCacheDir gives it on Linux.
+// userCacheDir is the cache directory of the user, as Go's os.UserCacheDir gives it, or the temporary directory.
 private func userCacheDir() string {
-	if d := os.getenv("XDG_CACHE_HOME") {
-		if d != "" {
-			return d
-		}
-	}
-	if h := os.getenv("HOME") {
-		if h != "" {
-			return path.join(h, ".cache")
-		}
-	}
-	return os.tempDir()
+	return pkgs.userCacheDir().or(os.tempDir())
 }
 
 // ---------- completion ----------

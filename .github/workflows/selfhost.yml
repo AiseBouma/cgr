@@ -1,0 +1,82 @@
+# selfhost: the cgrc written in cgr (selfhost/) on Windows. cgrc.exe of the test kit compiles selfhost/cgrc.cgr into
+# scgrc.exe; that must give the same C for cgrc.cgr as cgrc.exe (apart from #line), and then the whole test kit runs
+# with scgrc.exe in the place of cgrc.exe: every example, wintest, cgrc test, cgrc app (new, doctor, build with the
+# resources), the GUI Designer's tests, builds in parts, C libraries, cgrc fmt and doc. The port takes the standard
+# library, runtime.h, SQLite and the app templates from the repository (CGR_ROOT). Only on a change in selfhost/.
+name: selfhost
+
+on:
+  push:
+    paths:
+      - "selfhost/**"
+      - ".github/workflows/selfhost.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: selfhost-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: selfhost on windows (${{ matrix.sys }}, ${{ matrix.cc }})
+    runs-on: windows-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sys: ucrt64, cc: gcc }
+          - { sys: mingw64, cc: gcc }
+          - { sys: clang64, cc: clang }
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.sys }}
+          path-type: inherit
+          update: true
+          pacboy: >-
+            toolchain:p openssl:p zlib:p
+      - name: build the test kit and the port
+        run: |
+          KIT="$(cygpath -u "$RUNNER_TEMP")/kit"
+          sh windows/makekit.sh "$KIT"
+          "$KIT/cgrc.exe" version
+          ROOT="$(cygpath -m "$PWD")"
+          echo "CGR_ROOT=$ROOT" >> "$GITHUB_ENV"
+          echo "KIT=$KIT" >> "$GITHUB_ENV"
+          cd selfhost
+          time "$KIT/cgrc.exe" -o "$KIT/scgrc.exe" cgrc.cgr
+          CGR_ROOT="$ROOT" "$KIT/scgrc.exe" version
+      - name: the port compiles itself into the same C
+        working-directory: selfhost
+        run: |
+          "$KIT/cgrc.exe" -S -o go.c cgrc.cgr
+          time "$KIT/scgrc.exe" -S -o cgr.c cgrc.cgr
+          grep -v '^#line' go.c > go.nolines
+          grep -v '^#line' cgr.c > cgr.nolines
+          cmp go.nolines cgr.nolines || { diff go.nolines cgr.nolines | head -40; exit 1; }
+          echo "the same C ($(wc -l < go.c) lines)"
+      - name: the test kit with the port as cgrc.exe
+        run: |
+          PORT="$(cygpath -u "$RUNNER_TEMP")/portkit"
+          rm -rf "$PORT"
+          cp -r "$KIT" "$PORT"
+          mv "$PORT/scgrc.exe" "$PORT/cgrc.exe"
+          echo "PORT=$PORT" >> "$GITHUB_ENV"
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$PORT")\\run-tests.ps1"
+      - name: keep the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selfhost-results-${{ matrix.sys }}-${{ matrix.cc }}
+          path: ${{ runner.temp }}/portkit/results.txt
+          if-no-files-found: ignore

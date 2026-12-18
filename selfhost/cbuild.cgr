@@ -30,9 +30,9 @@ func die(msg string) {
 // program, that has internal/std/lib.
 func findRoot(prog string) string {
 	if r := os.getenv("CGR_ROOT") {
-		return r
+		return toSlash(r)
 	}
-	for _, start := range []string{os.workingDir().or("."), path.dir(absPath(prog))} {
+	for _, start := range []string{toSlash(os.workingDir().or(".")), path.dir(absPath(toSlash(prog)))} {
 		d := start
 		for {
 			if os.isDir(pathJoin(d, "internal/std/lib")) {
@@ -460,10 +460,16 @@ private func cstringPath(p string) string {
 
 // cores gives the number of processors (nproc), at least 1.
 func cores() int {
-	o := os.exec("nproc", []string{}).ok() else {
-		return 4
+	text := ""
+	if os.platform() == "windows" {
+		text = os.getenv("NUMBER_OF_PROCESSORS").or("4")
+	} else {
+		o := os.exec("nproc", []string{}).ok() else {
+			return 4
+		}
+		text = o.stdout
 	}
-	n := strings.atoi(strings.trim(o.stdout)).or(4)
+	n := strings.atoi(strings.trim(text)).or(4)
 	if n < 1 {
 		return 1
 	}

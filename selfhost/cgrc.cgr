@@ -39,6 +39,12 @@ import "app"
 func main() {
 	all := os.args()
 	if all.len() > 1 {
+		// The paths of the subcommands are written with / (as the std modules write them), also on Windows, where
+		// the command line may give them with \.
+		sub := []string{}
+		for _, a := range all[2..] {
+			sub.append(cbuild.toSlash(a))
+		}
 		switch all[1] {
 		case "version", "-version", "--version":
 			println("cgrc for cgr " + pkgs.VERSION + " (" + os.platform() + ", written in cgr)")
@@ -51,19 +57,19 @@ func main() {
 			}
 			return
 		case "get":
-			os.exit(getMain(all[2..]))
+			os.exit(getMain(sub))
 		case "test":
-			os.exit(testMain(all[2..]))
+			os.exit(testMain(sub))
 		case "fmt":
-			os.exit(tools.fmtMain(all[2..]))
+			os.exit(tools.fmtMain(sub))
 		case "app":
-			os.exit(app.appMain(all[2..], cbuild.findRoot(all[0])))
+			os.exit(app.appMain(sub, cbuild.findRoot(all[0])))
 		case "doc":
-			os.exit(tools.docMain(all[2..], pathJoin(cbuild.findRoot(all[0]), "internal/std")))
+			os.exit(tools.docMain(sub, pathJoin(cbuild.findRoot(all[0]), "internal/std")))
 		case "bindings":
-			os.exit(tools.bindingsMain(all[2..], pathJoin(cbuild.findRoot(all[0]), "internal/std")))
+			os.exit(tools.bindingsMain(sub, pathJoin(cbuild.findRoot(all[0]), "internal/std")))
 		case "-lsp", "--lsp": // the language server (-stdio is accepted for editors that add it)
-			for _, a := range all[2..] {
+			for _, a := range sub {
 				if a != "-stdio" && a != "--stdio" {
 					println("usage: cgrc -lsp")
 					os.exit(2)
@@ -96,7 +102,8 @@ func main() {
 		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-o output] [-cc compiler] [-translations] [-strings language] file.cgr [arguments with -run]")
 		os.exit(2)
 	}
-	path := args[0]
+	path := cbuild.toSlash(args[0]) // (the program's own arguments, with -run, are left as they are)
+	output := cbuild.toSlash(f.str("o"))
 	b := cbuild.Build{root: cbuild.findRoot(path), compiler: cbuild.cCompiler(f.str("cc")), cacheDir: cbuild.cacheDir(), stderr: os.stderr()}
 	std := pathJoin(b.root, "internal/std")
 	prog := load.load(path, std, true)
@@ -121,8 +128,8 @@ func main() {
 	}
 	base := strings.trimSuffix(path, ".cgr")
 	cpath := base + ".c"
-	if f.boolean("S") && f.str("o") != "" {
-		cpath = f.str("o")
+	if f.boolean("S") && output != "" {
+		cpath = output
 	}
 	cfile := cbuild.absPath(cpath)
 	raw := codegen.generate(r.checker.u, r.checker.program, prog.files, prog.stdPaths, runtimeC)
@@ -152,8 +159,8 @@ func main() {
 		return
 	}
 	exe := base
-	if f.str("o") != "" {
-		exe = f.str("o")
+	if output != "" {
+		exe = output
 	}
 	exe = cbuild.exeName(exe, b.compiler)
 	opt := []string{"-O2"}
