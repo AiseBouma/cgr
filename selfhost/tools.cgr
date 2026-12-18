@@ -1,0 +1,758 @@
+// tools: the commands cgrc doc and cgrc bindings (a port of cmd/cgrc/doc.go and bindings.go). The standard library
+// comes from the repository (stdDir: internal/std), as for the build.
+
+import "doc"
+import "load"
+import "check"
+import "ast"
+
+// ---------- cgrc doc ----------
+
+const DOC_USAGE = "usage: cgrc doc [-all] [-src] [-u] [-json] [-raw] [what]\n\n" +
+	"  cgrc doc                      the modules of the standard library\n" +
+	"  cgrc doc strings              a module: its comment and its declarations\n" +
+	"  cgrc doc strings.split        a function, type or constant of a module (also: cgrc doc strings split)\n" +
+	"  cgrc doc net.Conn.readLine    a method\n" +
+	"  cgrc doc split                look it up in every module\n" +
+	"  cgrc doc geometry/shape       a module of your own (geometry/shape.cgr, from the current directory)\n" +
+	"  cgrc doc main.cgr area        a declaration in a file\n" +
+	"  cgrc doc builtin              the built-in functions, types and methods\n"
+
+// DOC_FLAGS: the flags of cgrc doc as Go's flag package lists them.
+const DOC_FLAGS = "  -all\n    \tshow the documentation of every declaration of the module\n" +
+	"  -json\n    \twrite the documentation of the modules as JSON (without arguments: the whole standard library)\n" +
+	"  -raw\n    \twrite the source file of a module of the standard library as it is (for the debugger)\n" +
+	"  -src\n    \tshow the whole source of the declaration\n" +
+	"  -u\talso show private declarations\n"
+
+// flagError reports a wrong flag (its first line) with the usage; -h gives only the usage, and exit code 0, as Go's
+// flag package does.
+private func flagError(err, usage string, e os.File) int {
+	if strings.hasPrefix(err, "Usage") {
+		e.write(usage)
+		return 0
+	}
+	e.write(strings.split(err, "\n")[0] + "\n" + usage)
+	return 2
+}
+
+// Doc is what cgrc doc needs: the standard library and where the output goes.
+private type Doc struct {
+	stdDir string
+	out    []string // standard output
+	err    os.File
+}
+
+// docMain is cgrc doc [-all] [-src] [-u] [-json] [module][.name][.method], as go doc: the documentation from the
+// comments in the source, of the standard library and of your own modules.
+func docMain(args []string, stdDir string) int {
+	d := Doc{stdDir: stdDir, err: os.stderr()}
+	code := d.main(args)
+	o := os.stdout()
+	o.write(d.out.join(""))
+	o.flush()
+	d.err.flush()
+	return code
+}
+
+private func (d Doc) print(s string) {
+	d.out.append(s)
+}
+
+private func (d Doc) main(args []string) int {
+	fl := flag.parse(args, []flag.Flag{
+		flag.boolean("all", false, "show the documentation of every declaration of the module"),
+		flag.boolean("src", false, "show the whole source of the declaration"),
+		flag.boolean("u", false, "also show private declarations"),
+		flag.boolean("json", false, "write the documentation of the modules as JSON (without arguments: the whole standard library)"),
+		flag.boolean("raw", false, "write the source file of a module of the standard library as it is (for the debugger)"),
+	}) else err {
+		return flagError(err, DOC_USAGE + DOC_FLAGS, d.err)
+	}
+	rest := fl.args()
+	priv, src := fl.boolean("u"), fl.boolean("src")
+	if fl.boolean("json") {
+		return d.json(rest)
+	}
+	if fl.boolean("raw") {
+		if rest.len() != 1 {
+			d.err.write("usage: cgrc doc -raw <module> (a module of the standard library: strings, net, ...)\n")
+			return 2
+		}
+		b := load.stdSource(d.stdDir, strings.trimSuffix(strings.trimPrefix(rest[0], "std/"), ".cgr")) else {
+			d.err.write("cgrc doc: no module " + rest[0] + " in the standard library\n")
+			return 1
+		}
+		d.print(string(b))
+		return 0
+	}
+	if rest.len() == 0 {
+		d.print("The standard library (no import needed); cgrc doc <module> for more:\n\n")
+		for _, p := range load.stdModules(d.stdDir) {
+			if m := d.stdDoc(p) {
+				name := m.name
+				for name.len() < 9 {
+					name += " "
+				}
+				d.print("  " + name + " " + m.summary() + "\n")
+			}
+		}
+		d.print("\n  builtin   the built-in functions (println, make, ...), types and methods (a.len(), o.or(x), ...)\n")
+		return 0
+	}
+	if rest.len() > 2 {
+		d.err.write(DOC_USAGE + DOC_FLAGS)
+		return 2
+	}
+	query := rest.join(".")
+	if rest.len() == 2 && strings.hasSuffix(rest[0], ".cgr") {
+		query = rest[0] + "#" + rest[1]
+	}
+	if query == "builtin" {
+		d.print(BUILTIN_DOC)
+		return 0
+	}
+	found, name := d.findModule(query)
+	m := found else { // a name without a module: look in every module of the standard library and in the current directory
+		hits := 0
+		for _, mm := range d.allModules() {
+			es := mm.findAny(query, priv)
+			if strings.contains(query, ".") {
+				es = mm.find(query, priv)
+			}
+			for _, e := range es {
+				hits++
+				d.print("module " + mm.name + "\n\n" + e.text(Some(mm), priv, src))
+			}
+		}
+		if hits == 0 {
+			d.err.write("cgrc doc: no module and no declaration named " + ast.goQuote(query) + " (cgrc doc lists the modules)\n")
+			return 1
+		}
+		return 0
+	}
+	if name == "" {
+		if src {
+			d.print(string(d.moduleSource(m)))
+			return 0
+		}
+		d.print(m.text(fl.boolean("all"), priv))
+		return 0
+	}
+	es := m.find(name, priv)
+	if es.len() == 0 {
+		msg := "cgrc doc: module " + m.name + " has no " + ast.goQuote(name)
+		if sugg := similar(m.names(), name); sugg.len() > 0 {
+			msg += " (did you mean " + sugg.join(", ") + "?)"
+		}
+		d.err.write(msg + "\n")
+		return 1
+	}
+	d.print("module " + m.name + "\n\n")
+	for _, e := range es {
+		d.print(e.text(Some(m), priv, src))
+	}
+	return 0
+}
+
+// findModule splits what was asked for into a module and a name in it (or None: no module).
+private func (d Doc) findModule(q string) (Option<doc.Module>, string) {
+	if parts := strings.cut(q, "#") { // file.cgr name
+		return d.userDoc(parts[0]), parts[1]
+	}
+	// a file or a module path of your own: the longest prefix that is one
+	b := []byte(q)
+	for i := b.len(); i > 0; i-- {
+		if i < b.len() && b[i] != byte('.') {
+			continue
+		}
+		p := string(b[..i])
+		rest := strings.trimPrefix(string(b[i..]), ".")
+		if m := d.folderDoc(p) { // a folder module
+			return Some(m), rest
+		}
+		for _, f := range []string{p, p + ".cgr"} {
+			if os.exists(f) && !os.isDir(f) && strings.hasSuffix(f, ".cgr") {
+				if m := d.userDoc(f) {
+					return Some(m), rest
+				}
+			}
+		}
+	}
+	parts := strings.cut(q, ".").or([]string{q})
+	for _, p := range load.stdModules(d.stdDir) {
+		if p == parts[0] || path.base(p) == parts[0] {
+			if m := d.stdDoc(p) {
+				if parts.len() == 1 {
+					return Some(m), ""
+				}
+				return Some(m), parts[1]
+			}
+		}
+	}
+	return None, ""
+}
+
+// OPAQUE: types of the standard library whose fields are for the module itself (a handle, a buffer, ...).
+const OPAQUE = set<string>{"heap.Heap", "http.FuncHandler", "json.Value", "net.Conn", "net.Listener", "net.UDPConn",
+	"os.File", "random.Rng", "time.Time", "grid.Grid", "bigint.Int", "testing.T"}
+
+// stdDoc reads a module of the standard library, with the functions the compiler writes itself and without what is
+// only for the compiler.
+private func (d Doc) stdDoc(p string) Option<doc.Module> {
+	src := load.stdSource(d.stdDir, p).ok()?
+	m := doc.read(path.base(p), p, src, true).ok()?
+	var es []doc.Entry
+	for _, f := range check.compilerFuncs(m.name) {
+		name := strings.trimPrefix(f.0, "func ")
+		cs := []byte(name)
+		n := 0
+		for n < cs.len() && isWordByte(cs[n]) {
+			n++
+		}
+		name = string(cs[..n])
+		es.append(doc.Entry{kind: "func", name: name, sig: f.0, doc: f.1, src: f.0 + " // written by the compiler"})
+	}
+	for _, e := range m.entries {
+		if strings.hasPrefix(e.name, "sys") && e.kind == "func" {
+			continue
+		}
+		if m.name == "testing" { // start, finish and unknown are for the test runner; the compiler adds at
+			if e.kind == "func" && (e.name == "start" || e.name == "finish" || e.name == "unknown") {
+				continue
+			}
+			e.sig = replaceOnce(e.sig, ", at string)", ")")
+			if strings.hasSuffix(e.name, "f") && e.kind == "method" {
+				e.sig = replaceOnce(e.sig, "(msg string)", "(format string, args ...)")
+			}
+			e.doc = strings.trim(replaceOnce(e.doc, "(The compiler adds the place of the call as at.)", ""))
+		}
+		if strings.hasPrefix(e.doc, "Written in C") {
+			e.doc = ""
+		}
+		if e.kind == "type" && OPAQUE.has(m.name + "." + e.name) { // the fields are for the module itself
+			first := strings.cut(e.sig, "\n").or([]string{e.sig})[0]
+			e.sig = strings.trimSuffix(strings.trim(first), "{") + "{ ... }"
+		}
+		es.append(e)
+	}
+	m.entries = es
+	return Some(m)
+}
+
+private func isWordByte(c byte) bool {
+	return c >= byte('a') && c <= byte('z') || c >= byte('A') && c <= byte('Z') || c >= byte('0') && c <= byte('9') ||
+		c == byte('_')
+}
+
+// replaceOnce replaces the first old in s by new.
+private func replaceOnce(s, old, new string) string {
+	if parts := strings.cut(s, old) {
+		return parts[0] + new + parts[1]
+	}
+	return s
+}
+
+private func (d Doc) userDoc(file string) Option<doc.Module> {
+	src := os.readBytes(file).ok()?
+	switch doc.read(strings.trimSuffix(path.base(file), ".cgr"), file, src, false) {
+	case Ok(m):
+		return Some(m)
+	case Err(e):
+		d.err.write("cgrc doc: " + e + "\n")
+	}
+	return None
+}
+
+// folderDoc reads a folder module: the documentation of all its files together (the first module comment counts).
+private func (d Doc) folderDoc(dir string) Option<doc.Module> {
+	if strings.hasSuffix(dir, ".cgr") {
+		return None
+	}
+	var out Option<doc.Module>
+	for _, f := range os.glob(path.join(dir, "*.cgr")) {
+		if strings.hasSuffix(f, "_test.cgr") {
+			continue
+		}
+		m := d.userDoc(f) else {
+			continue
+		}
+		if o := out {
+			if o.doc == "" {
+				o.doc = m.doc
+			}
+			appendEntries(o.entries, m.entries)
+		} else {
+			o := doc.Module{name: path.base(dir), path: dir, doc: m.doc}
+			appendEntries(o.entries, m.entries)
+			out = Some(o)
+		}
+	}
+	return out
+}
+
+private func appendEntries(to, es []doc.Entry) {
+	for _, e := range es {
+		to.append(e)
+	}
+}
+
+private func (d Doc) moduleSource(m doc.Module) []byte {
+	if os.isDir(m.path) { // a folder module: its files after each other
+		var all []byte
+		for _, f := range os.glob(path.join(m.path, "*.cgr")) {
+			if !strings.hasSuffix(f, "_test.cgr") {
+				all.append(os.readBytes(f).or([]byte{}))
+				all.append(byte('\n'))
+			}
+		}
+		return all
+	}
+	if m.std {
+		return load.stdSource(d.stdDir, m.path).or([]byte{})
+	}
+	return os.readBytes(m.path).or([]byte{})
+}
+
+// allModules: the standard library and the .cgr files in the current directory.
+private func (d Doc) allModules() []doc.Module {
+	var out []doc.Module
+	for _, p := range load.stdModules(d.stdDir) {
+		if m := d.stdDoc(p) {
+			out.append(m)
+		}
+	}
+	for _, f := range os.glob("*.cgr") {
+		if m := d.userDoc(f) {
+			out.append(m)
+		}
+	}
+	return out
+}
+
+// similar: names that contain the one asked for, or that it contains (case ignored).
+private func similar(names []string, q string) []string {
+	var out []string
+	lq := strings.lower(q)
+	for _, n := range names {
+		ln := strings.lower(n)
+		short := ln
+		if i := strings.lastIndex(ln, "."); i >= 0 {
+			short = strings.substr(ln, i + 1, ln.len())
+		}
+		if strings.contains(ln, lq) || ln.size() > 2 && strings.contains(lq, ln) || editDistance(short, lq) <= 2 {
+			out.append(n)
+		}
+	}
+	out.sort()
+	if out.len() > 5 {
+		out.truncate(5)
+	}
+	return out
+}
+
+// editDistance: the Levenshtein distance of a and b (by byte, as in Go).
+private func editDistance(sa, sb string) int {
+	a, b := []byte(sa), []byte(sb)
+	prev := make([]int, b.len() + 1)
+	for j := 0; j < prev.len(); j++ {
+		prev[j] = j
+	}
+	for i := 1; i <= a.len(); i++ {
+		cur := make([]int, b.len() + 1)
+		cur[0] = i
+		for j := 1; j <= b.len(); j++ {
+			cost := 1
+			if a[i - 1] == b[j - 1] {
+				cost = 0
+			}
+			cur[j] = min3(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+		}
+		prev = cur
+	}
+	return prev[b.len()]
+}
+
+private func min3(a, b, c int) int {
+	m := a
+	if b < m {
+		m = b
+	}
+	if c < m {
+		m = c
+	}
+	return m
+}
+
+// json writes the documentation of the modules (default: the whole standard library) as JSON, as Go's
+// json.MarshalIndent: per module its comment and its public declarations. The manual builds its API reference from it.
+private func (d Doc) json(paths []string) int {
+	if paths.len() == 0 {
+		paths = load.stdModules(d.stdDir)
+	}
+	out := map<string, doc.Module>{}
+	for _, p := range paths {
+		found := d.stdDoc(p)
+		if found.isNone() {
+			found = d.userDoc(p)
+		}
+		m := found else {
+			d.err.write("cgrc doc: no module " + ast.goQuote(p) + "\n")
+			return 1
+		}
+		var es []doc.Entry
+		for _, e := range m.entries {
+			if !e.priv {
+				es.append(e)
+			}
+		}
+		m.entries = es
+		out.set(m.name, m)
+	}
+	if out.len() == 0 {
+		d.print("{}\n")
+		return 0
+	}
+	var b []string
+	b.append("{")
+	for i, k := range out.sortedKeys() {
+		m := out[k]
+		b.append("\n  " + jsonString(k) + ": {")
+		b.append("\n    \"name\": " + jsonString(m.name) + ",")
+		b.append("\n    \"path\": " + jsonString(m.path) + ",")
+		b.append("\n    \"std\": " + boolText(m.std) + ",")
+		b.append("\n    \"doc\": " + jsonString(m.doc) + ",")
+		if m.entries.len() == 0 {
+			b.append("\n    \"entries\": null")
+		} else {
+			b.append("\n    \"entries\": [")
+			for j, e := range m.entries {
+				b.append("\n      {")
+				b.append("\n        \"kind\": " + jsonString(e.kind) + ",")
+				b.append("\n        \"name\": " + jsonString(e.name) + ",")
+				if e.recv != "" {
+					b.append("\n        \"recv\": " + jsonString(e.recv) + ",")
+				}
+				b.append("\n        \"sig\": " + jsonString(e.sig) + ",")
+				b.append("\n        \"doc\": " + jsonString(e.doc) + ",")
+				if e.priv {
+					b.append("\n        \"private\": true,")
+				}
+				b.append("\n        \"line\": " + strings.itoa(e.line))
+				b.append("\n      }")
+				if j < m.entries.len() - 1 {
+					b.append(",")
+				}
+			}
+			b.append("\n    ]")
+		}
+		b.append("\n  }")
+		if i < out.len() - 1 {
+			b.append(",")
+		}
+	}
+	b.append("\n}\n")
+	d.print(b.join(""))
+	return 0
+}
+
+private func boolText(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
+
+const HEX = "0123456789abcdef"
+
+// jsonString quotes s as Go's encoding/json does: with \u003c, \u003e and \u0026 for <, > and &, \u2028 and \u2029,
+// and \ufffd for bytes that are not UTF-8.
+private func jsonString(s string) string {
+	var b []byte
+	b.append(byte('"'))
+	for _, c := range []char(s) {
+		switch c {
+		case '"':
+			b.append([]byte("\\\""))
+		case '\\':
+			b.append([]byte("\\\\"))
+		case '\n':
+			b.append([]byte("\\n"))
+		case '\r':
+			b.append([]byte("\\r"))
+		case '\t':
+			b.append([]byte("\\t"))
+		case '<', '>', '&', '\u{2028}', '\u{2029}':
+			b.append([]byte("\\u" + hex4(int(c))))
+		default:
+			if int(c) == 8 {
+				b.append([]byte("\\b"))
+			} else if int(c) == 12 {
+				b.append([]byte("\\f"))
+			} else if int(c) < 0x20 {
+				b.append([]byte("\\u" + hex4(int(c))))
+			} else {
+				b.append([]byte(string(c)))
+			}
+		}
+	}
+	b.append(byte('"'))
+	return string(b)
+}
+
+private func hex4(n int) string {
+	var out []char
+	for k := 12; k >= 0; k -= 4 {
+		out.append(HEX[(n >> k) & 15])
+	}
+	return string(out)
+}
+
+const BUILTIN_DOC = "Built in (no module): functions, types and the methods of built-in types.\n" +
+	"\n" +
+	"FUNCTIONS\n" +
+	"\n" +
+	"print(x, ...)            write the values (any type) to standard output\n" +
+	"println(x, ...)          the same, separated by spaces, with a newline\n" +
+	"panic(message string)    stop the coroutine (in main: the program) with this message\n" +
+	"make([]T, n)             an array of n elements with their default value; make(chan T, n), make(link T, n)\n" +
+	"yield()                  let the other coroutines that are ready go first\n" +
+	"Some(x), None            an Option<T>\n" +
+	"Ok(x), Err(e)            a Result<T, E>\n" +
+	"int(x), uint(x), byte(x), float(x), char(x)\n" +
+	"                         conversions between numbers (and char)\n" +
+	"string(x)                a string from a char, []byte or []char; []byte(s), []char(s) the other way round\n" +
+	"\n" +
+	"TYPES\n" +
+	"\n" +
+	"bool, int (64 bit), uint (64 bit, unsigned), byte (8 bit), float (64 bit), char (a Unicode character), string (UTF-8)\n" +
+	"[]T, map<K, V>, set<T>, Option<T>, Result<T, E>, chan T, link T, func(params) result\n" +
+	"(A, B, ...)   a tuple: (1, \"a\"), t.0, t.1; a, b := f() takes one apart; it cannot change; == compares the elements\n" +
+	"              (for errors use a Result, not a tuple)\n" +
+	"\n" +
+	"METHODS OF BUILT-IN TYPES\n" +
+	"\n" +
+	"string        s.len() (characters), s.size() (bytes), s[i] (a char), s[i..j]\n" +
+	"[]T           a.len(), a.size(), a.append(x, ...), a.pop() Option<T>, a.truncate(n), a.sort(less?, stable?),\n" +
+	"              a.shuffle(), a.contains(x), a.index(x), a.count(x), a.equals(b), a.reverse(), a.sum(), a.min(),\n" +
+	"              a.max(), a.unique(), a.toSet(); []string: a.join(sep)\n" +
+	"map<K, V>     m.get(k) Option<V>, m.has(k), m.set(k, v), m.delete(k), m.len(), m.keys(), m.values(), m.sortedKeys(), m.sort(less?), m.sortByValue(less?)\n" +
+	"set<T>        s.add(x) bool, s.addAll(xs), s.has(x), s.delete(x) bool, s.len(), s.values(), s.sorted(), s.sort(less?),\n" +
+	"              s.clear(), s.union(o), s.intersect(o), s.difference(o), s.isSubset(o), s.equals(o)\n" +
+	"Option<T>     o.isSome(), o.isNone(), o.or(default)\n" +
+	"chan T, link T  c.len(), c.close()\n" +
+	"char          c.digit(): '0'..'9' give 0..9, 'a'..'z' and 'A'..'Z' give 10..35, other characters -1\n"
+
+// ---------- cgrc bindings ----------
+
+const BINDINGS_USAGE = "usage: cgrc bindings [-o file] main.cgr\n\n" +
+	"Writes bindings.js: the cgr functions that the program makes callable from JavaScript with w.bindAll,\n" +
+	"described with JSDoc for the editor. Load it in the page with <script src=\"bindings.js\"></script>.\n" +
+	"With -ts: bindings.d.ts, TypeScript declarations of the same functions and of window.cgr.\n"
+
+const BINDINGS_FLAGS = "  -o string\n    \tthe file to write (default: bindings.js next to the program; - for standard output)\n" +
+	"  -ts\n    \twrite TypeScript declarations (bindings.d.ts) instead of bindings.js\n"
+
+// bindingsMain is cgrc bindings: bindings.js for the structs a program binds with w.bindAll (module webview). The
+// functions exist in the page anyway (the program puts them there); the file describes them with JSDoc, so an editor
+// knows their parameters and results, and defines them too, so the page also works when the file is loaded first.
+func bindingsMain(args []string, stdDir string) int {
+	e := os.stderr()
+	code := bindings(args, stdDir, e)
+	e.flush()
+	return code
+}
+
+private func bindings(args []string, stdDir string, e os.File) int {
+	fl := flag.parse(args, []flag.Flag{
+		flag.str("o", "", "the file to write (default: bindings.js next to the program; - for standard output)"),
+		flag.boolean("ts", false, "write TypeScript declarations (bindings.d.ts) instead of bindings.js"),
+	}) else err {
+		return flagError(err, BINDINGS_USAGE + BINDINGS_FLAGS, e)
+	}
+	if fl.args().len() != 1 {
+		e.write(BINDINGS_USAGE + BINDINGS_FLAGS)
+		return 2
+	}
+	p := fl.args()[0]
+	prog := load.load(p, stdDir, true)
+	if prog.errs.len() > 0 {
+		e.write(errorText(prog.errs, prog.tooMany) + "\n")
+		return 1
+	}
+	r := check.checkProgram(prog.mods, prog.files, stdDir)
+	if r.errs.len() > 0 {
+		e.write(errorText(r.errs, r.tooMany) + "\n")
+		return 1
+	}
+	main := prog.mods[prog.mods.len() - 1]
+	if main.bound.len() == 0 {
+		e.write("cgrc bindings: the program binds no struct with w.bindAll\n")
+		return 1
+	}
+	ts := fl.boolean("ts")
+	text := bindingsJS(path.base(p), main, prog.files)
+	if ts {
+		text = bindingsTS(path.base(p), main, prog.files)
+	}
+	if fl.str("o") == "-" {
+		o := os.stdout()
+		o.write(text)
+		o.flush()
+		return 0
+	}
+	target := fl.str("o")
+	if target == "" {
+		target = path.join(path.dir(p), "bindings.js")
+		if ts {
+			target = path.join(path.dir(p), "bindings.d.ts")
+		}
+	}
+	os.writeFile(target, text) else err {
+		e.write(err + "\n")
+		return 1
+	}
+	println("wrote " + target)
+	return 0
+}
+
+private func errorText(errs []string, tooMany bool) string {
+	msg := errs.join("\n")
+	if tooMany {
+		msg += "\ntoo many errors (stopped after 12)"
+	}
+	return msg
+}
+
+// bindingsJS writes the file: a @typedef per struct that is passed or returned, and per bound struct an object with
+// a documented function per method (which calls the cgr method through window.__cgr).
+private func bindingsJS(program string, main ast.Module, files []string) string {
+	var b []string
+	b.append("// Generated by cgrc bindings from " + program + ": the cgr methods that the program binds with w.bindAll.\n")
+	b.append("// Do not edit; generate it again after a change (cgrc bindings " + program + ").\n")
+	b.append("// Every function returns a Promise; an error of the method (Err) rejects it with an Error with that message.\n")
+	for _, t := range main.jsTypes {
+		if t.union != "" { // an enum
+			b.append("\n/** @typedef {" + t.union + "} " + t.name + " */\n")
+			continue
+		}
+		b.append("\n/**\n * @typedef {Object} " + t.name + "\n")
+		for _, f := range t.fields {
+			b.append(" * @property {" + f.typ + "} " + f.name + "\n")
+		}
+		b.append(" */\n")
+	}
+	docs := map<string, []string>{} // the lines of the source files (for the comments of the methods)
+	for _, api := range main.bound {
+		n := api.name
+		b.append("\n/** The cgr struct " + n + " (w.bindAll). */\nvar " + n + " = window." + n + " || (window." + n + " = {});\n")
+		for _, m := range api.methods {
+			b.append("\n/**\n")
+			for _, l := range commentLines(docs, files[m.pos.file - 1], m.pos.line) {
+				b.append(" * " + l + "\n")
+			}
+			var names []string
+			for _, p := range m.params {
+				b.append(" * @param {" + p.typ + "} " + p.name + "\n")
+				names.append(p.name)
+			}
+			b.append(" * @returns {Promise<" + m.result + ">}\n */\n")
+			list := names.join(", ")
+			b.append(n + "." + m.name + " = " + n + "." + m.name + " || function (" + list + ") {\n\treturn window.__cgr.call(" +
+				ast.goQuote(n + "." + m.name) + ", [" + list + "]);\n};\n")
+		}
+	}
+	return b.join("")
+}
+
+// commentLines gives the // comment directly above line (1-based) of file, without the slashes.
+private func commentLines(cache map<string, []string>, file string, line int) []string {
+	lines := cache.get(file) else {
+		ls := strings.split(string(os.readBytes(file).or([]byte{})), "\n")
+		cache.set(file, ls)
+		return commentLines(cache, file, line)
+	}
+	var out []string
+	for i := line - 2; i >= 0 && i < lines.len(); i-- {
+		l := strings.trim(lines[i])
+		if !strings.hasPrefix(l, "//") {
+			break
+		}
+		out.append(strings.trim(strings.trimPrefix(l, "//")))
+	}
+	out.reverse()
+	return out
+}
+
+private func tsType(t string) string {
+	return strings.replace(t, "Object<string, ", "Record<string, ")
+}
+
+// bindingsTS writes TypeScript declarations: an interface per struct, an object per bound struct, and window.cgr.
+private func bindingsTS(program string, main ast.Module, files []string) string {
+	var b []string
+	b.append("// Generated by cgrc bindings -ts from " + program + ": the cgr methods that the program binds with w.bindAll, and\n")
+	b.append("// window.cgr. Do not edit; generate it again after a change (cgrc bindings -ts " + program + ").\n")
+	for _, t := range main.jsTypes {
+		if t.union != "" { // an enum
+			b.append("\ntype " + t.name + " = " + strings.replace(tsType(t.union), "|", " | ") + ";\n")
+			continue
+		}
+		b.append("\ninterface " + t.name + " {\n")
+		for _, f := range t.fields {
+			b.append("\t" + f.name + ": " + tsType(f.typ) + ";\n")
+		}
+		b.append("}\n")
+	}
+	docs := map<string, []string>{}
+	for _, api := range main.bound {
+		b.append("\n/** The cgr struct " + api.name + " (w.bindAll). An error of a method (Err) rejects its Promise. */\ndeclare const " +
+			api.name + ": {\n")
+		for _, m := range api.methods {
+			if c := commentLines(docs, files[m.pos.file - 1], m.pos.line); c.len() > 0 {
+				b.append("\t/** " + c.join(" ") + " */\n")
+			}
+			var ps []string
+			for _, p := range m.params {
+				ps.append(p.name + ": " + tsType(p.typ))
+			}
+			b.append("\t" + m.name + "(" + ps.join(", ") + "): Promise<" + tsType(m.result) + ">;\n")
+		}
+		b.append("};\n")
+	}
+	b.append(TS_CGR)
+	return b.join("")
+}
+
+const TS_CGR = "\n" +
+	"/** The bridge to the cgr program: events and the window. */\n" +
+	"declare const cgr: {\n" +
+	"\t/** f is called for every event name that the program sends with w.emit(name, data). */\n" +
+	"\ton(name: string, f: (data: any) => void): void;\n" +
+	"\t/** off removes f (or all listeners of name). */\n" +
+	"\toff(name: string, f?: (data: any) => void): void;\n" +
+	"\t/** emit sends an event to the program (w.on(name, f)). */\n" +
+	"\temit(name: string, data?: any): void;\n" +
+	"\t/** once calls f for the next event name only. */\n" +
+	"\tonce(name: string, f: (data: any) => void): void;\n" +
+	"\t/** onMultiple calls f for the next times events name, and then no more. */\n" +
+	"\tonMultiple(name: string, f: (data: any) => void, times: number): void;\n" +
+	"\t/** The window of the page (an element with the attribute data-cgr-drag moves the window when dragged). */\n" +
+	"\twindow: {\n" +
+	"\t\tsetTitle(title: string): void;\n" +
+	"\t\tsetSize(width: number, height: number): void;\n" +
+	"\t\tsetPosition(x: number, y: number): void;\n" +
+	"\t\tcenter(): void;\n" +
+	"\t\tmaximize(): void;\n" +
+	"\t\tminimize(): void;\n" +
+	"\t\trestore(): void;\n" +
+	"\t\ttoggleMaximize(): void;\n" +
+	"\t\tsetFullscreen(on: boolean): void;\n" +
+	"\t\tsetAlwaysOnTop(on: boolean): void;\n" +
+	"\t\thide(): void;\n" +
+	"\t\tshow(): void;\n" +
+	"\t\t/** close closes the window as the user would (onClose in the program may refuse). */\n" +
+	"\t\tclose(): void;\n" +
+	"\t\tstartDrag(): void;\n" +
+	"\t};\n" +
+	"};\n"

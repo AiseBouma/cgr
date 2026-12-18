@@ -713,6 +713,39 @@ private type Table struct {
 	ids   []string
 }
 
+// stdSource reads a module of the standard library (its path below lib, without .cgr) as the loader does: the module
+// text with the tables of the standard library.
+func stdSource(stdDir, p string) Result<[]byte, string> {
+	src := os.readBytes(path.join(stdDir, "lib/" + p + ".cgr"))?
+	if p == "text" {
+		src = []byte(fillTables(string(src), stdDir, []ast.Translation{}))
+	}
+	return Ok(src)
+}
+
+// stdModules gives the modules of the standard library (their paths below lib, without .cgr), sorted.
+func stdModules(stdDir string) []string {
+	var out []string
+	walk(path.join(stdDir, "lib"), "", out)
+	out.sort()
+	return out
+}
+
+private func walk(dir, rel string, out []string) {
+	for _, n := range os.listDir(dir).or([]string{}) {
+		full := path.join(dir, n)
+		r := n
+		if rel != "" {
+			r = rel + "/" + n
+		}
+		if os.isDir(full) {
+			walk(full, r, out)
+		} else if strings.hasSuffix(n, ".cgr") {
+			out.append(strings.trimSuffix(r, ".cgr"))
+		}
+	}
+}
+
 // fillTables replaces the marker line "// TABLES" in the source of the module text by the generated tables (of the
 // standard library; the program has none here).
 private func fillTables(src string, stdDir string, prog []ast.Translation) string {

@@ -414,6 +414,44 @@ const JSON_DETAIL = map<string, string>{
 	"fromValue": "func fromValue<T>(v Value) Result<T, string>",
 }
 
+// JSON_DOCS and EMBED_DOCS: the documentation of the functions of json and embed that the compiler writes itself.
+const JSON_DOCS = map<string, string>{
+	"encode":    "encode gives compact JSON text for a value of any type that can be JSON.",
+	"pretty":    "pretty gives JSON text over several lines, indented with two spaces.",
+	"decode":    "decode reads JSON text as a value of type T. An error names the place: $.servers[2].port: expected a whole number, found a string.",
+	"toValue":   "toValue turns a value of any type that can be JSON into a json.Value.",
+	"fromValue": "fromValue reads a json.Value as a value of type T.",
+}
+
+const EMBED_DOCS = map<string, string>{
+	"file": "file gives the contents of the file at path (relative to the source file), read when the program is compiled.",
+	"text": "text gives the contents of a UTF-8 text file at path (relative to the source file), read when the program is compiled.",
+	"dir":  "dir gives every file below the directory at path (relative to the source file) by its name relative to that " +
+		"directory, with / (\"index.html\", \"css/app.css\"), except names that start with a dot; read when the program is compiled.",
+}
+
+// compilerFuncs gives the functions of a module of the standard library that the compiler writes itself (for cgrc
+// doc): their declaration and their documentation.
+func compilerFuncs(module string) [](string, string){
+	var out [](string, string)
+	switch module {
+	case "fmt":
+		for _, n := range []string{"printf", "sprintf", "sscanf", "scanf"} {
+			parts := strings.cut(FMT_DOCS[n], "\n\n").or([]string{FMT_DOCS[n], ""})
+			out.append((parts[0], parts[1]))
+		}
+	case "json":
+		for _, n := range []string{"encode", "pretty", "decode", "toValue", "fromValue"} {
+			out.append((JSON_DETAIL[n], JSON_DOCS[n]))
+		}
+	case "embed":
+		for _, n := range []string{"file", "text", "dir"} {
+			out.append((EMBED_DETAIL[n], EMBED_DOCS[n]))
+		}
+	}
+	return out
+}
+
 const SQLITE_DETAIL = map<string, string>{
 	"exec":     "func (db DB) exec(sql string, values ...) Result<int, string>",
 	"insert":   "func (db DB) insert(sql string, values ...) Result<int, string>",
