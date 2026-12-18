@@ -63,7 +63,7 @@ cgrc -o cgrfmt cgrfmt.cgr
 - **The tree**: `godump` prints every field of every node that the Go parser fills in, by reflection, so a field the
   port forgets or fills in differently shows up as a difference.
 - **Tokens**: the tokens of `lexer.cgr` (kind, position, offsets, text) are those of the Go lexer on every file.
-- **Declarations**: `compare-decl.sh` takes every `.cgr` file of the repository as the main file of a program (340,
+- **Declarations**: `compare-decl.sh` takes every `.cgr` file of the repository as the main file of a program (362,
   with the whole standard library each time; a test file without `main` gives an error, which is compared too): all
   the same. Also the programs of `errors.txt`, 38 small programs written to reach the errors of the declaring
   phases and the loader (map keys, constraints, unions that contain themselves, cycles of imports, folder modules, C
