@@ -3,8 +3,8 @@
 An experiment in writing `cgrc` in cgr itself, one part at a time. Every part is a port of the Go code that gives
 exactly the same result, checked against the Go version on the whole repository and on many thousands of broken
 files. A program can now be built from start to end with the cgr parts alone (`cgrc.cgr`, see 6), with its packages
-and tests (see 7), and that compiler compiles itself; it also serves an editor (see 8) and has `cgrc doc` and `cgrc bindings` (see 9).
-So far:
+and tests (see 7), and that compiler compiles itself; it also serves an editor (see 8) and has the other commands of
+`cgrc` (see 9 and 10). So far:
 
 1. **`cgrfmt`**: the formatter (`cgrc fmt`), with the lexer and the parser it needs: the same output byte for byte,
    the same error messages and the same exit status.
@@ -52,8 +52,9 @@ So far:
    `-g`, `-parts`, `-incremental`, `-o` and `-cc` as `cgrc` has them, and SQLite compiled once into the cache. Its
    caches are those of `cgrc`, with the same keys: a program or part that one of the two compiled, the other one takes
    from the cache. It reports the warnings about translations (with `-translations` also those about the tables) and
-   writes the table of a language with `-strings`, as `cgrc` does. Not ported: the hints for Windows, and the commands
-   `fmt` (that is `cgrfmt`) and `app`. With `-run` the program's output comes
+   writes the table of a language with `-strings`, as `cgrc` does. The build itself (the C compiler, the caches,
+   building in parts, SQLite) is the module `cbuild.cgr`, which `cgrc app` uses too. Not ported: the hints for
+   Windows. With `-run` the program's output comes
    through line by line and the program gets no input (the standard library cannot yet start a program with the
    input and output of its own).
 7. **Packages and tests**: `pkgs.cgr` is the package manager (`internal/pkgs`): `cgr.mod` and `cgr.sum`, versions and
@@ -79,7 +80,19 @@ So far:
    a name looked up in every module, files and folder modules of your own, `-all`, `-src`, `-u`, `-raw`, and `-json`
    written as Go's `json.MarshalIndent` writes it, with the functions the compiler writes itself from
    `check.compilerFuncs`) and `cgrc bindings` (`cmd/cgrc/bindings.go`: `bindings.js` with JSDoc, or `-ts`
-   `bindings.d.ts`, from what the checker records for `w.bindAll`).
+   `bindings.d.ts`, from what the checker records for `w.bindAll`). `cgrc fmt` (`-l`, `-w`, `-d`, standard input,
+   directories) is there too, with the formatter of `format.cgr`.
+10. **Apps**: `app.cgr` is `cgrc app` (`cmd/cgrc/app.go` and `frontend.go`): `new` (both templates, which it takes
+   from the repository, the icon drawn and written as PNG, `cgr.mod` and `bindings.js`), `dev` (a build in parts with
+   `-O0 -g` into a temporary folder, the app started with the variables of the runtime for the frontend, a scan of
+   the files every 300 ms: a change in a `.cgr` file builds and restarts it, one in the frontend makes the page
+   reload; with a frontend that has a dev server, that server is installed, started and asked for its address), `build`
+   (the frontend first, then the program with `-O2 -s`; for Linux a desktop entry and the icon, for Windows with a
+   MinGW-w64 compiler the resources: the icon made into an `.ico` with four sizes, the version information and the
+   manifest, compiled with `windres`) and `doctor`. The standard library has no PNG, so `app.cgr` writes it (no
+   filter, compressed with `gzip.compress` in the zlib format) and reads it (8 bits per channel, not interlaced: the
+   PNG files the templates and image programs make). The standard library cannot catch Ctrl+C either: the app and the
+   dev server run under a small shell that stops them when `cgrc app dev` has gone (Go stops them itself).
 
 | cgr           | ported from                                   | lines (cgr / Go) |
 |---------------|-----------------------------------------------|------------------|
@@ -99,13 +112,16 @@ So far:
 | `codegen/`    | `internal/codegen`: `codegen.go`, `foreign.go`, `primitive.go` (not `split.go`) | 4132 / 3828 |
 | `cgen.cgr`, `cmpc.py` | (test tools; `gocgen/main.go` is the Go twin) | 42 + 98 / 39 |
 | `codegen/split.cgr` | `internal/codegen/split.go`, `LineDirectives`, `LibsFor` and `ForeignBuild` | 1184 / about 870 |
-| `cgrc.cgr`    | the build in `cmd/cgrc` (`main.go`, `cbuild.go`), `internal/sqlite3.Object`, `cgrc get` and `cgrc test` (`tools.go`) | 1393 / about 1,050 |
+| `cgrc.cgr`    | the command in `cmd/cgrc` (`main.go`), `cgrc get` and `cgrc test` (`tools.go`) | 922 / about 600 |
 | `csplit.cgr`  | (a test tool; `gosplit/main.go` is its Go twin) | 37 / 38 |
 | `check/info.cgr` | `internal/check/info.go` (and the hooks in the checker) | 664 / 518 |
 | `lsp/`        | `internal/lsp` (`server.go`, `analyze.go`, `features.go`, `document.go`) | 1274 / 1138 |
 | `infodump.cgr`, `compare-lsp.py` | (test tools; `goinfo/main.go` is the Go twin of `infodump`) | 66 + 232 / 57 |
 | `doc.cgr`     | `internal/doc/doc.go`                          | 414 / 372        |
-| `tools.cgr`   | `cmd/cgrc/doc.go` and `cmd/cgrc/bindings.go`  | 758 / 589        |
+| `tools.cgr`   | `cmd/cgrc/doc.go`, `cmd/cgrc/bindings.go` and `cgrc fmt` (`tools.go`) | 878 / 589 + 130 |
+| `cbuild.cgr`  | `cmd/cgrc/cbuild.go` and `internal/sqlite3.Object` (from `cgrc.cgr`) | 549 / about 500 |
+| `app.cgr`     | `cmd/cgrc/app.go` and `frontend.go` (with PNG and ICO, which Go takes from its library) | 1461 / 1088 |
+| `compare-app.sh`, `peresources.py` | (test tools) | 242 + 72 / - |
 
 ```sh
 cgrc -o cgrfmt cgrfmt.cgr
@@ -122,6 +138,7 @@ cgrc -o cgrfmt cgrfmt.cgr
 ./compare-info.sh [file ...]                   # compare the names the checkers record for an editor
 ./compare-lsp.py [-edit] cgrc scgrc file ...   # compare the answers of the two language servers
 ./compare-doc.sh                               # compare cgrc doc and cgrc bindings (CGRC=, SCGRC=)
+./compare-app.sh [-dev]                        # compare cgrc fmt and cgrc app (-dev: also app dev, on Xvfb)
 cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./scgrc [-run] program.cgr
 ```
 
@@ -199,8 +216,18 @@ cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./sc
   `-raw` and `-json`), every declaration and method in it (also with `-src`), the whole `-json` of the standard
   library, names without a module, in another case or misspelt (the suggestions), every `.cgr` file of the examples,
   the Designer and the port, folder modules, and `cgrc bindings` (JavaScript and TypeScript) of the 7 programs that
-  use `w.bindAll`, with mistakes and `-h`: all 2,149 the same. Not compared: a program that does not exist, which the
+  use `w.bindAll`, with mistakes and `-h`: all 2,155 the same. Not compared: a program that does not exist, which the
   loader reports in the words of cgr's `os`.
+- **fmt and apps**: `compare-app.sh` runs `cgrc fmt` of both on every `.cgr` file of the repository (formatted, `-l`,
+  `-d` and from standard input), on directories, with `-w` on a copy of the examples with an unformatted and a broken
+  file, and `cgrc app`: `new` with both templates, a title, wrong names and flags (the projects the same file for
+  file, the icon pixel for pixel: the PNG files differ, since the compression does), `build` for Linux (the files in
+  `build/`), for Windows with `x86_64-w64-mingw32-gcc` (the resources of the program read back from it: the icons by
+  their pixels, the icon group, the version information and the manifest), of a Vite project (`npm install`, the
+  build of the frontend and its `dist/`), `doctor` (also for MinGW and a missing compiler), and `dev` on Xvfb: the
+  first build, a change in a `.cgr` file, a change in the frontend, a syntax error and its fix, and that the app has
+  stopped after `cgrc app dev` was stopped. All 1,664 the same (and the dev session). Not the same: on a signal Go
+  says "stopped", the port cannot catch it.
 - **Derived functions**: printing, JSON and == are cgr code that the checker writes per type (one module per type,
   with a function per type it contains), so the port writes the same text as cgrc, character for character; since
   `check.BodyDump` runs the instance phases too, the comparison covers the bodies of those modules.
@@ -310,6 +337,6 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 
 ## Next
 
-The compiler is complete in cgr, with packages, `cgrc test`, the translation options, the language server, `cgrc doc`
-and `cgrc bindings`. What `cgrc` has besides: `cgrc fmt` (ported as `cgrfmt`, not yet a command of `cgrc.cgr`),
-`cgrc app`, and building for Windows. The runtime stays in C.
+`cgrc` is complete in cgr: the compiler, packages, `cgrc test`, the translation options, the language server, and the
+commands `fmt`, `doc`, `bindings` and `app`. What remains is Windows: the hints that `cgrc` gives there (MSYS2, the
+compilers it finds) and running the port itself on Windows (the shell around `cgrc app dev` is for Unix). The runtime stays in C.
