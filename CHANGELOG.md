@@ -15,6 +15,9 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   file: it no longer rebuilds the list of tokens for every ( after a name.
 * Assigning to a function (`f = 1`, `main++`) is an error ("'f' is a function, not a variable") instead of a crash of
   `cgrc`.
+* A variable that a closure changes, declared inside a function literal that is itself stored in a variable that
+  another closure captures and that is assigned later, no longer gives "unknown name '#cell4_y'": the declaration
+  inside the literal now goes into its cell as well.
 
 ## 0.9
 
