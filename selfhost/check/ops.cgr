@@ -159,7 +159,7 @@ private func (c Checker) resultMethod(e ast.Call, sel ast.Selector, xt types.Typ
 	default:
 		return Err(fail(sel.pos, "type " + xt.text() + " has no method '" + sel.name +
 			"' (available: isOk, isErr, ok, err, or); unpack the value with a switch, " +
-			"x := r else err { ... }, or pass the error on with ?"))
+				"x := r else err { ... }, or pass the error on with ?"))
 	}
 	if sel.name != "or" && e.args.len() != 0 {
 		return Err(fail(e.pos, sel.name + " takes no arguments"))
@@ -386,7 +386,7 @@ private func (c Checker) runStmt(pos diag.Pos, call ast.Call, isWorker bool, kee
 	}
 	c.expr(ast.Expr.Call(call))?
 	if call.value { // run f(x) with a function value (or a literal): through a helper function
-		return Err(unsupported(pos, "run with a function value"))
+		c.valueStarter(call, keep)
 	}
 	fn := call.callee else {
 		return Err(fail(pos, kw + " works with a function or method of the program, not with a builtin"))
@@ -428,7 +428,7 @@ private func (c Checker) runExpr(e ast.RunExpr) Result<types.Type, Fail> {
 private func (c Checker) deferStmt(s ast.DeferStmt) Result<bool, Fail> {
 	c.expr(ast.Expr.Call(s.call))?
 	if s.call.value { // defer f(x) with a function value (or a literal): through a helper function
-		return Err(unsupported(s.pos, "defer with a function value"))
+		c.valueStarter(s.call, false)
 	}
 	b := s.call.builtin
 	if !(b == "" && s.call.callee.isSome() || b == "print" || b == "println" || b == "close") {

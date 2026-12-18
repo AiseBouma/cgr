@@ -1,7 +1,7 @@
 // The bodies of functions: scopes, statements and the type rules (a port of the second half of internal/check/check.go).
 //
-// The port is not complete yet. What is missing (closures, type switches, select, run, defer, the operators of bigint,
-// the methods of interfaces, generic functions, the conversions the compiler writes, ...) fails with an unsupported
+// The port is not complete yet. What is missing (type switches, the operators of bigint, the methods of interfaces,
+// the conversions the compiler writes for printing, JSON and fmt, ...) fails with an unsupported
 // Fail: the trace of the function then says "unsupported", and the comparison with Go skips it.
 
 import "ast"
@@ -118,7 +118,7 @@ private func (c Checker) lookup(name string) Result<Option<ast.Var>, Fail> {
 			if v.failed { // its declaration had an error (see stmtSafe)
 				return Err(Fail{silent: true})
 			}
-			return Ok(Some(v))
+			return Ok(Some(c.capture(v, i)))
 		}
 	}
 	return Ok(None)

@@ -113,6 +113,8 @@ type Ident struct {
 	builtin string
 	lit     Expr
 	funcRef Option<FuncDecl>
+	// (boxCaptured) the cell that holds the variable: the use becomes cell.v
+	cell string
 }
 
 // A Question is the ? operator: x? gives the value of a Some or Ok, or returns from the function with None or Err.
@@ -211,6 +213,9 @@ type FuncLit struct {
 	params []Param
 	result Option<TypeRef>
 	body   Block
+	// (checker) the function made from it, and the captured variables as the function around it sees them
+	decl     Option<FuncDecl>
+	captured []Var
 }
 
 type ArrayLit struct {
@@ -572,6 +577,8 @@ type VarDecl struct {
 	init Expr
 	cap  Expr        // the expected size in var a []T(n)
 	v    Option<Var> // (checker) the variable
+	// (boxCaptured) what the declaration becomes when the variable goes into a cell (Nil: it does not)
+	boxed Stmt
 }
 
 // A MultiAssign is a, b = e1, e2.
@@ -858,6 +865,9 @@ type FuncDecl struct {
 	consts   []ConstDecl
 	konst    Option<ConstDecl>
 	hasDefer bool
+	// A function literal: the struct of its closure object, and its captured variables as it sees them.
+	closure  Option<types.StructInfo>
+	captures []Var
 }
 
 // An Extern is a block with the functions and types of a C library: extern "lib" { ... }.

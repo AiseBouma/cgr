@@ -155,7 +155,7 @@ private func (c Checker) expr0(e ast.Expr, hint Option<types.Type>) Result<types
 	case TypeAssert(n):
 		return Err(unsupported(n.pos, "type assertion"))
 	case FuncLit(n):
-		return Err(unsupported(n.pos, "function literal"))
+		return c.funcLit(n)
 	case RunExpr(n):
 		return c.runExpr(n)
 	case TupleLit(n):
@@ -226,8 +226,10 @@ private func (c Checker) ident(e ast.Ident, hint Option<types.Type>) Result<type
 			e.funcRef = Some(fn)
 			return c.funcValue(fn)
 		}
-		if _ := c.sc.genFuncs.get(e.name) {
-			return Err(unsupported(e.pos, "a generic function as a value"))
+		if g := c.sc.genFuncs.get(e.name) { // a generic function as a value: the expected type binds T
+			fn := c.genericRef(e.pos, g, e.name, hint)?
+			e.funcRef = Some(fn)
+			return c.funcValue(fn)
 		}
 		if _ := c.moduleNamed(e.name) {
 			return Err(fail(e.pos, "'" + e.name + "' is a module, not a value: use " + e.name + ".name(...) or " + e.name + ".Type"))
@@ -359,7 +361,9 @@ private func (c Checker) selector(e ast.Selector, hint Option<types.Type>) Resul
 			if g.decl.priv {
 				return Err(fail(e.pos, "function " + dep.name + "." + e.name + " is private: it can only be used in module " + dep.name))
 			}
-			return Err(unsupported(e.pos, "a generic function as a value"))
+			fn := c.genericRef(e.pos, g, dep.name + "." + e.name, hint)? // module.generic as a value: the expected type binds T
+			e.funcRef = Some(fn)
+			return c.funcValue(fn)
 		}
 		return Err(fail(e.pos, "module " + dep.name + " has no '" + e.name + "'"))
 	}
@@ -487,7 +491,7 @@ func markData(e ast.Expr) {
 
 private func (c Checker) composite(e ast.Composite, hint Option<types.Type>) Result<types.Type, Fail> {
 	if e.typeName == "#cell" && e.st.isNone() {
-		return Err(unsupported(e.pos, "a cell of a closure"))
+		return c.cellLit(e)
 	}
 	named := e.st.isNone() // Name{...} or mod.Name{...}: the name is in the source
 	si := e.st else {

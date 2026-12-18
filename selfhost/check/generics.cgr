@@ -46,7 +46,10 @@ type Instances struct {
 	genStructs   []GenStruct        // by number - 1
 	pendingOrder []ast.FuncDecl     // methods of instances of generic structs not checked yet
 	genQueue     []GenQueued
-	unions       map<int, UnionDecl> // constraints `type Number interface { int | float }`, by the number of their type
+	unions       map<int, UnionDecl>        // constraints `type Number interface { int | float }`, by the number of their type
+	cells        map<int, types.StructInfo> // the cells for captured variables, by the number of their type
+	inner        map<string, int>           // the functions made inside a function, per function (see innerName)
+	sorts        map<string, ast.FuncDecl>  // the sort functions, by element type and kind of comparison (see sort.cgr)
 }
 
 const MAX_INSTANCES = 100
@@ -386,4 +389,251 @@ func (c Checker) tupleType(pos diag.Pos, elems []types.Type) Result<types.Type, 
 		}
 	}
 	return Ok(si.typ)
+}
+
+// ---------- Generic functions ----------
+
+// instFunc gives the instance of generic function g for the type arguments args (made the first time; its body is
+// checked later, see GenQueued).
+private func (c Checker) instFunc(pos diag.Pos, g GenFunc, args []types.Type) Result<ast.FuncDecl, Fail> {
+	key := typesKey(args)
+	if fn := g.inst.get(key) {
+		return Ok(fn)
+	}
+	cons := c.constraints(g.cons, g.decl.typeParams, g.decl.constraints, g.mod)?
+	c.satisfies(pos, g.decl.name, g.decl.typeParams, cons, args)?
+	if g.inst.len() >= MAX_INSTANCES {
+		return Err(fail(pos, "more than " + strings.itoa(MAX_INSTANCES) + " instances of " + g.decl.name +
+			": does it call itself with an ever larger type?"))
+	}
+	fn := g.decl.clone()
+	fn.typeArgs, fn.isInst, fn.module = bindings(g.decl.typeParams, args), true, Some(g.mod)
+	fn.typeParams = []string{}
+	fn.shown = shownName(g.decl.name, args)
+	fn.cName = "cgr_g_" + g.mod.cPrefix() + g.decl.name + "_" + typesTag(args)
+	g.inst[key] = fn // before the signature: the body may call the same instance (recursion)
+	mod, sc, al := c.mod, c.sc, c.aliases
+	c.enter(g.mod)
+	c.aliases = fn.typeArgs
+	r := c.declareSignature(fn)
+	c.mod, c.sc, c.aliases = mod, sc, al
+	if e := r.err() {
+		return Err(e)
+	}
+	g.mod.file.funcs.append(fn)
+	c.inst.genQueue.append(GenQueued{fn: fn, site: pos})
+	return Ok(fn)
+}
+
+// genericCall checks a call of generic function g (name for messages): the type arguments are given (f<int>(x)) or
+// inferred from the arguments, every argument is checked once.
+private func (c Checker) genericCall(e ast.Call, g GenFunc, name string) Result<types.Type, Fail> {
+	params := g.decl.params
+	tps := g.decl.typeParams
+	if e.args.len() != params.len() {
+		return Err(fail(e.pos, name + " expects " + strings.itoa(params.len()) + " argument(s), got " + strings.itoa(e.args.len())))
+	}
+	bound := map<string, types.Type>{}
+	if e.typeArgs.len() > tps.len() {
+		return Err(fail(e.pos, name + " has " + strings.itoa(tps.len()) + " type parameter(s), not " + strings.itoa(e.typeArgs.len())))
+	}
+	for i, tr := range e.typeArgs {
+		bound[tps[i]] = c.resolve(tr)?
+	}
+	isParam := set<string>{}
+	for _, p := range tps {
+		isParam.add(p)
+	}
+	// first the arguments whose parameter type still has unknown type parameters: their types bind them
+	var argTypes []Option<types.Type>
+	for i, a := range e.args {
+		argTypes.append(None)
+		if unbound(Some(params[i].typ), isParam, bound) {
+			t := c.value(a)?
+			argTypes[i] = Some(t)
+			c.unify(a.pos(), Some(params[i].typ), t, isParam, bound, g.mod, name)?
+		}
+	}
+	var args []types.Type
+	for _, p := range tps {
+		t := bound.get(p) else {
+			return Err(fail(e.pos, "cannot infer type parameter " + p + " of " + name + " from the arguments: write " + name +
+				"<...>(...)"))
+		}
+		args.append(t)
+	}
+	fn := c.instFunc(e.pos, g, args)?
+	// then the others, with the type of their parameter as a hint (for None, Ok, Err and {...})
+	for i, a := range e.args {
+		pt := fn.params[i].t
+		t := argTypes[i] else {
+			c.assignable(pt, c.valueTo(a, pt)?, a)?
+			continue
+		}
+		c.assignable(pt, t, a)?
+	}
+	e.callee = Some(fn)
+	c.cur().calls.append(fn)
+	return Ok(fn.ret)
+}
+
+// genericValue: generic function g (name for messages) as a value, where a function type is expected (hint): the
+// parameter and result types of the hint bind its type parameters (ops["max"] = math.max with ops a map of
+// func(int, int) int). Without such a hint it is an error, as the type parameters are unknown.
+private func (c Checker) genericValue(pos diag.Pos, g GenFunc, name string, hint Option<types.Type>) Result<ast.FuncDecl, Fail> {
+	msg := name + " is generic: as a value it needs a known function type (as in var f func(int, int) int = " + name +
+		"), or write a function that calls it with fixed types"
+	h := hint else {
+		return Err(fail(pos, msg))
+	}
+	if h.kind != types.FUNC || h.params.len() != g.decl.params.len() {
+		return Err(fail(pos, msg))
+	}
+	isParam := set<string>{}
+	for _, p := range g.decl.typeParams {
+		isParam.add(p)
+	}
+	bound := map<string, types.Type>{}
+	for i, p := range g.decl.params {
+		c.unify(pos, Some(p.typ), h.params[i], isParam, bound, g.mod, name)?
+	}
+	if h.ret().kind != types.VOID {
+		c.unify(pos, g.decl.result, h.ret(), isParam, bound, g.mod, name)?
+	}
+	var args []types.Type
+	for _, p := range g.decl.typeParams {
+		t := bound.get(p) else {
+			return Err(fail(pos, "cannot infer type parameter " + p + " of " + name + " from the type " + h.text()))
+		}
+		args.append(t)
+	}
+	return c.instFunc(pos, g, args)
+}
+
+// genericRef: generic function g used as a value (f := max, with the hint binding T), in e.
+private func (c Checker) genericRef(pos diag.Pos, g GenFunc, name string, hint Option<types.Type>) Result<ast.FuncDecl, Fail> {
+	fn := c.genericValue(pos, g, name, hint)?
+	if f := c.fn {
+		f.calls.append(fn)
+	}
+	return Ok(fn)
+}
+
+// unbound: does type reference tr contain a type parameter that is not bound yet (or only by a constant: int)?
+private func unbound(otr Option<ast.TypeRef>, isParam set<string>, bound map<string, types.Type>) bool {
+	tr := otr else {
+		return false
+	}
+	if tr.module == "" && tr.args.len() == 0 && isParam.has(tr.name) && (!bound.has(tr.name) || bound.has("#weak " + tr.name)) {
+		return true
+	}
+	for _, a := range tr.args {
+		if unbound(Some(a), isParam, bound) {
+			return true
+		}
+	}
+	return unbound(tr.ret, isParam, bound)
+}
+
+// unify binds the type parameters in tr by comparing it with t, the type of an argument.
+private func (c Checker) unify(pos diag.Pos, otr Option<ast.TypeRef>, t types.Type, isParam set<string>,
+	bound map<string, types.Type>, mod ast.Module, name string) Result<bool, Fail> {
+	tr := otr else {
+		return Ok(true)
+	}
+	if tr.module == "" && tr.args.len() == 0 && isParam.has(tr.name) {
+		weak := "#weak " + tr.name
+		b := bound.get(tr.name)
+		if t.kind == types.UNTYPED_INT { // a constant like 3: int, unless another argument says float or byte
+			if b.isSome() {
+				return Ok(true)
+			}
+			bound[tr.name] = c.u.tInt
+			bound[weak] = c.u.tInt
+			return Ok(true)
+		}
+		if b.isSome() && bound.has(weak) && t.isNumeric() { // max(1, 2.5): float
+			b = None
+		}
+		bound.delete(weak)
+		if x := b {
+			if !x.is(t) {
+				return Err(fail(pos, name + ": type parameter " + tr.name + " is " + x.text() + " and also " + t.text()))
+			}
+		}
+		bound[tr.name] = t
+		return Ok(true)
+	}
+	switch tr.name {
+	case "[]", "chan", "link", "Option":
+		if tr.name == "[]" && t.kind == types.ARRAY || tr.name == "chan" && t.kind == types.CHAN ||
+			tr.name == "link" && t.kind == types.LINK || tr.name == "Option" && t.kind == types.OPTION {
+			c.unify(pos, Some(tr.args[0]), t.elem(), isParam, bound, mod, name)?
+		}
+		return Ok(true)
+	case "Result":
+		if t.kind == types.RESULT && tr.args.len() == 2 {
+			c.unify(pos, Some(tr.args[0]), t.elem(), isParam, bound, mod, name)?
+			c.unify(pos, Some(tr.args[1]), t.errType(), isParam, bound, mod, name)?
+		}
+		return Ok(true)
+	case "()": // a tuple: (A, B) against (int, string)
+		if t.isTuple() && t.info().tuple.len() == tr.args.len() {
+			for i, a := range tr.args {
+				c.unify(pos, Some(a), t.info().tuple[i], isParam, bound, mod, name)?
+			}
+		}
+		return Ok(true)
+	case "map":
+		if t.isMap() && tr.args.len() == 2 {
+			si := t.info()
+			k := si.mapKey else {
+				return Ok(true)
+			}
+			v := si.mapVal else {
+				return Ok(true)
+			}
+			c.unify(pos, Some(tr.args[0]), k, isParam, bound, mod, name)?
+			c.unify(pos, Some(tr.args[1]), v, isParam, bound, mod, name)?
+		}
+		return Ok(true)
+	case "set":
+		if t.isSet() && tr.args.len() == 1 {
+			el := t.info().setElem else {
+				return Ok(true)
+			}
+			c.unify(pos, Some(tr.args[0]), el, isParam, bound, mod, name)?
+		}
+		return Ok(true)
+	case "func":
+		if t.kind == types.FUNC && t.params.len() == tr.args.len() {
+			for i, a := range tr.args {
+				c.unify(pos, Some(a), t.params[i], isParam, bound, mod, name)?
+			}
+			if r := tr.ret {
+				c.unify(pos, Some(r), t.ret(), isParam, bound, mod, name)?
+			}
+		}
+		return Ok(true)
+	}
+	// a generic struct: Stack<T> against Stack<int>
+	if tr.args.len() > 0 && t.kind == types.STRUCT && t.info().generic != 0 {
+		var og Option<GenStruct>
+		if tr.module == "" {
+			og = c.scopeOf(mod).genStructs.get(tr.name)
+		} else if dep := c.scopeOf(mod).imports.get(tr.module) {
+			og = c.scopeOf(dep).genStructs.get(tr.name)
+		} else if dep := c.std.get(tr.module) {
+			og = c.scopeOf(dep).genStructs.get(tr.name)
+		}
+		if g := og {
+			si := t.info()
+			if g.id == si.generic && tr.args.len() == si.args.len() {
+				for i, a := range tr.args {
+					c.unify(pos, Some(a), si.args[i], isParam, bound, mod, name)?
+				}
+			}
+		}
+	}
+	return Ok(true)
 }

@@ -56,7 +56,7 @@ private func (c Checker) call(e ast.Call, hint Option<types.Type>) Result<types.
 					return Err(fail(sel.pos, "function " + dep.name + "." + sel.name + " is private: it can only be used in module " +
 						dep.name))
 				}
-				return Err(unsupported(e.pos, "a generic function"))
+				return c.genericCall(e, g, identName(sel.x) + "." + sel.name)
 			}
 			if e.typeArgs.len() > 0 {
 				return Err(fail(e.pos, dep.name + "." + sel.name + " takes no type arguments"))
@@ -225,8 +225,8 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		}
 		return Ok(c.u.tInt)
 	}
-	if _ := c.sc.genFuncs.get(name) {
-		return Err(unsupported(e.pos, "a generic function"))
+	if g := c.sc.genFuncs.get(name) {
+		return c.genericCall(e, g, name)
 	}
 	if e.typeArgs.len() > 0 {
 		return Err(fail(e.pos, name + " takes no type arguments: it is not generic"))
@@ -310,10 +310,10 @@ private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.T
 		c.noChange(sel.x)?
 	}
 	if xt.kind == types.ARRAY && c.arrayMethod(sel.name) { // a function of slices.cgr on arrays
-		return Err(unsupported(e.pos, "a function of slices as a method"))
+		return c.sliceMethod(e, sel, xt)
 	}
 	if xt.isMapOrSet() && (sel.name == "sort" && e.args.len() > 0 || xt.isMap() && sel.name == "sortByValue") {
-		return Err(unsupported(e.pos, "sorting a map or set"))
+		return c.sortWith(e, sel, xt) // (one name for two methods: with and without a function)
 	}
 	if xt.kind == types.STRING || xt.kind == types.ARRAY || xt.isChanLike() {
 		return c.builtinMethod(e, sel, xt)
@@ -589,7 +589,7 @@ private func (c Checker) builtinMethod(e ast.Call, sel ast.Selector, xt types.Ty
 		noArgs()?
 		ret = c.u.tVoid
 	} else if sel.name == "sort" && xt.kind == types.ARRAY {
-		return Err(unsupported(e.pos, "sort"))
+		return c.sortCall(e, sel, xt)
 	} else {
 		return Err(fail(sel.pos, what + " has no method '" + sel.name + "' (available: " + strings.join(c.methodNames(xt.kind), ", ") +
 			")"))
@@ -600,4 +600,30 @@ private func (c Checker) builtinMethod(e ast.Call, sel ast.Selector, xt types.Ty
 	args.append(e.args)
 	e.args = args
 	return Ok(ret)
+}
+
+// sliceMethod: a.name(args) for a function of slices (see arrayMethod), called with the array as its first argument.
+private func (c Checker) sliceMethod(e ast.Call, sel ast.Selector, xt types.Type) Result<types.Type, Fail> {
+	m := c.std.get("slices") else {
+		panic("check: no module slices")
+	}
+	g := c.scopeOf(m).genFuncs.get(sel.name) else {
+		panic("check: no slices." + sel.name)
+	}
+	fn := c.instFunc(e.pos, g, []types.Type{xt.elem()})?
+	if e.args.len() != fn.params.len() - 1 {
+		return Err(fail(e.pos, sel.name + " expects " + strings.itoa(fn.params.len() - 1) + " argument(s), got " +
+			strings.itoa(e.args.len())))
+	}
+	for i, a := range e.args {
+		pt := fn.params[i + 1].t
+		c.assignable(pt, c.valueTo(a, pt)?, a)?
+	}
+	var args []ast.Expr
+	args.append(sel.x)
+	args.append(e.args)
+	e.args = args
+	e.callee = Some(fn)
+	c.cur().calls.append(fn)
+	return Ok(fn.ret)
 }

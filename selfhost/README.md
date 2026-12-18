@@ -17,9 +17,10 @@ files. So far:
    it can be compared with the Go checker.
 4. **The bodies of functions** (under way): constants (evaluated at compile time or at start-up), scopes and
    variables, all statements (switch on values, patterns and enums, range over arrays, strings, maps, sets, channels
-   and iterators, select, run, defer) and most expressions and calls (function values, the methods of Result, ==
-   on Option and Result). Not yet: closures, type switches, generic functions, interfaces as receivers, and the
-   conversions the compiler writes (printing, JSON, ==).
+   and iterators, select, run, defer) and most expressions and calls (function values, closures with their cells,
+   calls of generic functions with the inference of their type arguments, the methods of arrays from `slices`,
+   sorting, the methods of Result, == on Option and Result). Not yet: type switches, interfaces as receivers, the
+   checking of the instances of generics, and the conversions the compiler writes (printing, JSON, ==).
    `bodydump` prints the trace of checking: per function and constant, the kind and type of every expression in the
    order the checker checks them, and the errors where they are found; a function with a construct that is not ported
    yet says so, and is left out of the comparison.
@@ -35,7 +36,7 @@ files. So far:
 | `astdump.cgr` | (a test tool; `godump/main.go` is its Go twin) | 495 / 165       |
 | `types.cgr`   | `internal/types`                              | 806 / 709        |
 | `load.cgr`    | `internal/load/load.go` (without packages and tests) and the tables of `internal/std` | 783 / 632 |
-| `check/`      | `internal/check`: the declaring phases, and the bodies of functions in part (about 4,900 of its 10,900 lines) | 5855 / about 4,900 |
+| `check/`      | `internal/check`: the declaring phases, and the bodies of functions in part (about 6,100 of its 11,000 lines) | 7258 / about 6,100 |
 | `decldump.cgr`| (a test tool; `check.DeclDump` and `godecl/main.go` are its Go twin) | 184 / 237 |
 | `bodydump.cgr`, `cmptrace.py` | (test tools; `check.BodyDump` and `gobody/main.go` are the Go twin) | 41 + 92 / 110 |
 
@@ -67,9 +68,13 @@ cgrc -o cgrfmt cgrfmt.cgr
   the Go checker and prints its result in the same form.
 - **Bodies**: `compare-body.sh` compares the traces of the two checkers per function and constant (the Go checker
   writes its trace when `check.BodyDump` turns it on; otherwise it costs one test of a nil pointer per expression). On
-  the 352 files of the repository (each with the whole standard library) 217,100 functions and constants are compared,
-  all the same; 10,700 are skipped because they use a construct that is not ported yet (most of them a function
-  literal or a generic function). The same on the programs of `errors.txt` and the 118 error programs written earlier, errors included.
+  the 355 files of the repository (each with the whole standard library) 225,300 functions and constants are compared,
+  all the same; 2,700 are skipped because they use a construct that is not ported yet (most of them `json.encode`,
+  `fmt.sprintf` or a method of an interface). The same on the programs of `errors.txt` and the 118 error programs
+  written earlier (171,800 compared), errors included.
+- **A bug found on the way**: porting the pre-pass that moves captured variables into cells showed that cgrc
+  forgot the cells of a function literal inside the initial value of a variable that goes into a cell itself
+  (`unknown name '#cell4_y'`); fixed in cgrc for 0.9.1, and the port does the same.
 
 ## Speed and memory
 
@@ -155,12 +160,16 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
   `{...}` becomes a literal of the expected type, `a == b` on an enum compares the tags). In cgr the nodes are structs,
   which are references, so that works the same way: `e.args = ...` on the `Call` inside an `Expr` changes the tree.
   An `Expr` gets its type in a field `t` of every kind of node (`typeOf`, `setType`), where Go has a `Base` struct.
+- **Rewriting the tree** (the cells of captured variables): Go's `ast.Rewrite` walks every node by reflection and
+  keys the uses to replace by their pointers; the port has a `Rewriter` that knows the fields of every kind of node,
+  and marks the uses (`Ident.cell`) and declarations (`VarDecl.boxed`) to replace on the nodes themselves. Note that
+  `clone()` copies deeply: moving the statements of a block takes a loop, not `list.clone()`.
 - **A constant's value** is an enum (`CInt`, `CFloat`, `CBool`, `CChar`, `CStr`) where Go uses `any`; a set of them
   (duplicate keys in a map literal) is keyed by a text per value.
 
 ## Next
 
-The rest of the checker (closures, generic functions and the methods of arrays from `slices`, interfaces, type
-switches, the generated functions for `==`, printing and JSON, the instances of generics, about 6,000 lines) and the
-code generator (`internal/codegen`, about 4,500 lines; the runtime stays in C). Next: closures and generic functions,
-which most of the skipped functions use.
+The rest of the checker (interfaces, type switches, the generated functions for `==`, printing and JSON, `fmt`, the
+checking of the instances of generics and of the methods of generic structs that are used, about 4,900 lines) and the
+code generator (`internal/codegen`, about 4,500 lines; the runtime stays in C). Next: JSON and `fmt.sprintf`, which
+most of the skipped functions use, and the methods of interfaces.

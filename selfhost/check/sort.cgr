@@ -1,0 +1,254 @@
+// Sorting (a port of internal/check/sort.go and of sortWith in slices.go).
+//
+// a.sort(), a.sort(f), a.sort(stable) and a.sort(f, stable) on a []T. Without f: with < (int, byte, float, char), with
+// the method less(other T) bool of a struct, and strings case-insensitively. stable (a bool, default false) selects
+// merge sort instead of introsort. The sorting code is written in cgr itself (std/templates/sort.cgr): the checker
+// makes a module of it per element type and kind of comparison (as for map<K, V>) and calls its function sort.
+
+import "ast"
+import "diag"
+import "types"
+
+// The kinds of comparison.
+const (
+	CMP_LESS   = iota // x < y
+	CMP_METHOD // x.less(y)
+	CMP_FUNC   // f(x, y)
+)
+
+private func (c Checker) sortCall(e ast.Call, sel ast.Selector, at types.Type) Result<types.Type, Fail> {
+	et := at.elem()
+	var f ast.Expr
+	var stable ast.Expr
+	args := e.args
+	if args.len() > 2 {
+		return Err(fail(e.pos, "sort expects at most two arguments: a.sort(), a.sort(f), a.sort(stable) or a.sort(f, stable)"))
+	}
+	cmpT := c.u.funcType([]types.Type{et, et}, c.u.tBool)
+	for i, a := range args {
+		t := c.valueTo(a, cmpT)?
+		if t.is(c.u.tBool) && i == args.len() - 1 {
+			stable = a
+		} else if t.kind == types.FUNC && i == 0 {
+			if !t.is(cmpT) {
+				return Err(fail(a.pos(), "sort expects a comparison " + cmpT.text() + " (is a less than b?), not " + t.text()))
+			}
+			f = a
+		} else if t.is(c.u.tBool) {
+			return Err(fail(a.pos(), "the comparison comes first: a.sort(f, true)"))
+		} else {
+			what := t.text()
+			if t.kind == types.UNTYPED_INT {
+				what = "a number"
+			}
+			return Err(fail(a.pos(), "sort expects a comparison " + cmpT.text() + " and/or a bool (stable), not " + what))
+		}
+	}
+	mode := CMP_FUNC
+	if f == ast.Expr.Nil {
+		mode = c.naturalOrder(sel, et)?
+	}
+	fn := c.sortFunc(et, mode)?
+	if stable == ast.Expr.Nil {
+		stable = ast.Expr.BoolLit(ast.BoolLit{pos: e.pos, t: c.u.tBool, value: false})
+	}
+	var list []ast.Expr
+	list.append(sel.x)
+	if f != ast.Expr.Nil {
+		list.append(f)
+	}
+	list.append(stable)
+	e.args = list
+	e.callee = Some(fn)
+	e.changes = true
+	c.cur().calls.append(fn)
+	return Ok(at) // the array itself, sorted: b := a.sort() (the same array)
+}
+
+// naturalOrder: how a.sort() without a comparison orders elements of type t.
+private func (c Checker) naturalOrder(sel ast.Selector, t types.Type) Result<int, Fail> {
+	switch t.kind {
+	case types.INT, types.BYTE, types.UINT, types.FLOAT, types.CHAR, types.STRING:
+		return Ok(CMP_LESS)
+	case types.STRUCT:
+		if m := c.method(t.info(), "less") {
+			if m.params.len() != 2 || !m.params[1].t.is(t) || !m.ret.is(c.u.tBool) {
+				return Err(fail(sel.pos, t.text() + ".less must have the form less(other " + t.text() + ") bool to use a.sort()"))
+			}
+			if m.priv {
+				return Err(fail(sel.pos, t.text() + ".less is private; make it public to use a.sort(), or pass a function: a.sort(f)"))
+			}
+			return Ok(CMP_METHOD)
+		}
+	}
+	return Err(fail(sel.pos, t.text() + " has no natural order: pass a comparison, a.sort(f) with f a func(a, b " + t.text() +
+		") bool" + structHint(t)))
+}
+
+private func structHint(t types.Type) string {
+	if t.kind == types.STRUCT && t.info().mapKey.isNone() && t.info().setElem.isNone() {
+		return ", or give " + t.text() + " a method less(other " + t.text() + ") bool"
+	}
+	return ""
+}
+
+// replaceLess replaces LESS(x, y) in src by form with $1 and $2 replaced by x and y (the regular expression
+// LESS\(([^,()]+), ([^()]+?)\) of Go: the template has no parentheses inside LESS).
+private func replaceLess(src, form string) string {
+	out := ""
+	rest := src
+	for {
+		i := strings.index(rest, "LESS(")
+		if i < 0 {
+			break
+		}
+		out += rest[..i]
+		rest = rest[i + 5..]
+		j := strings.index(rest, ")")
+		inner := rest[..j]
+		k := strings.index(inner, ", ")
+		out += strings.replace(strings.replace(form, "$1", inner[..k]), "$2", inner[k + 2..])
+		rest = rest[j + 1..]
+	}
+	return out + rest
+}
+
+// sortFunc gives the function sort of the sort module for element type t and kind of comparison mode.
+private func (c Checker) sortFunc(t types.Type, mode int) Result<ast.FuncDecl, Fail> {
+	key := strings.itoa(t.id) + ":" + strings.itoa(mode)
+	if fn := c.inst.sorts.get(key) {
+		return Ok(fn)
+	}
+	src := os.readFile(path.join(c.stdDir, "templates/sort.cgr")) else err {
+		panic("check: " + err)
+	}
+	if mode == CMP_LESS && t.kind == types.STRING { // text: case-insensitive, see TEXT_ORDER
+		src = replaceLess(src, "lessText($1, $2)") + TEXT_ORDER
+	} else if mode == CMP_LESS {
+		src = replaceLess(src, "($1 < $2)")
+	} else if mode == CMP_METHOD {
+		src = replaceLess(src, "($1).less($2)")
+	} else {
+		src = replaceLess(src, "f($1, $2)")
+	}
+	fparam := ""
+	farg := ""
+	if mode == CMP_FUNC {
+		fparam, farg = ", f func(T, T) bool", ", f"
+	}
+	src = strings.replace(strings.replace(src, " FPARAM", fparam), " FARG", farg)
+	m := c.instantiate("sort", src, map<string, types.Type>{"T": t}, false, noBetween)?
+	fn := c.scopeOf(m).funcs.get("sort") else {
+		panic("check: the sort template has no function sort")
+	}
+	c.inst.sorts[key] = fn
+	return Ok(fn)
+}
+
+// naturalLess gives a function less(a, b T) bool with the order of a.sort() without a comparison (mode: CMP_LESS or
+// CMP_METHOD), made from the same template code: for m.sortByValue() without a comparison.
+private func (c Checker) naturalLess(t types.Type, mode int) Result<ast.FuncDecl, Fail> {
+	key := strings.itoa(t.id) + ":" + strings.itoa(mode + 100)
+	if fn := c.inst.sorts.get(key) {
+		return Ok(fn)
+	}
+	src := "// The natural order of T (as a.sort() without a comparison), as a function.\nfunc less(a, b T) bool {\n\treturn LESS(a, b)\n}\n"
+	if mode == CMP_LESS && t.kind == types.STRING {
+		src = replaceLess(src, "lessText($1, $2)") + TEXT_ORDER
+	} else if mode == CMP_LESS {
+		src = replaceLess(src, "($1 < $2)")
+	} else {
+		src = replaceLess(src, "($1).less($2)")
+	}
+	m := c.instantiate("natural", src, map<string, types.Type>{"T": t}, false, noBetween)?
+	fn := c.scopeOf(m).funcs.get("less") else {
+		panic("check: the natural order has no function less")
+	}
+	c.inst.sorts[key] = fn
+	return Ok(fn)
+}
+
+// TEXT_ORDER is the order of strings in a.sort(): first case-insensitively (A-Z counts as a-z, like
+// strings.lessFold); if two strings differ only in that, the first difference decides by code point ("Apple" before
+// "apple"). That makes it a fixed order, so even the unstable result is always the same.
+const TEXT_ORDER = `
+private func lessText(a, b string) bool {
+	n := a.len()
+	m := b.len()
+	first := 0
+	for i := 0; i < n && i < m; i++ {
+		x := a[i]
+		y := b[i]
+		if x != y {
+			lx := lowerASCII(x)
+			ly := lowerASCII(y)
+			if lx != ly {
+				return lx < ly
+			}
+			if first == 0 {
+				first = 1
+				if x < y {
+					first = -1
+				}
+			}
+		}
+	}
+	if n != m {
+		return n < m
+	}
+	return first < 0
+}
+
+private func lowerASCII(c char) char {
+	if c >= 'A' && c <= 'Z' {
+		return char(int(c) + 32)
+	}
+	return c
+}
+`
+
+// sortWith: m.sort(less), s.sort(less), m.sortByValue(less) and m.sortByValue(): the private methods sortWith and
+// sortByValueWith of Map and Set (std/templates/collections.cgr); m.sortByValue() passes the natural order of the
+// values. (m.sort(), s.sort(), m.sortedKeys() and s.sorted() are ordinary methods.)
+private func (c Checker) sortWith(e ast.Call, sel ast.Selector, xt types.Type) Result<types.Type, Fail> {
+	fn := c.methodOf(xt, sel.name + "With")
+	if e.args.len() == 0 { // m.sortByValue(): the natural order of the values
+		t := xt.info().mapVal else {
+			panic("check: sortByValue on a set")
+		}
+		if !c.hasNaturalOrder(t) {
+			return Err(fail(sel.pos, "the values of " + xt.text() + " have no natural order: use m.sortByValue(f) with f a func(a, b " +
+				t.text() + ") bool" + structHint(t)))
+		}
+		natural := c.naturalLess(t, c.naturalOrder(sel, t)?)?
+		id := ast.Ident{pos: sel.namePos, name: "less", funcRef: Some(natural)}
+		id.t = c.funcValue(natural)?
+		e.args = []ast.Expr{ast.Expr.Ident(id)}
+	} else if e.args.len() > 1 && xt.isSet() {
+		return Err(fail(e.pos, "sort of a set takes no argument (the natural order) or one: a function less(a, b T) bool"))
+	} else if e.args.len() > 1 && sel.name == "sort" {
+		return Err(fail(e.pos, "sort of a map takes no argument (the order of the keys) or one: a function less(a, b K) bool"))
+	} else if e.args.len() > 1 {
+		return Err(fail(e.pos, "sortByValue of a map takes no argument (the order of the values) or one: a function less(a, b V) bool"))
+	} else {
+		pt := fn.params[1].t
+		c.assignable(pt, c.valueTo(e.args[0], pt)?, e.args[0])?
+	}
+	var list []ast.Expr
+	list.append(sel.x)
+	list.append(e.args)
+	e.args = list
+	e.callee = Some(fn)
+	c.cur().calls.append(fn)
+	return Ok(fn.ret)
+}
+
+// hasNaturalOrder: can values of t be sorted without a function (a.sort())? Numbers, char, string, and structs with a
+// method less.
+private func (c Checker) hasNaturalOrder(t types.Type) bool {
+	switch t.kind {
+	case types.INT, types.BYTE, types.UINT, types.FLOAT, types.CHAR, types.STRING:
+		return true
+	}
+	return t.kind == types.STRUCT && c.method(t.info(), "less").isSome()
+}

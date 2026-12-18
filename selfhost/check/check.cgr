@@ -88,6 +88,9 @@ type Checker struct {
 	tracing bool
 	trace   []string
 	nunsup  int // the number of unsupported constructs so far
+	// The function literals being checked (see closures.cgr), and the number of cells so far.
+	frames []ClosureFrame
+	ncell  int
 }
 
 // The result of checking: the modules (those of the program, then those the checker made), and the errors.
@@ -122,6 +125,12 @@ func checkBodies(mods []ast.Module, files []string, stdDir string) Checked {
 }
 
 private func (c Checker) bodyPhases(mods []ast.Module) Result<bool, Fail> {
+	// Captured variables that are also assigned go into cells (see closures.cgr), before anything is checked.
+	for _, m := range mods {
+		for _, fn := range m.file.funcs {
+			c.boxCaptured(fn)
+		}
+	}
 	if !c.declarePhases(mods)? {
 		return Ok(false)
 	}

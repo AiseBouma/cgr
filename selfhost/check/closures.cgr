@@ -1,0 +1,860 @@
+// Closures (a port of internal/check/closures.go).
+//
+// An anonymous function `func(x int) int { return x + n }` is a closure: it can use the variables of the functions
+// around it. A function value is a heap object: a struct with in field #call the C function and, for a closure, one
+// field per captured variable. The checker checks the body of a literal as a function of its own (FuncLit.decl), in
+// which a captured variable is a local variable that starts as the field of the closure object (see funcLit and
+// capture). Creating the closure copies the values into the object.
+//
+// Copying is only correct when the variable does not change afterwards. A variable that is captured AND assigned
+// somewhere (in the function or in a closure) is therefore first moved into a cell, a heap object of its own with one
+// field v (boxCaptured, before checking): `n := 0` becomes `#cell1_n := #cell{v: 0}` and every use of n becomes
+// `#cell1_n.v`. Then the closure copies the reference to the cell, and both sides see every change, as in Go.
+//
+// A loop variable of `for i := 0; ...; i++` that is captured in the body gets a cell of its own per round (as in Go
+// 1.22): the body starts with `#cell1_i := #cell{v: i}` and gives the value back to i at the end and before continue.
+
+import "ast"
+import "diag"
+import "types"
+
+// ---------- Rewriting the syntax tree ----------
+
+// A Rewriter walks a syntax tree as ast.Rewrite of Go does: it replaces an expression for which fe gives something
+// other than Nil, and a statement for which fs does, and does not go into what it put in. It goes into every
+// expression and statement of the tree, but not into the declarations of constants in a body.
+private type Rewriter struct {
+	fe func(ast.Expr) ast.Expr
+	fs func(ast.Stmt) ast.Stmt
+}
+
+private func (r Rewriter) expr(e ast.Expr) ast.Expr {
+	if e == ast.Expr.Nil {
+		return e
+	}
+	x := r.fe(e)
+	if x != ast.Expr.Nil {
+		return x
+	}
+	switch e {
+	case Conv(n):
+		n.x = r.expr(n.x)
+	case Ident(n):
+		n.lit = r.expr(n.lit)
+	case Question(n):
+		n.x = r.expr(n.x)
+	case Unary(n):
+		n.x = r.expr(n.x)
+		n.lowered = r.expr(n.lowered)
+	case Binary(n):
+		n.x = r.expr(n.x)
+		n.y = r.expr(n.y)
+		n.lowered = r.expr(n.lowered)
+	case Call(n):
+		r.call(n)
+	case Selector(n):
+		n.x = r.expr(n.x)
+		n.lit = r.expr(n.lit)
+	case Index(n):
+		n.x = r.expr(n.x)
+		n.index = r.expr(n.index)
+	case Make(n):
+		n.length = r.expr(n.length)
+	case TupleLit(n):
+		r.exprs(n.elems)
+	case Composite(n):
+		for _, kv := range n.elems {
+			kv.value = r.expr(kv.value)
+		}
+	case FuncLit(n):
+		r.block(n.body)
+	case ArrayLit(n):
+		r.exprs(n.elems)
+	case MapLit(n):
+		r.exprs(n.keys)
+		r.exprs(n.vals)
+	case SetLit(n):
+		r.exprs(n.elems)
+	case ElidedLit(n):
+		r.exprs(n.keys)
+		r.exprs(n.vals)
+	case RunExpr(n):
+		r.call(n.call)
+	case TypeAssert(n):
+		n.x = r.expr(n.x)
+	case Slice(n):
+		n.x = r.expr(n.x)
+		n.lo = r.expr(n.lo)
+		n.hi = r.expr(n.hi)
+	default:
+	}
+	return e
+}
+
+private func (r Rewriter) exprs(list []ast.Expr) {
+	for i, e := range list {
+		list[i] = r.expr(e)
+	}
+}
+
+private func (r Rewriter) call(n ast.Call) {
+	n.fun = r.expr(n.fun)
+	r.exprs(n.args)
+}
+
+private func (r Rewriter) block(b ast.Block) {
+	r.stmts(b.stmts)
+}
+
+private func (r Rewriter) stmts(list []ast.Stmt) {
+	for i, s := range list {
+		list[i] = r.stmt(s)
+	}
+}
+
+private func (r Rewriter) stmt(s ast.Stmt) ast.Stmt {
+	if s == ast.Stmt.Nil {
+		return s
+	}
+	x := r.fs(s)
+	if x != ast.Stmt.Nil {
+		return x
+	}
+	switch s {
+	case VarDecl(n):
+		n.init = r.expr(n.init)
+		n.cap = r.expr(n.cap)
+	case MultiAssign(n):
+		r.exprs(n.lhs)
+		r.exprs(n.rhs)
+	case Seq(n):
+		r.stmts(n.stmts)
+	case Assign(n):
+		n.lhs = r.expr(n.lhs)
+		n.rhs = r.expr(n.rhs)
+	case ExprStmt(n):
+		n.x = r.expr(n.x)
+	case Return(n):
+		n.x = r.expr(n.x)
+	case Block(n):
+		r.stmts(n.stmts)
+	case If(n):
+		n.init = r.stmt(n.init)
+		n.cond = r.expr(n.cond)
+		r.block(n.then)
+		n.els = r.stmt(n.els)
+	case For(n):
+		n.init = r.stmt(n.init)
+		n.cond = r.expr(n.cond)
+		n.post = r.stmt(n.post)
+		r.block(n.body)
+	case RangeFor(n):
+		n.x = r.expr(n.x)
+		r.block(n.body)
+	case RunStmt(n):
+		r.call(n.call)
+	case SelectStmt(n):
+		for _, cl := range n.clauses {
+			cl.ch = r.expr(cl.ch)
+			cl.value = r.expr(cl.value)
+			r.stmts(cl.body)
+		}
+	case DeferStmt(n):
+		r.call(n.call)
+	case Send(n):
+		n.ch = r.expr(n.ch)
+		n.value = r.expr(n.value)
+	case Switch(n):
+		n.init = r.stmt(n.init)
+		n.tag = r.expr(n.tag)
+		for _, cc := range n.clauses {
+			r.exprs(cc.exprs)
+			r.stmts(cc.body)
+		}
+	case LetElse(n):
+		n.x = r.expr(n.x)
+		r.block(n.els)
+	default:
+	}
+	return s
+}
+
+private func noStmt(s ast.Stmt) ast.Stmt {
+	return ast.Stmt.Nil
+}
+
+// hasFuncLit: is there a function literal in the body?
+private func hasFuncLit(body ast.Block) bool {
+	var found []bool
+	r := Rewriter{fe: func(e ast.Expr) ast.Expr {
+		switch e {
+		case FuncLit(_):
+			found.append(true)
+			return e
+		default:
+		}
+		return ast.Expr.Nil
+	}, fs: noStmt}
+	r.block(body)
+	return found.len() > 0
+}
+
+// ---------- boxCaptured: the syntactic pre-pass ----------
+
+// A Binding is a variable (or local constant) as the pre-pass sees it: by its name, before any type is known.
+private type Binding struct {
+	name     string
+	level    int // the function (0: the declared function, 1: a literal in it, ...)
+	isConst  bool
+	captured bool
+	assigned bool
+	uses     []ast.Ident
+	inBody   []bool // per use: inside the body of loop
+	outside  bool   // captured outside the body of loop
+	// where it is declared
+	decl Option<ast.VarDecl>
+	body Option<[]ast.Stmt> // a parameter, range variable or bound name: the statements in which it exists
+	loop Option<ast.For>    // a variable of the init statement of this for loop
+	pos  diag.Pos
+}
+
+private type Boxer struct {
+	scopes []map<string, Binding>
+	all    []Binding
+	loops  []ast.For // the loops whose body we are in
+}
+
+private func (b Boxer) push() {
+	b.scopes.append(map<string, Binding>{})
+}
+
+private func (b Boxer) pop() {
+	b.scopes.truncate(b.scopes.len() - 1)
+}
+
+private func (b Boxer) bind(name string, level int, pos diag.Pos) Option<Binding> {
+	if name == "" || name == "_" {
+		return None
+	}
+	x := Binding{name: name, level: level, pos: pos}
+	b.scopes[b.scopes.len() - 1][name] = x
+	b.all.append(x)
+	return Some(x)
+}
+
+private func (b Boxer) resolve(name string) Option<Binding> {
+	for i := b.scopes.len() - 1; i >= 0; i-- {
+		if x := b.scopes[i].get(name) {
+			return Some(x)
+		}
+	}
+	return None
+}
+
+private func (b Boxer) use(id ast.Ident, level int) {
+	x := b.resolve(id.name) else {
+		return
+	}
+	if x.isConst {
+		return
+	}
+	x.uses.append(id)
+	inBody := false
+	if l := x.loop {
+		for _, k := range b.loops {
+			inBody = inBody || sameObject(k, l)
+		}
+	}
+	x.inBody.append(inBody)
+	if level > x.level {
+		x.captured = true
+		if x.loop.isSome() && !inBody {
+			x.outside = true
+		}
+	}
+}
+
+// assigned: p.x = v changes p itself if p is a primitive (a value); the types are not known yet, so every variable
+// whose field is assigned counts (for a struct that only costs a cell).
+private func (b Boxer) assigned(e ast.Expr) {
+	x := e
+	for {
+		switch x {
+		case Selector(s):
+			x = s.x
+			continue
+		default:
+		}
+		break
+	}
+	switch x {
+	case Ident(id):
+		if v := b.resolve(id.name) {
+			v.assigned = true
+		}
+	default:
+	}
+}
+
+private func (b Boxer) fn(params []ast.Param, body ast.Block, level int) {
+	b.push()
+	for _, p := range params {
+		if x := b.bind(p.name, level, p.pos) {
+			x.body = Some(body.stmts)
+		}
+	}
+	b.stmts(body.stmts, level) // (b.loops stays: a literal in the body of a loop is in that body)
+	b.pop()
+}
+
+private func (b Boxer) stmts(list []ast.Stmt, level int) {
+	for _, s := range list {
+		b.stmt(s, level)
+	}
+}
+
+private func (b Boxer) block(blk ast.Block, level int) {
+	b.push()
+	b.stmts(blk.stmts, level)
+	b.pop()
+}
+
+private func (b Boxer) stmt(s ast.Stmt, level int) {
+	switch s {
+	case Block(n):
+		b.block(n, level)
+	case Seq(n):
+		b.stmts(n.stmts, level)
+	case VarDecl(n):
+		b.expr(n.init, level)
+		b.expr(n.cap, level)
+		if x := b.bind(n.name, level, n.pos) {
+			x.decl = Some(n)
+		}
+	case Assign(n):
+		b.expr(n.lhs, level)
+		b.expr(n.rhs, level)
+		b.assigned(n.lhs)
+	case MultiAssign(n):
+		for _, l := range n.lhs {
+			b.expr(l, level)
+			b.assigned(l)
+		}
+		for _, r := range n.rhs {
+			b.expr(r, level)
+		}
+	case ExprStmt(n):
+		b.expr(n.x, level)
+	case Return(n):
+		b.expr(n.x, level)
+	case If(n):
+		b.push()
+		b.stmt(n.init, level)
+		b.expr(n.cond, level)
+		b.block(n.then, level)
+		b.stmt(n.els, level)
+		b.pop()
+	case For(n):
+		b.push()
+		first := b.all.len()
+		b.stmt(n.init, level)
+		for i := first; i < b.all.len(); i++ {
+			b.all[i].loop = Some(n)
+		}
+		b.expr(n.cond, level)
+		b.stmt(n.post, level)
+		b.loops.append(n)
+		b.block(n.body, level)
+		b.loops.truncate(b.loops.len() - 1)
+		b.pop()
+	case RangeFor(n):
+		b.expr(n.x, level)
+		b.push()
+		if x := b.bind(n.key, level, n.keyPos) {
+			x.body = Some(n.body.stmts)
+		}
+		if x := b.bind(n.val, level, n.valPos) {
+			x.body = Some(n.body.stmts)
+		}
+		b.block(n.body, level)
+		b.pop()
+	case RunStmt(n):
+		b.expr(ast.Expr.Call(n.call), level)
+	case DeferStmt(n):
+		b.expr(ast.Expr.Call(n.call), level)
+	case Send(n):
+		b.expr(n.ch, level)
+		b.expr(n.value, level)
+	case ConstStmt(n):
+		for _, d := range n.decls {
+			b.expr(d.value, level)
+			if x := b.bind(d.name, level, d.pos) {
+				x.isConst = true
+			}
+		}
+	case SelectStmt(n):
+		for _, cl := range n.clauses {
+			b.expr(cl.ch, level)
+			b.expr(cl.value, level)
+			b.push()
+			if x := b.bind(cl.bind, level, cl.bindPos) {
+				x.body = Some(cl.body)
+			}
+			if x := b.bind(cl.ok, level, cl.okPos) {
+				x.body = Some(cl.body)
+			}
+			b.stmts(cl.body, level)
+			b.pop()
+		}
+	case Switch(n):
+		b.push()
+		b.stmt(n.init, level)
+		b.expr(n.tag, level)
+		for _, cc := range n.clauses {
+			b.push()
+			if n.typeBind != "" {
+				if x := b.bind(n.typeBind, level, n.typeBindPos) {
+					x.body = Some(cc.body)
+				}
+			}
+			for _, e := range cc.exprs {
+				switch e {
+				case Call(call): // a pattern: Some(x), Ok(v), Circle(r), $value(x): binds names
+					for _, a := range call.args {
+						switch a {
+						case Ident(id):
+							if x := b.bind(id.name, level, id.pos) {
+								x.body = Some(cc.body)
+							}
+						default:
+						}
+					}
+				case TypeCase(_):
+				default:
+					b.expr(e, level)
+				}
+			}
+			b.stmts(cc.body, level)
+			b.pop()
+		}
+		b.pop()
+	default:
+	}
+}
+
+// expr finds the uses of names in an expression (and the functions in it).
+private func (b Boxer) expr(e ast.Expr, level int) {
+	if e == ast.Expr.Nil {
+		return
+	}
+	r := Rewriter{fe: func(x ast.Expr) ast.Expr {
+		switch x {
+		case Ident(id):
+			b.use(id, level)
+			return x // (a leaf: stop)
+		case FuncLit(f):
+			b.fn(f.params, f.body, level + 1)
+			return x
+		case Call(call):
+			b.scanned(call)
+		default:
+		}
+		return ast.Expr.Nil
+	}, fs: func(s ast.Stmt) ast.Stmt {
+		return s
+	}}
+	r.expr(e)
+}
+
+// scanned: fmt.sscanf and fmt.scanf fill their variables.
+private func (b Boxer) scanned(call ast.Call) {
+	switch call.fun {
+	case Selector(sel):
+		if sel.name != "sscanf" && sel.name != "scanf" {
+			return
+		}
+		switch sel.x {
+		case Ident(id):
+			if id.name == "fmt" && b.resolve("fmt").isNone() {
+				for _, a := range call.args {
+					b.assigned(a)
+				}
+			}
+		default:
+		}
+	default:
+	}
+}
+
+// cellRef makes cell.v, a use of a variable in a cell.
+private func cellRef(pos diag.Pos, cell string) ast.Expr {
+	return ast.Expr.Selector(ast.Selector{pos: pos, x: ident(pos, cell), name: "v"})
+}
+
+// cellDecl makes cell := #cell{v: init}.
+private func cellDecl(pos diag.Pos, cell string, init ast.Expr) ast.Stmt {
+	return ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: cell, init: ast.Expr.Composite(ast.Composite{pos: pos, typeName: "#cell",
+		elems: []ast.KeyValue{ast.KeyValue{pos: pos, key: "v", value: init}}})})
+}
+
+// prepend puts s at the start of list (in place: the array is shared with the block that holds it).
+private func prepend(list []ast.Stmt, s ast.Stmt) {
+	var old []ast.Stmt
+	for _, x := range list {
+		old.append(x) // (clone would copy the statements themselves)
+	}
+	list.truncate(0)
+	list.append(s)
+	list.append(old)
+}
+
+// The per-round cells of a loop: what to give back before continue.
+private type LoopCells struct {
+	loop  ast.For
+	backs []ast.Stmt
+}
+
+// boxCaptured moves the variables of fn (and of the function literals in it) that are captured by a function literal
+// and also assigned into cells (see the top of this file). The numbers of the cells count over the whole program.
+private func (c Checker) boxCaptured(fn ast.FuncDecl) {
+	body := fn.body else {
+		return
+	}
+	if !hasFuncLit(body) {
+		return
+	}
+	b := Boxer{}
+	b.fn(fn.params, body, 0)
+	changed := false
+	var boxed []ast.VarDecl
+	var conts []LoopCells
+	for _, x := range b.all {
+		if !x.captured || !x.assigned {
+			continue
+		}
+		c.ncell++
+		cell := "#cell" + strings.itoa(c.ncell) + "_" + x.name // (the name is for the debugger: v__hcell3_n_12 holds n)
+		l := x.loop else {
+			c.boxDecl(x, cell, boxed)
+			changed = changed || x.decl.isSome() || x.uses.len() > 0 && x.body.isSome()
+			continue
+		}
+		if x.outside {
+			c.boxDecl(x, cell, boxed)
+			changed = changed || x.decl.isSome() || x.uses.len() > 0 && x.body.isSome()
+			continue
+		}
+		// a cell per round of the loop
+		lb := l.body
+		prepend(lb.stmts, cellDecl(x.pos, cell, ident(x.pos, x.name)))
+		lb.stmts.append(ast.Stmt.Assign(ast.Assign{pos: x.pos, lhs: ident(x.pos, x.name), rhs: cellRef(x.pos, cell)}))
+		back := ast.Stmt.Assign(ast.Assign{pos: l.pos, lhs: ident(l.pos, x.name), rhs: cellRef(l.pos, cell)})
+		found := false
+		for _, lc := range conts {
+			if sameObject(lc.loop, l) {
+				lc.backs.append(back)
+				found = true
+			}
+		}
+		if !found {
+			conts.append(LoopCells{loop: l, backs: []ast.Stmt{back}})
+		}
+		for i, u := range x.uses {
+			if x.inBody[i] {
+				u.cell = cell
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return
+	}
+	// The new declarations take over the initial value of the old ones: the uses of cells in there (t := xs[i] with xs
+	// in a cell as well) are replaced first, since the rewrite does not look inside a statement it puts in. So are the
+	// declarations in there: a function literal in the initial value can declare a variable that goes into a cell too.
+	all := Rewriter{fe: cellUse, fs: boxedDecl}
+	for _, d := range boxed {
+		all.stmt(d.boxed)
+	}
+	all.block(body)
+	// continue in a loop with per-round cells: first give the values back (not in loops inside it)
+	for _, lc := range conts {
+		replaceContinues(lc.loop.body.stmts, lc.backs)
+	}
+}
+
+// boxDecl moves variable x, declared by a statement or a parameter (or the like), into cell.
+private func (c Checker) boxDecl(x Binding, cell string, boxed []ast.VarDecl) {
+	if d := x.decl {
+		if d.typ.isNone() && d.cap == ast.Expr.Nil && d.init != ast.Expr.Nil {
+			d.boxed = cellDecl(d.pos, cell, d.init)
+		} else {
+			c.ncell++
+			tmp := "#cell" + strings.itoa(c.ncell)
+			first := ast.Stmt.VarDecl(ast.VarDecl{pos: d.pos, name: tmp, typ: d.typ, init: d.init, cap: d.cap})
+			d.boxed = ast.Stmt.Seq(ast.Seq{pos: d.pos, stmts: []ast.Stmt{first, cellDecl(d.pos, cell, ident(d.pos, tmp))}})
+		}
+		boxed.append(d)
+		for _, u := range x.uses {
+			u.cell = cell
+		}
+		return
+	}
+	if list := x.body {
+		prepend(list, cellDecl(x.pos, cell, ident(x.pos, x.name)))
+		for _, u := range x.uses {
+			u.cell = cell
+		}
+	}
+}
+
+// boxedDecl replaces the declaration of a variable that goes into a cell by that of the cell.
+private func boxedDecl(s ast.Stmt) ast.Stmt {
+	switch s {
+	case VarDecl(d):
+		return d.boxed
+	default:
+	}
+	return ast.Stmt.Nil
+}
+
+// cellUse replaces a use of a variable that is in a cell by cell.v.
+private func cellUse(e ast.Expr) ast.Expr {
+	switch e {
+	case Ident(id):
+		if id.cell != "" {
+			return cellRef(id.pos, id.cell)
+		}
+	default:
+	}
+	return ast.Expr.Nil
+}
+
+// replaceContinues puts backs before every continue that belongs to the loop of list (not to loops inside it, and
+// not in function literals).
+private func replaceContinues(list []ast.Stmt, backs []ast.Stmt) {
+	for i, s := range list {
+		switch s {
+		case Continue(n):
+			var stmts []ast.Stmt
+			stmts.append(backs)
+			stmts.append(s)
+			list[i] = ast.Stmt.Block(ast.Block{pos: n.pos, stmts: stmts})
+		case Block(n):
+			replaceContinues(n.stmts, backs)
+		case Seq(n):
+			replaceContinues(n.stmts, backs)
+		case If(n):
+			replaceContinues(n.then.stmts, backs)
+			replaceElse(n, backs)
+		case Switch(n):
+			for _, cc := range n.clauses {
+				replaceContinues(cc.body, backs)
+			}
+		case SelectStmt(n):
+			for _, cl := range n.clauses {
+				replaceContinues(cl.body, backs)
+			}
+		default:
+		}
+	}
+}
+
+private func replaceElse(n ast.If, backs []ast.Stmt) {
+	list := []ast.Stmt{n.els}
+	replaceContinues(list, backs)
+	n.els = list[0]
+}
+
+// ---------- Checking function literals ----------
+
+// A ClosureFrame is a function literal whose body is being checked: its scopes start at base; outer are the captured
+// variables as the function around it sees them, inner as the literal sees them.
+private type ClosureFrame struct {
+	base  int
+	fn    ast.FuncDecl
+	outer []ast.Var
+	inner []ast.Var
+}
+
+// capture: variable v was found in scope i. If that is outside the function literal being checked, the literal (and
+// every literal in between) captures it: it gets a variable of its own that starts with the value.
+private func (c Checker) capture(v ast.Var, i int) ast.Var {
+	if c.frames.len() == 0 || v.konst != ast.Expr.Nil || i >= c.frames[c.frames.len() - 1].base {
+		return v
+	}
+	k := c.frames.len() - 1 // the outermost literal that does not contain the scope of v
+	for k > 0 && c.frames[k - 1].base > i {
+		k--
+	}
+	cur := v
+	for ; k < c.frames.len(); k++ {
+		f := c.frames[k]
+		var found Option<ast.Var>
+		for j, o := range f.outer {
+			if sameObject(o, cur) {
+				found = Some(f.inner[j])
+			}
+		}
+		in := found else {
+			n := ast.Var{pos: cur.pos, name: cur.name, t: cur.t,
+				cName: "v_" + strings.replace(cur.name, "#", "_h") + "_" + strings.itoa(c.nvar)}
+			c.nvar++
+			f.outer.append(cur)
+			f.inner.append(n)
+			cur = n
+			continue
+		}
+		cur = in
+	}
+	return cur
+}
+
+// innerName names a function the checker makes inside the current function (a function literal, a helper for a call
+// through a function value): after that function and a number that counts within it, so the name is the same in
+// every program (the C code of a module does not depend on the rest of the program).
+private func (c Checker) innerName() string {
+	base := c.mod.cPrefix() + "top"
+	if fn := c.fn {
+		if fn.cName != "" {
+			base = strings.trimPrefix(fn.cName, "cgr_")
+		}
+	}
+	n := c.inst.inner.get(base).or(0) + 1
+	c.inst.inner[base] = n
+	return base + "_" + strings.itoa(n)
+}
+
+// funcLit checks a function literal: its body as a function of its own (with access to the variables around it), and
+// makes the struct of its closure object.
+private func (c Checker) funcLit(e ast.FuncLit) Result<types.Type, Fail> {
+	n := c.innerName()
+	fn := ast.FuncDecl{pos: e.pos, namePos: e.pos, name: "func", params: e.params, result: e.result, body: Some(e.body),
+		module: Some(c.mod), cName: "cgr_cl_" + n, shown: "func literal (line " + strings.itoa(e.pos.line) + ")", ret: c.u.tVoid}
+	if r := e.result {
+		fn.ret = c.resolve(r)?
+	}
+	var ps []types.Type
+	for _, p := range e.params {
+		p.t = c.resolve(p.typ)?
+		ps.append(p.t)
+	}
+	ft := c.u.funcType(ps, fn.ret)
+	e.decl = Some(fn)
+	frame := ClosureFrame{base: c.vars.len(), fn: fn}
+	outerFn, loops, hint := c.fn, c.loops, c.hint
+	c.frames.append(frame)
+	c.fn, c.loops, c.hint = Some(fn), 0, None
+	r := c.funcLitBody(fn, e.body)
+	c.vars.truncate(frame.base)
+	c.frames.truncate(c.frames.len() - 1)
+	c.fn, c.loops, c.hint = outerFn, loops, hint
+	if err := r.err() {
+		return Err(err)
+	}
+	// the closure object: #call, then the captured variables
+	si := c.u.newStruct("0closure_" + n)
+	si.shown = "func literal"
+	if c.mod.id != 0 {
+		si.module, si.prefix = c.mod.name, c.mod.cPrefix()
+	}
+	si.fields.append(types.Field{name: "#call", typ: c.u.tInt, cName: "f_call", heapIdx: -1})
+	nheap := 0
+	for i, v := range frame.inner {
+		idx := -1
+		if v.t.isHeap() {
+			idx = nheap
+			nheap++
+		}
+		si.fields.append(types.Field{name: v.name, typ: v.t, cName: "f_c" + strings.itoa(i), heapIdx: idx})
+	}
+	c.mod.file.structs.append(ast.StructDecl{pos: e.pos, namePos: e.pos, name: si.name, info: si})
+	fn.closure, fn.captures = Some(si), frame.inner
+	e.captured = frame.outer
+	c.mod.file.funcs.append(fn)
+	c.cur().calls.append(fn)
+	var list []ast.FuncDecl
+	if l := c.fv.taken.get(ft.id) {
+		list = l
+	}
+	list.append(fn) // it can be called through a value of type ft
+	c.fv.taken[ft.id] = list
+	return Ok(ft)
+}
+
+private func (c Checker) funcLitBody(fn ast.FuncDecl, body ast.Block) Result<bool, Fail> {
+	c.push()
+	for _, p := range fn.params {
+		p.v = Some(c.declareVar(p.pos, p.name, p.t)?)
+	}
+	nunsup := c.nunsup
+	c.block(body)?
+	// (after an unsupported statement it cannot be told yet whether the body terminates)
+	if fn.ret.kind != types.VOID && c.nunsup == nunsup && !terminates(ast.Stmt.Block(body)) {
+		return Err(fail(body.pos, "the function literal is missing a return at the end"))
+	}
+	return Ok(true)
+}
+
+// cellStruct is the struct of a cell for a captured variable of type t (one field v).
+private func (c Checker) cellStruct(pos diag.Pos, t types.Type) types.StructInfo {
+	if si := c.inst.cells.get(t.id) {
+		return si
+	}
+	si := c.u.newStruct("0cell" + strings.itoa(c.inst.cells.len() + 1))
+	si.shown = "cell of " + t.text()
+	idx := -1
+	if t.isHeap() {
+		idx = 0
+	}
+	si.fields = []types.Field{types.Field{name: "v", typ: t, cName: "f_v", heapIdx: idx}}
+	c.inst.mainMod.file.structs.append(ast.StructDecl{pos: pos, namePos: pos, name: si.name, info: si})
+	c.inst.cells[t.id] = si
+	return si
+}
+
+// cellLit checks #cell{v: x}, a cell that boxCaptured made.
+private func (c Checker) cellLit(e ast.Composite) Result<types.Type, Fail> {
+	kv := e.elems[0]
+	t := c.value(kv.value)?
+	if t.kind == types.UNTYPED_INT {
+		t = c.u.tInt
+	}
+	si := c.cellStruct(e.pos, t)
+	kv.field, e.st = Some(si.fields[0]), Some(si)
+	return Ok(si.typ)
+}
+
+// valueStarter turns f(args), a call through a function value (or a literal) in defer, run or worker, into a call of
+// a helper function `func #callv(f F, a A, ...) { f(a, ...) }`: those statements work with named functions, whose
+// arguments they evaluate right away (also f itself, as in Go).
+private func (c Checker) valueStarter(e ast.Call, keep bool) {
+	ft := e.fun.typeOf()
+	pos := e.pos
+	fn := ast.FuncDecl{pos: pos, namePos: pos, name: "func", module: Some(c.mod), ret: c.u.tVoid,
+		cName: "cgr_callv_" + c.innerName(), shown: "call through a function value"}
+	inner := ast.Call{pos: pos, fun: ident(pos, "f")}
+	fn.params.append(ast.Param{pos: pos, name: "f", t: ft})
+	for i, t := range ft.params {
+		n := "a" + strings.itoa(i)
+		fn.params.append(ast.Param{pos: pos, name: n, t: t})
+		inner.args.append(ident(pos, n))
+	}
+	body := ast.Stmt.ExprStmt(ast.ExprStmt{pos: pos, x: ast.Expr.Call(inner)})
+	if ft.ret().kind == types.RESULT { // a Result that is not used: as a check, so it is not an error
+		body = ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: "_", init: ast.Expr.Call(inner)})
+	}
+	if keep && ft.ret().kind != types.VOID { // done := run f(x): the result is wanted
+		fn.ret = ft.ret()
+		body = ast.Stmt.Return(ast.Return{pos: pos, x: ast.Expr.Call(inner)})
+	}
+	fn.body = Some(ast.Block{pos: pos, stmts: []ast.Stmt{body}})
+	c.mod.file.funcs.append(fn)
+	c.inst.genQueue.append(GenQueued{fn: fn, site: pos})
+	var args []ast.Expr
+	args.append(e.fun)
+	args.append(e.args)
+	e.args = args
+	e.callee, e.value = Some(fn), false
+	c.cur().calls.append(fn)
+}
