@@ -979,6 +979,7 @@ func (g *gen) function(fn *ast.FuncDecl) {
 	// the numbers of temporaries, labels and starters count within the function: its C code does not depend on the
 	// rest of the program (see ast.Module.Tag)
 	g.ntmp, g.nlabel, g.nrun = 0, 0, 0
+	g.gc = false // (a gc check that the code before the function left pending)
 	g.fnBase = strings.TrimPrefix(fn.CName, "cgr_")
 	defer func() {
 		g.cur = &g.out
