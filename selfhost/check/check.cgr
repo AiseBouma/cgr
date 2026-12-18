@@ -178,6 +178,7 @@ private func (c Checker) bodyPhases(mods []ast.Module, trace bool) Result<bool, 
 	}
 	c.instancePhases(mods)?
 	if c.errs.len() == 0 {
+		c.textWarnings()
 		c.try(c.traceProgram(mods))?
 	}
 	return Ok(c.errs.len() == 0)

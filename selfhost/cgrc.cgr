@@ -14,8 +14,9 @@
 // the other way round. The standard library, runtime.h and SQLite come from the repository: CGR_ROOT, or the first
 // folder upwards from the working directory or from the program that has internal/std.
 //
-// The packages of cgr.mod (pkgs.cgr) are fetched with git as cgrc does, into the same cache. Not ported: the warnings
-// and the translation options, Windows hints, the commands fmt, doc, bindings, app and the language server. With -run the program's output comes through line by line (standard output and
+// The packages of cgr.mod (pkgs.cgr) are fetched with git as cgrc does, into the same cache. -translations reports the
+// warnings about the translation tables, -strings writes a table with all translatable strings. Not ported: Windows
+// hints, the commands fmt, doc, bindings, app and the language server. With -run the program's output comes through line by line (standard output and
 // error together) and it gets no input.
 
 import "check"
@@ -63,8 +64,10 @@ func main() {
 		flag.boolean("g", false, "a build for a debugger: -g -O0"),
 		flag.boolean("parts", false, "compile in parts, with -O0, keeping the object files"),
 		flag.boolean("incremental", false, "compile in parts with -O2"),
+		flag.boolean("translations", false, "warn about missing translations and about translations of strings the program does not have"),
+		flag.str("strings", "", "print the translation table for this language (e.g. nl) with all translatable strings, do not compile"),
 	}) else err {
-		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-o output] [-cc compiler] file.cgr [arguments with -run]")
+		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-o output] [-cc compiler] [-translations] [-strings language] file.cgr [arguments with -run]")
 		println(err)
 		os.exit(2)
 		return
@@ -72,7 +75,7 @@ func main() {
 	runIt := f.boolean("run")
 	args := f.args()
 	if args.len() != 1 && !(runIt && args.len() > 1) { // with -run: the rest are the program's arguments
-		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-o output] [-cc compiler] file.cgr [arguments with -run]")
+		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-o output] [-cc compiler] [-translations] [-strings language] file.cgr [arguments with -run]")
 		os.exit(2)
 	}
 	path := args[0]
@@ -89,7 +92,9 @@ func main() {
 	if r.checker.nunsup > 0 {
 		die("cgrc: the checker in cgr does not support this program yet")
 	}
+	main := prog.mods[prog.mods.len() - 1]
 	if f.boolean("check") {
+		printAll(main.warnings)
 		return
 	}
 	runtimeC := os.readFile(pathJoin(b.root, "internal/codegen/runtime.h")) else e {
@@ -107,6 +112,21 @@ func main() {
 		die("cgrc: the code generator in cgr does not support this program yet")
 	}
 	csrc := codegen.lineDirectives(raw, cfile)
+	printAll(main.warnings)
+	if f.boolean("translations") {
+		printAll(main.tableWarnings)
+	}
+	if lang := f.str("strings"); lang != "" {
+		table, missing := stringsTable(main, lang, prog.files)
+		out := os.stdout()
+		out.write(table)
+		out.flush()
+		e := os.stderr()
+		e.write(strings.itoa(main.textLits.len()) + " strings, " + strings.itoa(missing) + " without a translation into " +
+			lang + "\n")
+		e.flush()
+		return
+	}
 	if e := os.writeFile(cpath, csrc).err() {
 		die("cgrc: " + e)
 	}
@@ -147,6 +167,78 @@ func main() {
 			os.exit(code)
 		}
 	}
+}
+
+// printAll writes the lines to standard error.
+private func printAll(lines []string) {
+	e := os.stderr()
+	for _, l := range lines {
+		e.write(l + "\n")
+	}
+	e.flush()
+}
+
+// stringsTable gives a translation table for language lang (translations/<lang>.txt) with every translatable string of
+// the program, in order of first appearance: existing translations are kept, missing ones are empty (""), and
+// translations of strings that no longer occur are kept as comments at the end. It also gives the number of strings
+// without a translation.
+private func stringsTable(main ast.Module, lang string, files []string) (string, int) {
+	var have map<string, string>
+	for _, t := range main.translations {
+		if t.lang == lang {
+			have[t.source] = t.text
+		}
+	}
+	var b []string
+	b.append("# Translations into " + ast.goQuote(lang) +
+		". Each line is \"source\" = \"translation\"; an empty translation is not used.\n")
+	var used set<string>
+	missing := 0
+	for _, l := range main.textLits {
+		used.add(l.source)
+		tr := have.get(l.source).or("")
+		if tr == "" {
+			missing++
+		}
+		b.append("\n# " + load.posText(files, l.pos) + "\n" + quote(l.source) + " = " + quote(tr) + "\n")
+	}
+	first := true
+	for _, t := range main.translations {
+		if t.lang == lang && !used.has(t.source) {
+			if first {
+				b.append("\n# No longer used as text in the program:\n")
+				first = false
+			}
+			b.append("# " + quote(t.source) + " = " + quote(t.text) + "\n")
+		}
+	}
+	return b.join(""), missing
+}
+
+// quote writes s as a cgr string literal.
+private func quote(s string) string {
+	var b []byte
+	b.append(byte('"'))
+	for _, c := range []byte(s) {
+		switch char(c) {
+		case '\\':
+			b.append([]byte("\\\\"))
+		case '"':
+			b.append([]byte("\\\""))
+		case '\n':
+			b.append([]byte("\\n"))
+		case '\t':
+			b.append([]byte("\\t"))
+		case '\r':
+			b.append([]byte("\\r"))
+		case '\0':
+			b.append([]byte("\\0"))
+		default:
+			b.append(c)
+		}
+	}
+	b.append(byte('"'))
+	return string(b)
 }
 
 private func die(msg string) {

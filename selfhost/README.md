@@ -32,7 +32,9 @@ and tests (see 7), and that compiler compiles itself. So far:
    pattern switches learn which bound variables may borrow from their subject (`borrow.go`), the functions reached
    from `main` are marked, and the constants computed at start-up are put in order; string literals with a
    translation in a table of the program became calls of `text.literal` on the way. That is the whole checking of
-   `cgrc`, except the information for an editor (`info.go`) and the warnings about the translation tables.
+   `cgrc`, except the information for an editor (`info.go`). Then the warnings about translations: a string that is
+   translated in one place and used as data in another, and for `-translations` the translations of strings the
+   program uses only as data or not at all, and the strings a table has no translation for.
    `bodydump` prints the trace of checking: per function and constant, the kind and type of every expression in the
    order the checker checks them, and the errors where they are found; a function with a construct that is not ported
    yet says so, and is left out of the comparison.
@@ -48,7 +50,8 @@ and tests (see 7), and that compiler compiles itself. So far:
    compiles it in one piece or in parts (at the same time, as many as there are cores), with `-S`, `-run`, `-check`,
    `-g`, `-parts`, `-incremental`, `-o` and `-cc` as `cgrc` has them, and SQLite compiled once into the cache. Its
    caches are those of `cgrc`, with the same keys: a program or part that one of the two compiled, the other one takes
-   from the cache. Not ported: the warnings and the translation options, the hints for Windows, and the commands
+   from the cache. It reports the warnings about translations (with `-translations` also those about the tables) and
+   writes the table of a language with `-strings`, as `cgrc` does. Not ported: the hints for Windows, and the commands
    `fmt` (that is `cgrfmt`), `doc`, `bindings`, `app` and the language server. With `-run` the program's output comes
    through line by line and the program gets no input (the standard library cannot yet start a program with the
    input and output of its own).
@@ -92,6 +95,7 @@ cgrc -o cgrfmt cgrfmt.cgr
 ./compare-split.sh [file ...]                  # compare the line directives, build settings and parts
 ./compare-pkgs.sh                              # compare cgrc get and builds with packages (git repositories on disk)
 ./compare-test.sh [directory ...]              # compare cgrc test on testdata/cgrtest and the directories
+./compare-strings.sh [program ...]             # compare the warnings about translations and -strings
 cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./scgrc [-run] program.cgr
 ```
 
@@ -145,6 +149,11 @@ cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./sc
   `cgrc test` of both on `testdata/cgrtest` (tests that pass, fail, panic, exit, are skipped or time out, a module, a
   folder module, a main program, a test file on its own, wrong signatures, compile and syntax errors) with several
   flags, and on `tests/lang`, `tests/std`, `designer/codegen` and `designer/project`: the same output, times aside.
+- **Translations**: `compare-strings.sh` runs `-check`, `-translations` and `-strings` for four languages on
+  `testdata/translations` (the program of `TestTranslations` with more cases: strings used as data, a translation
+  that is not used, escapes and non-ASCII text in the table), `examples/i18n` and the login example of the Designer:
+  all 18 runs give the same output. `-check` of both on the 82 examples and main programs of the repository and on 237
+  error programs: the same warnings and errors.
 - **Derived functions**: printing, JSON and == are cgr code that the checker writes per type (one module per type,
   with a function per type it contains), so the port writes the same text as cgrc, character for character; since
   `check.BodyDump` runs the instance phases too, the comparison covers the bodies of those modules.
@@ -254,6 +263,6 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 
 ## Next
 
-The compiler is complete in cgr, with packages and `cgrc test`. What `cgrc` has besides: the warnings about
-translations and the translation tables (`-strings`), the information for the editor (`info.go`) and the language
-server, `cgrc doc`, `cgrc bindings` and `cgrc app`, and building for Windows. The runtime stays in C.
+The compiler is complete in cgr, with packages, `cgrc test` and the translation options. What `cgrc` has besides: the
+information for the editor (`info.go`) and the language server, `cgrc doc`, `cgrc bindings` and `cgrc app`, and
+building for Windows. The runtime stays in C.

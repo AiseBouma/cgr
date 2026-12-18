@@ -1,14 +1,16 @@
 // The translation of the strings of a program (see internal/check/translate.go): every string literal of the program
 // that is text and that has a translation in some table (translations/<language>.txt, read by load into the main
 // module) is replaced by a call of text.literal(i, s), which gives the translation in the current language, or s
-// itself. A literal used as data (see markData) is not translated. The warnings about the tables (translations of
-// strings the program does not have) are not ported: they are only warnings.
+// itself. A literal used as data (see markData) is not translated. After checking, textWarnings reports translations
+// of strings the program uses only as data or not at all, and the strings a table has no translation for.
 
 // TextState holds what the checker collects about the strings of the program.
 private type TextState struct {
 	main    ast.Module
-	index   map<string, int> // source string -> number (translationKeys)
-	seen    set<string>      // translatable literals (main.textLits)
+	index   map<string, int>      // source string -> number (translationKeys)
+	seen    set<string>           // translatable literals (main.textLits)
+	data    map<string, diag.Pos> // literals used as data: the first place
+	consts  set<string>           // strings in the value of a constant
 	literal Option<ast.FuncDecl>
 }
 
@@ -51,10 +53,20 @@ private func (c Checker) textLit(e ast.StringLit) {
 	t := c.text else {
 		return
 	}
-	if c.mod.std || e.fixed || c.inConst || e.data || !hasLetter(e.value) {
+	if c.mod.std || e.fixed || !hasLetter(e.value) {
 		return
 	}
 	s := string(e.value)
+	if c.inConst { // not translated, but a table may have it for text.translate(constant): no warning
+		t.consts.add(s)
+		return
+	}
+	if e.data {
+		if !t.data.has(s) {
+			t.data[s] = e.pos
+		}
+		return
+	}
 	if !t.seen.has(s) {
 		t.seen.add(s)
 		t.main.textLits.append(ast.TextLit{source: s, pos: e.pos})
@@ -68,5 +80,58 @@ private func (c Checker) textLit(e ast.StringLit) {
 	if fn := c.fn {
 		e.translate, e.trIndex = Some(lit), i
 		fn.calls.append(lit)
+	}
+}
+
+// textWarnings: translations whose source string is not translated anywhere in the program (a typo, a string that was
+// changed or removed, or one that is only used as data), and missing translations.
+private func (c Checker) textWarnings() {
+	t := c.text else {
+		return
+	}
+	var warned set<string>
+	for _, tr := range t.main.translations {
+		dataPos := t.data.get(tr.source)
+		if t.seen.has(tr.source) && dataPos.isSome() {
+			// the same string as text and as data: x := "yes" is translated, x == "yes" is not
+			if warned.add(tr.source) {
+				var at diag.Pos
+				for _, l := range t.main.textLits {
+					if l.source == tr.source {
+						at = l.pos
+					}
+				}
+				t.main.warnings.append(c.posText(at) + ": warning: " + ast.goQuote(tr.source) + " is translated here (" +
+					c.posText(tr.pos) + "), but at " + c.posText(dataPos.or(diag.Pos{})) +
+						" it is used as data and stays untranslated; write it between backquotes (`...`) where it is data, " +
+						"then it is never translated")
+			}
+		} else if t.seen.has(tr.source) || t.consts.has(tr.source) {
+		} else if dataPos.isSome() {
+			t.main.tableWarnings.append(c.posText(tr.pos) + ": warning: " + ast.goQuote(tr.source) +
+				" is only used as data in the program (compared, a case value, a map key, an argument of the standard " +
+					"library, ...), so it is not translated")
+		} else {
+			t.main.tableWarnings.append(c.posText(tr.pos) + ": warning: " + ast.goQuote(tr.source) +
+				" does not occur as translatable text in the program (strings between backquotes are never translated; " +
+					"text.translate can still use it)")
+		}
+	}
+	// Missing translations, per language that has a table. English is the language the program is written in and the
+	// fallback, so its table only holds what must differ from the source: not reported.
+	var has set<string>
+	for _, tr := range t.main.translations {
+		has.add(tr.lang + "\0" + tr.source)
+	}
+	for _, lang := range t.main.tableLangs {
+		if lang == "en" {
+			continue
+		}
+		for _, l := range t.main.textLits {
+			if !has.has(lang + "\0" + l.source) {
+				t.main.tableWarnings.append(c.posText(l.pos) + ": warning: " + ast.goQuote(l.source) +
+					" has no translation into " + lang)
+			}
+		}
 	}
 }

@@ -1,0 +1,27 @@
+const k = "word"
+
+func show(s string) string {
+	return s
+}
+
+func main() {
+	text.setLanguage(`nl`)
+	println("word", show("word"), `word`, k, text.translate(k), ", ")
+	x := "word"
+	println(x == "word", x < "word")
+	switch x {
+	case "word":
+		println(1)
+	default:
+		println(2)
+	}
+	var m map<string, string>
+	m["word"] = "word"
+	m.set("word2", "word")
+	println(m.has("word"), m["word"], m["word2"], map<string, int>{"word": 1}.keys())
+	println(strings.contains("a word", "word"), "word".len(), []byte("word").len())
+	println(text.fill("word {x}", map<string, string>{"x": "word"}), "other")
+	println("string(rope)", "string(text)")
+	println("only data" == x, "tab\there", "quote \" and \\ back")
+	println("Ünïcode text", "a second\nline")
+}

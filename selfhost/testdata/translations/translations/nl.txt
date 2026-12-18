@@ -1,0 +1,9 @@
+# test
+"word" = "woord"
+"word {x}" = "{x} woord"
+", " = "; "
+"wrod" = "typo"
+"other" = ""
+"string(rope)" = "touw"
+"only data" = "alleen data"
+"tab\there" = "tab\thier"

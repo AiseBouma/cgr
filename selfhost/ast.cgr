@@ -1367,6 +1367,11 @@ type Module struct {
 	// literals of the program that are translated when a table has them.
 	runtimeConsts []ConstDecl
 	textLits      []TextLit
+	// Only in the main program: the warnings of the checker (a string translated in one place and used as data in
+	// another), and those about the translation tables (missing translations, translations of strings the program does
+	// not have), which cgrc reports with -translations.
+	warnings      []string
+	tableWarnings []string
 }
 
 // A TextLit is a string literal of the program that is translated when a table has it.
