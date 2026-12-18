@@ -467,6 +467,7 @@ private func (c Checker) assignTarget(lhs ast.Expr) Result<types.Type, Fail> {
 	case Index(ix):
 		if _ := ix.mapAt { // m[k] = v and m[k] op= v
 			set := c.methodOf(ix.x.typeOf(), "set")
+			ix.mapSet = Some(set)
 			c.cur().calls.append(set)
 		}
 		if ix.x.typeOf().kind == types.STRING {

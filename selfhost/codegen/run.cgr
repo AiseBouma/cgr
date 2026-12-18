@@ -1,0 +1,761 @@
+// run, worker, defer and select, fmt.printf and sscanf, and the wrappers of C functions (the port of the rest of
+// internal/codegen/codegen.go and of foreign.go).
+
+// ---------- run, worker and defer ----------
+
+// runStart starts run f(...) (see a run statement): a starter cgr_run_N(a, b) that makes an argument block, a new
+// coroutine with cgr_run_N_start as its start, and puts the heap arguments (in the block) as roots on that coroutine's
+// shadow stack. That way the arguments live from now on, even if the caller continues and releases its variables.
+// With done (the type of the channel of done := run f(...), doneArg its value) the coroutine reports how f ended on it
+// (see doneCall).
+private func (g Gen) runStart(pos diag.Pos, call ast.Call, done Option<types.Type>, doneArg string) string {
+	fn := fnOf(call.callee)
+	var args []string
+	for _, a := range call.args {
+		args.append(g.expr(a))
+	}
+	g.nrun++
+	name := "cgr_run_" + g.fnBase + "_" + itoa(g.nrun)
+	var params, fields, stores, pushes, pass []string
+	if dt := done {
+		params.append(ctype(dt) + "dn")
+		fields.append(ctype(dt) + "dn;")
+		stores.append("b->dn = dn;")
+		pushes.append("cgr_g_push(gr, (void **)&b->dn);")
+		all := []string{doneArg}
+		for _, a := range args {
+			all.append(a)
+		}
+		args = all
+	}
+	for i, p := range fn.params {
+		ct := ctype(p.t)
+		n := itoa(i)
+		params.append(ct + "a" + n)
+		fields.append(ct + "a" + n + ";")
+		stores.append("b->a" + n + " = a" + n + ";")
+		pass.append("b->a" + n)
+		if p.t.isHeap() {
+			pushes.append("cgr_g_push(gr, (void **)&b->a" + n + ");")
+		}
+	}
+	ps := params.join(", ")
+	if ps == "" {
+		ps = "void"
+		fields.append("char unused;")
+	}
+	g.runDecl.append("static void " + name + "(" + ps + ");\n")
+	d := g.runDefs
+	d.append("/* run " + display(fn) + "(...) (" + g.posText(pos) + ") */\n")
+	d.append("struct " + name + "_args { " + fields.join(" ") + " };\n")
+	d.append("static void " + name + "_start(void *p) {\n")
+	d.append("    struct " + name + "_args *b = (struct " + name + "_args *)p;\n    (void)b;\n")
+	fcall := fn.cName + "(" + pass.join(", ") + ")"
+	if dt := done {
+		d.append(g.doneCall(name, fn, fcall, dt, "b->dn"))
+	} else {
+		d.append(discardResult(fn.ret, fcall)) // the result is discarded
+	}
+	d.append("}\n")
+	d.append("static void " + name + "(" + ps + ") {\n")
+	d.append("    struct " + name + "_args *b = (struct " + name + "_args *)calloc(1, sizeof(struct " + name + "_args));\n")
+	d.append("    if (!b) cgr_panic(\"out of memory\", " + itoa(g.ln(pos)) + ");\n")
+	for _, st := range stores {
+		d.append("    " + st + "\n")
+	}
+	d.append("    cgr_g *gr = cgr_g_new(" + name + "_start, b);\n    (void)gr;\n")
+	for _, pu := range pushes {
+		d.append("    " + pu + "\n")
+	}
+	d.append("}\n\n")
+	return name + "(" + args.join(", ") + ")"
+}
+
+// display is the name of a function in messages: f for a function, P.f for a method (as check.display).
+private func display(fn ast.FuncDecl) string {
+	if si := fn.recv {
+		return si.typ.text() + "." + fn.name
+	}
+	if fn.shown != "" {
+		return fn.shown
+	}
+	return fn.name
+}
+
+// posText gives a position as file:line:col (as diag.Pos.String).
+private func (g Gen) posText(p diag.Pos) string {
+	f := g.fileName(p)
+	if f == "" {
+		return itoa(p.line) + ":" + itoa(p.col)
+	}
+	return f + ":" + itoa(p.line) + ":" + itoa(p.col)
+}
+
+// doneCall is the C that calls f (call) in a coroutine or worker started by done := run/worker f(...) and reports how
+// it ended on the channel or link dn (of type done): a record on the defer stack (below the defers of f) sends Err(the
+// panic message) when f panics, or the Ok(result) that is stored in it when f returns. The coroutine is marked as
+// reporting meanwhile: its panic is not printed (the program decides what to do with the Err).
+private func (g Gen) doneCall(name string, fn ast.FuncDecl, call string, done types.Type, dn string) string {
+	rt := done.elem() // Result<R, string>
+	rc := resC(rt)
+	rec := name + "_done"
+	rd := g.runDecl
+	rd.append("struct " + rec + " { cgr_defer d; " + ctype(done) + "c; " + rc + " *r; bool ok; };\n")
+	rd.append("static const uint32_t " + rec + "_offs[] = { offsetof(struct " + rec + ", c), offsetof(struct " + rec + ", r) };\n")
+	rd.append("static void " + rec + "_run(cgr_defer *p) {\n")
+	rd.append("    struct " + rec + " *b = (struct " + rec + " *)p;\n")
+	rd.append("    cgr_cur->reporting = false;\n")
+	rd.append("    if (!b->ok) b->r = " + rc + "_box((" + rc + "_v){ .f_ok = false, .f_errv = cgr_os_cstr(cgr_report_msg ? cgr_report_msg : \"stopped\") });\n")
+	rd.append("    free(cgr_report_msg);\n    cgr_report_msg = NULL;\n")
+	rd.append("    " + chanFn(done) + "_send(b->c, &b->r, 0);\n}\n")
+	var o []string
+	o.append("    cgr_defer *mark = cgr_defers;\n")
+	o.append("    struct " + rec + " *rec = (struct " + rec + " *)calloc(1, sizeof(struct " + rec + "));\n")
+	o.append("    if (!rec) cgr_panic(\"out of memory\", 0);\n")
+	o.append("    rec->c = " + dn + ";\n    rec->d.run = " + rec + "_run;\n    rec->d.offs = " + rec + "_offs;\n    rec->d.noffs = 2;\n")
+	o.append("    cgr_defer_push(&rec->d);\n    cgr_cur->reporting = true;\n")
+	r := fn.ret
+	if r.kind == types.VOID {
+		o.append("    " + call + ";\n    rec->r = " + rc + "_box((" + rc + "_v){ .f_ok = true, .f_okv = true });\n")
+	} else if r.kind == types.RESULT {
+		o.append("    " + resC(r) + "_v v = " + call + ";\n    rec->r = " + rc + "_box((" + rc + "_v){ .f_ok = true, .f_okv = " + resC(r) +
+			"_box(v) });\n    cgr_ret_clear();\n")
+	} else {
+		o.append("    " + ctype(r) + "v = " + call + ";\n    rec->r = " + rc + "_box((" + rc + "_v){ .f_ok = true, .f_okv = v });\n")
+		if r.isHeap() {
+			o.append("    cgr_ret_clear();\n")
+		}
+	}
+	o.append("    rec->ok = true;\n    cgr_cur->reporting = false;\n    cgr_run_defers(mark);\n")
+	return o.join("")
+}
+
+// deferStmt generates defer f(a, b): the arguments are evaluated now and pushed with a record cgr_defer_N on the defer
+// stack of the coroutine (heap arguments are roots there). cgr_run_defers calls cgr_defer_N_run when the function
+// returns. Besides functions and methods of the program, print/println and x.close() can be deferred too.
+private func (g Gen) deferStmt(s ast.DeferStmt) string {
+	call := s.call
+	var args []string
+	var ts []types.Type
+	for i, a := range call.args {
+		args.append(g.expr(a))
+		if fn := call.callee {
+			ts.append(fn.params[i].t) // the type of the parameter (a constant becomes e.g. a float)
+		} else {
+			ts.append(a.typeOf())
+		}
+	}
+	g.nrun++
+	name := "cgr_defer_" + g.fnBase + "_" + itoa(g.nrun)
+	var params, fields, stores, offs, pass []string
+	for i, t := range ts {
+		ct := ctype(t)
+		n := itoa(i)
+		params.append(ct + "a" + n)
+		fields.append(ct + "a" + n + ";")
+		stores.append("b->a" + n + " = a" + n + ";")
+		pass.append("b->a" + n)
+		if t.isHeap() {
+			offs.append("offsetof(struct " + name + ", a" + n + ")")
+		}
+	}
+	ps := params.join(", ")
+	if ps == "" {
+		ps = "void"
+	}
+	g.runDecl.append("static void " + name + "(" + ps + ");\n")
+	d := g.runDefs
+	what := call.builtin
+	if fn := call.callee {
+		what = display(fn)
+	}
+	d.append("/* defer " + what + "(...) (" + g.posText(s.pos) + ") */\n")
+	d.append("struct " + name + " { cgr_defer d; " + fields.join(" ") + " };\n")
+	if offs.len() == 0 {
+		d.append("static const uint32_t " + name + "_offs[1] = { 0 };\n")
+	} else {
+		d.append("static const uint32_t " + name + "_offs[] = { " + offs.join(", ") + " };\n")
+	}
+	d.append("static void " + name + "_run(cgr_defer *p) {\n")
+	d.append("    struct " + name + " *b = (struct " + name + " *)p;\n    (void)b;\n")
+	if call.builtin == "print" || call.builtin == "println" {
+		d.append("    " + printCode(ts, pass, call.builtin == "println") + ";\n")
+	} else if call.builtin == "close" {
+		d.append("    " + chanFn(ts[0]) + "_close(b->a0, " + itoa(g.ln(s.pos)) + ");\n")
+	} else { // the result is discarded
+		fn := fnOf(call.callee)
+		d.append(discardResult(fn.ret, fn.cName + "(" + pass.join(", ") + ")"))
+	}
+	d.append("}\n")
+	d.append("static void " + name + "(" + ps + ") {\n")
+	d.append("    struct " + name + " *b = (struct " + name + " *)calloc(1, sizeof(struct " + name + "));\n")
+	d.append("    if (!b) cgr_panic(\"out of memory\", " + itoa(g.ln(s.pos)) + ");\n")
+	for _, st := range stores {
+		d.append("    " + st + "\n")
+	}
+	d.append("    b->d.run = " + name + "_run;\n    b->d.offs = " + name + "_offs;\n    b->d.noffs = " + itoa(offs.len()) + ";\n")
+	d.append("    cgr_defer_push(&b->d);\n")
+	d.append("}\n\n")
+	return name + "(" + args.join(", ") + ")"
+}
+
+// workerStart starts worker f(...): a starter cgr_worker_N(a, b) that copies every argument into a message (a copy
+// outside the heap of this worker) and starts a new thread. There cgr_worker_N_main rebuilds the arguments in the new
+// worker's own heap, puts them as roots on the shadow stack and calls f. With done (the link of done := worker f(...))
+// the worker reports how f ended; the link is passed as one more argument (copied like the others: a link stays the
+// same link).
+private func (g Gen) workerStart(pos diag.Pos, call ast.Call, done Option<types.Type>, doneArg string) string {
+	fn := fnOf(call.callee)
+	var args []string
+	for _, a := range call.args {
+		args.append(g.expr(a))
+	}
+	g.nrun++
+	name := "cgr_worker_" + g.fnBase + "_" + itoa(g.nrun)
+	var params, pass []string
+	var ptypes []types.Type
+	for i, p := range fn.params {
+		params.append(ctype(p.t) + "a" + itoa(i))
+		pass.append("a" + itoa(i))
+		ptypes.append(p.t)
+	}
+	if dt := done {
+		params.append(ctype(dt) + "a" + itoa(fn.params.len()))
+		ptypes.append(dt)
+		args.append(doneArg)
+	}
+	ps := params.join(", ")
+	if ps == "" {
+		ps = "void"
+	}
+	n := ptypes.len()
+	g.runDecl.append("static void " + name + "(" + ps + ");\n")
+	d := g.runDefs
+	d.append("/* worker " + display(fn) + "(...) (" + g.posText(pos) + ") */\n")
+	d.append("static void " + name + "_main(void **m) {\n")
+	for i, t := range ptypes {
+		d.append("    " + ctype(t) + "a" + itoa(i) + " = {0};\n")
+		if t.isHeap() {
+			d.append("    CGR_PUSH(a" + itoa(i) + ", &cgr_vd_runarg);\n")
+		}
+	}
+	for i, t := range ptypes {
+		d.append("    cgr_deserialize((cgr_msg *)m[" + itoa(i) + "], &a" + itoa(i) + ", sizeof(" + trimSpace(ctype(t)) + "), " + boolC(t.isHeap()) + ");\n")
+	}
+	d.append("    free(m);\n")
+	fcall := fn.cName + "(" + pass.join(", ") + ")"
+	if dt := done {
+		d.append(g.doneCall(name, fn, fcall, dt, "a" + itoa(fn.params.len())))
+	} else {
+		d.append(discardResult(fn.ret, fcall))
+	}
+	// the arguments are in this frame: take their slots off the shadow stack before it disappears
+	d.append("    CGR_POPTO(0);\n")
+	d.append("}\n")
+	d.append("static void " + name + "(" + ps + ") {\n")
+	d.append("    void **m = (void **)malloc(" + itoa(n + 1) + " * sizeof(void *));\n")
+	d.append("    if (!m) cgr_panic(\"out of memory\", " + itoa(g.ln(pos)) + ");\n")
+	for i, t := range ptypes {
+		d.append("    m[" + itoa(i) + "] = cgr_serialize(&a" + itoa(i) + ", sizeof(" + trimSpace(ctype(t)) + "), " + boolC(t.isHeap()) + ");\n")
+	}
+	d.append("    cgr_worker_new(" + name + "_main, m);\n")
+	d.append("}\n\n")
+	return name + "(" + args.join(", ") + ")"
+}
+
+// ---------- select ----------
+
+// selectStmt generates a select. The destinations of receives are slots in the scope of the whole select (rooted if
+// they are references), so a received value stays protected until the branch binds it to its variable. Channels and
+// values to send are temporaries of the statement that calls cgr_select.
+private func (g Gen) selectStmt(s ast.SelectStmt) {
+	g.openScope()
+	g.nlabel++
+	id := itoa(g.nlabel)
+	arr, idx := "_sc" + id, "_si" + id
+	var cases []ast.SelectClause
+	var def Option<ast.SelectClause>
+	for _, cl := range s.clauses {
+		if cl.isDefault {
+			def = Some(cl)
+		} else {
+			cases.append(cl)
+		}
+	}
+	var slots []string
+	for k, cl := range cases { // the destinations, before the channels are evaluated
+		if cl.send {
+			slots.append("")
+			continue
+		}
+		et := cl.ch.typeOf().elem()
+		slot := "_sl" + id + "_" + itoa(k)
+		slots.append(slot)
+		if et.isHeap() {
+			g.line(ctype(et) + slot + " = NULL;")
+			g.pushed = true
+			g.line("CGR_PUSH(" + slot + ", &cgr_vd_temp);")
+			g.addSlot()
+		} else {
+			g.line(ctype(et) + slot + " = {0};")
+		}
+	}
+	if cases.len() > 0 {
+		g.line("cgr_selcase " + arr + "[" + itoa(cases.len()) + "];")
+	}
+	g.line("int " + idx + ";")
+	var fill []string
+	for k, cl := range cases {
+		c := g.chanOperand(cl.ch)
+		src := slots[k]
+		if cl.send {
+			et := cl.ch.typeOf().elem()
+			v := g.expr(cl.value)
+			if et.isHeap() {
+				src = g.newTemp(et, v, false)
+			} else {
+				g.ntmp++
+				src = "_sv" + itoa(g.ntmp)
+				g.hoist.append(ctype(et) + src + " = " + v + ";")
+			}
+		}
+		fill.append(arr + "[" + itoa(k) + "] = (cgr_selcase){ (cgr_chan *)" + c + ", &" + src + ", " + boolC(cl.send) + ", false, " +
+			boolC(cl.ch.typeOf().kind == types.LINK) + " };")
+	}
+	sel := "cgr_select"
+	if s.mixed {
+		sel = "cgr_mselect" // channels and links
+	} else if s.link {
+		sel = "cgr_lselect" // links: messages between workers
+	}
+	call := idx + " = " + sel + "(NULL, 0, " + boolC(def.isSome()) + ", " + itoa(g.ln(s.pos)) + ");"
+	if cases.len() > 0 {
+		call = idx + " = " + sel + "(" + arr + ", " + itoa(cases.len()) + ", " + boolC(def.isSome()) + ", " + itoa(g.ln(s.pos)) + ");"
+	}
+	g.gc = true
+	fill.append(call)
+	g.flushLines(fill)
+	first := true
+	for k, cl := range cases {
+		if first {
+			g.line("if (" + idx + " == " + itoa(k) + ")")
+		} else {
+			g.line("else if (" + idx + " == " + itoa(k) + ")")
+		}
+		first = false
+		g.openScope()
+		if !cl.send {
+			et := cl.ch.typeOf().elem()
+			if needsObject(et) { // closed and empty: the default value
+				g.line("if (!" + arr + "[" + itoa(k) + "].ok) " + slots[k] + " = " + g.defaultExpr(et) + ";")
+			}
+			if v := cl.bindVar {
+				g.line(ctype(v.t) + v.cName + " = " + slots[k] + ";")
+				if v.t.isHeap() {
+					g.pushVar(v, "CGR_V_LOCAL", g.scopes.len())
+					g.addSlot()
+				}
+			}
+			if v := cl.okVar {
+				g.line("bool " + v.cName + " = " + arr + "[" + itoa(k) + "].ok;")
+			}
+		}
+		for _, st := range cl.body {
+			g.stmt(st)
+		}
+		g.closeScope(bodyEndsWithReturn(cl.body))
+	}
+	if d := def {
+		if first {
+			g.line("if (" + idx + " == -1)")
+		} else {
+			g.line("else")
+		}
+		g.openScope()
+		for _, st := range d.body {
+			g.stmt(st)
+		}
+		g.closeScope(bodyEndsWithReturn(d.body))
+	}
+	g.closeScope(false)
+}
+
+// ---------- fmt ----------
+
+// fmtVerb formats one argument of fmt.printf/sprintf with one verb (see check/format.cgr and cgr_fmt_* in the runtime).
+private func (g Gen) fmtVerb(e ast.Call) string {
+	v := e.verb else {
+		panic("codegen: #fmt without its verb")
+	}
+	a := e.args[0]
+	t := a.typeOf()
+	x := g.expr(a)
+	if v.verb == 'T' { // the argument is evaluated, its type is known at compile time
+		g.hoist.append("(void)(" + x + ");")
+		return g.expr(ast.Expr.StringLit(ast.StringLit{pos: e.pos, t: g.u.tString, value: []byte(t.text()), data: true}))
+	}
+	verb := itoa(int(v.verb))
+	spec := verb + ", " + itoa(v.flags) + ", " + itoa(v.width) + ", " + itoa(v.prec)
+	if v.width == ast.FMT_STAR || v.prec == ast.FMT_STAR { // from the arguments: args[1] and args[2] (-1: from the format)
+		w, p := g.expr(e.args[1]), g.expr(e.args[2])
+		flags := itoa(v.flags)
+		if v.width == ast.FMT_STAR { // a negative width aligns left, as the - flag (Go)
+			flags = "(" + itoa(v.flags) + " | (" + w + " < 0 ? " + itoa(ast.FMT_MINUS) + " : 0))"
+			w = "cgr_fmt_star(" + w + ")"
+		} else {
+			w = itoa(v.width)
+		}
+		if v.prec == ast.FMT_STAR { // a negative precision is none
+			p = "(" + p + " < 0 ? -1 : cgr_fmt_star(" + p + "))"
+		} else {
+			p = itoa(v.prec)
+		}
+		spec = verb + ", " + flags + ", " + w + ", " + p
+	}
+	call := ""
+	if t.kind == types.INT || t.kind == types.UNTYPED_INT || t.kind == types.BYTE {
+		call = "cgr_fmt_int((int64_t)(" + x + "), " + spec + ")"
+	} else if t.kind == types.UINT {
+		call = "cgr_fmt_uint(" + x + ", " + spec + ")"
+	} else if t.kind == types.FLOAT {
+		call = "cgr_fmt_flt(" + x + ", " + spec + ")"
+	} else if t.kind == types.BOOL {
+		call = "cgr_fmt_bool(" + x + ", " + spec + ")"
+	} else if t.kind == types.CHAR {
+		call = "cgr_fmt_char(" + x + ", " + spec + ")"
+	} else if t.kind == types.STRING {
+		call = "cgr_fmt_str(" + x + ", " + spec + ")"
+	} else if t.is(g.u.tBytes) && v.verb != 'v' {
+		call = "cgr_fmt_bytes(" + x + ", " + spec + ")"
+	} else if t.kind == types.ARRAY {
+		k := 0
+		switch t.elem().kind {
+		case types.INT:
+			k = int('i')
+		case types.BYTE:
+			k = int('b')
+		case types.UINT:
+			k = int('u')
+		case types.FLOAT:
+			k = int('f')
+		case types.BOOL:
+			k = int('B')
+		case types.CHAR:
+			k = int('c')
+		case types.STRING:
+			k = int('s')
+		}
+		call = "cgr_fmt_arr(" + x + ", " + itoa(k) + ", " + spec + ")"
+	} else {
+		panic("codegen: fmt of " + t.text())
+	}
+	return g.newTemp(g.u.tString, call, false)
+}
+
+// A ScanPlace is where sscanf stores a value: a variable, a field or an element of an array.
+private type ScanPlace struct {
+	t     types.Type
+	kind  int // 0 a variable, 1 a field, 2 an element
+	v     ast.Var
+	owner string
+	field types.Field
+	arr   string
+	idx   string
+	at    types.Type
+	line  int
+}
+
+private func (g Gen) scanStore(p ScanPlace, x string) string {
+	if p.kind == 0 {
+		return g.store(p.v.cName, p.v.t, x)
+	}
+	if p.kind == 1 {
+		return g.fstore(p.owner, p.field, x)
+	}
+	if p.t.isHeap() {
+		g.gc = true
+		return "CGR_ESTORE(" + elemC(p.at) + ", " + p.arr + ", " + p.idx + ", " + itoa(p.line) + ", " + x + ", " + extFn(p.at) + ");"
+	}
+	if !types.hasDefault(p.at.elem()) {
+		return "CGR_ESET_EXT(" + elemC(p.at) + ", " + p.arr + ", " + p.idx + ", " + itoa(p.line) + ", " + x + ", " + extFn(p.at) + ");"
+	}
+	return "CGR_ESET(" + elemC(p.at) + ", " + p.arr + ", " + p.idx + ", " + itoa(p.line) + ", " + x + ");"
+}
+
+// scan generates fmt.sscanf/scanf (see check/format.cgr and cgr_scan in the runtime): first the places of the variables
+// (as &x in C), then the scan into a C array, then (only if the text matched) the stores; the expression is the Result
+// that fmt.scanResult makes. Scanned strings go into rooted temporaries right away, also when the text did not match,
+// so that they are freed like any other temporary.
+private func (g Gen) scan(e ast.Call) string {
+	text := g.expr(e.args[0])
+	spec := []byte{}
+	switch e.args[1] {
+	case StringLit(s):
+		spec = s.value
+	default:
+		panic("codegen: sscanf without a constant format")
+	}
+	targets := e.args[2..]
+	// the places
+	var places []ScanPlace
+	for _, a := range targets {
+		t := a.typeOf()
+		switch a {
+		case Ident(l):
+			places.append(ScanPlace{t: t, kind: 0, v: varOf(l.v)})
+		case Selector(l):
+			owner, _ := g.lowner(l)
+			o := g.newTemp(l.x.typeOf(), owner, false)
+			places.append(ScanPlace{t: t, kind: 1, owner: o, field: fieldOf(l.field)})
+		case Index(l):
+			x, _ := g.lpath(l.x)
+			arr := g.newTemp(l.x.typeOf(), g.w(x, l.pos), false)
+			idx := g.newTemp(g.u.tInt, g.expr(l.index), false)
+			places.append(ScanPlace{t: t, kind: 2, arr: arr, idx: idx, at: l.x.typeOf(), line: g.ln(l.pos)})
+		default:
+		}
+	}
+	g.nlabel++
+	sv, se := "_sv" + itoa(g.nlabel), "_se" + itoa(g.nlabel)
+	n := targets.len()
+	if n == 0 {
+		n = 1
+	}
+	g.hoist.append("cgr_scanv " + sv + "[" + itoa(n) + "] = {{0}};")
+	errT := g.newTemp(g.u.tString, "cgr_scan(" + text + ", " + cstring(spec) + ", " + sv + ")", false)
+	g.hoist.append("cgr_str *" + se + " = " + errT + ";")
+	var stores []string
+	for k, p := range places {
+		v := ""
+		at := sv + "[" + itoa(k) + "]"
+		switch p.t.kind {
+		case types.STRING:
+			v = g.newTemp(g.u.tString, at + ".s", false)
+		case types.INT:
+			v = at + ".i"
+		case types.BYTE:
+			v = "((uint8_t)" + at + ".u)"
+		case types.UINT:
+			v = at + ".u"
+		case types.FLOAT:
+			v = at + ".f"
+		case types.CHAR:
+			v = at + ".c"
+		case types.BOOL:
+			v = at + ".b"
+		}
+		stores.append(g.scanStore(p, v))
+	}
+	g.hoist.append("if (!" + se + ") { " + stores.join(" ") + " }")
+	g.gc = true
+	errS := g.newTemp(g.u.tString, "(" + se + " ? " + se + " : cgr_str_lit(\"\", 0, 0))", false)
+	errArg := cexpr(e.pos, g.u.tString, errS)
+	nArg := cexpr(e.pos, g.u.tInt, itoa(targets.len()))
+	return g.call(ast.Call{pos: e.pos, t: e.t, callee: e.callee, args: []ast.Expr{errArg, nArg}})
+}
+
+// ---------- C libraries (extern blocks) ----------
+//
+// A function of an extern block gets a wrapper with the C name of a cgr function (cgr_c_<module>name), so it is called
+// like any other function. The wrapper converts the arguments (see check/foreign.go), calls the C function and converts
+// the result. A handle type is a struct with one field, the C pointer (f_p); its type description has a finalizer
+// (cgr_cfree_<struct>) that releases the pointer with the free function of the type when the object is freed.
+//
+// What the C compiler and the linker need is written at the top of the C file as comments (/*@FFI ...*/): the
+// libraries, options and C files, and a hash of the C files and headers next to the module, so that the build caches
+// notice a change in them.
+
+// writeForeignMarks writes the build settings of the extern blocks of the program.
+private func writeForeignMarks(out []string, mods []ast.Module) {
+	for _, m := range mods {
+		for _, ext := range m.file.externs {
+			if ext.lib != "" {
+				out.append(FFI_MARK + "lib " + quote(ext.lib) + "*/\n")
+			}
+			for _, f := range ext.cflags {
+				out.append(FFI_MARK + "cflag " + quote(f) + "*/\n")
+			}
+			for _, f := range ext.links {
+				out.append(FFI_MARK + "link " + quote(f) + "*/\n")
+			}
+			for _, s := range ext.sources {
+				out.append(FFI_MARK + "source " + quote(path.join(ext.dir, s)) + "*/\n")
+			}
+			if h := localHash(ext); h != "" {
+				out.append(FFI_MARK + "hash " + quote(h) + "*/\n")
+			}
+		}
+	}
+}
+
+// localHash: a hash of the C files of the block and of the headers in the folder of the module ("" if none).
+private func localHash(ext ast.Extern) string {
+	var files []string
+	for _, s := range ext.sources {
+		files.append(s)
+	}
+	for _, n := range os.listDir(ext.dir).or([]string{}) {
+		if strings.hasSuffix(n, ".h") {
+			files.append(n)
+		}
+	}
+	if files.len() == 0 {
+		return ""
+	}
+	files.sort(func(a, b string) bool { return a < b })
+	var all []byte
+	for _, f := range files {
+		b := os.readBytes(path.join(ext.dir, f)).or([]byte{})
+		for _, c := range []byte(f + " " + itoa(b.len()) + "\n") {
+			all.append(c)
+		}
+		for _, c := range b {
+			all.append(c)
+		}
+	}
+	return hash.hex(hash.sha256Bytes(all))[..16]
+}
+
+// includes: the #include lines of an extern block: a header next to the module by its full path, another one as a
+// system header.
+private func includes(ext ast.Extern) string {
+	var b []string
+	for _, h := range ext.headers {
+		if os.exists(path.join(ext.dir, h)) && !path.isAbs(h) {
+			b.append("#include " + quote(path.join(ext.dir, h)) + "\n")
+		} else {
+			b.append("#include <" + h + ">\n")
+		}
+	}
+	return b.join("")
+}
+
+// handleFree writes the finalizer of a handle type (called when the object is freed).
+private func (g Gen) handleFree(s types.StructInfo, ext ast.Extern) {
+	h := s.handle else {
+		panic("codegen: not a handle: " + s.name)
+	}
+	c := structC(s)
+	g.cur.append(includes(ext))
+	g.line("static void cgr_cfree_" + c + "(cgr_header *h) {")
+	g.line("    " + c + " *o = (" + c + " *)h;")
+	g.line("    if (o->f_p) { " + h.free + "((" + h.cType + ")(intptr_t)o->f_p); o->f_p = 0; }")
+	g.line("}")
+	g.line("")
+}
+
+// strictOn and strictOff surround a wrapper: a C function without a prototype (no header declares it), or arguments
+// that do not fit its parameters, are errors, not warnings (C would guess the types and pass garbage).
+const STRICT_ON = "#pragma GCC diagnostic push\n#pragma GCC diagnostic error \"-Wimplicit-function-declaration\"\n" +
+	"#pragma GCC diagnostic error \"-Wint-conversion\"\n#pragma GCC diagnostic error \"-Wincompatible-pointer-types\"\n"
+const STRICT_OFF = "#pragma GCC diagnostic pop\n"
+
+// cstringOf: s as a C string literal.
+private func cstringOf(s string) string {
+	return cstring([]byte(s))
+}
+
+private func handleOf(t types.Type) types.HandleInfo {
+	return t.info().handle else {
+		panic("codegen: not a handle: " + t.text())
+	}
+}
+
+// foreignFunc writes the wrapper of a C function.
+private func (g Gen) foreignFunc(fn ast.FuncDecl) {
+	ff := fn.foreign else {
+		panic("codegen: not a C function: " + fn.name)
+	}
+	cname := ff.cName
+	if cname == "" {
+		cname = fn.name
+	}
+	g.cur.append(includes(ff.ext))
+	g.cur.append(STRICT_ON)
+	g.line(signature(fn) + " {")
+	g.mark(fn.pos) // (a C compiler error in the wrapper is reported at the declaration)
+	var args, pre, post []string
+	closes := false // the C function is the free function of a handle argument: that handle is closed afterwards
+	for _, p := range fn.params {
+		v := paramName(p)
+		t := p.t
+		if t.kind == types.STRING {
+			pre.append("char *" + v + "_c = cgr_cstr(" + v + ");")
+			pre.append("if (!" + v + "_c) cgr_panic_lib(" + cstringOf(fn.name + ": argument " + p.name + " contains a 0 byte") + ");")
+			args.append(v + "_c")
+			post.append("free(" + v + "_c);")
+		} else if t.kind == types.ARRAY { // []byte: the bytes and their number
+			args.append("(void *)" + v + "->data")
+			args.append(v + "->len")
+		} else if t.isHandle() {
+			h := handleOf(t)
+			pre.append("if (!" + v + "->f_p) cgr_panic_lib(" + cstringOf(fn.name + ": the " + t.info().display() + " is closed or empty") + ");")
+			args.append("(" + h.cType + ")(intptr_t)" + v + "->f_p")
+			if !closes && h.free != "" && h.free == cname {
+				closes = true
+				post.append(v + "->f_p = 0;")
+			}
+		} else {
+			args.append(v)
+		}
+	}
+	for _, l := range pre {
+		g.line("    " + l)
+	}
+	call := cname + "(" + args.join(", ") + ")"
+	r := fn.ret
+	if r.kind == types.VOID {
+		g.line("    " + call + ";")
+		for _, l := range post {
+			g.line("    " + l)
+		}
+		g.line("}")
+		g.line("")
+		g.cur.append(STRICT_OFF)
+		return
+	}
+	opt := r.kind == types.OPTION
+	if opt {
+		r = r.elem()
+	}
+	if r.kind == types.BOOL {
+		g.line("    bool r = (" + call + ") != 0;")
+	} else if r.kind == types.STRING {
+		g.line("    const char *r = (const char *)(" + call + ");")
+	} else if r.isHandle() {
+		h := handleOf(r)
+		g.line("    " + h.cType + " r = (" + h.cType + ")(" + call + ");")
+	} else {
+		g.line("    " + ctype(r) + "r = (" + trimSpace(ctype(r)) + ")(" + call + ");")
+	}
+	for _, l := range post {
+		g.line("    " + l)
+	}
+	if r.kind == types.STRING {
+		if opt {
+			g.line("    if (!r) return NULL;")
+		} else {
+			g.line("    if (!r) return cgr_os_cstr(\"\");")
+		}
+		g.line("    cgr_str *s = cgr_os_cstr(r);")
+		if ff.free != "" {
+			g.line("    " + ff.free + "((void *)r);")
+		}
+		g.line("    return s;")
+	} else if r.isHandle() {
+		if opt {
+			g.line("    if (!r) return NULL;")
+		} else {
+			g.line("    if (!r) cgr_panic_lib(" + cstringOf(fn.name + " returned no " + r.info().display() + " (NULL)") + ");")
+		}
+		c := structC(r.info())
+		g.line("    " + c + " *o = " + c + "_new();")
+		g.line("    o->f_p = (int64_t)(intptr_t)r;")
+		g.line("    return o;")
+	} else {
+		g.line("    return r;")
+	}
+	g.line("}")
+	g.line("")
+	g.cur.append(STRICT_OFF)
+}

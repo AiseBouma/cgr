@@ -402,6 +402,8 @@ private func (d Dumper) expr(depth int, label string, x ast.Expr) {
 		d.line(depth, label, "IntLit" + pos("Pos", n.pos) + num("Value", n.value) + boolField("Unsigned", n.unsigned))
 	case CharLit(n):
 		d.line(depth, label, "CharLit" + pos("Pos", n.pos) + num("Value", int(n.value)))
+	case CExpr(n): // (made by the checker, never by the parser)
+		d.line(depth, label, "CExpr" + pos("Pos", n.pos))
 	case Conv(n):
 		d.line(depth, label, "Conv" + pos("Pos", n.pos))
 		d.typeRef(k, "Target=", n.target)

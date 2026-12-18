@@ -35,6 +35,12 @@ files. So far:
    `bodydump` prints the trace of checking: per function and constant, the kind and type of every expression in the
    order the checker checks them, and the errors where they are found; a function with a construct that is not ported
    yet says so, and is left out of the comparison.
+5. **The code generator**: the C of the whole program (`internal/codegen` without the post-processing of `split.go`):
+   the declarations of all types, the default values, the functions with their shadow stack and gc checks, every
+   statement and expression, run and select with their starters, defer, the wrappers of C functions, the embedded
+   files and the start-up. `cgen` loads, checks and generates a program with the cgr parts alone and prints the C with
+   the markers of its sections and functions, as `gocgen` does for `cgrc`. The C is the same byte for byte; compiled
+   with gcc, `cgen` writes the same C for itself again (see below).
 
 | cgr           | ported from                                   | lines (cgr / Go) |
 |---------------|-----------------------------------------------|------------------|
@@ -50,6 +56,8 @@ files. So far:
 | `check/`      | `internal/check`: the declaring phases, the bodies of functions, the instances and the finishing of the program (about 10,200 of its 11,000 lines) | 11370 / about 10,200 |
 | `decldump.cgr`| (a test tool; `check.DeclDump` and `godecl/main.go` are its Go twin) | 184 / 237 |
 | `bodydump.cgr`, `cmptrace.py` | (test tools; `check.BodyDump` and `gobody/main.go` are the Go twin) | 41 + 92 / 110 |
+| `codegen/`    | `internal/codegen`: `codegen.go`, `foreign.go`, `primitive.go` (not `split.go`) | 4132 / 3828 |
+| `cgen.cgr`, `cmpc.py` | (test tools; `gocgen/main.go` is the Go twin) | 42 + 98 / 39 |
 
 ```sh
 cgrc -o cgrfmt cgrfmt.cgr
@@ -58,6 +66,7 @@ cgrc -o cgrfmt cgrfmt.cgr
 ./compare-ast.sh [file ...]                    # compare the trees and errors with those of the Go parser
 ./compare-decl.sh [file ...]                   # compare the declarations and errors with those of the Go checker
 ./compare-body.sh [file ...]                   # compare the checking of the bodies with that of the Go checker
+./compare-c.sh [file ...]                      # compare the C with that of the Go code generator
 ```
 
 ## How it was checked
@@ -86,6 +95,12 @@ cgrc -o cgrfmt cgrfmt.cgr
   errors ends its trace with what finishing it decided: per function its C name, impurity, reachability and callees,
   the methods behind each dispatcher, the borrowing in each pattern switch, the order of the constants computed at
   start-up and the string literals that a table can translate.
+- **C**: `compare-c.sh` compares the C of the two code generators per function and per section (except the runtime,
+  which is `runtime.h` itself, and the absolute paths of the first line). On the 369 files of the repository 11,502
+  functions and sections are compared, and on the 256 test programs of the port 1,017: all the same, none skipped.
+  Then the bootstrap: `cgen` compiled by `cgrc` writes the C of `cgen.cgr` (12 MB); gcc compiles that C into a
+  second `cgen`, which writes exactly the same C for itself, and the same C as Go for the other programs. Programs
+  compiled from its C (`basics`, `closures`, `generics`, `workers`, `defer`) give the expected output.
 - **Derived functions**: printing, JSON and == are cgr code that the checker writes per type (one module per type,
   with a function per type it contains), so the port writes the same text as cgrc, character for character; since
   `check.BodyDump` runs the instance phases too, the comparison covers the bodies of those modules.
@@ -96,6 +111,11 @@ cgrc -o cgrfmt cgrfmt.cgr
   in a module with several generics. With `go 1.21` in `go.mod` a Go loop variable is shared by the closures made in
   the loop, so each closure saw the last generic of a Go map, which one depending on the run. The port (where a
   closure captures the value) found the error that cgrc missed; the fix for cgrc is on its own branch, for 0.9.1.
+- **Two more in the code generator**: compiling `cgen` stopped with an error of the C compiler (`_t66 undeclared`):
+  in a function without calls of the standard library cgrc left out every line of C that contained `_ucF`, also the
+  line that made the string literal `"cgr_ucall = _ucF;"` of the port. And the comparison showed that the first
+  statement of a function sometimes got a superfluous `cgr_gc()`: the flag for it was left set by the code written
+  before the function, so a function's C depended on what came before it. Both are fixed in cgrc for 0.9.1.
 
 ## Speed and memory
 
@@ -190,6 +210,7 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 
 ## Next
 
-The rest of the checker (the information for the editor in `info.go` and the warnings about the translation tables;
-about 600 lines, which the compiler does not need) and the code generator (`internal/codegen`, about 4,500 lines; the
-runtime stays in C). Next: the code generator.
+What remains of `cgrc` for a compiler in cgr: the building of the C (`split.go`, which cuts the C into parts that are
+compiled separately and cached, and the line directives for the debugger; `cbuild.go` runs the C compiler) and the
+command itself. Not needed for compiling: the information for the editor (`info.go`), the warnings about the
+translation tables, packages, `cgrc test`, the language server and the other tools. The runtime stays in C.

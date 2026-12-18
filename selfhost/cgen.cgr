@@ -1,0 +1,42 @@
+// cgen loads and checks a program with the checker written in cgr (check/) and prints the C that the code generator
+// written in cgr (codegen/) makes of it, before the line directives, with the markers of the sections and the
+// functions: what gocgen prints for the Go compiler. The two are compared to check the port (see compare-c.sh). A
+// function with a construct the port does not have yet is replaced by an UNSUPPORTED marker, and the comparison skips
+// it.
+//
+//	cgen main.cgr std-dir          (std-dir: internal/std of the repository)
+
+import "check"
+import "codegen"
+import "load"
+
+func main() {
+	args := os.args()
+	if args.len() != 3 {
+		println("usage: cgen main.cgr std-dir")
+		os.exit(2)
+	}
+	prog := load.load(args[1], args[2])
+	if prog.errs.len() > 0 {
+		for _, e := range prog.errs {
+			println("error: " + e)
+		}
+		return
+	}
+	r := check.checkBodies(prog.mods, prog.files, args[2])
+	if r.errs.len() > 0 {
+		for _, e := range r.errs {
+			println("error: " + e)
+		}
+		return
+	}
+	if r.checker.nunsup > 0 {
+		println("error: the checker does not support this program")
+		return
+	}
+	runtime := os.readFile(path.join(path.dir(args[2]), "codegen/runtime.h")) else {
+		println("error: cannot read runtime.h")
+		return
+	}
+	print(codegen.generate(r.checker.u, r.checker.program, prog.files, prog.stdPaths, runtime))
+}

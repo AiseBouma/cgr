@@ -34,10 +34,11 @@ const RESERVED = map<string, string>{
 // The result of loading: the modules (dependency order, the main program last, with their numbers), the names of the
 // files by number (files[n - 1] for diag.Pos.file n), and the errors (empty when it went well).
 type Program struct {
-	mods    []ast.Module
-	files   []string
-	errs    []string
-	tooMany bool
+	mods     []ast.Module
+	files    []string
+	errs     []string
+	tooMany  bool
+	stdPaths []string // the paths of the modules of the standard library, sorted (as std.Paths)
 }
 
 private type Loader struct {
@@ -62,6 +63,7 @@ func load(mainPath string, stdDir string) Program {
 	l := Loader{root: path.dir(mainPath), stdDir: stdDir}
 	l.run(mainPath) else {
 	}
+	l.prog.stdPaths = l.stdPaths
 	return l.prog
 }
 
@@ -181,8 +183,13 @@ private func (l Loader) parse(file string, src []byte) Result<ast.Module, string
 
 private func (l Loader) newModule(f ast.File, file string) ast.Module {
 	f.name = file
-	for _, ext := range f.externs {
+	for _, ext := range f.externs { // (the folder of the C files of an extern block, as an absolute path)
 		ext.dir = path.dir(file)
+		if !path.isAbs(ext.dir) {
+			if wd := os.workingDir().ok() {
+				ext.dir = path.join(wd, ext.dir)
+			}
+		}
 	}
 	l.seq++
 	return ast.Module{file: f, id: l.seq}

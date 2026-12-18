@@ -1,0 +1,1040 @@
+// The code generator, written in cgr: a port of internal/codegen. It translates the checked syntax tree (all modules
+// of the program, as check.finishProgram gives them) to one C file.
+//
+// Memory model (see runtime.h): structs and []byte live on the heap. Roots live on a global shadow stack:
+//   - every heap variable, non-borrowed parameter and temporary registers the address of its C variable
+//     (CGR_PUSH) with a static description (name, kind, scope depth);
+//   - an assignment to a variable is a plain store (CGR_SET); the old value becomes a candidate;
+//   - the end of a scope, a return, break or continue cuts the shadow stack back (CGR_POPTO);
+//   - an assignment to a field registers owner+field as a parent of the new child (CGR_FSTORE);
+//   - a return value stays rooted through cgr_ret_set until the caller has put it in a temporary.
+//
+// The actual cleanup (finding support, freeing unreachable objects) is deferred to cgr_flush(), which cgr_gc() calls
+// once there are enough candidates, and at the end of the program.
+//
+// Go writes C with fmt.Sprintf; here the C is put together with + and the helpers itoa and quote. Where cgrc keeps a
+// strings.Builder, the port keeps a list of pieces of text ([]string), joined at the end.
+
+import "ast"
+import "diag"
+import "lexer"
+import "types"
+
+const OPENSSL_MARK = "#define CGR_OPENSSL 1 /* the program uses TLS */\n"
+const ZLIB_MARK = "#define CGR_ZLIB 1 /* the program uses gzip or zip */\n"
+const WEBVIEW_MARK = "#define CGR_WEBVIEW 1 /* the program opens windows */\n"
+const SQLITE_MARK = "#define CGR_SQLITE 1 /* the program uses SQLite (linked with the bundled sqlite3.o) */\n"
+
+// The sections of the C file and the marker before every function (for building in parts, see Split in cgrc).
+const SEC_FLAGS = "/*@SEC flags*/"
+const SEC_EMBEDS = "/*@SEC embeds*/"
+const SEC_RUNTIME = "/*@SEC runtime*/"
+const SEC_DECLS = "/*@SEC decls*/"
+const SEC_FUNCS = "/*@SEC funcs*/"
+const SEC_TAIL = "/*@SEC tail*/"
+const SEC_FW = "/*@SEC fw*/"
+const SEC_MAIN = "/*@SEC main*/"
+const FN_MARK = "/*@FN "
+const MARK_C = "/*@C*/"
+const FFI_MARK = "/*@FFI "
+
+// The templates the checker makes modules from (std/<name>.cgr in messages; see check.instantiate).
+const TEMPLATE_NAMES = []string{"bindall", "embedded", "equal", "hashof", "jsoncodec", "keycopy", "map", "natural", "resultops", "show",
+	"sort", "sqliteparams", "tuple"}
+
+// A Gen holds the state of generating the C file of one program.
+type Gen struct {
+	u         types.Universe
+	srcFiles  []string         // the source files, by the number in diag.Pos (1 = srcFiles[0])
+	markFiles map<string, int> // the files of the #line markers (see mark)
+	markNames []string
+	out       []string
+	cur       []string // where line writes to: out, or the buffer of the function being generated
+	pushed    bool     // has the current function put anything on the shadow stack?
+	trusted   bool     // the current function is part of a map or sort module: no frozen checks (see w)
+	userFn    bool     // the current function belongs to the program, not to the standard library
+	ucalls    bool     // ... and calls the standard library (see cgr_ucall in the runtime)
+	ind       int
+	scopes    []ScopeInfo
+	ntmp      int
+	hoist     []string // lines that must come before the current statement
+	temps     []string // temporary slots that are taken off the shadow stack after the statement
+	gc        bool     // this statement can detach objects: call cgr_gc()
+	loops     []LoopInfo
+	nlabel    int
+	fnRet     types.Type    // the result type of the function being generated
+	rawResult bool          // callEx: return a Result call as a value, not boxed (see resultValue)
+	arrTid    map<int, int> // the type number of every array, channel and link type, by its type number ([]byte is 0)
+	structTid map<int, int>
+	files     map<string, int> // source files for panic messages (0 = the main program)
+	fileNames []string
+	mainDir   string   // the folder of the main program
+	nrun      int      // the number of run statements in the function (for the names of their starters)
+	fnBase    string   // the C name of the function without cgr_ (for the names of its starters)
+	fnDefer   bool     // the function being generated contains a defer
+	runDecl   []string // prototypes of the starters of run statements
+	runDefs   []string // the starters themselves
+	fwDefs    []string // wrappers of named functions used as values (see funcValue)
+	fwDone    set<string>
+	fnvalTid  int
+	fmtArgs   [][]string // the temporaries of the arguments of the enclosing #fmtargs (fmt.printf with * or [n])
+	// unsup: why the function being generated has a construct the port does not have yet ("" = none); it is then
+	// left out (see function), and the comparison with cgrc skips it.
+	unsup string
+}
+
+// ScopeInfo describes a block: the C variable with the stack height at its start, and how many heap variables in this
+// block have been pushed on the shadow stack.
+type ScopeInfo struct {
+	sp    string
+	slots int
+}
+
+// LoopInfo describes an enclosing for loop for break and continue.
+type LoopInfo struct {
+	sp        string // the C variable with the stack height inside the loop (after the init variables)
+	label     string // the C label right before the post statement
+	usedLabel bool
+}
+
+// ---------- helpers for writing C ----------
+
+func itoa(n int) string {
+	return strings.itoa(n)
+}
+
+func boolC(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
+
+// quote is strconv.Quote of Go (as %q): a string literal of Go, which is also one of C for the names of types and
+// variables.
+func quote(s string) string {
+	return fmt.sprintf("%q", s)
+}
+
+// cstring makes a safe C string literal; non-printable characters (and " \ ?) are written in octal.
+func cstring(b []byte) string {
+	var sb []byte
+	sb.append(byte('"'))
+	for _, c := range b {
+		if c >= 32 && c < 127 && c != byte('"') && c != byte('\\') && c != byte('?') {
+			sb.append(c)
+		} else {
+			sb.append(byte('\\'))
+			sb.append(byte('0') + (c >> 6))
+			sb.append(byte('0') + ((c >> 3) & 7))
+			sb.append(byte('0') + (c & 7))
+		}
+	}
+	sb.append(byte('"'))
+	return string(sb)
+}
+
+private func trimSpace(s string) string {
+	return strings.trim(s)
+}
+
+// ---------- C types ----------
+
+func ctype(t types.Type) string {
+	switch t.kind {
+	case types.BOOL:
+		return "bool "
+	case types.INT, types.UNTYPED_INT:
+		return "int64_t "
+	case types.BYTE:
+		return "uint8_t "
+	case types.UINT:
+		return "uint64_t "
+	case types.FLOAT:
+		return "double "
+	case types.CHAR:
+		return "int32_t "
+	case types.STRING:
+		return "cgr_str *"
+	case types.CHAN:
+		return "cgr_chan *"
+	case types.LINK:
+		return "cgr_link *"
+	case types.ARRAY:
+		return "cgr_arr *"
+	case types.STRUCT:
+		if t.info().primitive {
+			return structC(t.info()) + " " // a value
+		}
+		return structC(t.info()) + " *"
+	case types.INTERFACE:
+		return "void *" // a struct object of one of the types that implement the interface
+	case types.FUNC:
+		return "cgr_fnobj *" // a function object: #call (the C function, see typedef) and the captured values
+	case types.OPTION:
+		if t.elem().isHeap() {
+			return ctype(t.elem()) // Option<struct>: the same reference, NULL means None
+		}
+		return "cgr_" + t.mangle() + " " // Option<int>: a value {has, v}
+	case types.RESULT:
+		return "cgr_" + t.mangle() + " *"
+	case types.VOID:
+		return "void "
+	}
+	panic("no C type for " + t.text())
+}
+
+// resC is the C name of the struct of a Result instance.
+func resC(t types.Type) string {
+	return "cgr_" + t.mangle()
+}
+
+// retC is the C type of the result of a function. A Result is returned as a value (resC_v: tag and both values, no
+// heap object); the caller unpacks it directly (?, switch, return) and only makes an object of it (resC_box) when it is
+// stored. Its one active heap value (if any) is kept rooted by the return register.
+func retC(t types.Type) string {
+	if t.kind == types.RESULT {
+		return resC(t) + "_v "
+	}
+	return ctype(t)
+}
+
+// resultRefs: can a Result of type t hold a heap value (then its active value must be rooted)?
+func resultRefs(t types.Type) bool {
+	return t.elem().isHeap() || t.errType().isHeap()
+}
+
+// discardResult: the C code for a call whose result is not used.
+func discardResult(rt types.Type, call string) string {
+	if rt.kind == types.RESULT {
+		return "    { " + resC(rt) + "_v r = " + call + "; void *rr = " + resC(rt) + "_ref(r); cgr_ret_clear(); if (rr) cgr_drop((cgr_header *)rr); }\n"
+	}
+	if rt.isHeap() {
+		return "    void *r = (void *)" + call + ";\n    cgr_ret_clear();\n    if (r) cgr_drop((cgr_header *)r);\n"
+	}
+	return "    " + call + ";\n"
+}
+
+// needsObject: the default value of this type is a new heap object (instead of 0 or NULL).
+func needsObject(t types.Type) bool {
+	return t.kind == types.ARRAY || t.kind == types.STRUCT && !t.info().primitive || t.kind == types.RESULT || t.kind == types.STRING ||
+		t.kind == types.CHAN || t.kind == types.LINK
+}
+
+// elemC is the C type of the elements of an array (without a trailing space, for casts).
+func elemC(t types.Type) string {
+	return trimSpace(ctype(t.elem()))
+}
+
+// extFn is the function that extends an array when a write goes past the end. If zeros are fine for the new elements
+// (numbers, bool, Option), that is cgr_ext; otherwise a generated function that gives them a new object.
+func extFn(t types.Type) string {
+	if !types.hasDefault(t.elem()) { // no default value: writes only up to and including the end
+		return "cgr_ext_strict"
+	}
+	if needsObject(t.elem()) {
+		return "cgr_" + t.mangle() + "_ext"
+	}
+	return "cgr_ext"
+}
+
+// resultHeapIdx gives the field index (among the heap fields) of the Ok and the Err field of a Result, or -1.
+func resultHeapIdx(t types.Type) (int, int) {
+	ok, err := -1, -1
+	n := 0
+	if t.elem().isHeap() {
+		ok = n
+		n++
+	}
+	if t.errType().isHeap() {
+		err = n
+	}
+	return ok, err
+}
+
+func structC(s types.StructInfo) string {
+	return "cgr_S_" + s.prefix + s.name
+}
+
+// tidName is the name of the type number of a struct, array, channel or link type (a #define, see generate).
+func tidName(t types.Type) string {
+	return "CGR_TID_" + t.mangle()
+}
+
+// ---------- the program ----------
+
+// generate gives a complete C file for a program with all its modules (in the order of load and check), with the
+// runtime (the text of runtime.h). Only the functions reachable from main are generated. files are the source files
+// (by the number in a diag.Pos), stdPaths the paths of the modules of the standard library.
+func generate(u types.Universe, mods []ast.Module, files []string, stdPaths []string, runtimeC string) string {
+	g := Gen{u: u, srcFiles: files}
+	g.cur = g.out
+	g.out.append(SEC_FLAGS + "\n") // (the sections are for Split)
+	writeForeignMarks(g.out, mods)
+	for _, m := range mods { // TLS and gzip: parts of the runtime with a library of their own (see Libs)
+		for _, fn := range m.file.funcs {
+			if !m.std || !fn.reached {
+				continue
+			}
+			if (m.name == "net" && (fn.name == "sysTLSClient" || fn.name == "sysTLSServer")) || (m.name == "crypto" &&
+				strings.hasPrefix(fn.name, "sys")) {
+				g.out.append(OPENSSL_MARK)
+				break
+			}
+			if (m.name == "gzip" && (fn.name == "sysCompress" || fn.name == "sysDecompress")) || (m.name == "zip" &&
+				(fn.name == "sysDeflate" || fn.name == "sysInflate")) {
+				g.out.append(ZLIB_MARK)
+				break
+			}
+			if m.name == "webview" && strings.hasPrefix(fn.name, "sys") { // (the C side of webview)
+				g.out.append(WEBVIEW_MARK)
+				break
+			}
+			if m.name == "sqlite" && strings.hasPrefix(fn.name, "sys") {
+				g.out.append(SQLITE_MARK)
+				break
+			}
+		}
+	}
+	for _, m := range mods { // files of embed.file / embed.dir: static arrays before the runtime
+		if m.path == "" && m.embeds.len() > 0 {
+			g.out.append(SEC_EMBEDS + "\n")
+			writeEmbeds(g.out, m.embeds)
+		}
+	}
+	g.out.append(SEC_RUNTIME + "\n")
+	g.out.append(runtimeC)
+	g.out.append("\n" + SEC_DECLS + "\n")
+	var structs []ast.StructDecl
+	var funcs []ast.FuncDecl
+	var prims []types.StructInfo // primitives: C structs as values, without a type number (see primDefs)
+	for _, m := range mods {
+		for _, s := range m.file.structs {
+			if s.primitive {
+				prims.append(s.info)
+			} else {
+				structs.append(s)
+			}
+		}
+		for _, fn := range m.file.funcs {
+			if fn.reached && (!fn.extern || fn.foreign.isSome()) { // external functions are in the runtime
+				funcs.append(fn)
+			}
+		}
+	}
+	main := mods[mods.len() - 1]
+	g.files[main.file.name] = 0 // the main program: panics only report the line
+	g.mainDir = path.dir(main.file.name)
+	g.fileNames.append("")
+	// The files of the standard library have fixed numbers (1, 2, ...), the same in every program, so the locations
+	// in the code of a module do not depend on the rest of the program; the program's own files come after them.
+	for _, name := range stdFiles(stdPaths) {
+		g.files[name] = g.fileNames.len()
+		g.fileNames.append(name)
+	}
+	if g.fileNames.len() > 100 {
+		panic("more than 99 files in the standard library: the program's own files start at number 100 (see ln)")
+	}
+
+	// First the names of structs and Results (references), then Option<int> etc. (plain values without a heap object)
+	// and the function types; the last two can occur in each other, so in the order of what they need.
+	for _, s := range structs {
+		g.line("typedef struct " + structC(s.info) + " " + structC(s.info) + ";")
+	}
+	g.primDefs(prims)
+	for _, r := range u.resultList {
+		g.line("typedef struct " + resC(r) + " " + resC(r) + ";")
+		g.line("typedef struct " + resC(r) + "_v " + resC(r) + "_v;") // the value form (see retC)
+	}
+	done := set<int>{}
+	for _, o := range u.optionList {
+		g.typedef(o, done)
+	}
+	for _, ft := range u.funcList {
+		g.typedef(ft, done)
+	}
+	// the type numbers, and their names: the code uses the names, so it does not depend on the numbering of the
+	// types of the whole program (see Split)
+	for i, s := range structs {
+		g.structTid[s.info.id] = i + 2 // type number 0 is []byte, 1 is string
+		g.line("#define " + tidName(s.info.typ) + " " + itoa(i + 2))
+	}
+	ns, nr, na, nc := structs.len(), u.resultList.len(), u.arrayList.len(), u.chanList.len()
+	for i, r := range u.resultList {
+		g.line("#define " + tidName(r) + " " + itoa(ns + 2 + i))
+	}
+	g.arrTid[u.tBytes.id] = 0
+	for i, a := range u.arrayList {
+		g.arrTid[a.id] = ns + nr + 2 + i
+	}
+	for i, ch := range u.chanList {
+		g.arrTid[ch.id] = ns + nr + na + 2 + i
+	}
+	for i, l := range u.linkList {
+		g.arrTid[l.id] = ns + nr + na + nc + 2 + i
+	}
+	seenTid := set<int>{}
+	var tids []types.Type
+	tids.append(u.tBytes)
+	for _, t := range u.arrayList {
+		tids.append(t)
+	}
+	for _, t := range u.chanList {
+		tids.append(t)
+	}
+	for _, t := range u.linkList {
+		tids.append(t)
+	}
+	for _, t := range tids {
+		if !seenTid.has(t.id) {
+			seenTid.add(t.id)
+			g.line("#define " + tidName(t) + " " + itoa(g.arrTid[t.id]))
+		}
+	}
+	g.fnvalTid = ns + nr + na + nc + u.linkList.len() + 2
+	g.line("#define CGR_TID_FNVAL " + itoa(g.fnvalTid))
+	for _, s := range structs {
+		g.structDef(s)
+	}
+	for _, r := range u.resultList {
+		g.resultDef(r)
+	}
+	for _, a := range u.arrayList {
+		kind := "CGR_ARR_VALS"
+		if a.elem().isHeap() {
+			kind = "CGR_ARR_REFS"
+		}
+		g.line("static const cgr_type cgr_" + a.mangle() + "_type = { " + quote(a.text()) + ", 0, NULL, sizeof(" + elemC(a) + "), " + kind + ", 0 };")
+	}
+	for _, ch := range u.chanList {
+		kind := "CGR_CHAN_VALS"
+		if ch.elem().isHeap() {
+			kind = "CGR_CHAN_REFS"
+		}
+		g.line("static const cgr_type cgr_" + ch.mangle() + "_type = { " + quote(ch.text()) + ", 0, NULL, sizeof(" + elemC(ch) + "), " + kind + ", 0 };")
+	}
+	for _, l := range u.linkList {
+		kind := "CGR_LINK_VALS"
+		if l.elem().isHeap() {
+			kind = "CGR_LINK_REFS"
+		}
+		g.line("static const cgr_type cgr_" + l.mangle() + "_type = { " + quote(l.text()) + ", 0, NULL, sizeof(" + elemC(l) + "), " + kind +
+			", sizeof(cgr_link) };")
+	}
+	// The table of types: the runtime finds the type of an object through its type number. The C names of the types,
+	// in the same order, are for the debugger (editors/vscode/debug/cgr_gdb.py).
+	cnames := []string{"cgr_bytes", "cgr_string"}
+	for _, s := range structs {
+		cnames.append(structC(s.info))
+	}
+	for _, r := range u.resultList {
+		cnames.append(resC(r))
+	}
+	for _, a := range u.arrayList {
+		cnames.append("cgr_" + a.mangle())
+	}
+	for _, ch := range u.chanList {
+		cnames.append("cgr_" + ch.mangle())
+	}
+	for _, l := range u.linkList {
+		cnames.append("cgr_" + l.mangle())
+	}
+	table := "&" + cnames.join("_type, &") + "_type"
+	table += ", &cgr_fnval_type" // a named function as a value (see funcValue)
+	cnames.append("cgr_fnval")
+	if ns + nr + na + nc + u.linkList.len() >= 1 << 16 {
+		panic("too many types (at most 65535)")
+	}
+	g.line("static const cgr_type *const cgr_type_table[] = { " + table + " };")
+	g.line("static const char *const cgr_type_cnames[] __attribute__((used)) = { \"" + cnames.join("\", \"") + "\" };")
+	g.line("")
+	// Default values: forward declarations, because they refer to each other. (A type without a default value, like a
+	// struct with an interface field, gets no _default.)
+	for _, s := range structs {
+		if types.hasDefault(s.info.typ) {
+			g.line("static " + structC(s.info) + " *" + structC(s.info) + "_default(void);")
+		}
+	}
+	for _, r := range u.resultList {
+		if types.hasDefault(r) {
+			g.line("static " + resC(r) + " *" + resC(r) + "_default(void);")
+		}
+	}
+	for _, s := range structs {
+		if types.hasDefault(s.info.typ) {
+			g.structDefault(s)
+		}
+	}
+	for _, r := range u.resultList {
+		if types.hasDefault(r) {
+			g.resultDefault(r)
+		}
+	}
+	// Writing past the end of an array whose elements default to objects: the new elements get a new object.
+	// _fill(a, i, line, self) fills them up to i, and with self also a[i] itself.
+	//   _ext: for a[i] = x; a[i] is overwritten right after and stays NULL until then
+	//   _at:  for a[i].x = v, a[i][j] = v and append(a[i], v): there a[i] itself must be an object
+	for _, a := range u.arrayList {
+		if !needsObject(a.elem()) {
+			continue
+		}
+		ec, m := elemC(a), "cgr_" + a.mangle()
+		if !types.hasDefault(a.elem()) { // a[i].x = v: a[i] must exist already
+			g.line("static " + ec + " " + m + "_at(cgr_arr *a, int64_t i, int line) { return ((" + ec + " *)a->data)[cgr_idx_strict(a, i, line)]; }")
+			continue
+		}
+		g.line("static int64_t " + m + "_fill(cgr_arr *a, int64_t i, int line, int self) {")
+		g.line("    if ((uint64_t)i < (uint64_t)a->len) return i;")
+		g.line("    int64_t old = a->len;")
+		g.line("    cgr_ext_slow(a, i, line);")
+		g.line("    for (int64_t k = old; k < i + self; k++) { " + ec + " d = " + g.defaultExpr(a.elem()) + "; ((" + ec +
+			" *)a->data)[k] = d; cgr_pbind(d, a, CGR_AIDX); cgr_drop((cgr_header *)d); }")
+		g.line("    return i;")
+		g.line("}")
+		g.line("static int64_t " + extFn(a) + "(cgr_arr *a, int64_t i, int line) { return " + m + "_fill(a, i, line, 0); }")
+		g.line("static " + ec + " " + m + "_at(cgr_arr *a, int64_t i, int line) { int64_t k = " + m + "_fill(a, i, line, 1); return ((" + ec +
+			" *)a->data)[k]; }")
+	}
+	g.line("")
+	for _, fn := range funcs {
+		g.line(signature(fn) + ";")
+	}
+	consts := main.runtimeConsts
+	for _, d := range consts { // constants computed at start-up: one copy per worker (thread)
+		g.line("static CGR_TLS " + ctype(initFn(d).ret) + d.cName + ";")
+	}
+	g.line("/*CGR_RUN_DECLS*/")
+	g.line("")
+	g.out.append(SEC_FUNCS + "\n")
+	for _, fn := range funcs {
+		g.out.append(FN_MARK + unitOf(fn.module) + "*/\n")
+		if fn.foreign.isSome() {
+			g.cur = g.out
+			g.foreignFunc(fn)
+			continue
+		}
+		g.function(fn)
+	}
+	for _, m := range mods { // the finalizers of the handle types
+		for _, s := range m.file.structs {
+			if h := s.handle {
+				if h.free != "" {
+					g.out.append(FN_MARK + unitOf(Some(m)) + "*/\n")
+					g.cur = g.out
+					g.handleFree(s.info, h.ext)
+				}
+			}
+		}
+	}
+	g.out.append(SEC_TAIL + "\n")
+	g.out.append(g.runDefs.join(""))
+	g.out.append(SEC_FW + "\n")
+	g.out.append(g.fwDefs.join(""))
+	g.out.append(SEC_MAIN + "\n")
+	g.constFuncs(consts)
+	var names []string
+	for _, n := range g.fileNames {
+		names.append(cstring([]byte(n)))
+	}
+	g.line("static const char *const cgr_file_table[] = { " + names.join(", ") + " };")
+	g.line("int main(int argc, char **argv) {")
+	g.line("    cgr_argc = argc;")
+	g.line("    cgr_argv = argv;")
+	g.line("    cgr_types = cgr_type_table;")
+	g.line("    cgr_files = cgr_file_table;")
+	g.line("    cgr_init();")
+	g.line("    cgr_main_init();")
+	g.line("    cgr_co_init();")
+	g.line("    cgr_kexport = cgr_consts_export;")
+	g.line("    cgr_kimport = cgr_consts_import;")
+	g.line("    cgr_krelease = cgr_consts_release;")
+	g.line("    cgr_consts_init();")
+	g.line("    cgr_fn_main();")
+	g.line("    cgr_co_shutdown(); /* main is done: the other coroutines no longer hold anything */")
+	g.line("    cgr_consts_release();")
+	g.line("    cgr_flush(); /* clean up whatever is still in the candidate buffer */")
+	g.line("    cgr_report();")
+	g.line("    return 0;")
+	g.line("}")
+	// the first line names the files of the markers (see lineDirectives)
+	var abs []string
+	for _, f := range g.markNames {
+		if os.exists(f) && !strings.hasPrefix(f, "std/") && !path.isAbs(f) {
+			f = path.join(os.workingDir().or(""), f)
+		}
+		abs.append(strings.replace(f, "*/", "*\\/"))
+	}
+	text := g.out.join("")
+	if k := strings.cut(text, "/*CGR_RUN_DECLS*/\n") {
+		text = k[0] + g.runDecl.join("") + k[1]
+	}
+	return "/*@FILES " + abs.join("\x1f") + " */\n" + text
+}
+
+// initFn gives the function that computes a constant at start-up.
+private func initFn(d ast.ConstDecl) ast.FuncDecl {
+	return d.initFn else {
+		panic("codegen: a constant computed at start-up without its function: " + d.name)
+	}
+}
+
+// writeEmbeds writes the embedded files as string literals (printable ASCII as it is, the rest as three-digit octal
+// escapes, so no escape can swallow the next character), and the tables cgr_embed_data and cgr_embed_len.
+private func writeEmbeds(out []string, blobs [][]byte) {
+	out.append("#define CGR_EMBED 1 /* the program embeds files */\n#ifndef _GNU_SOURCE\n#define _GNU_SOURCE\n#endif\n#include <stdint.h>\n")
+	for k, b := range blobs {
+		out.append("static const uint8_t cgr_embed_" + itoa(k) + "[" + itoa(b.len() + 1) + "] =\n\"")
+		var sb []byte
+		col := 0
+		for _, c := range b {
+			if col >= 100 {
+				sb.append(byte('"'))
+				sb.append(byte('\n'))
+				sb.append(byte('"'))
+				col = 0
+			}
+			if c >= 32 && c < 127 && c != byte('"') && c != byte('\\') && c != byte('?') {
+				sb.append(c)
+				col++
+			} else {
+				sb.append(byte('\\'))
+				sb.append(byte('0') + (c >> 6))
+				sb.append(byte('0') + ((c >> 3) & 7))
+				sb.append(byte('0') + (c & 7))
+				col += 4
+			}
+		}
+		out.append(string(sb))
+		out.append("\";\n")
+	}
+	out.append("static const uint8_t *const cgr_embed_data[] = {")
+	for k := 0; k < blobs.len(); k++ {
+		out.append(" cgr_embed_" + itoa(k) + ",")
+	}
+	out.append(" };\nstatic const int64_t cgr_embed_len[] = {")
+	for _, b := range blobs {
+		out.append(" " + itoa(b.len()) + ",")
+	}
+	out.append(" };\n")
+}
+
+// ---------- #line ----------
+//
+// Before every statement (and every function) the code generator writes a marker comment with the place in the cgr
+// source; lineDirectives turns those into #line directives, so that a debugger, the C compiler and AddressSanitizer
+// point at the .cgr line. After a function a marker sets the line numbers back to those of the C file itself.
+
+// fileName gives the name of the source file of p ("" if it has none).
+private func (g Gen) fileName(p diag.Pos) string {
+	if p.file <= 0 || p.file > g.srcFiles.len() {
+		return ""
+	}
+	return g.srcFiles[p.file - 1]
+}
+
+// mark writes the marker for the place p (if it is known).
+private func (g Gen) mark(p diag.Pos) {
+	if p.line <= 0 {
+		return
+	}
+	f := g.fileName(p)
+	i := g.markFiles.get(f) else {
+		n := g.markNames.len()
+		g.markFiles[f] = n
+		g.markNames.append(f)
+		g.line("/*@L" + itoa(n) + ":" + itoa(p.line) + "*/")
+		return
+	}
+	g.line("/*@L" + itoa(i) + ":" + itoa(p.line) + "*/")
+}
+
+// fileUsed: does file number i belong to a file already?
+private func (g Gen) fileUsed(i int) bool {
+	return i < g.fileNames.len() && g.fileNames[i] != ""
+}
+
+// unitOf: the unit (see Split) of the functions of module m.
+private func unitOf(om Option<ast.Module>) string {
+	m := om else {
+		return "main"
+	}
+	if m.id == 0 {
+		return "main"
+	}
+	if m.tag == "x_interfaces" {
+		return "dispatch"
+	}
+	if strings.hasPrefix(m.tag, "s_") || strings.hasPrefix(m.tag, "u_") {
+		return m.tag
+	}
+	return "inst"
+}
+
+// stdFiles: the file names of the standard library and its templates, sorted.
+private func stdFiles(stdPaths []string) []string {
+	seen := set<string>{}
+	var out []string
+	var paths []string
+	for _, p := range stdPaths {
+		paths.append(p)
+	}
+	for _, p := range TEMPLATE_NAMES {
+		paths.append(p)
+	}
+	for _, p := range paths {
+		n := "std/" + p + ".cgr"
+		if !seen.has(n) {
+			seen.add(n)
+			out.append(n)
+		}
+	}
+	out.sort(func(a, b string) bool { return a < b })
+	return out
+}
+
+// ln gives the location for a runtime message: the line number, plus 1000000 x the number of the file if it is not the
+// main program (cgr_panic turns that back into "file line n").
+private func (g Gen) ln(p diag.Pos) int {
+	f := g.fileName(p)
+	i := g.files.get(f) else {
+		// another file of the program: a number from a hash of its name (100 .. 2099, the next free one when two files
+		// meet), so that it does not depend on the other files either
+		key := f // (relative to the folder of the main program: the same when the project moves)
+		if r := path.rel(g.mainDir, f).ok() {
+			key = r
+		}
+		k := 100 + hash.crc32(key) % 2000
+		for g.fileUsed(k) {
+			k = 100 + (k - 100 + 1) % 2000
+		}
+		g.files[f] = k
+		for g.fileNames.len() <= k {
+			g.fileNames.append("")
+		}
+		g.fileNames[k] = f
+		return k * 1000000 + p.line
+	}
+	return i * 1000000 + p.line
+}
+
+// line writes a line of C at the current indentation (an empty line without it).
+private func (g Gen) line(s string) {
+	if s != "" {
+		g.cur.append(strings.repeat("    ", g.ind))
+	}
+	g.cur.append(s)
+	g.cur.append("\n")
+}
+
+// ---------- structs ----------
+
+private func (g Gen) structDef(s ast.StructDecl) {
+	si := s.info
+	c := structC(si)
+	g.line("struct " + c + " {")
+	g.line("    cgr_header h;")
+	for _, f := range si.fields {
+		g.line("    " + ctype(f.typ) + f.cName + ";")
+	}
+	g.line("};")
+	var offs []string
+	for _, f := range si.fields {
+		if f.typ.isHeap() {
+			offs.append("offsetof(" + c + ", " + f.cName + ")")
+		}
+	}
+	if offs.len() == 0 {
+		g.line("static const uint32_t " + c + "_offs[1] = { 0 };")
+	} else {
+		g.line("static const uint32_t " + c + "_offs[] = { " + offs.join(", ") + " };")
+	}
+	freed := false
+	if h := si.handle {
+		freed = h.free != ""
+	}
+	if freed { // a handle: releases its C pointer when it is freed
+		g.line("static void cgr_cfree_" + c + "(cgr_header *h);")
+		g.line("static const cgr_type " + c + "_type = { " + quote(si.typ.text()) + ", " + itoa(offs.len()) + ", " + c + "_offs, 0, 0, sizeof(" + c +
+			"), cgr_cfree_" + c + " };")
+	} else {
+		g.line("static const cgr_type " + c + "_type = { " + quote(si.typ.text()) + ", " + itoa(offs.len()) + ", " + c + "_offs, 0, 0, sizeof(" + c +
+			") };")
+	}
+	if si.variants.len() > 0 { // the names of the variants, by tag, for the debugger (editors/vscode)
+		var names []string
+		for i := 0; i < si.variants.len(); i++ {
+			names.append("")
+		}
+		for _, v := range si.variants {
+			names[v.tag] = quote(v.name)
+		}
+		g.line("static const char *const " + c + "_variants[] __attribute__((used)) = { " + names.join(", ") + " };")
+	}
+	g.line("static " + c + " *" + c + "_new(void) { return (" + c + " *)cgr_alloc(sizeof(" + c + "), " + tidName(si.typ) + "); }")
+	g.line("")
+}
+
+// resultDef: a Result<T, E> is a heap object with a tag (f_ok) and a place for each of the two values.
+private func (g Gen) resultDef(t types.Type) {
+	c := resC(t)
+	g.line("struct " + c + " {")
+	g.line("    cgr_header h;")
+	g.line("    bool f_ok;")
+	g.line("    " + ctype(t.elem()) + "f_okv;")
+	g.line("    " + ctype(t.errType()) + "f_errv;")
+	g.line("};")
+	var offs []string
+	if t.elem().isHeap() {
+		offs.append("offsetof(" + c + ", f_okv)")
+	}
+	if t.errType().isHeap() {
+		offs.append("offsetof(" + c + ", f_errv)")
+	}
+	if offs.len() == 0 {
+		g.line("static const uint32_t " + c + "_offs[1] = { 0 };")
+	} else {
+		g.line("static const uint32_t " + c + "_offs[] = { " + offs.join(", ") + " };")
+	}
+	g.line("static const cgr_type " + c + "_type = { " + quote(t.text()) + ", " + itoa(offs.len()) + ", " + c + "_offs, 0, 0, sizeof(" + c + ") };")
+	g.line("static " + c + " *" + c + "_new(void) { return (" + c + " *)cgr_alloc(sizeof(" + c + "), " + tidName(t) + "); }")
+	// the value form (see retC), with the same field names, so that x->f_ok etc. work on (&v) as well
+	g.line("struct " + c + "_v { bool f_ok; " + ctype(t.elem()) + "f_okv; " + ctype(t.errType()) + "f_errv; };")
+	ref := "NULL"
+	if t.elem().isHeap() && t.errType().isHeap() {
+		ref = "v.f_ok ? (void *)v.f_okv : (void *)v.f_errv"
+	} else if t.elem().isHeap() {
+		ref = "v.f_ok ? (void *)v.f_okv : NULL"
+	} else if t.errType().isHeap() {
+		ref = "v.f_ok ? NULL : (void *)v.f_errv"
+	}
+	g.line("static inline void *" + c + "_ref(" + c + "_v v) { (void)v; return " + ref + "; }")
+	okIdx, errIdx := resultHeapIdx(t)
+	g.line("static " + c + " *" + c + "_box(" + c + "_v v) {")
+	g.line("    " + c + " *r = " + c + "_new();")
+	g.line("    r->f_ok = v.f_ok;")
+	g.line("    if (v.f_ok) { " + g.resultStore("r", "f_okv", okIdx, t.elem(), "v.f_okv") + " } else { " +
+		g.resultStore("r", "f_errv", errIdx, t.errType(), "v.f_errv") + " }")
+	if resultRefs(t) {
+		// The value was only rooted by the return register (the caller clears it): now that it hangs in r, let the
+		// memory management know (it gets r as support), otherwise it would be neither rooted nor a candidate.
+		g.line("    void *x = " + c + "_ref(v);")
+		g.line("    if (x) cgr_drop((cgr_header *)x);")
+	}
+	g.line("    return r;")
+	g.line("}")
+	g.line("static inline " + c + "_v " + c + "_unbox(" + c + " *r) { return (" + c + "_v){ r->f_ok, r->f_okv, r->f_errv }; }")
+	g.line("")
+}
+
+// defaultExpr gives the C expression for the default value of a type. For structs, []byte and Result that is a new
+// object; for Option<T> it is None; for numbers and bool it is 0 / false.
+private func (g Gen) defaultExpr(t types.Type) string {
+	switch t.kind {
+	case types.BOOL:
+		return "false"
+	case types.INT, types.BYTE, types.UINT, types.UNTYPED_INT:
+		return "0"
+	case types.FLOAT:
+		return "0.0"
+	case types.CHAR:
+		return "0"
+	case types.STRING:
+		return "cgr_str_lit(\"\", 0, 0)"
+	case types.CHAN:
+		return "cgr_chan_new(" + tidName(t) + ", 0, 0)" // an unbuffered channel
+	case types.LINK:
+		return "cgr_link_new(" + tidName(t) + ", 0, 0)" // an unbuffered link
+	case types.ARRAY:
+		return "cgr_arr_new(" + tidName(t) + ", 0, 0, 0)"
+	case types.STRUCT:
+		if t.info().primitive {
+			return "((" + structC(t.info()) + "){0})"
+		}
+		return structC(t.info()) + "_default()"
+	case types.RESULT:
+		return resC(t) + "_default()"
+	case types.OPTION:
+		return g.noneValue(t)
+	}
+	panic("no default value for " + t.text())
+}
+
+// typedef defines Option<T> with a scalar T (a value {has, v}) or a function type (a function pointer), after the types
+// that occur in it.
+private func (g Gen) typedef(t types.Type, done set<int>) {
+	if done.has(t.id) {
+		return
+	}
+	done.add(t.id)
+	switch t.kind {
+	case types.OPTION:
+		if t.elem().isHeap() {
+			return // a reference (NULL is None): no type of its own
+		}
+		g.typedef(t.elem(), done)
+		g.line("typedef struct { bool has; " + ctype(t.elem()) + "v; } cgr_" + t.mangle() + ";")
+	case types.FUNC:
+		ps := []string{"void *"} // the function object itself (a closure finds its values there)
+		for _, p := range t.params {
+			g.typedef(p, done)
+			ps.append(trimSpace(ctype(p)))
+		}
+		g.typedef(t.ret(), done)
+		g.line("typedef " + retC(t.ret()) + "(*cgr_" + t.mangle() + ")(" + ps.join(", ") + ");")
+	}
+}
+
+private func (g Gen) noneValue(t types.Type) string {
+	if t.isNullable() {
+		return "NULL"
+	}
+	if t.elem().isPrimitive() { // (v is a struct: no 0 for it)
+		return "((cgr_" + t.mangle() + "){ .has = false })"
+	}
+	return "((cgr_" + t.mangle() + "){ false, 0 })"
+}
+
+// attachDefault gives the C line that puts a new default object in field f of object owner.
+private func (g Gen) attachDefault(owner string, fieldC string, fidx int, ft types.Type, tmp string) string {
+	return "{ " + ctype(ft) + tmp + " = " + g.defaultExpr(ft) + "; CGR_FSTORE(" + owner + ", " + fieldC + ", " + itoa(fidx) + ", " + tmp +
+		"); cgr_drop((cgr_header *)" + tmp + "); }"
+}
+
+private func (g Gen) structDefault(s ast.StructDecl) {
+	c := structC(s.info)
+	g.line("static " + c + " *" + c + "_default(void) {")
+	g.line("    " + c + " *o = " + c + "_new();")
+	for i, f := range s.info.fields {
+		if needsObject(f.typ) {
+			g.line("    " + g.attachDefault("o", f.cName, f.heapIdx, f.typ, "d" + itoa(i)))
+		}
+	}
+	g.line("    return o;")
+	g.line("}")
+}
+
+// resultDefault: the default value of Result<T, E> is Ok(the default value of T).
+private func (g Gen) resultDefault(t types.Type) {
+	c := resC(t)
+	g.line("static " + c + " *" + c + "_default(void) {")
+	g.line("    " + c + " *o = " + c + "_new();")
+	g.line("    o->f_ok = true;")
+	if needsObject(t.elem()) {
+		okIdx, _ := resultHeapIdx(t)
+		g.line("    " + g.attachDefault("o", "f_okv", okIdx, t.elem(), "d"))
+	} else if t.elem().kind == types.OPTION && !t.elem().isNullable() {
+		g.line("    o->f_okv = " + g.noneValue(t.elem()) + ";")
+	}
+	g.line("    return o;")
+	g.line("}")
+}
+
+// ---------- primitives (type P primitive { x, y int }) ----------
+//
+// A primitive is a C struct used as a value: in variables, fields and array elements, passed and returned by value.
+// It has no header and no type number; the memory management never sees it (its fields are no references).
+
+// primDefs defines the primitives (each after the primitives in its fields) with their function _eq (==).
+private func (g Gen) primDefs(prims []types.StructInfo) {
+	done := set<int>{}
+	for _, s := range prims {
+		g.primDef(s, done)
+	}
+}
+
+private func (g Gen) primDef(s types.StructInfo, done set<int>) {
+	if done.has(s.id) {
+		return
+	}
+	done.add(s.id)
+	for _, f := range s.fields {
+		if f.typ.isPrimitive() {
+			g.primDef(f.typ.info(), done)
+		}
+	}
+	c := structC(s)
+	g.line("typedef struct " + c + " {")
+	for _, f := range s.fields {
+		g.line("    " + ctype(f.typ) + f.cName + ";")
+	}
+	if s.fields.len() == 0 {
+		g.line("    char f__empty;")
+	}
+	g.line("} " + c + ";")
+	var conds []string
+	for _, f := range s.fields {
+		if f.typ.isPrimitive() {
+			conds.append(structC(f.typ.info()) + "_eq(a." + f.cName + ", b." + f.cName + ")")
+		} else {
+			conds.append("a." + f.cName + " == b." + f.cName)
+		}
+	}
+	if conds.len() == 0 {
+		conds.append("true")
+	}
+	g.line("static inline bool " + c + "_eq(" + c + " a, " + c + " b) { return " + conds.join(" && ") + "; }")
+}
+
+// ---------- the constants computed at start-up ----------
+
+// constFuncs generates the functions for the constants that are computed at start-up (in this order): computing them
+// (cgr_consts_init, in main), copying them for a new worker (export in the worker that starts it, import in the new
+// one) and releasing them at the end.
+private func (g Gen) constFuncs(consts []ast.ConstDecl) {
+	g.line("static void cgr_consts_init(void) {")
+	for _, d := range consts {
+		f := initFn(d)
+		g.line("    " + d.cName + " = " + f.cName + "();")
+		if f.ret.isHeap() {
+			g.line("    cgr_kpin(" + d.cName + ");")
+			g.line("    cgr_ret_clear();")
+		}
+	}
+	g.line("}")
+	g.line("static void **cgr_consts_export(void) {")
+	if consts.len() == 0 {
+		g.line("    return NULL;")
+	} else {
+		g.line("    void **m = (void **)malloc(" + itoa(consts.len()) + " * sizeof(void *));")
+		g.line("    if (!m) cgr_panic(\"out of memory\", 0);")
+		for i, d := range consts {
+			t := initFn(d).ret
+			g.line("    m[" + itoa(i) + "] = cgr_serialize(&" + d.cName + ", sizeof(" + trimSpace(ctype(t)) + "), " + boolC(t.isHeap()) + ");")
+		}
+		g.line("    return m;")
+	}
+	g.line("}")
+	g.line("static void cgr_consts_import(void **m) {")
+	g.line("    size_t sp0 = cgr_sp;")
+	for _, d := range consts {
+		if initFn(d).ret.isHeap() {
+			g.line("    CGR_PUSH(" + d.cName + ", &cgr_vd_runarg);")
+		}
+	}
+	for i, d := range consts {
+		t := initFn(d).ret
+		g.line("    cgr_deserialize((cgr_msg *)m[" + itoa(i) + "], &" + d.cName + ", sizeof(" + trimSpace(ctype(t)) + "), " + boolC(t.isHeap()) + ");")
+	}
+	for _, d := range consts {
+		if initFn(d).ret.isHeap() {
+			g.line("    cgr_kpin(" + d.cName + ");")
+		}
+	}
+	g.line("    CGR_POPTO(sp0);")
+	g.line("    free(m);")
+	g.line("}")
+	g.line("static void cgr_consts_release(void) {")
+	for _, d := range consts {
+		if initFn(d).ret.isHeap() {
+			g.line("    cgr_kunpin(" + d.cName + ");")
+		}
+	}
+	for _, d := range consts {
+		if initFn(d).ret.isHeap() {
+			g.line("    cgr_kunpinned(" + d.cName + ");")
+			g.line("    " + d.cName + " = NULL;")
+		}
+	}
+	g.line("}")
+	g.line("")
+}

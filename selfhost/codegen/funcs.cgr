@@ -1,0 +1,1181 @@
+// Functions, scopes and statements (the port of the function and statement parts of internal/codegen/codegen.go).
+
+// ---------- small helpers for the syntax tree ----------
+
+// varOf gives the variable of an Option that the checker always fills in.
+private func varOf(o Option<ast.Var>) ast.Var {
+	return o else {
+		panic("codegen: a variable the checker did not fill in")
+	}
+}
+
+private func fnOf(o Option<ast.FuncDecl>) ast.FuncDecl {
+	return o else {
+		panic("codegen: a function the checker did not fill in")
+	}
+}
+
+private func fieldOf(o Option<types.Field>) types.Field {
+	return o else {
+		panic("codegen: a field the checker did not fill in")
+	}
+}
+
+// identVar: e is a variable (an identifier that refers to a variable)? Then that variable.
+private func identVar(e ast.Expr) Option<ast.Var> {
+	switch e {
+	case Ident(id):
+		return id.v
+	default:
+	}
+	return None
+}
+
+// cexpr is C code as an expression of type t (a temporary or a value already computed).
+private func cexpr(pos diag.Pos, t types.Type, code string) ast.Expr {
+	return ast.Expr.CExpr(ast.CExpr{pos: pos, t: t, code: code})
+}
+
+// rawVar is a "variable" that refers to a C expression (a temporary, or the new value).
+private func rawVar(pos diag.Pos, t types.Type, code string) ast.Expr {
+	return ast.Expr.Ident(ast.Ident{pos: pos, t: t, v: Some(ast.Var{cName: code, t: t})})
+}
+
+// ---------- functions ----------
+
+func signature(fn ast.FuncDecl) string {
+	var params []string
+	if fn.closure.isSome() {
+		params.append("void *self_")
+	}
+	for _, p := range fn.params {
+		params.append(ctype(p.t) + paramName(p))
+	}
+	ps := "void"
+	if params.len() > 0 {
+		ps = params.join(", ")
+	}
+	return "static " + retC(fn.ret) + fn.cName + "(" + ps + ")"
+}
+
+// The checker gives every parameter its variable in funcBody: it is always set by the time of the code generator.
+private func paramName(p ast.Param) string {
+	return varOf(p.v).cName
+}
+
+private func endsWithReturn(s ast.Stmt) bool {
+	switch s {
+	case Return(_):
+		return true
+	case Block(b):
+		return b.stmts.len() > 0 && endsWithReturn(b.stmts[b.stmts.len() - 1])
+	default:
+	}
+	return false
+}
+
+private func bodyEndsWithReturn(body []ast.Stmt) bool {
+	return body.len() > 0 && endsWithReturn(body[body.len() - 1])
+}
+
+// dispatch generates the call of an interface method: pick the method of the concrete type by the type number of the
+// receiver. The arguments have been rooted by the caller, as for an ordinary call.
+private func (g Gen) dispatch(fn ast.FuncDecl) {
+	g.line(signature(fn) + " {")
+	var args []string
+	for _, p := range fn.params {
+		args.append(paramName(p))
+	}
+	g.line("    switch (((cgr_header *)self)->tid) {")
+	for k, m := range fn.dispatch {
+		ret := "return "
+		if fn.ret.kind == types.VOID {
+			ret = ""
+		}
+		pass := []string{"self"}
+		for _, a := range args[1..] {
+			pass.append(a)
+		}
+		tail := ""
+		if ret == "" {
+			tail = "return;"
+		}
+		g.line("    case " + tidName(fn.dispatchFor[k].typ) + ": " + ret + m.cName + "((" + structC(fn.dispatchFor[k]) + " *)" + pass.join(", ") + "); " + tail)
+	}
+	g.line("    }")
+	g.line("    __builtin_unreachable(); /* only structs that are used as this interface can be in it */")
+	g.line("}")
+}
+
+private func (g Gen) function(fn ast.FuncDecl) {
+	if fn.isDispatch {
+		g.cur = g.out
+		g.dispatch(fn)
+		return
+	}
+	g.trusted = false
+	g.userFn = true
+	if m := fn.module {
+		g.trusted = m.std && (m.isMap || m.path == "sort")
+		g.userFn = !m.std
+	}
+	// The function is first generated into a buffer: if it puts nothing on the shadow stack, _spF, CGR_POPTO(_spF)
+	// and the gc check at a return are superfluous and are left out (for recursive numeric functions like fib that
+	// makes a measurable difference).
+	var fb []string
+	g.cur = fb
+	g.pushed = false
+	g.ucalls = false
+	g.unsup = ""
+	// the numbers of temporaries, labels and starters count within the function: its C code does not depend on the
+	// rest of the program (see ast.Module.tag)
+	g.ntmp, g.nlabel, g.nrun = 0, 0, 0
+	g.fnBase = strings.trimPrefix(fn.cName, "cgr_")
+	g.hoist, g.temps, g.gc, g.loops = []string{}, []string{}, false, []LoopInfo{}
+	nDecl, nDefs, nFw := g.runDecl.len(), g.runDefs.len(), g.fwDefs.len()
+	g.mark(fn.pos)
+	g.line(signature(fn) + " {")
+	g.ind++
+	g.fnRet = fn.ret
+	g.scopes = []ScopeInfo{}
+	g.line("size_t _spF = cgr_sp; /* stack height on entry: a return cleans up everything above it */")
+	if g.userFn {
+		g.line("int64_t _ucF = cgr_ucall; /* given back at a return: the calls of a callback do not stay behind */")
+	}
+	g.fnDefer = fn.hasDefer
+	if fn.hasDefer {
+		g.pushed = true
+		g.line("cgr_defer *_dbase = cgr_defers; /* defers above this top belong to this function */")
+	}
+	// A heap parameter that the function assigns again is a stack slot of its own and is registered. Otherwise it is
+	// "borrowed": the caller keeps the object rooted during the call (see call).
+	slots := 0
+	for _, p := range fn.params {
+		v := varOf(p.v)
+		if p.t.isHeap() && v.assigned {
+			g.pushVar(v, "CGR_V_PARAM", 0)
+			slots++
+		}
+	}
+	if cl := fn.closure { // a function literal: its captured values come out of the closure object
+		for i, v := range fn.captures {
+			f := cl.fields[i + 1]
+			g.line(ctype(v.t) + v.cName + " = ((" + structC(cl) + " *)self_)->" + f.cName + ";")
+			if v.t.isHeap() {
+				g.pushVar(v, "CGR_V_LOCAL", 0)
+				slots++
+			}
+		}
+	}
+	body := fn.body else {
+		panic("codegen: a function without a body: " + fn.cName)
+	}
+	g.block(body)
+	if !endsWithReturn(ast.Stmt.Block(body)) {
+		if fn.ret.kind == types.VOID {
+			if g.userFn {
+				g.line("cgr_ucall = _ucF;")
+			}
+			if fn.hasDefer {
+				g.line("cgr_run_defers(_dbase);")
+			}
+			if slots > 0 {
+				g.line("CGR_POPTO(_spF);")
+				g.line("cgr_gc();")
+			}
+		} else {
+			g.line("__builtin_unreachable(); /* the checker guarantees that every path returns */")
+		}
+	}
+	g.scopes = []ScopeInfo{}
+	g.ind--
+	g.line("}")
+	g.line("")
+	g.cur = g.out
+	if g.unsup != "" { // (left out: the starters and wrappers it made as well)
+		g.runDecl.truncate(nDecl)
+		g.runDefs.truncate(nDefs)
+		g.fwDefs.truncate(nFw)
+		g.out.append("/*@UNSUPPORTED " + fn.cName + ": " + g.unsup + "*/\n")
+		g.out.append(MARK_C + "\n")
+		g.userFn = false
+		return
+	}
+	code := fb.join("")
+	if g.userFn && !g.ucalls { // no call of the standard library: nothing to give back (see cgr_ucall)
+		code = stripUcall(code)
+	}
+	g.userFn = false
+	g.out.append(stripUnusedFrame(code, g.pushed))
+	g.out.append(MARK_C + "\n") // what follows is C of its own again
+}
+
+// unsupported records that the function being generated has a construct the port does not have yet.
+private func (g Gen) unsupported(what string) string {
+	if g.unsup == "" {
+		g.unsup = what
+	}
+	return "0"
+}
+
+// stripUcall leaves out the lines of code that save and restore cgr_ucall (see function): the declaration of _ucF
+// and cgr_ucall = _ucF. Only whole lines are matched: a string literal of the program may contain the same text.
+private func stripUcall(code string) string {
+	var out []string
+	for _, l := range strings.split(code, "\n") {
+		t := strings.trim(l)
+		if t != "cgr_ucall = _ucF;" && !strings.hasPrefix(t, "int64_t _ucF = cgr_ucall;") {
+			out.append(l)
+		}
+	}
+	return out.join("\n")
+}
+
+// stripUnusedFrame removes the bookkeeping of the stack level from a function that puts nothing on the shadow stack:
+// the declaration of _spF, CGR_POPTO(_spF) and the cgr_gc() that directly follows it.
+private func stripUnusedFrame(code string, pushed bool) string {
+	if pushed {
+		return code
+	}
+	lines := strings.split(code, "\n")
+	var out []string
+	for i := 0; i < lines.len(); i++ {
+		t := trimSpace(lines[i])
+		if strings.hasPrefix(t, "size_t _spF = cgr_sp;") {
+			continue
+		}
+		if t == "CGR_POPTO(_spF);" {
+			if i + 1 < lines.len() && trimSpace(lines[i + 1]) == "cgr_gc();" {
+				i++
+			}
+			continue
+		}
+		out.append(lines[i])
+	}
+	return out.join("\n")
+}
+
+// ---------- the shadow stack and scopes ----------
+
+// pushVar registers a freshly declared heap variable on the shadow stack.
+private func (g Gen) pushVar(v ast.Var, kind string, depth int) {
+	g.nlabel++
+	d := "_vd" + itoa(g.nlabel)
+	g.pushed = true
+	g.line("static const cgr_vardesc " + d + " = { " + quote(v.name) + ", " + kind + ", " + itoa(depth) + " };")
+	g.line("CGR_PUSH(" + v.cName + ", &" + d + ");")
+}
+
+private func (g Gen) openScope() {
+	g.line("{")
+	g.ind++
+	g.nlabel++
+	sp := "_sp" + itoa(g.nlabel)
+	g.line("size_t " + sp + " = cgr_sp;")
+	g.scopes.append(ScopeInfo{sp: sp})
+}
+
+// closeScope closes a scope. With unreachable (the block ends with a return) cleaning up is unnecessary.
+private func (g Gen) closeScope(unreachable bool) {
+	top := g.scopes[g.scopes.len() - 1]
+	if top.slots > 0 && !unreachable {
+		g.line("CGR_POPTO(" + top.sp + ");")
+		g.line("cgr_gc();")
+	}
+	g.scopes.truncate(g.scopes.len() - 1)
+	g.ind--
+	g.line("}")
+}
+
+// addSlot counts a slot of the innermost scope.
+private func (g Gen) addSlot() {
+	g.scopes[g.scopes.len() - 1].slots++
+}
+
+// flush writes the collected hoist lines and the final lines. If the statement put temporaries on the shadow stack, it
+// gets a block of its own that cuts them off again.
+private func (g Gen) flush(forceBlock bool, finals []string) {
+	spName := ""
+	if g.temps.len() > 0 {
+		g.nlabel++
+		spName = "_sp" + itoa(g.nlabel)
+		finals.append("CGR_POPTO(" + spName + ");")
+	}
+	g.temps = []string{}
+	if g.gc {
+		finals.append("cgr_gc();")
+	}
+	if g.hoist.len() == 0 && !forceBlock && spName == "" {
+		for _, f := range finals {
+			g.line(f)
+		}
+	} else {
+		g.line("{")
+		g.ind++
+		if spName != "" {
+			g.line("size_t " + spName + " = cgr_sp;")
+		}
+		depth := 0
+		for _, h := range g.hoist {
+			if strings.hasPrefix(h, "}") {
+				depth--
+			}
+			g.ind += depth
+			g.line(h)
+			g.ind -= depth
+			if strings.hasSuffix(h, "{") {
+				depth++
+			}
+		}
+		for _, f := range finals {
+			g.line(f)
+		}
+		g.ind--
+		g.line("}")
+	}
+	g.hoist = []string{}
+	g.gc = false
+}
+
+// flush0 is flush without a block of its own being forced, with the final lines given.
+private func (g Gen) flushLines(finals []string) {
+	g.flush(false, finals)
+}
+
+// newTemp makes a temporary stack slot. Heap temporaries go on the shadow stack (as a root); for a function result the
+// slot takes over the root of the return register.
+private func (g Gen) newTemp(t types.Type, init string, fromCall bool) string {
+	g.ntmp++
+	name := "_t" + itoa(g.ntmp)
+	g.hoist.append(ctype(t) + name + " = " + init + ";")
+	if t.isHeap() {
+		g.pushed = true
+		g.hoist.append("CGR_PUSH(" + name + ", &cgr_vd_temp);")
+		if fromCall {
+			g.hoist.append("cgr_ret_clear();")
+		}
+		g.temps.append(name)
+		g.gc = true
+	}
+	return name
+}
+
+// store gives the C code for `v = x` on a stack variable: a plain store; the old value of a heap variable becomes a
+// candidate (CGR_SET).
+private func (g Gen) store(lval string, t types.Type, v string) string {
+	if t.isHeap() {
+		g.gc = true
+		return "CGR_SET(" + lval + ", " + v + ");"
+	}
+	return lval + " = " + v + ";"
+}
+
+// fstore gives the C code for `owner.field = v`. A heap field is not a root; the owner is registered as a parent with
+// the new child and removed from the old child (CGR_FSTORE).
+private func (g Gen) fstore(owner string, f types.Field, v string) string {
+	if f.typ.isHeap() {
+		g.gc = true
+		return "CGR_FSTORE(" + owner + ", " + f.cName + ", " + itoa(f.heapIdx) + ", " + v + ");"
+	}
+	return "(" + owner + ")->" + f.cName + " = " + v + ";"
+}
+
+// ---------- statements ----------
+
+private func (g Gen) block(b ast.Block) {
+	g.openScope()
+	for _, s := range b.stmts {
+		g.stmt(s)
+	}
+	g.closeScope(b.stmts.len() > 0 && endsWithReturn(b.stmts[b.stmts.len() - 1]))
+}
+
+private func (g Gen) stmt(s ast.Stmt) {
+	switch s {
+	case Block(_):
+	default:
+		g.mark(s.pos())
+	}
+	switch s {
+	case Block(b):
+		g.block(b)
+	case VarDecl(d):
+		g.varDecl(d)
+	case Assign(a):
+		g.assign(a)
+	case Seq(q):
+		for _, x := range q.stmts {
+			g.stmt(x)
+		}
+	case MultiAssign(m):
+		g.multiAssign(m)
+	case If(x):
+		g.ifStmt(x)
+	case For(x):
+		g.forStmt(x)
+	case Switch(x):
+		g.switchStmt(x)
+	case RangeFor(x):
+		switch x.lowered { // the checker has lowered the loop into an ordinary for loop
+		case Block(b):
+			g.block(b)
+		default:
+			panic("codegen: a range loop that is not lowered")
+		}
+	case Send(x):
+		ct := x.ch.typeOf()
+		c := g.chanOperand(x.ch)
+		v := g.expr(x.value)
+		src := v
+		if identVar(x.value).isNone() {
+			// the value must have a fixed, rooted place while the sender waits
+			if ct.elem().isHeap() {
+				src = g.newTemp(ct.elem(), v, false)
+			} else {
+				g.ntmp++
+				src = "_sv" + itoa(g.ntmp)
+				g.hoist.append(ctype(ct.elem()) + src + " = " + v + ";")
+			}
+		}
+		g.gc = true
+		g.flushLines([]string{chanFn(ct) + "_send(" + c + ", &" + src + ", " + itoa(g.ln(x.pos)) + ");"})
+	case DeferStmt(x):
+		g.flushLines([]string{g.deferStmt(x) + ";"})
+	case RunStmt(x):
+		if x.isWorker {
+			g.flushLines([]string{g.workerStart(x.pos, x.call, None, "") + ";"})
+		} else {
+			g.flushLines([]string{g.runStart(x.pos, x.call, None, "") + ";"})
+		}
+	case SelectStmt(x):
+		g.selectStmt(x)
+	case Break(_):
+		g.jump(g.loops[g.loops.len() - 1], "break;")
+	case Continue(_):
+		li := g.loops.len() - 1
+		g.loops[li].usedLabel = true
+		g.jump(g.loops[li], "goto " + g.loops[li].label + ";")
+	case ExprStmt(x):
+		g.exprStmt(x)
+	case Return(r):
+		g.returnStmt(r)
+	case ConstStmt(_): // its uses are literals
+	default:
+		g.unsupported("a statement at " + s.pos().text())
+	}
+}
+
+private func (g Gen) varDecl(s ast.VarDecl) {
+	v := varOf(s.v)
+	init := ""
+	viaCall := false // the result of a call goes straight into the variable
+	if s.init != ast.Expr.Nil {
+		if c := directCall(s.init) {
+			if v.t.isHeap() {
+				init, viaCall = g.callEx(c, true), true
+			} else {
+				init = g.expr(s.init)
+			}
+		} else {
+			init = g.expr(s.init)
+		}
+	} else if s.cap != ast.Expr.Nil {
+		// var a []T(n): an empty array with room for n elements
+		init = "cgr_arr_new(" + tidName(v.t) + ", 0, " + g.expr(s.cap) + ", " + itoa(g.ln(s.pos)) + ")"
+	} else {
+		init = g.defaultExpr(v.t) // every variable gets a default value right away
+		g.gc = needsObject(v.t)
+	}
+	if v.t.isHeap() {
+		direct := g.hoist.len() == 0 && g.temps.len() == 0
+		if direct {
+			g.line(ctype(v.t) + v.cName + " = " + init + ";")
+		} else {
+			g.line(ctype(v.t) + v.cName + " = NULL;")
+		}
+		g.pushVar(v, "CGR_V_LOCAL", g.scopes.len())
+		g.addSlot()
+		if direct && viaCall {
+			g.line("cgr_ret_clear();")
+			g.gc = false // no flush call needed: nothing was released
+		} else if !direct && viaCall {
+			g.flushLines([]string{v.cName + " = " + init + ";", "cgr_ret_clear();"})
+		} else if !direct {
+			g.flushLines([]string{v.cName + " = " + init + ";"}) // the variable is still nil: a plain store
+		}
+	} else if g.hoist.len() == 0 {
+		g.line(ctype(v.t) + v.cName + " = " + init + ";")
+	} else {
+		g.line(ctype(v.t) + v.cName + " = " + g.defaultExpr(v.t) + ";")
+		g.flushLines([]string{g.store(v.cName, v.t, init)})
+	}
+}
+
+private func (g Gen) exprStmt(s ast.ExprStmt) {
+	switch s.x {
+	case Unary(_), Question(_): // <-c and f()? as a statement
+		g.expr(s.x)
+		g.flushLines([]string{})
+		return
+	default:
+	}
+	call := ast.Call{}
+	switch s.x {
+	case Call(c):
+		call = c
+	default:
+		panic("codegen: an expression statement that is not a call")
+	}
+	if call.builtin == "append" { // a.append(x) as a statement: extends a in place, without a temporary
+		x, _ := g.lpath(call.args[0]) // a[i].append(v) extends a if needed; CGR_APPEND computes v first
+		g.flushLines([]string{g.appendTo(call, g.w(x, call.pos)) + ";"})
+		return
+	}
+	code := g.expr(s.x)
+	if call.t.kind == types.VOID {
+		g.flushLines([]string{code + ";"})
+	} else {
+		g.flushLines([]string{})
+	}
+}
+
+private func (g Gen) returnStmt(s ast.Return) {
+	var finals []string
+	rt := g.fnRet
+	if s.x != ast.Expr.Nil && rt.kind == types.RESULT {
+		// a Result is returned as a value (see retC): no object for Ok(x), Err(e) or the result of a call
+		v := ""
+		if c := directResult(s.x) {
+			g.rawResult = true
+			v = g.callEx(c, true) // the return register already holds its value
+			g.rawResult = false
+		} else if c := okOrErr(s.x) {
+			x := g.expr(c.args[0]) // a variable or a rooted temporary: rooted until cgr_ret_set below
+			if c.builtin == "Ok" {
+				v = "(" + resC(rt) + "_v){ .f_ok = true, .f_okv = " + x + " }"
+			} else {
+				v = "(" + resC(rt) + "_v){ .f_ok = false, .f_errv = " + x + " }"
+			}
+		} else {
+			v = resC(rt) + "_unbox(" + g.expr(s.x) + ")"
+		}
+		finals.append(retC(rt) + "_ret = " + v + ";")
+		if g.fnDefer {
+			if resultRefs(rt) { // while the defers run, the value of _ret is rooted
+				finals.append("void *_retr = " + resC(rt) + "_ref(_ret);")
+				finals.append("CGR_PUSH(_retr, &cgr_vd_temp);")
+			}
+			finals.append("cgr_run_defers(_dbase);")
+		}
+		if resultRefs(rt) {
+			finals.append("cgr_ret_set(" + resC(rt) + "_ref(_ret));")
+		}
+	} else if s.x != ast.Expr.Nil {
+		v := ""
+		if c := directCall(s.x) {
+			v = g.callEx(c, true) // the return register already holds the result
+		} else {
+			v = g.expr(s.x)
+		}
+		finals.append(ctype(rt) + "_ret = " + v + ";")
+		if g.fnDefer {
+			// first the return value (as in Go), then the defers; while they run, _ret is rooted
+			if rt.isHeap() {
+				finals.append("CGR_PUSH(_ret, &cgr_vd_temp);")
+			}
+			finals.append("cgr_run_defers(_dbase);")
+		}
+		if rt.isHeap() {
+			// The return register keeps the result rooted until the caller takes it over.
+			finals.append("cgr_ret_set(_ret);")
+		}
+	} else if g.fnDefer {
+		finals.append("cgr_run_defers(_dbase);")
+	}
+	g.temps = []string{} // CGR_POPTO(_spF) also takes the temporaries of this statement off the stack
+	if g.userFn {
+		finals.append("cgr_ucall = _ucF;")
+	}
+	finals.append("CGR_POPTO(_spF);")
+	finals.append("cgr_gc();")
+	if s.x != ast.Expr.Nil {
+		finals.append("return _ret;")
+	} else {
+		finals.append("return;")
+	}
+	g.gc = false // the gc check is already before the return
+	g.flush(true, finals)
+}
+
+// okOrErr: e is Ok(x) or Err(x)?
+private func okOrErr(e ast.Expr) Option<ast.Call> {
+	switch e {
+	case Call(c):
+		if c.builtin == "Ok" || c.builtin == "Err" {
+			return Some(c)
+		}
+	default:
+	}
+	return None
+}
+
+// hasCall: does e contain a call (which, after the function value but before the call, could change something)?
+private func hasCall(e ast.Expr) bool {
+	switch e {
+	case Call(_), Slice(_), RunExpr(_): // (a slice makes a new array or string, like a call)
+		return true
+	case Index(x):
+		return x.mapAt.isSome() || hasCall(x.x) || hasCall(x.index)
+	case Selector(x):
+		return x.bound != ast.Expr.Nil || hasCall(x.x)
+	case Binary(x):
+		return x.lowered != ast.Expr.Nil || hasCall(x.x) || hasCall(x.y)
+	case Unary(x):
+		return x.lowered != ast.Expr.Nil || hasCall(x.x)
+	default:
+	}
+	return false
+}
+
+// mapAt is m[k] as a call of the method at of the map (with the line for the panic if k is missing).
+private func (g Gen) mapAt(e ast.Index) ast.Call {
+	line := ast.Expr.IntLit(ast.IntLit{pos: e.pos, t: g.u.tInt, value: g.ln(e.pos)})
+	return ast.Call{pos: e.pos, t: e.t, callee: e.mapAt, args: []ast.Expr{e.x, e.index, line}}
+}
+
+// mapAssign: m[k] = v becomes m.set(k, v); m[k] op= v becomes (with m and k evaluated once, in rooted temporaries)
+// m.set(k, m.at(k) op v).
+private func (g Gen) mapAssign(s ast.Assign, ix ast.Index) {
+	if s.op == 0 {
+		g.flushLines([]string{g.call(g.mapSet(s, ix, ix.x, ix.index, s.rhs)) + ";"})
+		return
+	}
+	mt, kt := ix.x.typeOf(), ix.index.typeOf()
+	m := g.newTemp(mt, g.expr(ix.x), false)
+	k := g.expr(ix.index)
+	if kt.isHeap() {
+		k = g.newTemp(kt, k, false)
+	} else {
+		g.ntmp++
+		name := "_mk" + itoa(g.ntmp)
+		g.hoist.append(ctype(kt) + name + " = " + k + ";")
+		k = name
+	}
+	at := g.mapAt(ix)
+	at.args[0], at.args[1] = rawVar(s.pos, mt, m), rawVar(s.pos, kt, k)
+	old := g.call(at)
+	rhs := g.expr(s.rhs)
+	vt := ix.t
+	v := ""
+	if vt.kind == types.STRING {
+		v = g.strCat(old, vt, rhs, s.rhs.typeOf())
+	} else {
+		v = g.arith(s.op, old, rhs, vt, g.ln(s.pos))
+	}
+	g.flushLines([]string{g.call(g.mapSet(s, ix, rawVar(s.pos, mt, m), rawVar(s.pos, kt, k), rawVar(s.pos, vt, v))) + ";"})
+}
+
+private func (g Gen) mapSet(s ast.Assign, ix ast.Index, m, k, v ast.Expr) ast.Call {
+	return ast.Call{pos: s.pos, t: g.u.tVoid, callee: ix.mapSet, args: []ast.Expr{m, k, v}, changes: true}
+}
+
+private func (g Gen) assign(s ast.Assign) {
+	switch s.lhs {
+	case Index(ix):
+		if ix.mapSet.isSome() {
+			g.mapAssign(s, ix)
+			return
+		}
+	case Ident(l):
+		v := varOf(l.v)
+		if s.op == 0 && v.t.isHeap() {
+			if c := directCall(s.rhs) {
+				rhs := g.callEx(c, true)
+				g.flushLines([]string{g.store(v.cName, v.t, rhs), "cgr_ret_clear();"})
+				return
+			}
+		}
+	case Selector(l):
+		f := fieldOf(l.field)
+		if s.op == 0 && f.typ.isHeap() {
+			if c := directCall(s.rhs) {
+				// The result of the call does not need a rooted temporary: the return register holds it until the
+				// store; after that the object becomes a candidate, as when a temporary is cut off.
+				owner, _ := g.lowner(l) // the call comes below, before the store, so it runs first
+				rhs := g.callEx(c, true)
+				g.nlabel++
+				r := "_r" + itoa(g.nlabel)
+				g.flush(true, []string{ctype(f.typ) + r + " = " + rhs + ";", g.fstore(owner, f, r), "cgr_ret_clear();",
+					"if (" + r + ") cgr_drop((cgr_header *)" + r + ");"})
+				return
+			}
+		}
+	default:
+	}
+	rhs := g.expr(s.rhs)
+	if s.op != 0 && s.lhs.typeOf().kind == types.STRING {
+		// s += t / s += c: a new string (in a rooted temporary) that is then assigned
+		switch s.lhs {
+		case Ident(l):
+			v := varOf(l.v)
+			g.flushLines([]string{g.store(v.cName, v.t, g.strCat(v.cName, l.t, rhs, s.rhs.typeOf()))})
+		case Selector(l):
+			f := fieldOf(l.field)
+			owner, ext := g.lowner(l)
+			rhs = g.rhsFirst(rhs, s.rhs.typeOf(), ext)
+			g.flushLines([]string{g.fstore(owner, f, g.strCat(owner + "->" + f.cName, l.t, rhs, s.rhs.typeOf()))})
+		case Index(l):
+			// a[i] += t on a []string: a[i] is read (a panic if out of range) and replaced
+			x, i, line := g.expr(l.x), g.expr(l.index), g.ln(s.pos)
+			old := "CGR_EL(cgr_str *, " + x + ", " + i + ", " + itoa(line) + ")"
+			g.gc = true
+			g.flushLines([]string{"CGR_ESTORE(cgr_str *, " + g.w(x, s.pos) + ", " + i + ", " + itoa(line) + ", " +
+				g.strCat(old, l.t, rhs, s.rhs.typeOf()) + ", cgr_ext);"})
+		default:
+		}
+		return
+	}
+	if s.op != 0 {
+		// compound assignment: operands are evaluated only once
+		line := g.ln(s.pos)
+		switch s.lhs {
+		case Ident(l):
+			v := varOf(l.v)
+			x := g.arith(s.op, v.cName, rhs, l.t, line)
+			g.flushLines([]string{g.store(v.cName, v.t, x)})
+		case Selector(l):
+			f := fieldOf(l.field)
+			if l.x.typeOf().isPrimitive() { // p.x += v: in the primitive itself
+				rv := g.rhsFirst(rhs, s.rhs.typeOf(), true)
+				target := g.plvalue(l.x) + "." + f.cName
+				g.flushLines([]string{"{ " + ctype(l.t) + "*pt_ = &" + target + "; *pt_ = " + g.arith(s.op, "*pt_", rv, l.t, line) + "; }"})
+				return
+			}
+			owner, ext := g.lowner(l)
+			rhs = g.rhsFirst(rhs, s.rhs.typeOf(), ext)
+			x := g.arith(s.op, owner + "->" + f.cName, rhs, l.t, line)
+			g.flushLines([]string{g.fstore(owner, f, x)})
+		case Index(l):
+			// a[i] op= v writes, so it extends a if needed (the new element starts as 0). First v, then extend.
+			x, _ := g.lpath(l.x)
+			i, ec := g.expr(l.index), elemC(l.x.typeOf())
+			el := "((" + ec + " *)ca_->data)[ci_]"
+			v := g.arith(s.op, el, "cv_", l.t, line)
+			g.flushLines([]string{"{ " + ec + " cv_ = " + rhs + "; cgr_arr *ca_ = (cgr_arr *)" + g.w(x, s.pos) + "; int64_t ci_ = cgr_ext(ca_, " + i +
+				", " + itoa(line) + "); " + el + " = " + v + "; }"})
+		default:
+		}
+		return
+	}
+	switch s.lhs {
+	case Ident(l):
+		v := varOf(l.v)
+		g.flushLines([]string{g.store(v.cName, v.t, rhs)})
+	case Selector(l):
+		f := fieldOf(l.field)
+		if l.x.typeOf().isPrimitive() { // p.x = v: in the primitive itself (the right side first)
+			rv := g.rhsFirst(rhs, s.rhs.typeOf(), true)
+			g.flushLines([]string{g.plvalue(l.x) + "." + f.cName + " = " + rv + ";"})
+			return
+		}
+		owner, ext := g.lowner(l)
+		rhs = g.rhsFirst(rhs, s.rhs.typeOf(), ext)
+		g.flushLines([]string{g.fstore(owner, f, rhs)})
+	case Index(l):
+		x0, _ := g.lpath(l.x) // CGR_ESET/CGR_ESTORE compute the right side first themselves
+		x := g.w(x0, l.pos)   // not the array of a constant
+		i := g.expr(l.index)
+		at := l.x.typeOf()
+		// writing past the end extends the array (see CGR_ESET/CGR_ESTORE)
+		if l.t.isHeap() {
+			// a reference in an array: the array is a parent of the element (as for a field)
+			g.gc = true
+			g.flushLines([]string{"CGR_ESTORE(" + elemC(at) + ", " + x + ", " + i + ", " + itoa(g.ln(l.pos)) + ", " + rhs + ", " + extFn(at) + ");"})
+		} else if !types.hasDefault(at.elem()) { // a []func: not past the end (no default value)
+			g.flushLines([]string{"CGR_ESET_EXT(" + elemC(at) + ", " + x + ", " + i + ", " + itoa(g.ln(l.pos)) + ", " + rhs + ", " + extFn(at) + ");"})
+		} else {
+			g.flushLines([]string{"CGR_ESET(" + elemC(at) + ", " + x + ", " + i + ", " + itoa(g.ln(l.pos)) + ", " + rhs + ");"})
+		}
+	default:
+	}
+}
+
+// condVar evaluates a condition into a C bool. The temporaries of the condition are released right away; only the bool
+// result remains.
+private func (g Gen) condVar(e ast.Expr) string {
+	v := g.expr(e)
+	g.nlabel++
+	name := "_c" + itoa(g.nlabel)
+	if g.hoist.len() == 0 && g.temps.len() == 0 {
+		g.line("bool " + name + " = " + v + ";")
+		return name
+	}
+	g.line("bool " + name + ";")
+	g.flushLines([]string{name + " = " + v + ";"})
+	return name
+}
+
+private func (g Gen) ifStmt(s ast.If) {
+	g.openScope() // a scope for the variables of the init clause
+	if s.init != ast.Stmt.Nil {
+		g.stmt(s.init)
+	}
+	c := g.condVar(s.cond)
+	g.line("if (" + c + ")")
+	g.block(s.then)
+	switch s.els {
+	case Block(e):
+		g.line("else")
+		g.block(e)
+	case If(e):
+		g.line("else {")
+		g.ind++
+		g.ifStmt(e)
+		g.ind--
+		g.line("}")
+	default:
+	}
+	g.closeScope(false)
+}
+
+private func (g Gen) forStmt(s ast.For) {
+	g.openScope() // a scope for the init variables
+	if s.init != ast.Stmt.Nil {
+		g.stmt(s.init)
+	}
+	g.nlabel++
+	li := LoopInfo{label: "_cont" + itoa(g.nlabel), sp: "_spL" + itoa(g.nlabel)}
+	g.line("size_t " + li.sp + " = cgr_sp;")
+	g.line("for (;;) {")
+	g.ind++
+	if s.cond != ast.Expr.Nil {
+		c := g.condVar(s.cond)
+		g.line("if (!" + c + ") break;")
+	}
+	g.loops.append(li)
+	g.block(s.body)
+	li = g.loops[g.loops.len() - 1]
+	g.loops.truncate(g.loops.len() - 1)
+	if li.usedLabel {
+		g.line(li.label + ": ;")
+	}
+	if s.post != ast.Stmt.Nil {
+		g.stmt(s.post)
+	}
+	g.ind--
+	g.line("}")
+	g.closeScope(false)
+}
+
+// jump cuts the shadow stack back to the level of the loop (variables inside the loop disappear) and then jumps.
+private func (g Gen) jump(l LoopInfo, code string) {
+	g.line("{")
+	g.ind++
+	g.line("CGR_POPTO(" + l.sp + ");")
+	g.line("cgr_gc();")
+	g.line(code)
+	g.ind--
+	g.line("}")
+}
+
+// ---------- switch ----------
+
+private func (g Gen) switchStmt(s ast.Switch) {
+	if s.lowered != ast.Stmt.Nil { // a type switch (lowered into an if chain)
+		switch s.lowered {
+		case Block(b):
+			g.block(b)
+		default:
+			panic("codegen: a type switch that is not lowered into a block")
+		}
+		return
+	}
+	g.openScope()
+	if s.init != ast.Stmt.Nil {
+		g.stmt(s.init)
+	}
+	if s.pattern {
+		g.patternSwitch(s)
+	} else {
+		g.valueSwitch(s)
+	}
+	g.closeScope(false)
+}
+
+// constString gives the bytes of a constant string expression (a literal or a constant; the checker requires that).
+private func constString(e ast.Expr) []byte {
+	switch e {
+	case StringLit(x):
+		return x.value
+	case Ident(x):
+		return constString(x.lit)
+	case Selector(x):
+		return constString(x.lit)
+	default:
+	}
+	panic("case value is not a constant string: " + e.kindName())
+}
+
+// subject evaluates the subject of the switch into something that can be read several times. If the subject is a
+// variable or a field of a variable (noRoot), it is already rooted; otherwise (a function result) it is put into a
+// rooted temporary, so the object stays alive during the whole switch.
+private func (g Gen) subject(e ast.Expr, noRoot bool) string {
+	tt := e.typeOf()
+	if c := directResult(e) { // switch f() {...} on a Result: the value; its heap value is rooted meanwhile
+		v := g.resultValue(c)
+		g.nlabel++
+		sw := "_sw" + itoa(g.nlabel)
+		g.line(resC(tt) + "_v " + sw + ";")
+		if resultRefs(tt) {
+			g.line("void *" + sw + "r = NULL;")
+			g.pushed = true
+			g.line("CGR_PUSH(" + sw + "r, &cgr_vd_temp);")
+			g.addSlot()
+			g.flushLines([]string{sw + " = *" + v + ";", sw + "r = " + resC(tt) + "_ref(" + sw + ");", "cgr_ret_clear();"})
+		} else {
+			g.flushLines([]string{sw + " = *" + v + ";"})
+		}
+		return "(&" + sw + ")"
+	}
+	tag := g.expr(e)
+	if v := identVar(e) {
+		if g.hoist.len() == 0 && g.temps.len() == 0 {
+			return v.cName // a variable: already rooted, and only read at the start of the switch
+		}
+	}
+	g.nlabel++
+	sw := "_sw" + itoa(g.nlabel)
+	if tt.isHeap() && !noRoot {
+		g.line(ctype(tt) + sw + " = NULL;")
+		g.pushed = true
+		g.line("CGR_PUSH(" + sw + ", &cgr_vd_temp);") // the value stays rooted while the switch runs
+		g.addSlot()
+		g.flushLines([]string{sw + " = " + tag + ";"})
+	} else {
+		g.line(ctype(tt) + sw + ";")
+		g.flushLines([]string{sw + " = " + tag + ";"})
+	}
+	return sw
+}
+
+private func (g Gen) clauseBody(cc ast.CaseClause, sw string, tt types.Type) {
+	g.openScope()
+	if v := cc.bind {
+		val := ""
+		switch cc.variant {
+		case "Some":
+			val = sw
+			if !tt.isNullable() {
+				val = sw + ".v"
+			}
+		case "Ok":
+			val = sw + "->f_okv"
+		case "Err":
+			val = sw + "->f_errv"
+		}
+		g.line(ctype(v.t) + v.cName + " = " + val + ";")
+		if v.t.isHeap() && !cc.borrowed { // a borrowed value does not need to be rooted separately
+			g.pushVar(v, "CGR_V_LOCAL", g.scopes.len())
+			g.addSlot()
+		}
+	}
+	for _, st := range cc.body {
+		g.stmt(st)
+	}
+	g.closeScope(bodyEndsWithReturn(cc.body))
+}
+
+private func (g Gen) patternSwitch(s ast.Switch) {
+	tt := s.tag.typeOf()
+	sw := g.subject(s.tag, s.noRoot)
+	var first, second, def Option<ast.CaseClause> // Some/Ok, None/Err, default
+	for _, cc := range s.clauses {
+		if cc.isDefault {
+			def = Some(cc)
+		} else if cc.variant == "Some" || cc.variant == "Ok" {
+			first = Some(cc)
+		} else {
+			second = Some(cc)
+		}
+	}
+	if first.isNone() && second.isNone() {
+		if d := def {
+			g.clauseBody(d, sw, tt)
+		}
+		return
+	}
+	cond := ""
+	if tt.kind == types.RESULT {
+		cond = sw + "->f_ok"
+	} else if tt.isNullable() {
+		cond = sw + " != NULL"
+	} else {
+		cond = sw + ".has"
+	}
+	g.line("if (" + cond + ")")
+	if c := pick(first, def) {
+		g.clauseBody(c, sw, tt)
+	} else {
+		g.line("{ }")
+	}
+	g.line("else")
+	if c := pick(second, def) {
+		g.clauseBody(c, sw, tt)
+	} else {
+		g.line("{ }")
+	}
+}
+
+// pick gives a, or else def.
+private func pick(a, def Option<ast.CaseClause>) Option<ast.CaseClause> {
+	if a.isSome() {
+		return a
+	}
+	return def
+}
+
+private func (g Gen) valueSwitch(s ast.Switch) {
+	tt := s.tag.typeOf()
+	str := tt.kind == types.STRING
+	sw := ""
+	if str {
+		sw = g.subject(s.tag, false) // a string: rooted while the cases are compared
+	} else {
+		tag := g.expr(s.tag)
+		g.nlabel++
+		sw = "_sw" + itoa(g.nlabel)
+		g.line(ctype(tt) + sw + ";")
+		g.flushLines([]string{sw + " = " + tag + ";"})
+	}
+	first := true
+	var def Option<ast.CaseClause>
+	for _, cc := range s.clauses {
+		if cc.isDefault {
+			def = Some(cc)
+			continue
+		}
+		var conds []string
+		for _, e := range cc.exprs {
+			if str { // compare with the bytes of the constant: no string is made per case
+				b := constString(e)
+				conds.append("cgr_str_eqc(" + sw + ", " + cstring(b) + ", " + itoa(b.len()) + ")")
+				continue
+			}
+			conds.append(sw + " == " + g.expr(e))
+		}
+		if first {
+			g.line("if (" + conds.join(" || ") + ")")
+		} else {
+			g.line("else if (" + conds.join(" || ") + ")")
+		}
+		first = false
+		g.clauseBody(cc, sw, tt)
+	}
+	if d := def {
+		if !first {
+			g.line("else")
+		}
+		g.clauseBody(d, sw, tt)
+	}
+}
+
+// ---------- a, b = e1, e2 ----------
+
+// multiAssign generates a, b = e1, e2 as Go does: first the indexes on the left and the values on the right (into
+// temporaries, rooted where they are references), then the assignments from left to right. A value that cannot change
+// in between (a constant, a variable that is not assigned here) needs no temporary: a, b = b, a gets two, a[i], a[j] =
+// a[j], a[i] only the values.
+private func (g Gen) multiAssign(s ast.MultiAssign) {
+	var assigned []ast.Var
+	for _, l := range s.lhs {
+		if v := identVar(l) {
+			assigned.append(v)
+		}
+	}
+	g.nlabel++
+	sp := "_spM" + itoa(g.nlabel)
+	g.line("{")
+	g.ind++
+	g.line("size_t " + sp + " = cgr_sp;")
+	// the indexes on the left (at every level: a[i][j]), and a variable that is the owner of a target and is assigned
+	for _, a := range s.assigns {
+		x := a.lhs
+		for {
+			done := true
+			switch x {
+			case Index(ix):
+				ix.index = g.mtemp(ix.index, ix.index.typeOf(), assigned)
+				if isAssigned(ix.x, assigned) {
+					ix.x = g.mtemp(ix.x, ix.x.typeOf(), assigned)
+				} else {
+					x = ix.x
+					done = false
+				}
+			case Selector(sel):
+				if isAssigned(sel.x, assigned) {
+					sel.x = g.mtemp(sel.x, sel.x.typeOf(), assigned)
+				} else {
+					x = sel.x
+					done = false
+				}
+			default:
+			}
+			if done {
+				break
+			}
+		}
+	}
+	for i, a := range s.assigns {
+		t := a.rhs.typeOf()
+		if t.kind == types.UNTYPED_INT {
+			t = s.lhs[i].typeOf()
+		}
+		a.rhs = g.mtemp(a.rhs, t, assigned)
+	}
+	for _, h := range g.hoist {
+		g.line(h)
+	}
+	g.hoist, g.temps = []string{}, []string{}
+	g.gc = false
+	for _, a := range s.assigns {
+		g.stmt(ast.Stmt.Assign(a))
+	}
+	g.line("CGR_POPTO(" + sp + ");")
+	g.line("cgr_gc();")
+	g.ind--
+	g.line("}")
+}
+
+// isAssigned: is e a variable that the multiple assignment assigns?
+private func isAssigned(e ast.Expr, assigned []ast.Var) bool {
+	v := identVar(e) else {
+		return false
+	}
+	for _, a := range assigned {
+		if sameObject(a, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// mtemp puts e into a temporary unless it cannot change during the assignments (see multiAssign).
+private func (g Gen) mtemp(e ast.Expr, t types.Type, assigned []ast.Var) ast.Expr {
+	switch e {
+	case IntLit(_), FloatLit(_), BoolLit(_), CharLit(_):
+		return e
+	case Ident(x):
+		if x.lit != ast.Expr.Nil {
+			return e
+		}
+		if x.v.isSome() && !isAssigned(e, assigned) {
+			return e
+		}
+	default:
+	}
+	if t.kind == types.UNTYPED_INT {
+		t = g.u.tInt
+	}
+	v := g.newTemp(t, g.expr(e), false)
+	return cexpr(e.pos(), e.typeOf(), v)
+}

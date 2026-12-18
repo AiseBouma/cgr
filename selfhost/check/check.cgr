@@ -97,6 +97,8 @@ type Checker struct {
 	// translate.cgr).
 	nmark int
 	text  Option<TextState>
+	// The modules of the finished program, for the code generator (see finishProgram).
+	program []ast.Module
 }
 
 // The result of checking: the modules (those of the program, then those the checker made), and the errors.
@@ -917,7 +919,8 @@ private func checkForeign(fn ast.FuncDecl) Result<bool, Fail> {
 	if fn.method {
 		return Err(fail(fn.pos, "a C function cannot be a method"))
 	}
-	for _, p := range fn.params {
+	for i, p := range fn.params {
+		p.v = Some(ast.Var{pos: p.pos, name: p.name, t: p.t, cName: "a" + strings.itoa(i) + "_" + p.name})
 		t := p.t
 		if !(foreignNumber(t) || t.kind == types.STRING || t.kind == types.ARRAY && t.elem().kind == types.BYTE ||
 			t.isHandle()) {

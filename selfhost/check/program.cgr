@@ -207,6 +207,7 @@ private func (c Checker) constDeps(d ast.ConstDecl) []ast.ConstDecl {
 // start-up, and the string literals that are translated when a table has them.
 private func (c Checker) traceProgram(mods []ast.Module) Result<bool, Fail> {
 	all := c.finishProgram(mods)?
+	c.program = all
 	t := c.trace
 	t.append("begin program")
 	for _, m := range all {

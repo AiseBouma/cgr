@@ -59,6 +59,8 @@ private func (c Checker) expr0(e ast.Expr, hint Option<types.Type>) Result<types
 		return Ok(c.u.tFloat)
 	case CharLit(_):
 		return Ok(c.u.tChar)
+	case CExpr(n): // made by the checker, already typed
+		return Ok(n.t)
 	case StringLit(n):
 		c.textLit(n)
 		return Ok(c.u.tString)
@@ -609,7 +611,9 @@ private func (c Checker) literal(e ast.Expr) Result<types.Type, Fail> {
 			}
 			n.vals[i] = c.element(n.vals[i], vt)?
 		}
-		c.cur().calls.append(c.methodOf(mt, "set"))
+		set := c.methodOf(mt, "set")
+		n.mapSet = Some(set)
+		c.cur().calls.append(set)
 		return Ok(mt)
 	case SetLit(n):
 		st := n.t
@@ -633,7 +637,9 @@ private func (c Checker) literal(e ast.Expr) Result<types.Type, Fail> {
 				seen.add(v.key())
 			}
 		}
-		c.cur().calls.append(c.methodOf(st, "add"))
+		add := c.methodOf(st, "add")
+		n.setAdd = Some(add)
+		c.cur().calls.append(add)
 		return Ok(st)
 	case ElidedLit(n):
 		return Err(fail(n.pos, "{...} without a type is only allowed as an element of a literal or as the value of a struct field; " +
@@ -832,7 +838,14 @@ private func (c Checker) tupleLit(e ast.TupleLit, hint Option<types.Type>) Resul
 		}
 		elems.append(t)
 	}
-	return c.tupleType(e.pos, elems)
+	tt := c.tupleType(e.pos, elems)?
+	si := tt.info()
+	lit := ast.Composite{pos: e.pos, t: tt, st: Some(si)}
+	for i, x := range e.elems {
+		lit.elems.append(ast.KeyValue{pos: x.pos(), key: si.fields[i].name, value: x, field: Some(si.fields[i])})
+	}
+	e.lit = ast.Expr.Composite(lit)
+	return Ok(tt)
 }
 
 // tupleElem checks t.0, t.1, ... (and the selectors that a, b := e makes, unpack); None if e is not about a tuple.

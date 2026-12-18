@@ -59,6 +59,7 @@ type Expr enum {
 	Slice(n Slice)
 	TypeCase(n TypeCase)
 	ConstRef(n ConstRef) // (checker)
+	CExpr(n CExpr)       // (code generator)
 }
 
 type IntLit struct {
@@ -206,6 +207,7 @@ type Index struct {
 	t        types.Type
 	x, index Expr
 	mapAt    Option<FuncDecl> // (checker) m[k] on a map: its method at
+	mapSet   Option<FuncDecl> // (checker) m[k] = v: the method set
 }
 
 // A Make is make([]T, n) or make(chan T, n).
@@ -221,6 +223,7 @@ type TupleLit struct {
 	pos   diag.Pos
 	t     types.Type
 	elems []Expr
+	lit   Expr // (checker) the struct literal of the tuple
 }
 
 // A Composite is a struct literal: Name{a: 1, b: 2} or M.Name{...}.
@@ -260,6 +263,7 @@ type MapLit struct {
 	t          types.Type
 	target     Option<TypeRef>
 	keys, vals []Expr
+	mapSet     Option<FuncDecl> // (checker) the method set of the map
 }
 
 type SetLit struct {
@@ -267,6 +271,7 @@ type SetLit struct {
 	t      types.Type
 	target Option<TypeRef>
 	elems  []Expr
+	setAdd Option<FuncDecl> // (checker) the method add of the set
 }
 
 // An ElidedLit is {...} without a type: an element of a literal or the value of a field. keys[i] is Expr.Nil for an
@@ -319,6 +324,13 @@ type TypeCase struct {
 	pos diag.Pos
 	t   types.Type
 	ref TypeRef
+}
+
+// A CExpr is C code as an expression (made by the code generator: a temporary that is already computed).
+type CExpr struct {
+	pos  diag.Pos
+	t    types.Type
+	code string
 }
 
 // A ConstRef is the use of a constant that is computed when the program starts (made by the checker).
@@ -396,6 +408,8 @@ func (e Expr) pos() diag.Pos {
 		return n.pos
 	case ConstRef(n):
 		return n.pos
+	case CExpr(n):
+		return n.pos
 	}
 }
 
@@ -456,6 +470,8 @@ func (e Expr) typeOf() types.Type {
 		return n.t
 	case ConstRef(n):
 		return n.t
+	case CExpr(n):
+		return n.t
 	}
 }
 
@@ -514,6 +530,8 @@ func (e Expr) setType(t types.Type) {
 	case TypeCase(n):
 		n.t = t
 	case ConstRef(n):
+		n.t = t
+	case CExpr(n):
 		n.t = t
 	}
 }
@@ -575,6 +593,8 @@ func (e Expr) kindName() string {
 		return "TypeCase"
 	case ConstRef(_):
 		return "ConstRef"
+	case CExpr(_):
+		return "CExpr"
 	}
 }
 
@@ -1192,6 +1212,8 @@ func cloneExpr(e Expr) Expr {
 		return Expr.TypeCase(TypeCase{pos: n.pos, ref: cloneType(n.ref)})
 	case ConstRef(n):
 		return Expr.ConstRef(ConstRef{pos: n.pos, t: n.t, decl: n.decl})
+	case CExpr(n):
+		return Expr.CExpr(CExpr{pos: n.pos, t: n.t, code: n.code})
 	}
 }
 

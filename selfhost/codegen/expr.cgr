@@ -1,0 +1,1150 @@
+// Expressions and calls (the port of the expression parts of internal/codegen/codegen.go).
+
+// formatFloat writes a float as strconv.FormatFloat(v, 'e', -1, 64) of Go does: the shortest digits that give v back,
+// always with an exponent (5.0 -> 5e+00), so that C reads it as a double and the value stays exact.
+func formatFloat(v float) string {
+	s := strings.ftoa(v) // the shortest digits, as println writes them
+	neg := strings.hasPrefix(s, "-")
+	if neg {
+		s = s[1..]
+	}
+	exp := 0
+	if k := strings.cut(s, "e") {
+		s = k[0]
+		e := k[1]
+		if strings.hasPrefix(e, "+") {
+			e = e[1..]
+		}
+		exp = strings.atoi(e) else {
+			panic("codegen: cannot read the exponent of " + strings.ftoa(v))
+		}
+	}
+	// the digits without the point, and where the point was
+	digits := s
+	point := s.len()
+	if k := strings.cut(s, ".") {
+		digits = k[0] + k[1]
+		point = k[0].len()
+	}
+	// leading zeros (0.001)
+	i := 0
+	for i < digits.len() - 1 && digits[i] == '0' {
+		i++
+	}
+	digits = digits[i..]
+	point -= i
+	for digits.len() > 1 && digits[digits.len() - 1] == '0' {
+		digits = digits[..digits.len() - 1]
+	}
+	e := exp + point - 1
+	if digits == "0" {
+		e = 0
+	}
+	out := ""
+	if neg {
+		out = "-"
+	}
+	out += digits[..1]
+	if digits.len() > 1 {
+		out += "." + digits[1..]
+	}
+	es := "+"
+	if e < 0 {
+		es = "-"
+		e = -e
+	}
+	if e < 10 {
+		es += "0"
+	}
+	return out + "e" + es + itoa(e)
+}
+
+private func (g Gen) expr(e ast.Expr) string {
+	switch e {
+	case IntLit(n):
+		if n.unsigned {
+			return "UINT64_C(" + strings.utoa(uint(n.value)) + ")"
+		}
+		if n.value == -9223372036854775807 - 1 { // -9223372036854775808 is not a valid literal in C
+			return "INT64_MIN"
+		}
+		return "INT64_C(" + itoa(n.value) + ")"
+	case FloatLit(n):
+		v := n.value
+		if v != v { // can come from a constant: const inf = 1.0 / 0.0
+			return "(__builtin_nan(\"\"))"
+		}
+		if v > 1.7976931348623157e308 {
+			return "(__builtin_inf())"
+		}
+		if v < -1.7976931348623157e308 {
+			return "(-__builtin_inf())"
+		}
+		return "(" + formatFloat(v) + ")"
+	case StringLit(n):
+		if tr := n.translate { // a string with a translation: text.literal(i, s)
+			lit := ast.StringLit{pos: n.pos, t: n.t, value: n.value, fixed: n.fixed, data: n.data}
+			idx := ast.Expr.IntLit(ast.IntLit{pos: n.pos, t: g.u.tInt, value: n.trIndex})
+			return g.call(ast.Call{pos: n.pos, t: g.u.tString, callee: Some(tr), args: []ast.Expr{idx, ast.Expr.StringLit(lit)}})
+		}
+		return g.newTemp(g.u.tString, "cgr_str_lit(" + cstring(n.value) + ", " + itoa(n.value.len()) + ", " + itoa(runeCount(n.value)) + ")", false)
+	case CharLit(n):
+		return "INT32_C(" + itoa(int(n.value)) + ")"
+	case Conv(n):
+		x := g.expr(n.x)
+		if n.t.is(g.u.tBytes) {
+			return g.newTemp(n.t, "cgr_bytes_from_str(" + x + ")", false)
+		}
+		return g.newTemp(n.t, "cgr_chars_from_str(" + x + ", " + tidName(n.t) + ")", false)
+	case ConstRef(n): // a constant computed at start-up: its variable (frozen, and alive until the end)
+		return n.decl.cName
+	case Ident(n):
+		if n.lit != ast.Expr.Nil { // a constant
+			return g.expr(n.lit)
+		}
+		if f := n.funcRef { // a function as a value
+			return g.funcValue(f)
+		}
+		if n.builtin == "None" {
+			return g.noneValue(n.t)
+		}
+		return varOf(n.v).cName
+	case RunExpr(n): // done := run/worker f(...): a channel (link) of capacity 1 that gets how f ended
+		t := n.t
+		dn := g.newTemp(t, chanFn(t) + "_new(" + tidName(t) + ", 1, " + itoa(g.ln(n.pos)) + ")", false)
+		if n.isWorker {
+			g.hoist.append(g.workerStart(n.pos, n.call, Some(t), dn) + ";")
+		} else {
+			g.hoist.append(g.runStart(n.pos, n.call, Some(t), dn) + ";")
+		}
+		g.gc = true
+		return dn
+	case FuncLit(n):
+		return g.funcLit(n)
+	case BoolLit(n):
+		return boolC(n.value)
+	case Unary(n):
+		return g.unary(n)
+	case Binary(n):
+		return g.binary(n)
+	case Selector(n):
+		if n.lit != ast.Expr.Nil { // module.Constant
+			return g.expr(n.lit)
+		}
+		if f := n.funcRef { // module.function as a value
+			return g.funcValue(f)
+		}
+		if n.bound != ast.Expr.Nil { // x.method as a value: a closure
+			return g.expr(n.bound)
+		}
+		f := fieldOf(n.field)
+		if n.x.typeOf().isPrimitive() {
+			return g.fieldOwner(n) + "." + f.cName
+		}
+		return g.fieldOwner(n) + "->" + f.cName
+	case Index(n):
+		if n.mapAt.isSome() { // m[k]
+			return g.call(g.mapAt(n))
+		}
+		x, i := g.expr(n.x), g.expr(n.index)
+		if n.x.typeOf().kind == types.STRING {
+			return "cgr_str_at(" + x + ", " + i + ", " + itoa(g.ln(n.pos)) + ")"
+		}
+		return "CGR_EL(" + elemC(n.x.typeOf()) + ", " + x + ", " + i + ", " + itoa(g.ln(n.pos)) + ")"
+	case Slice(n): // a[i..j]: a new array or string (INT64_MIN: up to the end)
+		x, lo, hi := g.expr(n.x), "0", "INT64_MIN"
+		if n.lo != ast.Expr.Nil {
+			lo = g.expr(n.lo)
+		}
+		if n.hi != ast.Expr.Nil {
+			hi = g.expr(n.hi)
+		}
+		fn := "cgr_arr_slice"
+		if n.x.typeOf().kind == types.STRING {
+			fn = "cgr_str_slice"
+		}
+		return g.newTemp(n.t, fn + "(" + x + ", " + lo + ", " + hi + ", " + itoa(g.ln(n.pos)) + ")", false)
+	case Make(n):
+		return g.makeExpr(n)
+	case TupleLit(n):
+		return g.expr(n.lit)
+	case Composite(n):
+		return g.composite(n)
+	case ArrayLit(n): // a new array with room for all elements, then every element appended
+		at := n.t
+		t := g.newTemp(at, "cgr_arr_new(" + tidName(at) + ", 0, " + itoa(n.elems.len()) + ", " + itoa(g.ln(n.pos)) + ")", false)
+		mac := "CGR_APPEND"
+		if at.elem().isHeap() {
+			mac = "CGR_APPEND_REF"
+		}
+		for _, x := range n.elems {
+			v := g.expr(x)
+			g.hoist.append(mac + "(" + elemC(at) + ", " + t + ", " + v + ");")
+		}
+		g.gc = true
+		return t
+	case MapLit(n): // a new (empty) map, then m.set(k, v) for every pair
+		mt := n.t
+		t := g.newTemp(mt, g.defaultExpr(mt), false)
+		for i := 0; i < n.keys.len(); i++ {
+			set := ast.Call{pos: n.pos, t: g.u.tVoid, callee: n.mapSet, args: []ast.Expr{rawVar(n.pos, mt, t), n.keys[i], n.vals[i]}}
+			code := g.call(set)
+			g.hoist.append(code + ";")
+		}
+		return t
+	case SetLit(n): // a new (empty) set, then s.add(x) for every element
+		st := n.t
+		t := g.newTemp(st, g.defaultExpr(st), false)
+		for _, x := range n.elems {
+			add := ast.Call{pos: n.pos, t: g.u.tBool, callee: n.setAdd, args: []ast.Expr{rawVar(n.pos, st, t), x}}
+			g.hoist.append("(void)" + g.call(add) + ";")
+		}
+		return t
+	case TypeAssert(n):
+		x := g.expr(n.x)
+		si := n.info else {
+			panic("codegen: a type assertion without its struct")
+		}
+		tid := tidName(si.typ)
+		switch n.mode {
+		case 1: // is x a T?
+			return "(((cgr_header *)(" + x + "))->tid == " + tid + ")"
+		case 2: // x as T (already checked)
+			return "((" + structC(si) + " *)(" + x + "))"
+		}
+		return "((" + structC(si) + " *)cgr_as(" + x + ", " + tid + "))" // Option<T>: NULL is None
+	case Question(n):
+		return g.question(n)
+	case Call(n):
+		return g.call(n)
+	case CExpr(n):
+		return n.code
+	default:
+	}
+	return g.unsupported("expression " + e.kindName())
+}
+
+// runeCount: the number of characters (code points) of UTF-8 text (as utf8.RuneCount: every byte that does not
+// continue a character counts).
+private func runeCount(b []byte) int {
+	n := 0
+	for _, c := range b {
+		if c & 0xC0 != 0x80 {
+			n++
+		}
+	}
+	return n
+}
+
+private func (g Gen) unary(e ast.Unary) string {
+	if e.lowered != ast.Expr.Nil { // an operator on a bigint.Int: a method call
+		return g.expr(e.lowered)
+	}
+	if e.op == lexer.ARROW {
+		return g.recv(e.x, "", g.ln(e.pos))
+	}
+	if e.op == lexer.NOT {
+		return "(!" + g.expr(e.x) + ")"
+	}
+	if e.op == lexer.XOR {
+		if e.t.kind == types.UINT {
+			return "(~(uint64_t)" + g.expr(e.x) + ")"
+		}
+		return wrapByte(e.t, "(~(int64_t)" + g.expr(e.x) + ")")
+	}
+	if e.t.kind == types.UINT {
+		return "((uint64_t)0 - (uint64_t)" + g.expr(e.x) + ")"
+	}
+	if e.t.isFloat() {
+		return "(-" + g.expr(e.x) + ")"
+	}
+	return wrapByte(e.t, "cgr_neg(" + g.expr(e.x) + ")")
+}
+
+private func (g Gen) binary(e ast.Binary) string {
+	if e.lowered != ast.Expr.Nil {
+		return g.expr(e.lowered)
+	}
+	if e.op == lexer.LAND || e.op == lexer.LOR {
+		return g.shortCircuit(e)
+	}
+	x, y := g.expr(e.x), g.expr(e.y)
+	xt := e.x.typeOf()
+	if e.op == lexer.EQL || e.op == lexer.NEQ {
+		op := "=="
+		if e.op == lexer.NEQ {
+			op = "!="
+		}
+		if xt.kind == types.STRING { // strings: compare the contents
+			return "(cgr_str_eq(" + x + ", " + y + ") " + op + " true)"
+		}
+		if xt.isPrimitive() { // a primitive: its fields
+			return "(" + structC(xt.info()) + "_eq(" + x + ", " + y + ") " + op + " true)"
+		}
+		if xt.isHeap() || e.y.typeOf().isHeap() {
+			return "((void *)(" + x + ") " + op + " (void *)(" + y + "))"
+		}
+		return "(" + x + " " + op + " " + y + ")"
+	}
+	if e.op == lexer.LSS || e.op == lexer.LEQ || e.op == lexer.GTR || e.op == lexer.GEQ {
+		if xt.kind == types.STRING {
+			return "(cgr_str_cmp(" + x + ", " + y + ") " + lexer.kindName(e.op) + " 0)"
+		}
+		return "(" + x + " " + lexer.kindName(e.op) + " " + y + ")"
+	}
+	if e.t.kind == types.STRING {
+		return g.strCat(x, xt, y, e.y.typeOf())
+	}
+	return g.arith(e.op, x, y, e.t, g.ln(e.pos))
+}
+
+// arith gives the C code for `x op y` on integers (wrapping for byte) or floats (plain IEEE arithmetic: division by
+// zero gives ±Inf or NaN, no panic).
+private func (g Gen) arith(op int, x, y string, t types.Type, line int) string {
+	if t.isFloat() {
+		return "((double)(" + x + ") " + lexer.kindName(op) + " (double)(" + y + "))"
+	}
+	l := itoa(line)
+	if t.kind == types.UINT { // unsigned: wraps in C itself; division, remainder and shifts through helpers
+		switch op {
+		case lexer.QUO:
+			return "cgr_udiv(" + x + ", " + y + ", " + l + ")"
+		case lexer.REM:
+			return "cgr_umod(" + x + ", " + y + ", " + l + ")"
+		case lexer.SHL:
+			return "cgr_ushl(" + x + ", " + y + ", " + l + ")"
+		case lexer.SHR:
+			return "cgr_ushr(" + x + ", " + y + ", " + l + ")"
+		case lexer.AND_NOT:
+			return "((uint64_t)(" + x + ") & ~(uint64_t)(" + y + "))"
+		}
+		return "((uint64_t)(" + x + ") " + lexer.kindName(op) + " (uint64_t)(" + y + "))"
+	}
+	s := ""
+	switch op {
+	case lexer.ADD:
+		s = "cgr_add(" + x + ", " + y + ")"
+	case lexer.SUB:
+		s = "cgr_sub(" + x + ", " + y + ")"
+	case lexer.MUL:
+		s = "cgr_mul(" + x + ", " + y + ")"
+	case lexer.QUO:
+		s = "cgr_div(" + x + ", " + y + ", " + l + ")"
+	case lexer.REM:
+		s = "cgr_mod(" + x + ", " + y + ", " + l + ")"
+	case lexer.AND:
+		s = "((int64_t)(" + x + ") & (int64_t)(" + y + "))"
+	case lexer.OR:
+		s = "((int64_t)(" + x + ") | (int64_t)(" + y + "))"
+	case lexer.XOR:
+		s = "((int64_t)(" + x + ") ^ (int64_t)(" + y + "))"
+	case lexer.AND_NOT:
+		s = "((int64_t)(" + x + ") & ~(int64_t)(" + y + "))"
+	case lexer.SHL:
+		s = "cgr_shl(" + x + ", " + y + ", " + l + ")"
+	case lexer.SHR:
+		s = "cgr_shr(" + x + ", " + y + ", " + l + ")"
+	}
+	return wrapByte(t, s)
+}
+
+// shortCircuit generates && and || keeping "evaluate the right side only when needed". If the right side has side
+// effects (calls, temporaries), it goes into an if block of its own.
+private func (g Gen) shortCircuit(e ast.Binary) string {
+	x := g.expr(e.x)
+	cop := "&&"
+	if e.op == lexer.LOR {
+		cop = "||"
+	}
+	saveHoist, saveTemps := g.hoist, g.temps
+	g.hoist, g.temps = []string{}, []string{}
+	y := g.expr(e.y)
+	inner, hasTemps := g.hoist, g.temps.len() > 0
+	g.hoist, g.temps = saveHoist, saveTemps
+	if inner.len() == 0 && !hasTemps {
+		return "(" + x + " " + cop + " " + y + ")"
+	}
+	g.nlabel++
+	b := "_b" + itoa(g.nlabel)
+	g.hoist.append("bool " + b + " = " + x + ";")
+	cond := b
+	if e.op == lexer.LOR {
+		cond = "!" + b
+	}
+	g.hoist.append("if (" + cond + ") {")
+	sp := ""
+	if hasTemps {
+		g.nlabel++
+		sp = "_sp" + itoa(g.nlabel)
+		g.hoist.append("size_t " + sp + " = cgr_sp;")
+	}
+	for _, h := range inner {
+		g.hoist.append(h)
+	}
+	g.hoist.append(b + " = " + y + ";")
+	if hasTemps {
+		g.hoist.append("CGR_POPTO(" + sp + ");")
+	}
+	g.hoist.append("}")
+	g.gc = true
+	return b
+}
+
+private func wrapByte(t types.Type, s string) string {
+	if t.kind == types.BYTE {
+		return "((uint8_t)" + s + ")"
+	}
+	return s
+}
+
+// fieldOwner gives the object whose field is read or written. A reference that is not an Option is never empty, so no
+// nil check is needed.
+private func (g Gen) fieldOwner(e ast.Selector) string {
+	x := g.expr(e.x)
+	xt := e.x.typeOf()
+	if xt.isPrimitive() { // (a value: x.f is written as (x).f, see expr)
+		return "(" + x + ")"
+	}
+	return "((" + structC(xt.info()) + " *)" + x + ")"
+}
+
+// lpath generates the path to an assignment target: everything before the last field or index, like a[i] in a[i].x = v
+// and a[i][j] = v, or the array in append(a[i], v). An a[i] on that path is written, not only read: if i is past the
+// end, a is extended and a[i] gets its default value too. That is possible, because on such a path the element is
+// always a struct or an array. The second result reports whether the path can extend an array.
+private func (g Gen) lpath(e ast.Expr) (string, bool) {
+	switch e {
+	case Index(x):
+		if x.mapAt.isSome() { // m[k].x = v, m[k][i] = v: the value in the map is changed
+			return g.expr(e), false
+		}
+		base, _ := g.lpath(x.x)
+		return "cgr_" + x.x.typeOf().mangle() + "_at(" + base + ", " + g.expr(x.index) + ", " + itoa(g.ln(x.pos)) + ")", true
+	case Selector(x):
+		base, ext := g.lpath(x.x)
+		return "((" + structC(x.x.typeOf().info()) + " *)" + base + ")->" + fieldOf(x.field).cName, ext
+	default:
+	}
+	return g.expr(e), false
+}
+
+// strCat gives x + y for strings (also with a char on one side) as a new string in a rooted temporary.
+private func (g Gen) strCat(x string, xt types.Type, y string, yt types.Type) string {
+	code := ""
+	if xt.kind == types.CHAR {
+		code = "cgr_str_ccat(" + x + ", " + y + ")"
+	} else if yt.kind == types.CHAR {
+		code = "cgr_str_catc(" + x + ", " + y + ")"
+	} else {
+		code = "cgr_str_cat(" + x + ", " + y + ")"
+	}
+	return g.newTemp(g.u.tString, code, false)
+}
+
+// lowner is fieldOwner for an assignment target (through lpath).
+private func (g Gen) lowner(e ast.Selector) (string, bool) {
+	x, ext := g.lpath(e.x)
+	// cgr_w: a panic if the struct belongs to a constant (is frozen)
+	return "((" + structC(e.x.typeOf().info()) + " *)" + g.w(x, e.pos) + ")", ext
+}
+
+// w gives x (an object that is about to change) through cgr_w, which panics if it belongs to a constant. Not in the map
+// and sort modules: their changing functions are only called through a call that checks (Call.changes).
+private func (g Gen) w(x string, pos diag.Pos) string {
+	if g.trusted {
+		return x
+	}
+	return "cgr_w(" + x + ", " + itoa(g.ln(pos)) + ")"
+}
+
+// rhsFirst puts the right side in a C variable of its own if the target can extend an array: that way the right side
+// is always computed first (a[5].x = a[5].x + 1 on a short array is therefore a panic, independent of the C compiler).
+// There is no flush between this variable and the assignment, so a reference in it does not need to be rooted.
+private func (g Gen) rhsFirst(rhs string, t types.Type, ext bool) string {
+	if !ext {
+		return rhs
+	}
+	g.nlabel++
+	v := "_rv" + itoa(g.nlabel)
+	g.hoist.append(ctype(t) + v + " = " + rhs + ";")
+	return v
+}
+
+// plvalue is a C lvalue for the primitive e, so that a field of it can be changed in place: a variable, a field of an
+// object (not of a constant: cgr_w), an element of an array (extended when the index is past the end, as a[i] = v), or
+// a field of such a primitive (see check.addressable).
+private func (g Gen) plvalue(e ast.Expr) string {
+	switch e {
+	case Ident(x):
+		return varOf(x.v).cName
+	case Selector(x):
+		if x.x.typeOf().isPrimitive() {
+			return "(" + g.plvalue(x.x) + ")." + fieldOf(x.field).cName
+		}
+		owner, _ := g.lowner(x)
+		return owner + "->" + fieldOf(x.field).cName
+	case Index(x):
+		base0, _ := g.lpath(x.x)
+		base := g.w(base0, x.pos)
+		i := g.expr(x.index)
+		g.nlabel++
+		n := itoa(g.nlabel)
+		return "(*({ cgr_arr *pa" + n + "_ = (cgr_arr *)" + base + "; int64_t pi" + n + "_ = cgr_ext(pa" + n + "_, " + i + ", " + itoa(g.ln(x.pos)) +
+			"); &((" + elemC(x.x.typeOf()) + " *)pa" + n + "_->data)[pi" + n + "_]; }))"
+	default:
+	}
+	panic("plvalue: not addressable")
+}
+
+private func (g Gen) makeExpr(e ast.Make) string {
+	at := e.t
+	if at.isChanLike() {
+		n := "0"
+		if e.length != ast.Expr.Nil {
+			n = g.expr(e.length)
+		}
+		return g.newTemp(at, chanFn(at) + "_new(" + tidName(at) + ", " + n + ", " + itoa(g.ln(e.pos)) + ")", false)
+	}
+	n := g.expr(e.length)
+	t := g.newTemp(at, "cgr_arr_new(" + tidName(at) + ", " + n + ", " + n + ", " + itoa(g.ln(e.pos)) + ")", false)
+	if needsObject(at.elem()) {
+		// every element gets its default value: a new object (numbers, bool and Option are already zeroed)
+		g.ntmp++
+		k, d, ec := "_k" + itoa(g.ntmp), "_d" + itoa(g.ntmp), elemC(at)
+		g.hoist.append("for (int64_t " + k + " = 0; " + k + " < " + t + "->len; " + k + "++) { " + ec + " " + d + " = " + g.defaultExpr(at.elem()) +
+			"; CGR_ESTORE(" + ec + ", " + t + ", " + k + ", " + itoa(g.ln(e.pos)) + ", " + d + ", cgr_ext); cgr_drop((cgr_header *)" + d + "); }")
+		g.gc = true
+	}
+	return t
+}
+
+private func (g Gen) composite(e ast.Composite) string {
+	si := e.st else {
+		panic("codegen: a struct literal without its struct")
+	}
+	if si.primitive { // a C compound literal (fields not given are 0)
+		var fs []string
+		for _, kv := range e.elems {
+			fs.append("." + fieldOf(kv.field).cName + " = " + g.expr(kv.value))
+		}
+		if fs.len() == 0 {
+			fs.append("0")
+		}
+		return "((" + structC(si) + "){ " + fs.join(", ") + " })"
+	}
+	c := structC(si)
+	t := g.newTemp(si.typ, c + "_new()", false)
+	given := set<string>{}
+	for _, kv := range e.elems {
+		v := g.expr(kv.value)
+		f := fieldOf(kv.field)
+		g.hoist.append(g.fstore(t, f, v))
+		given.add(f.cName)
+	}
+	// fields that are not given get their default value: numbers 0 (already zeroed), Option None (NULL or {false},
+	// also already zeroed), and a new object for a struct, []byte or Result
+	for _, f := range si.fields {
+		if !given.has(f.cName) && needsObject(f.typ) {
+			g.ntmp++
+			g.hoist.append(g.attachDefault(t, f.cName, f.heapIdx, f.typ, "_d" + itoa(g.ntmp)))
+			g.gc = true
+		}
+	}
+	return t
+}
+
+// ---------- calls ----------
+
+// directCall: is e a call of a user function with a heap result? Then the result can be stored directly in a variable
+// without a temporary.
+private func directCall(e ast.Expr) Option<ast.Call> {
+	switch e {
+	case Call(c):
+		if c.builtin == "" && c.callee.isSome() && c.t.isHeap() {
+			return Some(c)
+		}
+	default:
+	}
+	return None
+}
+
+// directResult: e is a call of a function that returns a Result (as a value, see retC).
+private func directResult(e ast.Expr) Option<ast.Call> {
+	c := directCall(e) else {
+		return None
+	}
+	if e.typeOf().kind != types.RESULT {
+		return None
+	}
+	return Some(c)
+}
+
+private func (g Gen) call(e ast.Call) string {
+	return g.callEx(e, false)
+}
+
+// callEx generates a call. With noTemp (only for calls of user functions with a heap result) the result gets no
+// temporary of its own: the caller stores it directly in a variable and then calls cgr_ret_clear(). The return
+// register keeps the object rooted until then.
+private func (g Gen) callEx(e ast.Call, noTemp bool) string {
+	raw := g.rawResult // (for this call only, not for calls in its arguments: f(g()?)?)
+	g.rawResult = false
+	if e.builtin != "" {
+		if code := g.builtin(e) {
+			return code
+		}
+	}
+	fn := e.callee else {
+		return g.unsupported("call of builtin " + e.builtin)
+	}
+	fname := fn.cName
+	self := ""
+	if e.value { // through a function value: first the function, then the arguments (as in Go)
+		self = g.expr(e.fun)
+		if identVar(e.fun).isNone() {
+			self = g.newTemp(e.fun.typeOf(), self, false) // fixed (and rooted) before the arguments are evaluated
+		}
+		fname = "((cgr_" + e.fun.typeOf().mangle() + ")(intptr_t)" + self + "->call)"
+	}
+	var args []string
+	for _, a := range e.args {
+		x := g.expr(a)
+		// Variables and temporaries are already rooted. A field (p.next) is not: the function could overwrite it while
+		// it still uses the object. So put it in a rooted temporary first. A pure function (writes no reference field
+		// anywhere) cannot do that, then the temporary is unnecessary.
+		place := false
+		switch a {
+		case Selector(_), Index(_): // (an element of an array: the same story as a field)
+			place = true
+		default:
+		}
+		if place && a.typeOf().isHeap() && fn.impure {
+			x = g.newTemp(a.typeOf(), x, false)
+		}
+		args.append(x)
+	}
+	if e.changes { // a.sort(), m.set(k, v): not on (a part of) a constant
+		args[0] = "((" + trimSpace(ctype(e.args[0].typeOf())) + ")cgr_w(" + args[0] + ", " + itoa(g.ln(e.pos)) + "))"
+	}
+	if self != "" {
+		all := []string{self}
+		for _, a := range args {
+			all.append(a)
+		}
+		args = all
+	}
+	code := fname + "(" + args.join(", ") + ")" // for a method args[0] is the receiver
+	if g.userFn && self == "" {
+		if m := fn.module {
+			if m.std || fn.foreign.isSome() {
+				// a call from the program into the standard library: a panic in there says where it was called from
+				code = "(cgr_ucall = " + itoa(g.ln(e.pos)) + ", " + code + ")"
+				g.ucalls = true
+			}
+		}
+	}
+	if e.t.kind == types.VOID {
+		return code
+	}
+	if e.t.kind == types.RESULT && raw { // the caller unpacks the value itself (see resultValue)
+		return code
+	}
+	if e.t.kind == types.RESULT { // stored or passed on: as an object (the return register roots its value meanwhile)
+		code = resC(e.t) + "_box(" + code + ")"
+	}
+	if noTemp && e.t.isHeap() {
+		g.gc = true
+		return code
+	}
+	// All calls are moved into a temporary: that gives a predictable order of execution and an owner that releases at
+	// the end of the statement.
+	return g.newTemp(e.t, code, true)
+}
+
+// builtin generates a call of a builtin (None: a builtin that is a call of a function after all, as a method of a
+// map).
+private func (g Gen) builtin(e ast.Call) Option<string> {
+	switch e.builtin {
+	case "close":
+		return Some(chanFn(e.args[0].typeOf()) + "_close(" + g.expr(e.args[0]) + ", " + itoa(g.ln(e.pos)) + ")")
+	case "#recv":
+		return Some(g.recv(e.args[0], varOf(identVar(e.args[1])).cName, g.ln(e.pos)))
+	case "yield":
+		return Some("cgr_yield()")
+	case "sameObject": // two references (interface values: pointers too) to the same object
+		if e.args[0].typeOf().kind == types.FUNC { // (a named function: the same function)
+			x := g.expr(e.args[0])
+			return Some("cgr_fnval_same(" + x + ", " + g.expr(e.args[1]) + ")")
+		}
+		x := g.expr(e.args[0])
+		return Some("((const void *)(" + x + ") == (const void *)(" + g.expr(e.args[1]) + "))")
+	case "eqEnter":
+		x := g.expr(e.args[0])
+		return Some("cgr_eq_enter((const void *)(" + x + "), (const void *)(" + g.expr(e.args[1]) + "))")
+	case "eqLeave":
+		x := g.expr(e.args[0])
+		return Some("cgr_eq_leave((const void *)(" + x + "), (const void *)(" + g.expr(e.args[1]) + "))")
+	case "panic":
+		return Some("cgr_panic_str(" + g.expr(e.args[0]) + ", " + itoa(g.ln(e.pos)) + ")")
+	// x.len() and x.size() are methods: like other calls (and <-c) they are evaluated from left to right, through a
+	// temporary. So println(c.len(), <-c) gives the length from before the receive.
+	case "len":
+		x := g.expr(e.args[0])
+		switch e.args[0].typeOf().kind {
+		case types.CHAN:
+			return Some(g.newTemp(g.u.tInt, "((cgr_chan *)" + x + ")->count", false))
+		case types.LINK:
+			return Some(g.newTemp(g.u.tInt, "cgr_link_len(" + x + ")", false))
+		case types.STRING:
+			return Some(g.newTemp(g.u.tInt, "cgr_str_len(" + x + ")", false))
+		}
+		return Some(g.newTemp(g.u.tInt, "cgr_len(" + x + ")", false))
+	case "or": // o.or(d): o is computed first (into a temporary), then d; d only counts for None
+		ot := e.args[0].typeOf()
+		o := g.newTemp(ot, g.expr(e.args[0]), false)
+		d := g.expr(e.args[1])
+		if ot.isNullable() {
+			return Some("(" + o + " ? " + o + " : " + d + ")")
+		}
+		return Some("(" + o + ".has ? " + o + ".v : " + d + ")")
+	case "isSome", "isNone": // Option<struct> is a pointer (NULL: None), otherwise a struct with has
+		x := g.expr(e.args[0])
+		test := "(" + x + ").has"
+		if e.args[0].typeOf().isNullable() {
+			test = "((" + x + ") != NULL)"
+		}
+		if e.builtin == "isNone" {
+			return Some("(!" + test + ")")
+		}
+		return Some("(" + test + ")")
+	case "copy": // shallow: a new object with the same bytes; a map also gets its own tables
+		t := e.args[0].typeOf()
+		x := g.expr(e.args[0])
+		fn := "cgr_obj_copy"
+		if t.kind == types.ARRAY {
+			return Some(g.newTemp(t, "cgr_arr_slice(" + x + ", 0, INT64_MIN, " + itoa(g.ln(e.pos)) + ")", false))
+		}
+		if t.isMapOrSet() {
+			fn = "cgr_map_copy"
+		}
+		return Some(g.newTemp(t, "((" + trimSpace(ctype(t)) + ")" + fn + "(&(" + x + ")->h, " + itoa(g.ln(e.pos)) + "))", false))
+	case "clone": // deep: through a message, as over a link (shared objects and cycles stay as they are)
+		t := e.args[0].typeOf()
+		x := g.expr(e.args[0])
+		if !t.isHeap() || t.kind == types.STRING { // a value, or immutable
+			return Some(x)
+		}
+		return Some(g.newTemp(t, "((" + trimSpace(ctype(t)) + ")cgr_clone(" + x + "))", false))
+	case "shuffle":
+		return Some("cgr_arr_shuffle(cgr_w(" + g.expr(e.args[0]) + ", " + itoa(g.ln(e.pos)) + "))")
+	case "truncate":
+		a := g.expr(e.args[0])
+		g.gc = true
+		return Some("cgr_arr_truncate(cgr_w(" + a + ", " + itoa(g.ln(e.pos)) + "), " + g.expr(e.args[1]) + ", " + itoa(g.ln(e.pos)) + ")")
+	case "pop": // the element goes into a rooted temporary before the array lets go of it
+		at, ot := e.args[0].typeOf(), e.t
+		a := g.expr(e.args[0])
+		g.gc = true
+		if ot.isNullable() {
+			return Some(g.newTemp(ot, "((" + ctype(at.elem()) + ")cgr_arr_pop_ref(cgr_w(" + a + ", " + itoa(g.ln(e.pos)) + ")))", false))
+		}
+		pa := g.newTemp(at, "cgr_w(" + a + ", " + itoa(g.ln(e.pos)) + ")", false)
+		r := g.newTemp(ot, "((cgr_" + ot.mangle() + "){ 0 })", false)
+		g.hoist.append("if (" + pa + "->len > 0) { " + r + ".has = true; " + r + ".v = ((" + elemC(at) + " *)" + pa + "->data)[--" + pa + "->len]; }")
+		return Some(r)
+	case "char.digit", "char.isDigit", "char.isLetter", "char.isSpace", "char.isUpper", "char.isLower", "char.isPunct", "char.upper",
+		"char.lower":
+		return Some("cgr_char_" + strings.trimPrefix(e.builtin, "char.") + "(" + g.expr(e.args[0]) + ")")
+	case "#str": // fmt.sprintf: the concatenation the checker made
+		return Some(g.expr(e.args[0]))
+	case "#fmt":
+		return Some(g.fmtVerb(e))
+	case "#fmtargs": // fmt.printf with * or [n]: the arguments first, once, left to right; then the text
+		var names []string
+		for _, a := range e.args[..e.args.len() - 1] {
+			x := g.expr(a)
+			names.append(g.newTemp(a.typeOf(), x, false))
+		}
+		g.fmtArgs.append(names)
+		s := g.expr(e.args[e.args.len() - 1])
+		g.fmtArgs.truncate(g.fmtArgs.len() - 1)
+		return Some(s)
+	case "#fmtarg":
+		return Some(g.fmtArgs[g.fmtArgs.len() - 1][e.argIndex])
+	case "#sscanf":
+		return Some(g.scan(e))
+	case "#unwrap": // the field of a variant of an enum, an Option that is certainly Some
+		x := g.expr(e.args[0])
+		if e.args[0].typeOf().isNullable() {
+			return Some(x)
+		}
+		return Some("(" + x + ").v")
+	case "join":
+		a := g.expr(e.args[0])
+		sep := "NULL"
+		if e.args.len() == 2 {
+			sep = g.expr(e.args[1])
+		}
+		return Some(g.newTemp(g.u.tString, "cgr_str_join(" + a + ", " + sep + ")", false))
+	case "size":
+		x := g.expr(e.args[0])
+		at := e.args[0].typeOf()
+		if at.kind == types.ARRAY { // elements of a value type: the length x the element size
+			return Some(g.newTemp(g.u.tInt, "((int64_t)sizeof(" + elemC(at) + ") * cgr_len(" + x + "))", false))
+		}
+		return Some(g.newTemp(g.u.tInt, "(" + x + ")->size", false))
+	case "char":
+		if e.args[0].typeOf().kind == types.CHAR {
+			return Some(g.expr(e.args[0]))
+		}
+		return Some("cgr_char_from_int((int64_t)(" + g.expr(e.args[0]) + "))")
+	case "string":
+		at, x := e.args[0].typeOf(), g.expr(e.args[0])
+		if at.kind == types.STRING {
+			return Some(x)
+		}
+		if at.kind == types.CHAR {
+			return Some(g.newTemp(g.u.tString, "cgr_str_from_char(" + x + ")", false))
+		}
+		if at.is(g.u.tBytes) {
+			return Some(g.newTemp(g.u.tString, "cgr_str_from_bytes(" + x + ")", false))
+		}
+		return Some(g.newTemp(g.u.tString, "cgr_str_from_chars(" + x + ")", false))
+	case "int":
+		if e.args[0].typeOf().isFloat() {
+			return Some("cgr_f2i(" + g.expr(e.args[0]) + ")")
+		}
+		return Some("((int64_t)(" + g.expr(e.args[0]) + "))")
+	case "byte":
+		if e.args[0].typeOf().isFloat() {
+			return Some("((uint8_t)cgr_f2i(" + g.expr(e.args[0]) + "))")
+		}
+		return Some("((uint8_t)(" + g.expr(e.args[0]) + "))")
+	case "uint":
+		if e.args[0].typeOf().isFloat() {
+			return Some("cgr_f2u(" + g.expr(e.args[0]) + ")")
+		}
+		return Some("((uint64_t)(" + g.expr(e.args[0]) + "))")
+	case "float":
+		return Some("((double)(" + g.expr(e.args[0]) + "))")
+	case "print", "println":
+		return Some(g.print(e))
+	case "append":
+		// As a value (b := a.append(x), a.append(x).append(y)): the array, in a rooted temporary, after the statements
+		// that extend it (in the order of evaluation, as every call). As a statement: see exprStmt.
+		at := e.args[0].typeOf()
+		x, _ := g.lpath(e.args[0]) // a[i].append(v) extends a if needed
+		arr := g.newTemp(at, g.w(x, e.pos), false)
+		g.hoist.append(g.appendTo(e, arr) + ";")
+		return Some(arr)
+	case "Some":
+		v := g.expr(e.args[0])
+		if e.t.isNullable() {
+			return Some(v) // Option<struct>: Some(x) is just x
+		}
+		return Some("((cgr_" + e.t.mangle() + "){ true, " + v + " })")
+	case "Ok", "Err":
+		return Some(g.resultCtor(e))
+	}
+	return None
+}
+
+private func (g Gen) print(e ast.Call) string {
+	var vals []string
+	var ts []types.Type
+	for _, a := range e.args {
+		v := g.expr(a)
+		t := a.typeOf()
+		ts.append(t)
+		// with several values, all are computed before anything is printed: a panic in one (a[i]) prints nothing
+		if e.args.len() > 1 && !printDirect(a) {
+			if t.isHeap() {
+				v = g.newTemp(t, v, false)
+			} else if t.kind != types.UNTYPED_INT {
+				g.ntmp++
+				pv := "_pv" + itoa(g.ntmp)
+				g.hoist.append(ctype(t) + pv + " = " + v + ";")
+				v = pv
+			}
+		}
+		vals.append(v)
+	}
+	return printCode(ts, vals, e.builtin == "println")
+}
+
+// printDirect: a value that print can use as it is (a literal, a variable or a constant).
+private func printDirect(a ast.Expr) bool {
+	switch a {
+	case IntLit(_), FloatLit(_), BoolLit(_), CharLit(_), StringLit(_):
+		return true
+	case Ident(x):
+		return x.v.isSome() || x.lit != ast.Expr.Nil
+	default:
+	}
+	return false
+}
+
+// printCode prints values (vals: C expressions, ts: their types); with ln separated by spaces and followed by a newline.
+private func printCode(ts []types.Type, vals []string, ln bool) string {
+	var parts []string
+	for i, t := range ts {
+		if i > 0 && ln {
+			parts.append("putchar(' ')")
+		}
+		v := vals[i]
+		switch t.kind {
+		case types.BYTE:
+			parts.append("cgr_print_byte(" + v + ")")
+		case types.UINT:
+			parts.append("cgr_print_uint(" + v + ")")
+		case types.FLOAT:
+			parts.append("cgr_print_float(" + v + ")")
+		case types.BOOL:
+			parts.append("cgr_print_bool(" + v + ")")
+		case types.CHAR:
+			parts.append("cgr_print_char(" + v + ")")
+		case types.STRING:
+			parts.append("cgr_print_str(" + v + ")")
+		case types.ARRAY:
+			switch t.elem().kind {
+			case types.BYTE:
+				parts.append("cgr_print_bytes(" + v + ")") // []byte is text
+			case types.FLOAT:
+				parts.append("cgr_print_arr(" + v + ", 'f')")
+			case types.UINT:
+				parts.append("cgr_print_arr(" + v + ", 'u')")
+			case types.BOOL:
+				parts.append("cgr_print_arr(" + v + ", 'B')")
+			case types.CHAR:
+				parts.append("cgr_print_arr(" + v + ", 'c')")
+			case types.STRING:
+				parts.append("cgr_print_arr(" + v + ", 's')")
+			default:
+				parts.append("cgr_print_arr(" + v + ", 'i')")
+			}
+		default:
+			parts.append("cgr_print_int(" + v + ")")
+		}
+	}
+	if ln {
+		parts.append("putchar('\\n')")
+	}
+	if parts.len() == 0 {
+		return "(void)0"
+	}
+	// one print statement at once, even if workers print at the same time
+	return "CGR_OUT_LOCK(); " + parts.join("; ") + "; CGR_OUT_UNLOCK()"
+}
+
+// resultCtor builds Ok(x) or Err(e): a new Result object with the tag and the value.
+private func (g Gen) resultCtor(e ast.Call) string {
+	rt := e.t
+	t := g.newTemp(rt, resC(rt) + "_new()", false)
+	okIdx, errIdx := resultHeapIdx(rt)
+	v := g.expr(e.args[0])
+	if e.builtin == "Ok" {
+		g.hoist.append(t + "->f_ok = true;")
+		g.hoist.append(g.resultStore(t, "f_okv", okIdx, rt.elem(), v))
+	} else {
+		g.hoist.append(t + "->f_ok = false;")
+		g.hoist.append(g.resultStore(t, "f_errv", errIdx, rt.errType(), v))
+	}
+	return t
+}
+
+private func (g Gen) resultStore(owner, field string, fidx int, ft types.Type, v string) string {
+	if ft.isHeap() {
+		g.gc = true
+		return "CGR_FSTORE(" + owner + ", " + field + ", " + itoa(fidx) + ", " + v + ");"
+	}
+	return owner + "->" + field + " = " + v + ";"
+}
+
+// question generates the ? operator: on None/Err the function returns right away (with None or an Err with the same
+// error), otherwise the value is that of Some/Ok.
+private func (g Gen) question(e ast.Question) string {
+	xt := e.x.typeOf()
+	x := ""
+	direct := false
+	if c := directResult(e.x) { // f()?: the Result as a value, never an object
+		x, direct = g.resultValue(c), true
+	} else {
+		x = g.expr(e.x)
+	}
+	fnRet := g.fnRet
+	cond, val := "", ""
+	var bad []string // the lines that determine the return value (declare _qret)
+	if xt.kind == types.OPTION {
+		if xt.isNullable() {
+			cond, val = x + " == NULL", x
+		} else {
+			cond, val = "!" + x + ".has", x + ".v"
+		}
+		bad.append(ctype(fnRet) + "_qret = " + g.noneValue(fnRet) + ";")
+	} else if xt.kind == types.RESULT {
+		cond, val = "!" + x + "->f_ok", x + "->f_okv"
+		bad.append(retC(fnRet) + "_qret = (" + resC(fnRet) + "_v){ .f_ok = false, .f_errv = " + x + "->f_errv };")
+	}
+	g.hoist.append("if (" + cond + ") {")
+	for _, b := range bad {
+		g.hoist.append(b)
+	}
+	retRef := "_qret" // what the return register must root
+	if fnRet.kind == types.RESULT {
+		retRef = resC(fnRet) + "_ref(_qret)"
+	}
+	rooted := fnRet.isHeap() && (fnRet.kind != types.RESULT || resultRefs(fnRet))
+	if g.fnDefer { // an early return also runs the defers
+		if rooted {
+			g.hoist.append("void *_qretr = " + retRef + ";")
+			g.hoist.append("CGR_PUSH(_qretr, &cgr_vd_temp);")
+		}
+		g.hoist.append("cgr_run_defers(_dbase);")
+	}
+	if rooted {
+		g.hoist.append("cgr_ret_set(" + retRef + ");")
+	}
+	if g.userFn {
+		g.hoist.append("cgr_ucall = _ucF;")
+	}
+	g.hoist.append("CGR_POPTO(_spF);")
+	g.hoist.append("cgr_gc();")
+	g.hoist.append("return _qret;")
+	g.hoist.append("}")
+	if direct && xt.elem().isHeap() {
+		// the value of Ok is only rooted by the return register: give it a rooted temporary
+		return g.newTemp(xt.elem(), val, true)
+	}
+	if direct {
+		g.hoist.append("cgr_ret_clear();")
+	}
+	return val
+}
+
+// resultValue calls a function that returns a Result and keeps the value (no object): the result is (&_rvN), so that
+// x->f_ok, x->f_okv and x->f_errv work as on an object. Its heap value stays rooted by the return register until the
+// caller takes it over (question, subject).
+private func (g Gen) resultValue(c ast.Call) string {
+	g.rawResult = true
+	code := g.callEx(c, false)
+	g.rawResult = false
+	g.ntmp++
+	name := "_rv" + itoa(g.ntmp)
+	g.hoist.append(retC(c.t) + name + " = " + code + ";")
+	if resultRefs(c.t) {
+		g.gc = true
+	}
+	return "(&" + name + ")"
+}
+
+// ---------- channels ----------
+
+// chanFn is the prefix of the runtime functions for a channel or link: cgr_chan or cgr_link.
+private func chanFn(t types.Type) string {
+	if t.kind == types.LINK {
+		return "cgr_link"
+	}
+	return "cgr_chan"
+}
+
+// chanOperand evaluates the channel of an operation that can wait. A variable is rooted; a field or element is not:
+// while this coroutine waits, another one can overwrite it. Then first into a rooted temporary.
+private func (g Gen) chanOperand(e ast.Expr) string {
+	c := g.expr(e)
+	switch e {
+	case Selector(_), Index(_):
+		return g.newTemp(e.typeOf(), c, false)
+	default:
+	}
+	return c
+}
+
+// recv generates <-c: the destination is a rooted temporary (on the shadow stack before waiting), so the received value
+// is never unprotected. If the channel is closed and empty, it gets the default value of the type. With ok (the C name
+// of a bool) it also records whether something was received (for range over a channel).
+private func (g Gen) recv(ch ast.Expr, ok string, line int) string {
+	t := ch.typeOf().elem()
+	c := g.chanOperand(ch)
+	slot := ""
+	if t.isHeap() {
+		slot = g.newTemp(t, "NULL", false)
+	} else {
+		g.ntmp++
+		slot = "_rv" + itoa(g.ntmp)
+		g.hoist.append(ctype(t) + slot + " = {0};")
+	}
+	call := chanFn(ch.typeOf()) + "_recv(" + c + ", &" + slot + ", " + itoa(line) + ")"
+	if ok != "" {
+		g.hoist.append(ok + " = " + call + ";")
+		call = ok
+	}
+	if needsObject(t) {
+		g.hoist.append("if (!" + call + ") " + slot + " = " + g.defaultExpr(t) + ";")
+	} else if ok == "" {
+		g.hoist.append("(void)" + call + ";")
+	}
+	g.gc = true
+	return slot
+}
+
+// ---------- function values ----------
+
+// funcValue: a named function fn as a value, a function object (without captured values) whose #call is a wrapper with
+// the extra first parameter of a call through a value.
+private func (g Gen) funcValue(fn ast.FuncDecl) string {
+	w := "cgr_fw_" + fn.cName
+	if !g.fwDone.has(fn.cName) {
+		g.fwDone.add(fn.cName)
+		params := []string{"void *self_"}
+		var pass []string
+		for i, p := range fn.params {
+			params.append(ctype(p.t) + "a" + itoa(i))
+			pass.append("a" + itoa(i))
+		}
+		g.runDecl.append("static " + retC(fn.ret) + w + "(" + params.join(", ") + ");\n")
+		call := fn.cName + "(" + pass.join(", ") + ")"
+		if fn.ret.kind == types.VOID {
+			g.fwDefs.append("static void " + w + "(" + params.join(", ") + ") { (void)self_; " + call + "; }\n")
+		} else {
+			g.fwDefs.append("static " + retC(fn.ret) + w + "(" + params.join(", ") + ") { (void)self_; return " + call + "; }\n")
+		}
+	}
+	var ps []types.Type
+	for _, p := range fn.params {
+		ps.append(p.t)
+	}
+	return g.newTemp(g.u.funcType(ps, fn.ret), "cgr_fnval_new(CGR_TID_FNVAL, (int64_t)(intptr_t)&" + w + ")", false)
+}
+
+// funcLit makes the closure object of a function literal: #call and the captured values (as fields of the object).
+private func (g Gen) funcLit(e ast.FuncLit) string {
+	d := fnOf(e.decl)
+	si := d.closure else {
+		panic("codegen: a function literal without its closure")
+	}
+	o := g.newTemp(si.typ, structC(si) + "_new()", false)
+	g.hoist.append("((" + structC(si) + " *)" + o + ")->f_call = (int64_t)(intptr_t)&" + d.cName + ";")
+	for i, v := range e.captured {
+		g.hoist.append(g.fstore("((" + structC(si) + " *)" + o + ")", si.fields[i + 1], v.cName))
+	}
+	return "((cgr_fnobj *)" + o + ")"
+}
+
+// appendTo gives the C code that appends the arguments of e (a.append(x, ...)) to the array x: element by element, or
+// all elements of an argument that is an array of the same type.
+private func (g Gen) appendTo(e ast.Call, x string) string {
+	at := e.args[0].typeOf()
+	mac := "CGR_APPEND"
+	if at.elem().isHeap() {
+		mac = "CGR_APPEND_REF"
+	}
+	var parts []string
+	for _, a := range e.args[1..] {
+		if a.typeOf().is(at) { // a whole array: all its elements
+			parts.append("CGR_APPEND_ALL(" + x + ", " + g.expr(a) + ", " + boolC(at.elem().isHeap()) + ")")
+			continue
+		}
+		parts.append(mac + "(" + elemC(at) + ", " + x + ", " + g.expr(a) + ")")
+	}
+	return parts.join("; ")
+}
