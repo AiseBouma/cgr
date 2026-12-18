@@ -346,7 +346,8 @@ func boxCaptured(fn *ast.FuncDecl, counter *int) {
 		return
 	}
 	// The new declarations take over the initial value of the old ones: the uses of cells in there (t := xs[i] with xs
-	// in a cell as well) are replaced first, since Rewrite does not look inside a statement it puts in.
+	// in a cell as well) are replaced first, since Rewrite does not look inside a statement it puts in. So are the
+	// declarations in there: a function literal in the initial value can declare a variable that goes into a cell too.
 	var repl []ast.Stmt
 	for _, r := range decls {
 		repl = append(repl, r)
@@ -356,7 +357,9 @@ func boxCaptured(fn *ast.FuncDecl, counter *int) {
 			return uses[id]
 		}
 		return nil
-	}, func(s ast.Stmt) ast.Stmt { return nil })
+	}, func(s ast.Stmt) ast.Stmt {
+		return decls[s]
+	})
 	ast.Rewrite(fn.Body, func(e ast.Expr) ast.Expr {
 		if id, ok := e.(*ast.Ident); ok {
 			return uses[id]
