@@ -1,0 +1,645 @@
+// cgrc.cgr is the compiler command written in cgr: it builds a program as cgrc does, with the parts written in cgr
+// (the loader, the checker and the code generator) and the C compiler. The port of the build in cmd/cgrc (main.go,
+// cbuild.go) and of internal/sqlite3.Object:
+//
+//	cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-o output] [-cc compiler] file.cgr [arguments with -run]
+//
+// The C file is written next to the program (file.c, or the -o file with -S), compiled in one piece (with the build
+// cache of whole programs) or in parts (codegen.splitC: every part into an object file of the object cache, compiled at
+// the same time, then linked); -run, -g and -incremental build in parts as cgrc does (CGR_PARTS=0: one file). The
+// caches are those of cgrc (CGR_CACHE, or ~/.cache/cgr): a program or part that cgrc compiled is taken from there, and
+// the other way round. The standard library, runtime.h and SQLite come from the repository: CGR_ROOT, or the first
+// folder upwards from the working directory or from the program that has internal/std.
+//
+// Not ported: packages (cgr.mod), the warnings and the translation options, Windows hints, the commands test, fmt,
+// doc, app and the language server. With -run the program's output comes through line by line (standard output and
+// error together) and it gets no input.
+
+import "check"
+import "codegen"
+import "load"
+
+// Build is what a build needs from the command line and the repository.
+type Build struct {
+	root     string // the repository: internal/std, internal/codegen/runtime.h, internal/sqlite3
+	compiler string
+	cacheDir string
+	stderr   os.File
+}
+
+func main() {
+	f := flag.parse(os.args()[1..], []flag.Flag{
+		flag.str("o", "", "name of the output file (with -S: the C file)"),
+		flag.boolean("S", false, "only generate C code, do not compile"),
+		flag.boolean("run", false, "run the program right after compiling"),
+		flag.str("cc", "", "C compiler (default: $CC, otherwise cc)"),
+		flag.boolean("check", false, "only check the program and report the errors, do not compile"),
+		flag.boolean("g", false, "a build for a debugger: -g -O0"),
+		flag.boolean("parts", false, "compile in parts, with -O0, keeping the object files"),
+		flag.boolean("incremental", false, "compile in parts with -O2"),
+	}) else err {
+		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-o output] [-cc compiler] file.cgr [arguments with -run]")
+		println(err)
+		os.exit(2)
+		return
+	}
+	runIt := f.boolean("run")
+	args := f.args()
+	if args.len() != 1 && !(runIt && args.len() > 1) { // with -run: the rest are the program's arguments
+		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-o output] [-cc compiler] file.cgr [arguments with -run]")
+		os.exit(2)
+	}
+	path := args[0]
+	b := Build{root: findRoot(path), compiler: cCompiler(f.str("cc")), cacheDir: cacheDir(), stderr: os.stderr()}
+	std := pathJoin(b.root, "internal/std")
+	prog := load.load(path, std)
+	if prog.errs.len() > 0 {
+		dieErrors(prog.errs, prog.tooMany)
+	}
+	r := check.checkProgram(prog.mods, prog.files, std)
+	if r.errs.len() > 0 {
+		dieErrors(r.errs, r.tooMany)
+	}
+	if r.checker.nunsup > 0 {
+		die("cgrc: the checker in cgr does not support this program yet")
+	}
+	if f.boolean("check") {
+		return
+	}
+	runtimeC := os.readFile(pathJoin(b.root, "internal/codegen/runtime.h")) else e {
+		die("cgrc: " + e)
+		return
+	}
+	base := strings.trimSuffix(path, ".cgr")
+	cpath := base + ".c"
+	if f.boolean("S") && f.str("o") != "" {
+		cpath = f.str("o")
+	}
+	cfile := absPath(cpath)
+	raw := codegen.generate(r.checker.u, r.checker.program, prog.files, prog.stdPaths, runtimeC)
+	if strings.contains(raw, "\n/*@UNSUPPORTED ") { // (a marker of its own line, not the text in a string literal)
+		die("cgrc: the code generator in cgr does not support this program yet")
+	}
+	csrc := codegen.lineDirectives(raw, cfile)
+	if e := os.writeFile(cpath, csrc).err() {
+		die("cgrc: " + e)
+	}
+	if f.boolean("S") {
+		return
+	}
+	exe := base
+	if f.str("o") != "" {
+		exe = f.str("o")
+	}
+	exe = exeName(exe, b.compiler)
+	opt := []string{"-O2"}
+	if f.boolean("g") || f.boolean("parts") {
+		opt = []string{"-O0", "-g"}
+	}
+	// -run, -incremental and -g build in parts, at the same optimisation as the single C file; -parts with -O0 -g.
+	inParts := f.boolean("parts") || (runIt || f.boolean("g") || f.boolean("incremental")) && os.getenv("CGR_PARTS").or("") != "0"
+	if inParts {
+		work := os.makeTempDir("cgrc-parts") else e {
+			die("cgrc: " + e)
+			return
+		}
+		res := b.buildParts(opt, exe, raw, csrc, work)
+		if os.getenv("CGR_KEEP_PARTS").or("") == "" {
+			os.removeAll(work)
+		} else {
+			b.stderr.write("parts in " + work + "\n")
+		}
+		if e := res.err() {
+			die(b.ccError(e, csrc))
+		}
+	} else if e := b.build(opt, exe, cpath, csrc).err() {
+		die(b.ccError(e, csrc))
+	}
+	if runIt {
+		code := runProgram(absPath(exe), args[1..])
+		if code != 0 {
+			os.exit(code)
+		}
+	}
+}
+
+private func die(msg string) {
+	e := os.stderr()
+	e.write(msg + "\n")
+	e.flush()
+	os.exit(1)
+}
+
+private func dieErrors(errs []string, tooMany bool) {
+	msg := errs.join("\n")
+	if tooMany {
+		msg += "\ntoo many errors (stopped after 12)"
+	}
+	die(msg)
+}
+
+// runProgram runs the program and passes its output on as it comes; it gives the exit code.
+private func runProgram(exe string, args []string) int {
+	p := os.Command{name: exe, args: args}.start() else e {
+		die("cgrc: " + e)
+		return 1
+	}
+	out := os.stdout()
+	for line := range p {
+		out.write(line + "\n")
+		out.flush()
+	}
+	return p.wait()
+}
+
+// ---------- the repository and the caches ----------
+
+// findRoot finds the repository: CGR_ROOT, or the first folder upwards from the working directory, or from the
+// program, that has internal/std/lib.
+private func findRoot(prog string) string {
+	if r := os.getenv("CGR_ROOT") {
+		return r
+	}
+	for _, start := range []string{os.workingDir().or("."), path.dir(absPath(prog))} {
+		d := start
+		for {
+			if os.isDir(pathJoin(d, "internal/std/lib")) {
+				return d
+			}
+			up := path.dir(d)
+			if up == d {
+				break
+			}
+			d = up
+		}
+	}
+	die("cgrc: the repository of cgr (with internal/std) is not found: set CGR_ROOT")
+	return ""
+}
+
+// cacheDir is the cache of cgr: CGR_CACHE, or cgr in the cache directory of the user (as Go's os.UserCacheDir on
+// Linux: $XDG_CACHE_HOME or ~/.cache).
+private func cacheDir() string {
+	if d := os.getenv("CGR_CACHE") {
+		if d != "" {
+			return d
+		}
+	}
+	if d := os.getenv("XDG_CACHE_HOME") {
+		if d != "" {
+			return pathJoin(d, "cgr")
+		}
+	}
+	if h := os.getenv("HOME") {
+		if h != "" {
+			return pathJoin(h, ".cache/cgr")
+		}
+	}
+	return pathJoin(os.tempDir(), "cgr-cache")
+}
+
+private func absPath(p string) string {
+	if path.isAbs(p) {
+		return path.clean(p)
+	}
+	return pathJoin(os.workingDir().or("."), p)
+}
+
+private func pathJoin(a, b string) string {
+	return path.join(a, b)
+}
+
+// ---------- the C compiler ----------
+
+// cCompiler gives the C compiler: the -cc flag, otherwise $CC, otherwise cc.
+private func cCompiler(flag string) string {
+	if flag != "" {
+		return flag
+	}
+	if cc := os.getenv("CC") {
+		if cc != "" {
+			return cc
+		}
+	}
+	return "cc"
+}
+
+// windowsTarget: does compiler make Windows programs (a MinGW-w64 cross compiler)?
+private func windowsTarget(compiler string) bool {
+	return strings.contains(strings.lower(path.base(compiler)), "mingw")
+}
+
+// exeName gives a Windows program the .exe it gets anyway.
+private func exeName(exe, compiler string) string {
+	if windowsTarget(compiler) && !strings.hasSuffix(strings.lower(exe), ".exe") {
+		return exe + ".exe"
+	}
+	return exe
+}
+
+// cc runs the C compiler with args; Err when it cannot be started or fails (what it wrote goes to stderr).
+private func (b Build) cc(args []string) Result<bool, string> {
+	o := os.exec(b.compiler, args)?
+	b.stderr.write(o.stdout + o.stderr)
+	b.stderr.flush()
+	if !o.ok() {
+		return Err("exit status " + strings.itoa(o.code))
+	}
+	return Ok(true)
+}
+
+// commandArgs are the arguments that compile the C file cpath (with source csrc) into exe with the given options.
+private func (b Build) commandArgs(opts []string, exe, cpath, csrc string) []string {
+	ffi := codegen.foreignBuild(csrc) // C libraries and C files of extern blocks
+	ffiC, ffiL := ffi.flags()
+	args := opts.clone()
+	args.append("-pthread", "-fno-strict-aliasing", "-Wno-stringop-overflow", "-Wno-array-bounds")
+	appendAll(args, ffiC)
+	args.append("-o", exe, cpath)
+	appendAll(args, ffi.sources)
+	libs := ffiL.clone()
+	appendAll(libs, codegen.libsFor(csrc, windowsTarget(b.compiler)))
+	if codegen.usesSQLite(csrc) { // SQLite, compiled once into the cache
+		if obj := b.sqliteObject().ok() {
+			args.append(obj)
+		} else {
+			b.stderr.write("cgrc: " + b.sqliteObject().err().or("") + "\n")
+		}
+	}
+	if codegen.usesWebview(csrc) && !windowsTarget(b.compiler) {
+		g := gtkFlags()
+		appendAll(g, libs)
+		libs = g
+	}
+	appendAll(args, libs)
+	return args
+}
+
+private func appendAll(to []string, from []string) {
+	for _, x := range from {
+		to.append(x)
+	}
+}
+
+// build compiles the C file in one piece, or takes the program from the build cache when the same C code was compiled
+// before with the same compiler and options. The cache keeps the last BUILD_CACHE_SIZE programs, under
+// cacheDir/builds; CGR_NOCACHE=1 turns it off.
+private func (b Build) build(opts []string, exe, cpath, csrc string) Result<bool, string> {
+	args := b.commandArgs(opts, exe, cpath, csrc)
+	key := b.buildKey(args, exe, cpath, csrc) else {
+		return b.cc(args)
+	}
+	dir := pathJoin(b.cacheDir, "builds")
+	hit := pathJoin(dir, key)
+	if os.exists(hit) {
+		os.remove(exe)
+		if os.copy(hit, exe).ok().isSome() {
+			return Ok(true)
+		}
+		return b.cc(args)
+	}
+	b.cc(args)?
+	if os.mkdirAll(dir).ok().isSome() {
+		tmp := hit + "." + strings.itoa(time.now().unixNano()) + ".tmp"
+		if os.copy(exe, tmp).ok().isSome() && os.rename(tmp, hit).ok().isSome() {
+			pruneCache(dir, BUILD_CACHE_SIZE, "")
+		} else {
+			os.remove(tmp)
+		}
+	}
+	return Ok(true)
+}
+
+const BUILD_CACHE_SIZE = 12
+const OBJ_CACHE_SIZE = 400
+
+// compilerFile is the compiler's path, size and time (so an update of the compiler counts), as the caches use them.
+private func (b Build) compilerFile() Option<string> {
+	p := os.lookPath(b.compiler)?
+	info := os.stat(p).ok()?
+	return Some(p + "\n" + strings.itoa(info.size) + "\n" + strings.itoa(info.modified.unixNano()))
+}
+
+// buildKey identifies a build: the compiler, every option except the names of the output and the C file, and the C
+// code (with the name of the C file, which the #line directives contain, left out). None when the cache is off or the
+// compiler is not found.
+private func (b Build) buildKey(args []string, exe, cpath, csrc string) Option<string> {
+	if os.getenv("CGR_NOCACHE").or("") != "" {
+		return None
+	}
+	cf := b.compilerFile()?
+	var h []string
+	h.append(cf + "\nlinux\n")
+	for _, a := range args {
+		if a == exe {
+			h.append("<exe>\n")
+		} else if a == cpath {
+			h.append("<c>\n")
+		} else {
+			h.append(a + "\n")
+		}
+	}
+	src := strings.replace(csrc, "\"" + absPath(cpath) + "\"", "\"<c>\"")
+	h.append(strings.replace(src, "\"" + cpath + "\"", "\"<c>\""))
+	key := hash.sha256(h.join(""))[..32]
+	if windowsTarget(b.compiler) {
+		key += ".exe"
+	}
+	return Some(key)
+}
+
+// pruneCache keeps the n most recently changed files of dir (with the suffix, if one is given; not the .tmp files).
+private func pruneCache(dir string, n int, suffix string) {
+	names := os.listDir(dir) else {
+		return
+	}
+	var all []CacheEntry
+	for _, name := range names {
+		if strings.hasSuffix(name, ".tmp") || suffix != "" && !strings.hasSuffix(name, suffix) {
+			continue
+		}
+		p := pathJoin(dir, name)
+		if info := os.stat(p).ok() {
+			if !info.isDir {
+				all.append(CacheEntry{path: p, ns: info.modified.unixNano()})
+			}
+		}
+	}
+	if all.len() <= n {
+		return
+	}
+	all.sort(func(x, y CacheEntry) bool { return x.ns > y.ns })
+	for _, e := range all[n..] {
+		os.remove(e.path)
+	}
+}
+
+private type CacheEntry struct {
+	path string
+	ns   int
+}
+
+// gtkFlags are the compiler and linker options for GTK 3 and WebKitGTK, for a program that opens windows.
+private func gtkFlags() []string {
+	o := os.exec("pkg-config", []string{"--cflags", "--libs", "webkit2gtk-4.1"}).ok() else {
+		return []string{}
+	}
+	if !o.ok() {
+		e := os.stderr()
+		e.write("cgrc: the program uses webview, which needs WebKitGTK: install libwebkit2gtk-4.1-dev (Debian, Ubuntu) or webkit2gtk4.1-devel (Fedora)\n")
+		return []string{}
+	}
+	return strings.fields(o.stdout)
+}
+
+private func pkgConfig(flag, lib string) []string {
+	o := os.exec("pkg-config", []string{flag, lib}).ok() else {
+		return []string{}
+	}
+	if !o.ok() {
+		return []string{}
+	}
+	return strings.fields(o.stdout)
+}
+
+// ccError describes a failed C compilation; a library the program needs (zlib, OpenSSL) that the compiler cannot find
+// gets a hint.
+private func (b Build) ccError(err string, csrc string) string {
+	if os.lookPath(b.compiler).isNone() {
+		return "C compiler \"" + b.compiler + "\" not found: install a C compiler (gcc or clang) or name one with -cc"
+	}
+	msg := "C compilation failed: " + err
+	if codegen.usesOpenSSL(csrc) && !b.hasHeader("openssl/ssl.h") {
+		msg += "\ncgrc: the program uses OpenSSL, which the C compiler " + b.compiler +
+			" cannot find (openssl/ssl.h): install libssl-dev (Debian/Ubuntu) or openssl-devel (Fedora)"
+	}
+	if codegen.usesZlib(csrc) && !b.hasHeader("zlib.h") {
+		msg += "\ncgrc: the program uses zlib, which the C compiler " + b.compiler +
+			" cannot find (zlib.h): install zlib1g-dev (Debian/Ubuntu) or zlib-devel (Fedora)"
+	}
+	return msg
+}
+
+private func (b Build) hasHeader(header string) bool {
+	f := pathJoin(os.tempDir(), "cgrc-header-" + strings.itoa(time.now().unixNano()) + ".c")
+	os.writeFile(f, "#include <" + header + ">\nint main(void) { return 0; }\n")
+	o := os.exec(b.compiler, []string{"-fsyntax-only", f})
+	os.remove(f)
+	if out := o.ok() {
+		return out.ok()
+	}
+	return false
+}
+
+// ---------- in parts ----------
+
+// Part is a C file of a build in parts, with its object file and whether that has to be compiled.
+private type Part struct {
+	unit    codegen.Unit
+	cpath   string // the C file (a C file of an extern block: its own path)
+	obj     string // the object file in the cache
+	compile bool
+	err     string
+	output  string
+}
+
+// buildParts compiles a program in parts (see codegen.splitC): every part into an object file of its own, kept in the
+// object cache (cacheDir/objs, by a hash of its C code, the compiler and the options), and links them. After a change
+// only the parts whose C code changed are compiled, at the same time (as many as there are cores). raw is the C code
+// from generate, csrc the same after lineDirectives (for the libraries), work a folder for the C files.
+private func (b Build) buildParts(opts []string, exe, raw, csrc, work string) Result<bool, string> {
+	cf := b.compilerFile() else {
+		return Err("C compiler \"" + b.compiler + "\" not found")
+	}
+	webview := codegen.usesWebview(csrc) && !windowsTarget(b.compiler)
+	ffi := codegen.foreignBuild(csrc)
+	ffiC, ffiL := ffi.flags()
+	cflags := opts.clone()
+	cflags.append("-pthread", "-fno-strict-aliasing", "-Wno-stringop-overflow", "-Wno-array-bounds")
+	appendAll(cflags, ffiC)
+	var gtkC, gtkL []string
+	if webview {
+		gtkC = pkgConfig("--cflags", "webkit2gtk-4.1")
+		gtkL = pkgConfig("--libs", "webkit2gtk-4.1")
+	}
+	units := codegen.splitC(raw, func(name string) string { return pathJoin(work, name + ".c") })
+	for _, src := range ffi.sources { // the C files of extern blocks: parts of their own (by their full path)
+		text := os.readFile(src)?
+		units.append(codegen.Unit{name: "#" + src, src: text})
+	}
+	dir := pathJoin(b.cacheDir, "objs")
+	os.mkdirAll(dir)?
+	var parts []Part
+	var todo []Part
+	for _, u := range units {
+		h := cf + "\n" + cflags.join(" ") + "\n" + gtkC.join(" ") + "\n"
+		cpath := pathJoin(work, u.name + ".c")
+		if strings.hasPrefix(u.name, "#") { // a C file of the program: its path counts (its own #includes)
+			cpath = strings.substr(u.name, 1, u.name.len())
+			h += u.name + "\n" + ffi.hashes.join(" ") + "\n" + u.src
+		} else {
+			h += strings.replace(u.src, cstringPath(cpath), "\"<c>\"")
+		}
+		p := Part{unit: u, cpath: cpath, obj: pathJoin(dir, hash.sha256(h)[..32] + ".o")}
+		p.compile = !os.exists(p.obj)
+		parts.append(p)
+		if p.compile {
+			todo.append(p)
+		}
+	}
+	// compile what is missing, at the same time (as many as there are cores): coroutines go on while the C compiler runs
+	if todo.len() > 0 {
+		next := make(chan int, todo.len()) // (the numbers of the parts in todo)
+		for i := 0; i < todo.len(); i++ {
+			next <- i
+		}
+		next.close()
+		done := make(chan bool, todo.len())
+		n := cores()
+		if n > todo.len() {
+			n = todo.len()
+		}
+		for k := 0; k < n; k++ {
+			run b.compileParts(todo, cflags, gtkC, next, done)
+		}
+		for i := 0; i < todo.len(); i++ {
+			<-done
+		}
+	}
+	for _, p := range parts {
+		if p.output != "" {
+			b.stderr.write(p.output)
+		}
+		if p.err != "" {
+			name := p.unit.name + ".c"
+			if strings.hasPrefix(p.unit.name, "#") {
+				name = strings.substr(p.unit.name, 1, p.unit.name.len())
+			}
+			b.stderr.flush()
+			return Err(name + ": " + p.err)
+		}
+	}
+	args := opts.clone()
+	args.append("-pthread", "-o", exe)
+	for _, p := range parts {
+		args.append(p.obj)
+	}
+	if codegen.usesSQLite(csrc) {
+		args.append(b.sqliteObject()?)
+	}
+	appendAll(args, gtkL)
+	appendAll(args, ffiL)
+	appendAll(args, codegen.libsFor(csrc, windowsTarget(b.compiler)))
+	b.cc(args)?
+	pruneCache(dir, OBJ_CACHE_SIZE, ".o")
+	return Ok(true)
+}
+
+// compileParts compiles the parts that come in on next, until there are none, and says on done when each is done.
+private func (b Build) compileParts(todo []Part, cflags, gtkC []string, next chan int, done chan bool) {
+	for i := range next {
+		b.compilePart(todo[i], cflags, gtkC)
+		done <- true
+	}
+}
+
+private func (b Build) compilePart(p Part, cflags, gtkC []string) {
+	if !strings.hasPrefix(p.unit.name, "#") {
+		if e := os.writeFile(p.cpath, p.unit.src).err() {
+			p.err = e
+			return
+		}
+	}
+	tmp := p.obj + "." + strings.itoa(time.now().unixNano()) + ".tmp"
+	args := cflags.clone()
+	appendAll(args, gtkC)
+	args.append("-c", "-o", tmp, p.cpath)
+	o := os.exec(b.compiler, args) else e {
+		p.err = e
+		return
+	}
+	p.output = o.stdout + o.stderr
+	if !o.ok() {
+		os.remove(tmp)
+		p.err = "exit status " + strings.itoa(o.code)
+		return
+	}
+	if e := os.rename(tmp, p.obj).err() {
+		p.err = e
+	}
+}
+
+// cstringPath is a path as lineDirectives writes it in a #line directive.
+private func cstringPath(p string) string {
+	return "\"" + strings.replace(p, "\\", "\\\\") + "\""
+}
+
+// cores gives the number of processors (nproc), at least 1.
+private func cores() int {
+	o := os.exec("nproc", []string{}).ok() else {
+		return 4
+	}
+	n := strings.atoi(strings.trim(o.stdout)).or(4)
+	if n < 1 {
+		return 1
+	}
+	return n
+}
+
+// ---------- SQLite ----------
+
+const SQLITE_VERSION = "3.54.1"
+
+// The options SQLite is compiled with (those of internal/sqlite3, so the object is the one cgrc makes).
+const SQLITE_DEFINES = "SQLITE_DEFAULT_CACHE_SIZE=-16000 SQLITE_DEFAULT_FOREIGN_KEYS=1 SQLITE_DEFAULT_MEMSTATUS=0 " +
+	"SQLITE_DEFAULT_WAL_SYNCHRONOUS=1 SQLITE_DQS=0 SQLITE_ENABLE_COLUMN_METADATA SQLITE_ENABLE_DBSTAT_VTAB " +
+	"SQLITE_ENABLE_DESERIALIZE SQLITE_ENABLE_FTS3 SQLITE_ENABLE_FTS3_PARENTHESIS SQLITE_ENABLE_FTS4 " +
+	"SQLITE_ENABLE_FTS5 SQLITE_ENABLE_GEOPOLY SQLITE_ENABLE_JSON1 SQLITE_ENABLE_MATH_FUNCTIONS " +
+	"SQLITE_ENABLE_PERCENTILE SQLITE_ENABLE_RTREE SQLITE_ENABLE_STAT4 SQLITE_ENABLE_UPDATE_DELETE_LIMIT " +
+	"SQLITE_LIKE_DOESNT_MATCH_BLOBS SQLITE_OMIT_DEPRECATED SQLITE_OMIT_PROGRESS_CALLBACK " +
+	"SQLITE_OMIT_SHARED_CACHE SQLITE_OMIT_TCL_VARIABLE SQLITE_SOUNDEX SQLITE_THREADSAFE=1 " +
+	"SQLITE_TRACE_SIZE_LIMIT=32 SQLITE_USE_URI=0 SQLITE_OMIT_LOAD_EXTENSION"
+
+// sqliteObject gives the path of SQLite compiled by the compiler, compiling it the first time (from
+// internal/sqlite3/sqlite3.c.gz). The objects are kept in the cache, under sqlite, one per version, compiler and
+// options: the same as cgrc's.
+private func (b Build) sqliteObject() Result<string, string> {
+	cpath := os.lookPath(b.compiler) else {
+		return Err("C compiler \"" + b.compiler + "\" not found")
+	}
+	ver := ""
+	if o := os.exec(cpath, []string{"--version"}).ok() {
+		ver = o.stdout
+	}
+	key := hash.sha256(SQLITE_VERSION + "\n" + cpath + "\n" + ver + "\n" + SQLITE_DEFINES + "\n")[..16]
+	dir := pathJoin(b.cacheDir, "sqlite/" + SQLITE_VERSION + "-" + key)
+	obj := pathJoin(dir, "sqlite3.o")
+	if os.exists(obj) {
+		return Ok(obj)
+	}
+	os.mkdirAll(dir)?
+	gz := os.readBytes(pathJoin(b.root, "internal/sqlite3/sqlite3.c.gz"))?
+	src := gzip.decompress(gz)?
+	tmp := pathJoin(dir, "build" + strings.itoa(time.now().unixNano()))
+	os.mkdirAll(tmp)?
+	cfile := pathJoin(tmp, "sqlite3.c")
+	os.writeBytes(cfile, src)?
+	b.stderr.write("cgrc: compiling SQLite " + SQLITE_VERSION + " for " + b.compiler + " (once; it is kept in " + dir + ")\n")
+	b.stderr.flush()
+	args := []string{"-c", "-O2", "-w", "-o", pathJoin(tmp, "sqlite3.o")}
+	for _, d := range strings.fields(SQLITE_DEFINES) {
+		args.append("-D" + d)
+	}
+	args.append(cfile)
+	o := os.exec(cpath, args)?
+	if !o.ok() {
+		os.removeAll(tmp)
+		return Err("compiling SQLite failed: exit status " + strings.itoa(o.code) + "\n" + o.stdout + o.stderr)
+	}
+	r := os.rename(pathJoin(tmp, "sqlite3.o"), obj) // (in one step: another cgrc may wait for it)
+	os.removeAll(tmp)
+	if e := r.err() {
+		return Err(e)
+	}
+	return Ok(obj)
+}

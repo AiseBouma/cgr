@@ -1,8 +1,9 @@
-# selfhost: parts of `cgrc` written in cgr
+# selfhost: `cgrc` written in cgr
 
 An experiment in writing `cgrc` in cgr itself, one part at a time. Every part is a port of the Go code that gives
 exactly the same result, checked against the Go version on the whole repository and on many thousands of broken
-files. So far:
+files. A program can now be built from start to end with the cgr parts alone (`cgrc.cgr`, see 6), and that compiler
+compiles itself. So far:
 
 1. **`cgrfmt`**: the formatter (`cgrc fmt`), with the lexer and the parser it needs: the same output byte for byte,
    the same error messages and the same exit status.
@@ -41,6 +42,16 @@ files. So far:
    files and the start-up. `cgen` loads, checks and generates a program with the cgr parts alone and prints the C with
    the markers of its sections and functions, as `gocgen` does for `cgrc`. The C is the same byte for byte; compiled
    with gcc, `cgen` writes the same C for itself again (see below).
+6. **Building**: the line directives, the build settings of extern blocks and the libraries of a program, and the
+   build in parts (`split.go`: the C cut into parts that are compiled separately, each part with the declarations it
+   needs). `cgrc.cgr` is the compiler command: it loads, checks and generates a program, writes the C file, and
+   compiles it in one piece or in parts (at the same time, as many as there are cores), with `-S`, `-run`, `-check`,
+   `-g`, `-parts`, `-incremental`, `-o` and `-cc` as `cgrc` has them, and SQLite compiled once into the cache. Its
+   caches are those of `cgrc`, with the same keys: a program or part that one of the two compiled, the other one takes
+   from the cache. Not ported: packages (`cgr.mod`), the warnings and the translation options, the hints for Windows,
+   and the other commands (`test`, `fmt`, `doc`, `app`, the language server). With `-run` the program's output comes
+   through line by line and the program gets no input (the standard library cannot yet start a program with the
+   input and output of its own).
 
 | cgr           | ported from                                   | lines (cgr / Go) |
 |---------------|-----------------------------------------------|------------------|
@@ -58,6 +69,9 @@ files. So far:
 | `bodydump.cgr`, `cmptrace.py` | (test tools; `check.BodyDump` and `gobody/main.go` are the Go twin) | 41 + 92 / 110 |
 | `codegen/`    | `internal/codegen`: `codegen.go`, `foreign.go`, `primitive.go` (not `split.go`) | 4132 / 3828 |
 | `cgen.cgr`, `cmpc.py` | (test tools; `gocgen/main.go` is the Go twin) | 42 + 98 / 39 |
+| `codegen/split.cgr` | `internal/codegen/split.go`, `LineDirectives`, `LibsFor` and `ForeignBuild` | 1184 / about 870 |
+| `cgrc.cgr`    | the build in `cmd/cgrc` (`main.go`, `cbuild.go`) and `internal/sqlite3.Object` | 645 / about 650 |
+| `csplit.cgr`  | (a test tool; `gosplit/main.go` is its Go twin) | 37 / 38 |
 
 ```sh
 cgrc -o cgrfmt cgrfmt.cgr
@@ -67,6 +81,8 @@ cgrc -o cgrfmt cgrfmt.cgr
 ./compare-decl.sh [file ...]                   # compare the declarations and errors with those of the Go checker
 ./compare-body.sh [file ...]                   # compare the checking of the bodies with that of the Go checker
 ./compare-c.sh [file ...]                      # compare the C with that of the Go code generator
+./compare-split.sh [file ...]                  # compare the line directives, build settings and parts
+cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./scgrc [-run] program.cgr
 ```
 
 ## How it was checked
@@ -101,6 +117,14 @@ cgrc -o cgrfmt cgrfmt.cgr
   Then the bootstrap: `cgen` compiled by `cgrc` writes the C of `cgen.cgr` (12 MB); gcc compiles that C into a
   second `cgen`, which writes exactly the same C for itself, and the same C as Go for the other programs. Programs
   compiled from its C (`basics`, `closures`, `generics`, `workers`, `defer`) give the expected output.
+- **Building**: `compare-split.sh` gives the C of a program (from `gocgen`) to `gosplit` and `csplit`, which print the
+  C with its line directives, the build settings and every part of a build in parts: the same for all 374 programs of
+  the repository and the 19 test programs with embedded files. Then the compiler `cgrc.cgr` (`scgrc`, without the
+  build cache): all 70 examples with an `.out` give that output with nothing left alive, built in one piece and in
+  parts (the webview examples on Xvfb); `scgrc -check` gives the same messages and exit status as `cgrc -check` on
+  249 error programs. The keys of its caches are those of `cgrc`, which also shows that the C files it writes are the
+  same. And the bootstrap: `scgrc` built by `cgrc` compiles `cgrc.cgr` (in parts) into a second `scgrc`, which writes
+  exactly the same C for itself, the C that `cgrc` writes too; the third one built that way compiles and runs programs.
 - **Derived functions**: printing, JSON and == are cgr code that the checker writes per type (one module per type,
   with a function per type it contains), so the port writes the same text as cgrc, character for character; since
   `check.BodyDump` runs the instance phases too, the comparison covers the bodies of those modules.
@@ -210,7 +234,7 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 
 ## Next
 
-What remains of `cgrc` for a compiler in cgr: the building of the C (`split.go`, which cuts the C into parts that are
-compiled separately and cached, and the line directives for the debugger; `cbuild.go` runs the C compiler) and the
-command itself. Not needed for compiling: the information for the editor (`info.go`), the warnings about the
-translation tables, packages, `cgrc test`, the language server and the other tools. The runtime stays in C.
+The compiler is complete in cgr for programs without packages. What `cgrc` has besides: packages (`cgr.mod`,
+`cgrc get`), `cgrc test`, the warnings about translations and the translation tables (`-strings`), the information for
+the editor (`info.go`) and the language server, `cgrc doc` and `cgrc app`, and building for Windows. The runtime
+stays in C.

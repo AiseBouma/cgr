@@ -130,12 +130,24 @@ func checkBodies(mods []ast.Module, files []string, stdDir string) Checked {
 	c.inst.nextID = mods.len()
 	c.inst.all = mods
 	c.inst.mainMod = mods[mods.len() - 1]
-	c.bodyPhases(mods) else {
+	c.bodyPhases(mods, true) else {
 	}
 	return Checked{mods: mods, insts: c.inst.mods, errs: c.errs, tooMany: c.tooMany, checker: c}
 }
 
-private func (c Checker) bodyPhases(mods []ast.Module) Result<bool, Fail> {
+// checkProgram checks a program as checkBodies does, without the trace: for the compiler (cgrc.cgr). Without errors
+// checker.program holds the finished program for the code generator.
+func checkProgram(mods []ast.Module, files []string, stdDir string) Checked {
+	c := Checker{u: types.newUniverse(), files: files, stdDir: stdDir}
+	c.inst.nextID = mods.len()
+	c.inst.all = mods
+	c.inst.mainMod = mods[mods.len() - 1]
+	c.bodyPhases(mods, false) else {
+	}
+	return Checked{mods: mods, insts: c.inst.mods, errs: c.errs, tooMany: c.tooMany, checker: c}
+}
+
+private func (c Checker) bodyPhases(mods []ast.Module, trace bool) Result<bool, Fail> {
 	// Captured variables that are also assigned go into cells (see closures.cgr), before anything is checked.
 	for _, m := range mods {
 		for _, fn := range m.file.funcs {
@@ -145,7 +157,7 @@ private func (c Checker) bodyPhases(mods []ast.Module) Result<bool, Fail> {
 	if !c.declarePhases(mods)? {
 		return Ok(false)
 	}
-	c.tracing = true
+	c.tracing = trace
 	c.initText(mods[mods.len() - 1])
 	// Evaluate all constants (also unused ones, so their errors are reported).
 	for _, m := range mods {

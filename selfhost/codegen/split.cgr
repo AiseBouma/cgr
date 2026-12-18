@@ -1,0 +1,1184 @@
+// Compiling a program in parts, and the line directives (the port of internal/codegen/split.go and of LineDirectives,
+// ForeignBuild and LibsFor in codegen.go and foreign.go).
+//
+// For a quick development build the C code of a program is split into several C files that are compiled separately,
+// each into an object file that can be kept: after a change only the files whose text changed are compiled again.
+// Split takes the single C file that generate makes (with its section markers) apart:
+//
+//	runtime    the runtime and the C functions of the standard library, with external linkage (one file)
+//	embed      the files of embed.file / embed.dir (only when there are any)
+//	s_<mod>    the functions of a module of the standard library (only those the program uses)
+//	u_<mod>    the functions of a module of the program
+//	inst       the instances of templates and generics, and the wrappers of named functions used as values
+//	dispatch   the calls of interface methods (they switch on type numbers)
+//	main       the main program, the computed constants, the tables and C's main
+//
+// Every file gets the definitions it needs: the declarations of the runtime (a header made from the runtime: its
+// functions as prototypes, its variables as extern), and from the declarations of the program (types, prototypes,
+// helpers) those whose names it uses, found by following identifiers. The type numbers are numbers only in main and
+// dispatch; elsewhere they are variables (CGR_TID_x is cgr_tidv_x), so that adding a type does not change the text of
+// every file.
+//
+// Go scans the C as bytes; so does the port (the C is ASCII outside its string literals and comments, and every
+// place where it is cut is an ASCII character).
+
+const FN_MARK_PREFIX = "/*@FN "
+
+// Unit is one C file of a program compiled in parts: its name (runtime, main, s_strings, ...) and its C code.
+type Unit struct {
+	name string
+	src  string
+}
+
+private type FnChunk struct {
+	tu  string
+	src string
+}
+
+// DeclItem is a top-level declaration of the program (or a helper function) and the names it defines.
+private type DeclItem struct {
+	text  string
+	names set<string>
+	words []string // the identifiers it uses
+}
+
+// splitC divides the C code from generate (before lineDirectives) into units; path gives the file name of a unit (for
+// its #line directives).
+func splitC(csrc string, path func(string) string) []Unit {
+	header := csrc
+	rest := ""
+	if k := strings.cut(csrc, "\n") { // the /*@FILES ...*/ line of lineDirectives
+		header, rest = k[0], k[1]
+	}
+	var secNames []string
+	var secParts [][]string
+	var funcs []FnChunk
+	cur := ""
+	var b []string
+	tu := ""
+	var fb []string
+	for _, l := range splitAfter(rest, "\n") {
+		t := strings.trim(l)
+		if strings.hasPrefix(t, "/*@SEC ") {
+			if tu != "" {
+				funcs.append(FnChunk{tu: tu, src: fb.join("")})
+			}
+			fb, tu = []string{}, ""
+			if cur != "" {
+				addSection(secNames, secParts, cur, b)
+			}
+			b = []string{}
+			cur = strings.trimSuffix(strings.trimPrefix(t, "/*@SEC "), "*/")
+			continue
+		}
+		if cur == "funcs" && strings.hasPrefix(t, FN_MARK_PREFIX) {
+			if tu != "" {
+				funcs.append(FnChunk{tu: tu, src: fb.join("")})
+			}
+			fb = []string{}
+			tu = strings.trimSuffix(strings.trimPrefix(t, FN_MARK_PREFIX), "*/")
+			continue
+		}
+		if cur == "funcs" && tu != "" {
+			fb.append(l)
+			continue
+		}
+		b.append(l)
+	}
+	if tu != "" {
+		funcs.append(FnChunk{tu: tu, src: fb.join("")})
+	}
+	if cur != "" {
+		addSection(secNames, secParts, cur, b)
+	}
+	sec := func(name string) string {
+		i := secNames.index(name)
+		if i < 0 {
+			return ""
+		}
+		return secParts[i].join("")
+	}
+
+	flags := sec("flags")
+	embeds := sec("embeds")
+	if strings.contains(embeds, "#define CGR_EMBED") {
+		flags += "#define CGR_EMBED 1\n"
+	}
+	rtHeader, rtImpl := splitRuntime(sec("runtime"))
+	items := declItems(sec("decls") + sec("tail"))
+	fws := declItems(sec("fw"))
+
+	// the functions of the program are defined in one unit and used in others: external linkage
+	var defined set<string>
+	for _, f := range funcs {
+		for _, n := range definedFuncs(f.src) {
+			defined.add(n)
+		}
+	}
+	for _, it := range fws {
+		for _, n := range it.names.values() {
+			defined.add(n)
+		}
+	}
+
+	var units []Unit
+	add := func(name, src string) {
+		units.append(Unit{name: name, src: lineDirectives(header + "\n" + src, path(name))})
+	}
+	// the runtime
+	rt := flags
+	if strings.contains(flags, "CGR_EMBED") {
+		rt += "#ifndef _GNU_SOURCE\n#define _GNU_SOURCE\n#endif\n#include <stdint.h>\n" +
+			"extern const uint8_t *const cgr_embed_data[];\nextern const int64_t cgr_embed_len[];\n"
+	}
+	add("runtime", rt + rtImpl)
+	if embeds != "" {
+		e := strings.replace(embeds, "static const uint8_t *const cgr_embed_data", "const uint8_t *const cgr_embed_data")
+		add("embed", strings.replace(e, "static const int64_t cgr_embed_len", "const int64_t cgr_embed_len"))
+	}
+	// the units of the functions, in a fixed order
+	var names []string
+	var bodies [][]string
+	body := func(name string) []string {
+		i := names.index(name)
+		if i >= 0 {
+			return bodies[i]
+		}
+		names.append(name)
+		bodies.append([]string{})
+		return bodies[bodies.len() - 1]
+	}
+	for _, f := range funcs {
+		body(f.tu).append(externDef(f.src))
+	}
+	body("main").append(sec("main"))
+	if fws.len() > 0 {
+		ib := body("inst")
+		for _, it := range fws {
+			ib.append(unstatic(it.text))
+		}
+	}
+	sorted := names.clone()
+	sorted.sort(func(x, y string) bool { return x < y })
+	for _, name := range sorted {
+		bt := body(name).join("")
+		numbers := name == "main" || name == "dispatch" // (the case labels of dispatch need constant type numbers)
+		add(name, flags + rtHeader + neededDecls(items, bt, defined, numbers, name == "main") + bt)
+	}
+	return units
+}
+
+private func addSection(names []string, parts [][]string, name string, b []string) {
+	i := names.index(name)
+	if i < 0 {
+		names.append(name)
+		parts.append([]string{})
+		i = names.len() - 1
+	}
+	for _, s := range b {
+		parts[i].append(s)
+	}
+}
+
+// splitAfter is Go's strings.SplitAfter: the pieces after each sep, with sep at their end (the last piece may be
+// empty).
+private func splitAfter(s, sep string) []string {
+	parts := strings.split(s, sep)
+	for i := 0; i < parts.len() - 1; i++ {
+		parts[i] = parts[i] + sep
+	}
+	return parts
+}
+
+// declItems splits declarations into top-level items.
+private func declItems(src string) []DeclItem {
+	var out []DeclItem
+	for _, t := range topItems(src) {
+		if strings.trim(t) == "" {
+			continue
+		}
+		it := DeclItem{text: t}
+		for _, n := range declNames(t) {
+			it.names.add(n)
+		}
+		it.words = idents(stripComments(t))
+		out.append(it)
+	}
+	return out
+}
+
+// neededDecls gives the declarations a unit with this body needs: those whose names it uses, and the ones those use,
+// in their original order. Prototypes of the program's functions lose their static (the functions are defined in
+// another unit); with numbers the type numbers are constants, otherwise variables (and main defines those variables).
+private func neededDecls(items []DeclItem, body string, defined set<string>, numbers, defineTids bool) string {
+	var need set<string>
+	for _, w := range idents(stripComments(body)) {
+		need.add(w)
+	}
+	var in []bool
+	for i := 0; i < items.len(); i++ {
+		in.append(false)
+	}
+	// (Go goes through the names of an item in the order of a map; only whether one is needed matters)
+	changed := true
+	for changed {
+		changed = false
+		for i, it := range items {
+			if in[i] {
+				continue
+			}
+			for _, n := range it.names.values() {
+				if need.has(n) {
+					in[i], changed = true, true
+					for _, w := range it.words {
+						need.add(w)
+					}
+					break
+				}
+			}
+		}
+	}
+	var b []string
+	for i, it := range items {
+		if !in[i] && !(defineTids && (isTidDefine(it.text) || strings.contains(it.text, "__attribute__((used))"))) {
+			continue // (main keeps the tables for the debugger, cgr_type_cnames)
+		}
+		t := it.text
+		if isTidDefine(t) {
+			name, num := tidDefine(t)
+			if defineTids {
+				b.append("#define " + name + " " + num + "\nconst int cgr_tidv_" + name + " = " + num + ";\n")
+			} else if numbers {
+				b.append(t)
+			} else {
+				b.append("extern const int cgr_tidv_" + name + ";\n#define " + name + " cgr_tidv_" + name + "\n")
+			}
+		} else if isSharedVar(t) {
+			if defineTids { // (main owns the variables of the program: the computed constants)
+				b.append(unstatic(t))
+			} else {
+				b.append(externDecl(unstatic(t)))
+			}
+		} else if isPrototype(t) && protoOf(t, defined) {
+			b.append(unstatic(t))
+		} else {
+			b.append(t)
+		}
+	}
+	return b.join("")
+}
+
+// isTidDefine: is t (trimmed) "#define CGR_TID_<word> <digits>"?
+private func isTidDefine(t string) bool {
+	return tidParts(t).isSome()
+}
+
+private func tidDefine(t string) (string, string) {
+	p := tidParts(t) else {
+		return "", ""
+	}
+	return p[0], p[1]
+}
+
+// tidParts matches ^#define (CGR_TID_\w+) (\d+)\s*$ on the trimmed t.
+private func tidParts(t string) Option<[]string> {
+	s := strings.trim(t)
+	if !strings.hasPrefix(s, "#define CGR_TID_") {
+		return None
+	}
+	b := []byte(s)
+	i := "#define ".size()
+	j := i + "CGR_TID_".size()
+	k := j
+	for k < b.len() && isWordByte(b[k]) {
+		k++
+	}
+	if k == j || k >= b.len() || b[k] != SPACE {
+		return None
+	}
+	name := string(b[i..k])
+	k++
+	d := k
+	for k < b.len() && isDigitByte(b[k]) {
+		k++
+	}
+	if k == d || k != b.len() {
+		return None
+	}
+	return Some([]string{name, string(b[d..k])})
+}
+
+// isSharedVar: a variable of the program that is not constant (static CGR_TLS ...: the computed constants).
+private func isSharedVar(t string) bool {
+	s := strings.trim(t)
+	return strings.hasPrefix(s, "static CGR_TLS ") && strings.hasSuffix(s, ";") && !strings.contains(s, "(")
+}
+
+// isPrototype: a function declaration without a body.
+private func isPrototype(t string) bool {
+	s := strings.trim(stripComments(t))
+	return strings.hasPrefix(s, "static ") && strings.hasSuffix(s, ");") && !strings.contains(s, "{") && !strings.contains(s, "=")
+}
+
+private func protoOf(t string, defined set<string>) bool {
+	for _, n := range declNames(t) {
+		if defined.has(n) {
+			return true
+		}
+	}
+	return false
+}
+
+// definedFuncs: the names of the functions defined in a chunk of functions.
+private func definedFuncs(src string) []string {
+	var out []string
+	for _, l := range strings.split(src, "\n") {
+		if strings.hasPrefix(l, "static ") && strings.hasSuffix(l, "{") {
+			ns := declNames(l)
+			if ns.len() > 0 {
+				out.append(ns[0])
+			}
+		}
+	}
+	return out
+}
+
+// externDef removes static from the function definitions (lines that start a function) of a chunk.
+private func externDef(src string) string {
+	lines := splitAfter(src, "\n")
+	for i, l := range lines {
+		if strings.hasPrefix(l, "static ") && strings.hasSuffix(trimRightNewlines(l), "{") && strings.contains(l, "(") {
+			lines[i] = strings.trimPrefix(l, "static ")
+		}
+	}
+	return lines.join("")
+}
+
+// trimRightNewlines is Go's strings.TrimRight(l, "\n").
+private func trimRightNewlines(l string) string {
+	for strings.hasSuffix(l, "\n") {
+		l = strings.trimSuffix(l, "\n")
+	}
+	return l
+}
+
+// declNames: the names a top-level declaration defines (heuristic, for the declarations generate writes and those of
+// the runtime): #define X, typedef ... X;, typedef R (*X)(...);, struct X {, and the name before the first ( [ = or ;
+// of a function or variable.
+private func declNames(t string) []string {
+	s := strings.trim(stripComments(t))
+	var out []string
+	if strings.hasPrefix(s, "#define ") {
+		f := strings.fields(s)
+		if f.len() > 1 {
+			name := f[1]
+			if k := strings.cut(name, "(") {
+				name = k[0]
+			}
+			out.append(name)
+		}
+		return out
+	}
+	if strings.hasPrefix(s, "#") {
+		return out
+	}
+	if strings.hasPrefix(s, "typedef ") {
+		i := strings.index(s, "(*")
+		if i >= 0 {
+			if m := firstIdent(strings.substr(s, i + 2, s.len())) {
+				out.append(m)
+				return out
+			}
+		}
+		ws := idents(strings.trimSuffix(s, ";"))
+		if ws.len() > 0 {
+			out.append(ws[ws.len() - 1])
+		}
+		return out
+	}
+	if strings.hasPrefix(s, "struct ") || strings.hasPrefix(s, "union ") || strings.hasPrefix(s, "enum ") {
+		b := []byte(s)
+		head := s
+		for i, c := range b {
+			if c == LBRACE || c == SEMI {
+				head = string(b[..i])
+				break
+			}
+		}
+		ws := idents(head)
+		if ws.len() > 1 {
+			out.append(ws[1])
+		}
+		if strings.hasPrefix(s, "enum ") { // the constants of an enum
+			if k := strings.cut(s, "{") {
+				for _, part := range strings.split(k[1], ",") {
+					if m := firstIdent(part) {
+						out.append(m)
+					}
+				}
+			}
+		}
+		for i := b.len() - 1; i >= 0; i-- { // struct X {...} y;
+			if b[i] == RBRACE {
+				for _, w := range idents(string(b[i..])) {
+					out.append(w)
+				}
+				break
+			}
+		}
+		return out
+	}
+	b := []byte(s)
+	depth := 0
+	last := ""
+	for i := 0; i < b.len(); i++ {
+		c := b[i]
+		if isIdentStart(c) {
+			j := i
+			for j < b.len() && isWordByte(b[j]) {
+				j++
+			}
+			w := string(b[i..j])
+			if depth == 0 && w != "__attribute__" {
+				last = w
+			}
+			if w == "__attribute__" { // skip __attribute__((...))
+				k := j
+				d := 0
+				for k < b.len() {
+					if b[k] == LPAREN {
+						d++
+					} else if b[k] == RPAREN {
+						d--
+						if d == 0 {
+							break
+						}
+					}
+					k++
+				}
+				j = k + 1
+			}
+			i = j - 1
+		} else if c == LPAREN && depth == 0 && last != "" && !bytesAt(b, i, "(*") {
+			out.append(last)
+			return out
+		} else if c == LPAREN {
+			if bytesAt(b, i, "(*") { // a function pointer variable: static void (*x)(...)
+				if m := firstIdent(string(b[i + 2..])) {
+					out.append(m)
+					return out
+				}
+			}
+			depth++
+		} else if c == RPAREN {
+			depth--
+		} else if (c == LBRACKET || c == EQUALS || c == SEMI || c == COMMA) && depth == 0 {
+			if last != "" {
+				out.append(last)
+			}
+			if c != COMMA {
+				return out
+			}
+			last = ""
+		}
+	}
+	return out
+}
+
+// externDecl turns a variable definition into an extern declaration: without its initializers.
+private func externDecl(t string) string {
+	s := []byte(strings.trim(stripComments(t)))
+	var b []byte
+	depth := 0
+	skip := false
+	inStr := byte(0)
+	for i := 0; i < s.len(); i++ {
+		c := s[i]
+		if inStr != 0 {
+			if c == BACKSLASH {
+				i++
+			} else if c == inStr {
+				inStr = 0
+			}
+			if !skip {
+				b.append(c) // (as Go: after a backslash the escaped byte itself is skipped)
+			}
+			continue
+		}
+		if c == DQUOTE || c == SQUOTE {
+			inStr = c
+		} else if c == LPAREN || c == LBRACE || c == LBRACKET {
+			depth++
+		} else if c == RPAREN || c == RBRACE || c == RBRACKET {
+			depth--
+		} else if c == EQUALS && depth == 0 {
+			skip = true
+			continue
+		} else if (c == COMMA || c == SEMI) && depth == 0 {
+			skip = false
+		}
+		if !skip {
+			b.append(c)
+		}
+	}
+	out := strings.trim(string(b))
+	out = strings.replace(out, " ,", ",")
+	out = strings.replace(out, " ;", ";")
+	return "extern " + out + "\n"
+}
+
+// splitRuntime makes the header (what other units need: types, macros, inline functions, prototypes, extern
+// variables) and the implementation (everything, with external linkage) from the runtime.
+private func splitRuntime(src string) (string, string) {
+	var h, m []string
+	for _, t := range topItems(src) {
+		s := strings.trim(stripComments(t))
+		if s == "" || strings.hasPrefix(s, "#") {
+			h.append(t)
+			m.append(t)
+		} else if strings.hasPrefix(s, "__asm__") { // (code of its own, with global symbols: once)
+			m.append(t)
+		} else if strings.hasPrefix(s, "__attribute__((constructor))") {
+			m.append(t)
+		} else if hasBody(s) {
+			if strings.hasPrefix(s, "CGR_HOT") || strings.contains(strings.substr(s, 0, strings.index(s, "{")), "inline") {
+				h.append(t)
+				m.append(t)
+				continue
+			}
+			def := unstatic(t)
+			m.append(def)
+			proto := strings.trim(strings.substr(def, 0, strings.index(def, "{")))
+			h.append(proto + ";\n")
+		} else if strings.hasPrefix(s, "typedef") || strings.hasPrefix(s, "struct") || strings.hasPrefix(s, "union") ||
+			strings.hasPrefix(s, "enum") || strings.hasPrefix(s, "_Static_assert") || strings.hasPrefix(s, "extern") ||
+			!strings.hasSuffix(s, ";") { // (also a line of its own such as G_GNUC_BEGIN_IGNORE_DEPRECATIONS)
+			h.append(t)
+			m.append(t)
+		} else if strings.hasPrefix(s, "static ") || strings.hasPrefix(s, "CGR_COLD ") {
+			d := unstatic(t)
+			if isFuncDecl(s) {
+				h.append(d)
+				m.append(d)
+			} else {
+				h.append(externDecl(d))
+				m.append(d)
+			}
+		} else { // a prototype of a library function (sqlite3_open_v2(...);)
+			h.append(t)
+			m.append(t)
+		}
+	}
+	return h.join(""), m.join("")
+}
+
+// unstatic removes static from the start of a declaration or definition (after its comments), and turns CGR_COLD
+// (static noinline) into noinline: external linkage.
+private func unstatic(t string) string {
+	b := []byte(t)
+	i := 0
+	for i < b.len() {
+		c := b[i]
+		if c == SPACE || c == TAB || c == NEWLINE || c == CR {
+			i++
+		} else if bytesAt(b, i, "/*") {
+			j := indexBytes(b, i + 2, "*/")
+			if j < 0 {
+				return t
+			}
+			i = j + 2
+		} else if bytesAt(b, i, "//") {
+			j := indexBytes(b, i, "\n")
+			if j < 0 {
+				return t
+			}
+			i = j + 1
+		} else {
+			if bytesAt(b, i, "static ") {
+				return string(b[..i]) + string(b[i + "static ".size()..])
+			}
+			if bytesAt(b, i, "CGR_COLD ") {
+				return string(b[..i]) + "__attribute__((noinline)) " + string(b[i + "CGR_COLD ".size()..])
+			}
+			return t
+		}
+	}
+	return t
+}
+
+// hasBody: is s a function definition (a { } block after the parameter list)?
+private func hasBody(s string) bool {
+	i := strings.index(s, "{")
+	if i < 0 || strings.hasPrefix(s, "typedef") || strings.hasPrefix(s, "struct") || strings.hasPrefix(s, "enum") ||
+		strings.hasPrefix(s, "union") {
+		return false
+	}
+	head := strings.trim(strings.substr(s, 0, i))
+	if strings.contains(head, "=") {
+		return false
+	}
+	return strings.hasSuffix(head, ")") // (also with attributes after the parameters)
+}
+
+// isFuncDecl: is a declaration (without a body) one of a function, not of a variable?
+private func isFuncDecl(s string) bool {
+	ns := declNames(s)
+	if ns.len() == 0 {
+		return false
+	}
+	i := strings.index(s, ns[0])
+	rest := strings.trim(strings.substr(s, i + ns[0].len(), s.len()))
+	return strings.hasPrefix(rest, "(")
+}
+
+// stripComments removes /* */ and // comments (outside strings).
+private func stripComments(str string) string {
+	s := []byte(str)
+	if indexBytes(s, 0, "/") < 0 {
+		return str
+	}
+	var b []byte
+	for i := 0; i < s.len(); i++ {
+		c := s[i]
+		if c == DQUOTE || c == SQUOTE {
+			j := i + 1
+			for j < s.len() && s[j] != c {
+				if s[j] == BACKSLASH {
+					j++
+				}
+				j++
+			}
+			if j >= s.len() {
+				j = s.len() - 1
+			}
+			for k := i; k <= j; k++ {
+				b.append(s[k])
+			}
+			i = j
+		} else if c == SLASH && i + 1 < s.len() && s[i + 1] == STAR {
+			j := indexBytes(s, i + 2, "*/")
+			if j < 0 {
+				return string(b)
+			}
+			b.append(SPACE)
+			i = j + 1
+		} else if c == SLASH && i + 1 < s.len() && s[i + 1] == SLASH {
+			j := indexBytes(s, i, "\n")
+			if j < 0 {
+				return string(b)
+			}
+			i = j - 1
+		} else {
+			b.append(c)
+		}
+	}
+	return string(b)
+}
+
+// topItems splits C source into its top-level items: preprocessor lines (with their continuations), declarations
+// up to their ; and function definitions up to their }. Comments and blank lines go with the item after them.
+private func topItems(str string) []string {
+	src := []byte(str)
+	var out []string
+	start := 0
+	depth := 0
+	n := src.len()
+	lineStart := true
+	for i := 0; i < n; i++ {
+		c := src[i]
+		if lineStart && depth == 0 {
+			// a preprocessor line at the top level: an item of its own (with what came before it, if only space)
+			j := i
+			for j < n && (src[j] == SPACE || src[j] == TAB) {
+				j++
+			}
+			if j < n && src[j] == HASH {
+				if strings.trim(stripComments(string(src[start..i]))) != "" {
+					out.append(string(src[start..i]))
+					start = i
+				}
+				k := j
+				for k < n {
+					if src[k] == NEWLINE && src[k - 1] != BACKSLASH {
+						break
+					}
+					k++
+				}
+				if k < n {
+					k++
+				}
+				out.append(string(src[start..k]))
+				start = k
+				i = k - 1
+				lineStart = true
+				continue
+			}
+			// a line with only an identifier (a macro such as G_GNUC_BEGIN_IGNORE_DEPRECATIONS)
+			k := indexBytes(src, i, "\n")
+			if k >= 0 {
+				line := strings.trim(string(src[i..k]))
+				if line != "" && firstIdent(line) == Some(line) && strings.trim(stripComments(string(src[start..i]))) == "" {
+					out.append(string(src[start..k + 1]))
+					start = k + 1
+					i = k
+					lineStart = true
+					continue
+				}
+			}
+		}
+		lineStart = false
+		if c == NEWLINE {
+			lineStart = true
+		} else if c == DQUOTE || c == SQUOTE {
+			j := i + 1
+			for j < n && src[j] != c {
+				if src[j] == BACKSLASH {
+					j++
+				}
+				j++
+			}
+			i = j
+		} else if c == SLASH && i + 1 < n && src[i + 1] == STAR {
+			j := indexBytes(src, i + 2, "*/")
+			if j < 0 {
+				i = n
+			} else {
+				i = j + 1
+			}
+		} else if c == SLASH && i + 1 < n && src[i + 1] == SLASH {
+			j := indexBytes(src, i, "\n")
+			if j < 0 {
+				i = n
+			} else {
+				i = j - 1
+			}
+		} else if c == LBRACE || c == LPAREN || c == LBRACKET {
+			depth++
+		} else if c == RBRACE || c == RPAREN || c == RBRACKET {
+			depth--
+			// a function definition ends here; a struct or an initializer goes on to its ;
+			if c == RBRACE && depth == 0 && hasBody(strings.trim(stripComments(string(src[start..i + 1])))) {
+				end := i + 1
+				if end < n && src[end] == NEWLINE {
+					end++
+				}
+				out.append(string(src[start..end]))
+				start = end
+				i = end - 1
+				lineStart = true
+			}
+		} else if c == SEMI && depth == 0 {
+			end := i + 1
+			// (a comment after it on the same line belongs to it)
+			k := indexBytes(src, end, "\n")
+			if k >= 0 {
+				k -= end // (relative, as in Go)
+				after := string(src[end..end + k])
+				ta := strings.trim(after)
+				if strings.trim(stripComments(after)) == "" && !strings.contains(after, "/*") ||
+					strings.hasPrefix(ta, "/*") && strings.hasSuffix(ta, "*/") && strings.count(after, "/*") == 1 {
+					end += k
+				}
+			}
+			if end < n && src[end] == NEWLINE {
+				end++
+			}
+			out.append(string(src[start..end]))
+			start = end
+			i = end - 1
+			lineStart = true
+		}
+	}
+	if start < n {
+		out.append(string(src[start..]))
+	}
+	return out
+}
+
+// ---------- the line directives ----------
+
+// lineDirectives replaces the markers in C source made by generate with #line directives; cfile is the name of the C
+// file itself. All C lines of one statement belong to the line of that statement, so after a marker every C line
+// gets a directive of its own (the C after a function returns to the numbering of the C file).
+func lineDirectives(csrc, cfile string) string {
+	k := strings.cut(csrc, "\n") else {
+		return csrc
+	}
+	names, rest := k[0], k[1]
+	if !strings.hasPrefix(names, "/*@FILES ") {
+		return csrc
+	}
+	files := strings.split(strings.trimSuffix(strings.trimPrefix(names, "/*@FILES "), " */"), "\x1f")
+	var b []string
+	b.append("/* generated by cgrc */\n")
+	n := 1    // lines written so far
+	cur := "" // the directive for the lines of the current statement, or "" in C of its own
+	back := cstring([]byte(cfile))
+	var fileC []string // the names of the files as C strings, by number
+	for _, f := range files {
+		fileC.append(cstring([]byte(f)))
+	}
+	lines := strings.split(rest, "\n")
+	for i, l := range lines {
+		t := strings.trim(l)
+		if strings.hasPrefix(t, "/*@SEC ") || strings.hasPrefix(t, FN_MARK_PREFIX) { // (for splitC only)
+			continue
+		}
+		if t == MARK_C {
+			cur = ""
+			b.append("#line " + itoa(n + 2) + " " + back + "\n")
+			n++
+			continue
+		}
+		if strings.hasPrefix(t, "/*@L") && strings.hasSuffix(t, "*/") {
+			if m := lineMark(t) {
+				if m[0] < fileC.len() {
+					cur = "#line " + itoa(m[1]) + " " + fileC[m[0]]
+				}
+			}
+			continue
+		}
+		if cur != "" && t != "" {
+			b.append(cur + "\n")
+			n++
+		}
+		if i < lines.len() - 1 || l != "" {
+			b.append(l + "\n")
+			n++
+		}
+	}
+	return b.join("")
+}
+
+// lineMark reads /*@L<file>:<line>*/ (Go: fmt.Sscanf with %d, which also takes a sign).
+private func lineMark(t string) Option<[]int> {
+	inner := strings.trimSuffix(strings.trimPrefix(t, "/*@L"), "*/")
+	k := strings.cut(inner, ":") else {
+		return None
+	}
+	f := strings.atoi(k[0]).ok() else {
+		return None
+	}
+	l := strings.atoi(k[1]).ok() else {
+		return None
+	}
+	return Some([]int{f, l})
+}
+
+// ---------- the build settings in the C ----------
+
+private func head600(csrc string) string {
+	// (Go takes the first 600 bytes)
+	h := csrc
+	if h.len() > 600 {
+		h = strings.substr(h, 0, 600)
+	}
+	for h.size() > 600 {
+		h = strings.substr(h, 0, h.len() - 1)
+	}
+	return h
+}
+
+// usesSQLite reports whether the C source csrc uses the module sqlite (it is then linked with SQLite).
+func usesSQLite(csrc string) bool {
+	return strings.contains(head600(csrc), SQLITE_MARK)
+}
+
+// usesZlib reports whether the C source csrc uses zlib (the modules gzip and zip).
+func usesZlib(csrc string) bool {
+	return strings.contains(head600(csrc), ZLIB_MARK)
+}
+
+// usesOpenSSL reports whether the C source csrc uses OpenSSL (TLS: net.dialTLS, https).
+func usesOpenSSL(csrc string) bool {
+	return strings.contains(head600(csrc), OPENSSL_MARK)
+}
+
+// usesWebview reports whether a generated C file uses the module webview (it then needs GTK and WebKitGTK on Linux).
+func usesWebview(csrc string) bool {
+	return strings.contains(head600(csrc), WEBVIEW_MARK)
+}
+
+// libsFor gives the libraries (and linker options) for a program for Linux and other Unix systems, or for Windows
+// (MinGW-w64): there also Winsock, the shell (command line), BCrypt (random numbers), the certificate store (TLS), a
+// static build (the program runs without MinGW's DLLs) and a main stack of 8 MB as on Linux.
+func libsFor(csrc string, windows bool) []string {
+	head := head600(csrc)
+	var libs []string
+	if strings.contains(head, OPENSSL_MARK) {
+		libs.append("-lssl", "-lcrypto")
+		if windows {
+			libs.append("-lcrypt32")
+		}
+	}
+	if strings.contains(head, ZLIB_MARK) {
+		libs.append("-lz")
+	}
+	if windows && strings.contains(head, WEBVIEW_MARK) {
+		libs.append("-lole32", "-lgdi32", "-lcomdlg32", "-lshlwapi", "-luuid")
+	}
+	if windows {
+		libs.append("-lws2_32", "-lshell32", "-lbcrypt", "-lwinmm", "-luser32", "-ladvapi32", "-static", "-Wl,--stack,8388608")
+	}
+	libs.append("-lm")
+	return libs
+}
+
+// Foreign is what a program with extern blocks needs to be compiled: libraries (pkg-config names, or names for -l),
+// options for the compiler and the linker, and C files.
+type Foreign struct {
+	libs    []string
+	cflags  []string
+	links   []string
+	sources []string
+	hashes  []string // of the C files and headers next to the modules (for the build caches)
+}
+
+// foreignBuild reads the build settings from the C code of a program (see writeForeignMarks).
+func foreignBuild(csrc string) Foreign {
+	f := Foreign{}
+	var seen set<string>
+	mark := "\n" + FFI_MARK
+	rest := csrc
+	for {
+		i := strings.index(rest, mark)
+		if i < 0 {
+			break
+		}
+		rest = strings.substr(rest, i + mark.len(), rest.len())
+		line := rest
+		if k := strings.cut(rest, "*/") {
+			line = k[0]
+		}
+		kind, arg := line, ""
+		if k := strings.cut(line, " ") {
+			kind, arg = k[0], k[1]
+		}
+		v := unquote(arg) else {
+			continue
+		}
+		if seen.has(kind + " " + v) {
+			continue
+		}
+		seen.add(kind + " " + v)
+		if kind == "lib" {
+			f.libs.append(v)
+		} else if kind == "cflag" {
+			f.cflags.append(v)
+		} else if kind == "link" {
+			f.links.append(v)
+		} else if kind == "source" {
+			f.sources.append(v)
+		} else if kind == "hash" {
+			f.hashes.append(v)
+		}
+	}
+	return f
+}
+
+// flags gives the options for the compiler and for the linker: those of pkg-config for a library it knows, otherwise
+// -l<name>, then the options of cflags and link.
+func (f Foreign) flags() ([]string, []string) {
+	var cflags, ldflags []string
+	for _, lib := range f.libs {
+		c := os.exec("pkg-config", []string{"--cflags", lib}).ok()
+		l := os.exec("pkg-config", []string{"--libs", lib}).ok()
+		if o := c {
+			if p := l {
+				if o.ok() && p.ok() {
+					for _, x := range strings.fields(o.stdout) {
+						cflags.append(x)
+					}
+					for _, x := range strings.fields(p.stdout) {
+						ldflags.append(x)
+					}
+					continue
+				}
+			}
+		}
+		ldflags.append("-l" + lib)
+	}
+	for _, x := range f.cflags {
+		cflags.append(x)
+	}
+	for _, x := range f.links {
+		ldflags.append(x)
+	}
+	return cflags, ldflags
+}
+
+// unquote reads a string literal as Go's strconv.Quote writes it (what quote gives): None if it is not one.
+func unquote(s string) Option<string> {
+	b := []byte(s)
+	if b.len() < 2 || b[0] != DQUOTE || b[b.len() - 1] != DQUOTE {
+		return None
+	}
+	var out []byte
+	for i := 1; i < b.len() - 1; i++ {
+		c := b[i]
+		if c == DQUOTE {
+			return None
+		}
+		if c != BACKSLASH {
+			out.append(c)
+			continue
+		}
+		i++
+		if i >= b.len() - 1 {
+			return None
+		}
+		e := b[i]
+		if e == byte('n') {
+			out.append(NEWLINE)
+		} else if e == byte('t') {
+			out.append(TAB)
+		} else if e == byte('r') {
+			out.append(CR)
+		} else if e == byte('a') {
+			out.append(byte(7))
+		} else if e == byte('b') {
+			out.append(byte(8))
+		} else if e == byte('f') {
+			out.append(byte(12))
+		} else if e == byte('v') {
+			out.append(byte(11))
+		} else if e == BACKSLASH || e == DQUOTE || e == SQUOTE {
+			out.append(e)
+		} else if e == byte('x') || e == byte('u') || e == byte('U') {
+			n := 2
+			if e == byte('u') {
+				n = 4
+			} else if e == byte('U') {
+				n = 8
+			}
+			if i + n >= b.len() {
+				return None
+			}
+			v := 0
+			for k := 1; k <= n; k++ {
+				d := hexValue(b[i + k]) else {
+					return None
+				}
+				v = v * 16 + d
+			}
+			i += n
+			if e == byte('x') {
+				out.append(byte(v))
+			} else {
+				for _, x := range []byte(string(char(v))) {
+					out.append(x)
+				}
+			}
+		} else {
+			return None
+		}
+	}
+	return Some(string(out))
+}
+
+private func hexValue(c byte) Option<int> {
+	if c >= byte('0') && c <= byte('9') {
+		return Some(int(c - byte('0')))
+	}
+	if c >= byte('a') && c <= byte('f') {
+		return Some(int(c - byte('a')) + 10)
+	}
+	if c >= byte('A') && c <= byte('F') {
+		return Some(int(c - byte('A')) + 10)
+	}
+	return None
+}
+
+// ---------- bytes ----------
+
+const SPACE = byte(' ')
+const TAB = byte('\t')
+const NEWLINE = byte('\n')
+const CR = byte('\r')
+const HASH = byte('#')
+const SLASH = byte('/')
+const STAR = byte('*')
+const BACKSLASH = byte('\\')
+const DQUOTE = byte('"')
+const SQUOTE = byte('\'')
+const LPAREN = byte('(')
+const RPAREN = byte(')')
+const LBRACE = byte('{')
+const RBRACE = byte('}')
+const LBRACKET = byte('[')
+const RBRACKET = byte(']')
+const EQUALS = byte('=')
+const SEMI = byte(';')
+const COMMA = byte(',')
+
+private func isIdentStart(c byte) bool {
+	return c == byte('_') || c >= byte('a') && c <= byte('z') || c >= byte('A') && c <= byte('Z')
+}
+
+private func isDigitByte(c byte) bool {
+	return c >= byte('0') && c <= byte('9')
+}
+
+private func isWordByte(c byte) bool {
+	return isIdentStart(c) || isDigitByte(c)
+}
+
+// idents gives the identifiers in s, as the regular expression [A-Za-z_][A-Za-z0-9_]* finds them.
+private func idents(s string) []string {
+	b := []byte(s)
+	var out []string
+	i := 0
+	for i < b.len() {
+		if !isIdentStart(b[i]) {
+			i++
+			continue
+		}
+		j := i + 1
+		for j < b.len() && isWordByte(b[j]) {
+			j++
+		}
+		out.append(string(b[i..j]))
+		i = j
+	}
+	return out
+}
+
+// firstIdent gives the first identifier in s.
+private func firstIdent(s string) Option<string> {
+	b := []byte(s)
+	for i := 0; i < b.len(); i++ {
+		if isIdentStart(b[i]) {
+			j := i + 1
+			for j < b.len() && isWordByte(b[j]) {
+				j++
+			}
+			return Some(string(b[i..j]))
+		}
+	}
+	return None
+}
+
+// bytesAt: does b contain s at i?
+private func bytesAt(b []byte, i int, s string) bool {
+	p := []byte(s)
+	if i + p.len() > b.len() {
+		return false
+	}
+	for k, c := range p {
+		if b[i + k] != c {
+			return false
+		}
+	}
+	return true
+}
+
+// indexBytes: the first place at or after from where b contains s, or -1.
+private func indexBytes(b []byte, from int, s string) int {
+	p := []byte(s)
+	for i := from; i + p.len() <= b.len(); i++ {
+		if b[i] == p[0] && bytesAt(b, i, s) {
+			return i
+		}
+	}
+	return -1
+}

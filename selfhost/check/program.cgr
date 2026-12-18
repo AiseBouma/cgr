@@ -208,6 +208,9 @@ private func (c Checker) constDeps(d ast.ConstDecl) []ast.ConstDecl {
 private func (c Checker) traceProgram(mods []ast.Module) Result<bool, Fail> {
 	all := c.finishProgram(mods)?
 	c.program = all
+	if !c.tracing { // (checkProgram: the compiler)
+		return Ok(true)
+	}
 	t := c.trace
 	t.append("begin program")
 	for _, m := range all {

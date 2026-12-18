@@ -1,0 +1,37 @@
+// csplit reads the C that the code generator writes for a program (cgen's output, before the line directives) and
+// prints what the port makes of it to build it: the C with #line directives, the build settings of its extern blocks
+// and libraries, and the parts of a build in parts (codegen.splitC). gosplit prints the same for cgrc; the two are
+// compared to check the port (see compare-split.sh).
+//
+//	csplit raw.c
+
+import "codegen"
+
+func main() {
+	args := os.args()
+	if args.len() != 2 {
+		println("usage: csplit raw.c")
+		os.exit(2)
+	}
+	raw := os.readFile(args[1]) else {
+		println("csplit: cannot read " + args[1])
+		os.exit(1)
+		return
+	}
+	out := os.stdout()
+	csrc := codegen.lineDirectives(raw, "/work/prog.c")
+	out.write("=== lines\n" + csrc)
+	f := codegen.foreignBuild(csrc)
+	out.write("=== foreign\nlibs " + f.libs.join("|") + "\ncflags " + f.cflags.join("|") + "\nlinks " + f.links.join("|") +
+		"\nsources " + f.sources.join("|") + "\nhashes " + f.hashes.join("|") + "\n")
+	sqlite := "false"
+	if codegen.usesSQLite(csrc) {
+		sqlite = "true"
+	}
+	out.write("linux " + codegen.libsFor(csrc, false).join(" ") + "\nwindows " + codegen.libsFor(csrc, true).join(" ") +
+		"\nsqlite " + sqlite + "\n")
+	for _, u := range codegen.splitC(raw, func(name string) string { return "/work/" + name + ".c" }) {
+		out.write("=== unit " + u.name + "\n" + u.src)
+	}
+	out.flush()
+}
