@@ -512,6 +512,40 @@ func testWatch(t testing.T) {
 	}
 }
 
+// os.stopSignals: Ctrl+C (SIGINT) and SIGTERM no longer end the program (progs/stops.cgr), which gets them in a channel
+// and ends itself. Needs cgrc on the PATH; on Unix (kill).
+func testStopSignals(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	if os.platform() == "windows" {
+		t.skip("sends signals with kill")
+	}
+	exe := t.tempDir() + "/stops"
+	b := os.exec(cgrc, []string{"-o", exe, "progs/stops.cgr"}).or(os.Output{code: 1})
+	os.remove("progs/stops.c").or(false) // (cgrc writes the C file next to the program)
+	if !b.ok() {
+		t.fatal(b.stderr)
+	}
+	p := os.Command{name: exe}.start() else e {
+		t.fatal(e)
+		return
+	}
+	var lines []string
+	for _, sig := range []string{"", "-INT", "-TERM"} {
+		if sig != "" {
+			os.exec("kill", []string{sig, strings.itoa(p.pid)}).or(os.Output{})
+		}
+		lines.append(p.readLine().or("(the end)"))
+	}
+	lines.append(p.readLine().or("(the end)"))
+	code := p.wait()
+	if got := lines.join(", "); got != "ready, got interrupt, got terminate, done" || code != 3 {
+		t.errorf("%s; exit code %d", got, code)
+	}
+}
+
 // After a window opened under a Dutch locale, numbers still read and write with a point (progs/locale.cgr). Needs
 // cgrc on the PATH, xvfb-run (or a display) and the locale nl_NL.UTF-8.
 func testLocaleAfterWindow(t testing.T) {

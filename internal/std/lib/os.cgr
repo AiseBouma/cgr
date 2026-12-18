@@ -637,6 +637,31 @@ private func (p Process) finish() {
 	p.h = 0
 }
 
+// stopSignals catches the requests to stop the program from now on, and gives them in a channel: "interrupt" for
+// Ctrl+C (SIGINT on Unix; Ctrl+C and Ctrl+Break in a console on Windows) and "terminate" for a request to end
+// (SIGTERM on Unix; closing the console window, logging off and shutting down on Windows). Without it these end the
+// program at once; with it, the program can stop what it started and end itself (with os.exit, or by returning from
+// main). Call it once, in the worker of main.
+func stopSignals() chan string {
+	c := make(chan string, 16)
+	sysCatchStop()
+	run relayStops(c)
+	return c
+}
+
+// relayStops passes the stop signals that sysTakeStop gives on to c.
+private func relayStops(c chan string) {
+	for {
+		time.sleep(50 * time.MILLISECOND)
+		switch sysTakeStop() {
+		case 1:
+			c <- "interrupt"
+		case 2:
+			c <- "terminate"
+		}
+	}
+}
+
 // lookPath finds a program in the PATH, as a shell would: os.lookPath("git"). A name with a / (or \ on Windows) is
 // only checked. On Windows it also tries the extensions of PATHEXT (.exe, .cmd, ...).
 func lookPath(name string) Option<string> {
@@ -726,6 +751,8 @@ private func sysStartDone(h int) bool
 private func sysStartCode(h int) int
 private func sysStartFree(h int)
 private func sysKillGroup(pid int) int
+private func sysCatchStop()
+private func sysTakeStop() int
 private func sysExecutable(path string) bool
 private func sysIsLink(path string) bool
 private func sysPlatform() string

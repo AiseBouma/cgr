@@ -1,0 +1,19 @@
+// The stop signals of os.stopSignals (system_test.cgr, testStopSignals): it says what comes in, and ends itself with
+// exit code 3 after the second.
+func main() {
+	stops := os.stopSignals()
+	say("ready")
+	for i := 0; i < 2; i++ {
+		s := <-stops
+		say("got " + s)
+	}
+	say("done")
+	os.exit(3)
+}
+
+// say writes a line at once (the output is a pipe to the test).
+func say(line string) {
+	out := os.stdout()
+	out.writeLine(line).or(0)
+	out.flush().or(false)
+}
