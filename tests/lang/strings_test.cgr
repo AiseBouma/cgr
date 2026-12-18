@@ -241,3 +241,22 @@ func testRemoveChars(t testing.T) {
 		}
 	}
 }
+
+// compilerWords makes strings that contain the names the compiler gives its own C variables. The function calls
+// nothing of the standard library, so the compiler leaves out its bookkeeping of such calls; that must not leave out
+// the string literals too.
+func compilerWords() []string {
+	var a []string
+	a.append("cgr_ucall = _ucF;")
+	a.append("int64_t _ucF = cgr_ucall;")
+	a.append("CGR_POPTO(_spF);")
+	a.append("size_t _spF = cgr_sp;")
+	return a
+}
+
+func testCompilerWords(t testing.T) {
+	a := compilerWords()
+	if a.len() != 4 || a[0] != "cgr_ucall = _ucF;" || a[3] != "size_t _spF = cgr_sp;" {
+		t.errorf("compilerWords: %v", a)
+	}
+}
