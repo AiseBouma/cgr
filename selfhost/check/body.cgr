@@ -583,7 +583,8 @@ private func (c Checker) condition(e ast.Expr, what string) Result<bool, Fail> {
 	return Ok(true)
 }
 
-// boolScan: a call of fmt.sscanf or fmt.scanf used as a bool (not ported yet).
+// boolScan marks a call of fmt.sscanf or fmt.scanf that is used as a bool (the condition of if or for, an operand of
+// !, && and ||): it then gives true when the text matched instead of a Result.
 private func (c Checker) boolScan(e ast.Expr) Result<bool, Fail> {
 	switch e {
 	case Call(call):
@@ -593,7 +594,7 @@ private func (c Checker) boolScan(e ast.Expr) Result<bool, Fail> {
 				switch sel.x {
 				case Ident(id):
 					if id.name == "fmt" {
-						return Err(unsupported(call.pos, "fmt.scanf"))
+						call.scanBool = true
 					}
 				default:
 				}
@@ -661,22 +662,49 @@ private func (c Checker) comparable(pos diag.Pos, op int, x, y ast.Expr, lt, rt 
 	}
 	if lt.is(rt) && !lt.rules().noEq && lt.kind != types.OPTION && lt.kind != types.RESULT {
 		switch types.eqOf(lt) {
+		case types.EQ_PARTS: // a tuple: the elements
+			return c.tupleEqual(bin, lt, pos)
+		case types.EQ_CONTENT: // structs, arrays, maps, sets, interfaces: the content (see equal.cgr)
+			c.ownEqualsItself(pos, op, lt)?
+			return c.contentEqual(bin, lt, pos)
 		case types.EQ_IDENTITY: // a channel, a handle: the same object
 			return Ok(true)
 		case types.EQ_VALUE: // a primitive: its fields (in C), or its own equals
-			if c.ownMethod(lt, "equals", true, c.u.tBool).isNone() {
+			if c.ownEquals(lt).isNone() {
 				return Ok(true)
 			}
+			c.ownEqualsItself(pos, op, lt)?
+			return c.contentEqual(bin, lt, pos)
 		}
-		return Err(unsupported(pos, "== on " + lt.text()))
+		return Ok(true)
 	}
-	if lt.kind == types.INTERFACE || rt.kind == types.INTERFACE {
-		return Err(unsupported(pos, "== on an interface"))
+	if lt.kind == types.INTERFACE || rt.kind == types.INTERFACE { // the same type with the same content
+		if !c.sameObjectKind(lt, rt) {
+			return Err(fail(pos, "cannot compare " + lt.text() + " and " + rt.text() + " with " + lexer.kindName(op)))
+		}
+		it := lt
+		if it.kind != types.INTERFACE {
+			it = rt
+		}
+		return c.contentEqual(bin, it, pos)
 	}
 	if (lt.kind == types.OPTION || lt.kind == types.RESULT) && lt.is(rt) {
 		return c.optionEqual(bin, lt, pos)
 	}
 	return Err(fail(pos, "cannot compare " + lt.text() + " and " + rt.text() + " with " + lexer.kindName(op)))
+}
+
+// ownEqualsItself refuses == on t inside t.equals itself (== uses equals).
+private func (c Checker) ownEqualsItself(pos diag.Pos, op int, t types.Type) Result<bool, Fail> {
+	if own := c.ownEquals(t) {
+		if f := c.fn {
+			if sameObject(own, f) {
+				return Err(fail(pos, lexer.kindName(op) + " inside " + t.text() + ".equals would call equals itself (== on " +
+					t.text() + " uses it); compare the fields"))
+			}
+		}
+	}
+	return Ok(true)
 }
 
 // noDefaultWhy: why a type has no default value.

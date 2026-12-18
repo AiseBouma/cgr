@@ -1,0 +1,493 @@
+// json.encode(x), json.decode<T>(s) (a port of internal/check/jsoncodec.go).
+//
+// cgr has no reflection: at run time a program does not know the fields of its structs. Instead, the checker writes
+// the conversion: for json.encode(x) with x of type T it makes a module (in cgr, like the map and sort templates) with
+// a function enc<i> and dec<i> for T and for every type T contains (fields, elements, map values, Options). Those
+// functions build or read a json.Value; encode, pretty, toValue, decode and fromValue of the module are what the
+// call becomes. See jsoncodec.go for the conversion per type.
+
+import "ast"
+import "diag"
+import "types"
+
+// jsonCall checks json.encode(x), json.pretty(x), json.toValue(x), json.decode<T>(s) and json.fromValue<T>(v).
+private func (c Checker) jsonCall(e ast.Call, name string) Result<types.Type, Fail> {
+	if e.args.len() != 1 {
+		return Err(fail(e.pos, "json." + name + " expects 1 argument, got " + strings.itoa(e.args.len())))
+	}
+	var t types.Type
+	switch name {
+	case "decode", "fromValue":
+		if e.typeArgs.len() != 1 {
+			return Err(fail(e.pos, "json." + name + " needs the type to read as a type argument: json." + name + "<Server>(...)"))
+		}
+		t = c.resolve(e.typeArgs[0])?
+		want := c.u.tString
+		if name == "fromValue" {
+			want = c.jsonValueType()
+		}
+		c.assignable(want, c.valueTo(e.args[0], want)?, e.args[0])?
+	default:
+		if e.typeArgs.len() != 0 {
+			return Err(fail(e.pos, "json." + name + " takes no type argument: the type is that of its argument"))
+		}
+		markData(e.args[0])
+		t = c.value(e.args[0])?
+		if t.kind == types.UNTYPED_INT {
+			t = c.u.tInt
+		}
+	}
+	m := c.jsonCodec(e.pos, name, t)?
+	fn := c.scopeOf(m).funcs.get(name) else {
+		panic("check: a JSON module without " + name)
+	}
+	e.callee = Some(fn)
+	c.cur().calls.append(fn)
+	return Ok(fn.ret)
+}
+
+private func (c Checker) jsonValueType() types.Type {
+	m := c.std.get("json") else {
+		panic("check: no module json")
+	}
+	si := c.scopeOf(m).structs.get("Value") else {
+		panic("check: no json.Value")
+	}
+	return si.typ
+}
+
+private func isNamed(t types.Type, name string) bool {
+	return t.kind == types.STRUCT && t.text() == name
+}
+
+// jsonCodec gives the module with the conversion functions for type t (made the first time).
+private func (c Checker) jsonCodec(pos diag.Pos, call string, t types.Type) Result<ast.Module, Fail> {
+	if m := c.inst.codecs.get(t.id) {
+		return Ok(m)
+	}
+	d := c.jsonTypes(pos, "json." + call, t)?
+	w := Writer{}
+	w.raw(`func encode(x T0) string {
+	return enc0(x, 0).encode()
+}
+
+func pretty(x T0) string {
+	return enc0(x, 0).pretty()
+}
+
+func toValue(x T0) json.Value {
+	return enc0(x, 0)
+}
+
+func decode(s string) Result<T0, string> {
+	v := json.parse(s)?
+	return dec0(v, "$")
+}
+
+func fromValue(v json.Value) Result<T0, string> {
+	return dec0(v, "$")
+}
+
+// wrong: the message when the JSON at path is not what type T needs (want: the id of a description).
+private func wrong(path, want string, v json.Value) string {
+	return text.format("json.decode.type", map<string, string>{"path": path, "want": text.get(want), "found": text.get("json.kind." + v.kind())})
+}
+
+private func deep(depth int) {
+	if depth > 1000 {
+		fail("json.encode: the value is nested more than 1000 levels deep (does it contain itself?)")
+	}
+}
+
+private func boolText(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}
+
+private func fail(msg string)
+`)
+	for i, x := range d.list {
+		c.jsonFuncs(w, i, x, d)
+	}
+	m := c.instantiate("jsoncodec", w.text(), d.aliases(), false, noBetween)?
+	c.inst.codecs[t.id] = m
+	return Ok(m)
+}
+
+private func encName(d Derivation, t types.Type) string {
+	return "enc" + strings.itoa(d.at(t))
+}
+
+private func decName(d Derivation, t types.Type) string {
+	return "dec" + strings.itoa(d.at(t))
+}
+
+// asType writes the decoder of a simple value: v.asX() with a check.
+private func asType(w Writer, asX, want, wrap string) {
+	w.raw("\tswitch v." + asX + "() {\n\tcase Some(x):\n\t\treturn Ok(" + wrap + ")\n\tcase None:\n\t}\n\treturn Err(wrong(path, " +
+		ast.goQuote(want) + ", v))\n")
+}
+
+// jsonFuncs writes enc<i>(x T<i>, depth int) json.Value and dec<i>(v json.Value, path string) Result<T<i>, string>.
+private func (c Checker) jsonFuncs(w Writer, i int, t types.Type, d Derivation) {
+	n := strings.itoa(i)
+	w.raw("\nprivate func enc" + n + "(x T" + n + ", depth int) json.Value {\n")
+	c.jsonEnc(w, t, d)
+	w.raw("}\n")
+	w.raw("\nprivate func dec" + n + "(v json.Value, path string) Result<T" + n + ", string> {\n")
+	c.jsonDec(w, n, t, d)
+	w.raw("}\n")
+}
+
+private func (c Checker) jsonEnc(w Writer, t types.Type, d Derivation) {
+	if t.isEnum() { // "Leaf", or {"Node": {"left": ..., "value": ...}}
+		w.line("deep(depth)")
+		w.line("switch x {")
+		for _, v := range t.info().variants {
+			if v.params.len() == 0 {
+				w.line("case " + v.name + ":")
+				w.line("	return json.str(" + ast.goQuote(v.name) + ")")
+				continue
+			}
+			var names []string
+			fields := "json.object()"
+			for k, p := range v.params {
+				names.append("f" + strings.itoa(k))
+				fields += ".set(" + ast.goQuote(p) + ", " + encName(d, v.types[k]) + "(f" + strings.itoa(k) + ", depth + 1))"
+			}
+			w.line("case " + v.name + "(" + names.join(", ") + "):")
+			w.line("	return json.object().set(" + ast.goQuote(v.name) + ", " + fields + ")")
+		}
+		w.line("}")
+		return
+	}
+	if isNamed(t, "json.Value") {
+		w.line("return x")
+		return
+	}
+	if isNamed(t, "time.Time") {
+		w.line(`return json.str(x.utc().format("yyyy-MM-dd'T'HH:mm:ss.SSSSSSSSSZZ"))`)
+		return
+	}
+	if t.is(c.u.tBytes) {
+		w.line("return json.str(base64.encode(x))")
+		return
+	}
+	if t.isMap() {
+		si := t.info()
+		w.line("deep(depth)")
+		w.line("o := json.object()")
+		w.line("for k, e := range x {")
+		w.line("\to.set(" + mapKeyText(si.mapKey.or(t)) + ", " + encName(d, si.mapVal.or(t)) + "(e, depth + 1))")
+		w.line("}")
+		w.line("return o")
+		return
+	}
+	if t.isSet() { // a JSON array
+		w.line("deep(depth)")
+		w.line("a := json.array()")
+		w.line("for e := range x {")
+		w.line("\ta.add(" + encName(d, t.info().setElem.or(t)) + "(e, depth + 1))")
+		w.line("}")
+		w.line("return a")
+		return
+	}
+	if t.kind == types.ARRAY {
+		w.line("deep(depth)")
+		w.line("a := json.array()")
+		w.line("for e := range x {")
+		w.line("\ta.add(" + encName(d, t.elem()) + "(e, depth + 1))")
+		w.line("}")
+		w.line("return a")
+		return
+	}
+	if t.kind == types.OPTION {
+		w.line("switch x {")
+		w.line("case Some(e):")
+		w.line("\treturn " + encName(d, t.elem()) + "(e, depth + 1)")
+		w.line("case None:")
+		w.line("}")
+		w.line("return json.null()")
+		return
+	}
+	if t.isTuple() { // an array: [1, "a"]
+		w.line("deep(depth)")
+		w.line("a := json.array()")
+		for k, e := range t.info().tuple {
+			w.line("a.add(" + encName(d, e) + "(x." + strings.itoa(k) + ", depth + 1))")
+		}
+		w.line("return a")
+		return
+	}
+	switch t.kind {
+	case types.STRUCT:
+		w.line("deep(depth)")
+		w.line("o := json.object()")
+		for _, f := range t.info().fields {
+			w.line("o.set(" + ast.goQuote(f.name) + ", " + encName(d, f.typ) + "(x." + f.name + ", depth + 1))")
+		}
+		w.line("return o")
+	case types.INT:
+		w.line("return json.integer(x)")
+	case types.BYTE:
+		w.line("return json.integer(int(x))")
+	case types.UINT:
+		w.line("return json.unsigned(x)")
+	case types.FLOAT:
+		w.line("return json.number(x)")
+	case types.BOOL:
+		w.line("return json.boolean(x)")
+	case types.CHAR:
+		w.line("return json.str(string(x))")
+	case types.STRING:
+		w.line("return json.str(x)")
+	}
+}
+
+private func (c Checker) jsonDec(w Writer, n string, t types.Type, d Derivation) {
+	if t.isEnum() {
+		var names []string
+		for _, v := range t.info().variants {
+			names.append(v.name)
+		}
+		w.line("name := v.stringOr(\"\")")
+		w.line("var f json.Value")
+		w.line(`if v.kind() == "object" && v.len() == 1 {`)
+		w.line("	name = v.keys()[0]")
+		w.line("	f = v.get(name)")
+		w.line("}")
+		w.line("switch name {")
+		for _, v := range t.info().variants {
+			w.line("case " + ast.goQuote(v.name) + ":")
+			if v.params.len() == 0 {
+				w.line("	return Ok(T" + n + "." + v.name + ")")
+				continue
+			}
+			w.line(`	if f.kind() != "object" {`)
+			w.line(`		return Err(wrong(path + ` + ast.goQuote("." + v.name) + `, "json.want.object", f))`)
+			w.line("	}")
+			var args []string
+			for k, p := range v.params {
+				fk := "f" + strings.itoa(k)
+				w.line("	var " + fk + " T" + strings.itoa(d.at(v.types[k])))
+				w.line("	if !f.get(" + ast.goQuote(p) + ").isNull() {")
+				w.line("		" + fk + " = " + decName(d, v.types[k]) + "(f.get(" + ast.goQuote(p) + "), path + " +
+					ast.goQuote("." + v.name + "." + p) + ")?")
+				w.line("	}")
+				args.append(fk)
+			}
+			w.line("	return Ok(T" + n + "." + v.name + "(" + args.join(", ") + "))")
+		}
+		w.line("}")
+		w.line(`return Err(text.format("json.decode.variant", map<string, string>{"path": path, "enum": ` + ast.goQuote(t.text()) +
+			`, "variants": ` + ast.goQuote(names.join(", ")) + `}))`)
+		return
+	}
+	if isNamed(t, "json.Value") {
+		w.line("return Ok(v)")
+		return
+	}
+	if isNamed(t, "time.Time") {
+		w.line(`s := v.stringOr("")`)
+		w.line(`for layout := range []string{"yyyy-MM-dd'T'HH:mm:ss.SSSSSSSSSZZ", "yyyy-MM-dd'T'HH:mm:ss.SSSSSSZZ", "yyyy-MM-dd'T'HH:mm:ss.SSSZZ", "yyyy-MM-dd'T'HH:mm:ssZZ"} {`)
+		w.line("\tswitch time.parse(layout, s) {")
+		w.line("\tcase Ok(t):")
+		w.line("\t\treturn Ok(t.utc())")
+		w.line("\tcase Err(_):")
+		w.line("\t}")
+		w.line("}")
+		w.line(`return Err(wrong(path, "json.want.time", v))`)
+		return
+	}
+	if t.is(c.u.tBytes) {
+		w.line("switch v.asString() {")
+		w.line("case Some(s):")
+		w.line("\tswitch base64.decode(s) {")
+		w.line("\tcase Ok(b):")
+		w.line("\t\treturn Ok(b)")
+		w.line("\tcase Err(_):")
+		w.line("\t}")
+		w.line("case None:")
+		w.line("}")
+		w.line(`return Err(wrong(path, "json.want.base64", v))`)
+		return
+	}
+	if t.isMap() {
+		si := t.info()
+		w.line(`if v.kind() != "object" {`)
+		w.line(`	return Err(wrong(path, "json.want.object", v))`)
+		w.line("}")
+		w.line("var out T" + n)
+		w.line("for key := range v.keys() {")
+		w.line("\tp := path + \".\" + key")
+		w.raw(mapKeyFromText(si.mapKey.or(t)))
+		w.line("\tout[k] = " + decName(d, si.mapVal.or(t)) + "(v.get(key), p)?")
+		w.line("}")
+		w.line("return Ok(out)")
+		return
+	}
+	if t.isSet() {
+		w.line(`if v.kind() != "array" {`)
+		w.line(`	return Err(wrong(path, "json.want.array", v))`)
+		w.line("}")
+		w.line("var out T" + n)
+		w.line("for n, e := range v.items() {")
+		w.line("\tout.add(" + decName(d, t.info().setElem.or(t)) + "(e, path + \"[\" + strings.itoa(n) + \"]\")?)")
+		w.line("}")
+		w.line("return Ok(out)")
+		return
+	}
+	if t.kind == types.ARRAY {
+		w.line(`if v.kind() != "array" {`)
+		w.line(`	return Err(wrong(path, "json.want.array", v))`)
+		w.line("}")
+		w.line("var out []T" + strings.itoa(d.at(t.elem())) + "(v.len())")
+		w.line("for n, e := range v.items() {")
+		w.line("\tout.append(" + decName(d, t.elem()) + "(e, path + \"[\" + strings.itoa(n) + \"]\")?)")
+		w.line("}")
+		w.line("return Ok(out)")
+		return
+	}
+	if t.kind == types.OPTION {
+		w.line("if v.isNull() {")
+		w.line("\tvar none T" + n)
+		w.line("\treturn Ok(none)")
+		w.line("}")
+		w.line("return Ok(Some(" + decName(d, t.elem()) + "(v, path)?))")
+		return
+	}
+	if t.isTuple() {
+		tuple := t.info().tuple
+		w.line(`if v.kind() != "array" || v.len() != ` + strings.itoa(tuple.len()) + ` {`)
+		w.line(`	return Err(wrong(path, "json.want.tuple", v))`)
+		w.line("}")
+		var parts []string
+		for k, e := range tuple {
+			ks := strings.itoa(k)
+			parts.append(decName(d, e) + "(v.at(" + ks + "), path + \"[" + ks + "]\")?")
+		}
+		w.line("return Ok((" + parts.join(", ") + "))")
+		return
+	}
+	switch t.kind {
+	case types.STRUCT:
+		w.line(`if v.kind() != "object" {`)
+		w.line(`	return Err(wrong(path, "json.want.object", v))`)
+		w.line("}")
+		w.line("var r T" + n)
+		for _, f := range t.info().fields {
+			w.line("if !v.get(" + ast.goQuote(f.name) + ").isNull() {")
+			w.line("\tr." + f.name + " = " + decName(d, f.typ) + "(v.get(" + ast.goQuote(f.name) + "), path + " + ast.goQuote("." + f.name) + ")?")
+			w.line("}")
+		}
+		w.line("return Ok(r)")
+	case types.INT:
+		asType(w, "asInt", "json.want.integer", "x")
+	case types.BYTE:
+		w.line("switch v.asInt() {")
+		w.line("case Some(x):")
+		w.line("\tif x >= 0 && x <= 255 {")
+		w.line("\t\treturn Ok(byte(x))")
+		w.line("\t}")
+		w.line("case None:")
+		w.line("}")
+		w.line(`return Err(wrong(path, "json.want.byte", v))`)
+	case types.UINT:
+		asType(w, "asUint", "json.want.unsigned", "x")
+	case types.FLOAT:
+		asType(w, "asNumber", "json.want.number", "x")
+	case types.BOOL:
+		asType(w, "asBool", "json.want.bool", "x")
+	case types.CHAR:
+		w.line(`s := v.stringOr("")`)
+		w.line("if s.len() == 1 {")
+		w.line("\treturn Ok(s[0])")
+		w.line("}")
+		w.line(`return Err(wrong(path, "json.want.char", v))`)
+	case types.STRING:
+		asType(w, "asString", "json.want.string", "x")
+	}
+}
+
+// mapKeyText: a map key k as the name of a JSON field.
+private func mapKeyText(k types.Type) string {
+	switch k.kind {
+	case types.INT:
+		return "strings.itoa(k)"
+	case types.BYTE:
+		return "strings.itoa(int(k))"
+	case types.UINT:
+		return "strings.utoa(k)"
+	case types.CHAR:
+		return "string(k)"
+	case types.BOOL:
+		return "boolText(k)"
+	}
+	return "k"
+}
+
+private func badKey(want string) string {
+	return "\t\treturn Err(text.format(\"json.decode.key\", map<string, string>{\"path\": path, \"key\": key, \"want\": text.get(" +
+		ast.goQuote(want) + ")}))\n"
+}
+
+// mapKeyFromText: statements that turn the field name key into k, the map key (or return an error).
+private func mapKeyFromText(k types.Type) string {
+	switch k.kind {
+	case types.INT, types.BYTE:
+		s := "\tvar k int\n\tswitch strings.atoi(key) {\n\tcase Ok(n):\n\t\tk = n\n\tcase Err(_):\n" + badKey("json.want.integer") + "\t}\n"
+		if k.kind == types.BYTE {
+			s = strings.replace(s, "var k int", "var k byte")
+			s = strings.replace(s, "\t\tk = n\n", "\t\tif n < 0 || n > 255 {\n" + badKey("json.want.byte") + "\t\t}\n\t\tk = byte(n)\n")
+		}
+		return s
+	case types.UINT:
+		return "\tvar k uint\n\tswitch strings.atou(key) {\n\tcase Ok(n):\n\t\tk = n\n\tcase Err(_):\n" + badKey("json.want.unsigned") + "\t}\n"
+	case types.CHAR:
+		return "\tif key.len() != 1 {\n" + badKey("json.want.char") + "\t}\n\tk := key[0]\n"
+	case types.BOOL:
+		return "\tk := key == \"true\"\n\tif !k && key != \"false\" {\n" + badKey("json.want.bool") + "\t}\n"
+	}
+	return "\tk := key\n"
+}
+
+// jsonTypes lists t and every type it contains, each with a number (t is 0), and reports a type that cannot be JSON;
+// what starts the message ("json.encode", "bindAll").
+private func (c Checker) jsonTypes(pos diag.Pos, what string, t types.Type) Result<Derivation, Fail> {
+	return c.deriveTypes(t, func(d Derivation, x types.Type) []Part {
+		var ps []Part
+		if isNamed(x, "json.Value") || isNamed(x, "time.Time") || x.is(c.u.tBytes) { // converted as a whole
+			return ps
+		}
+		for _, p := range c.derivedParts(d, x) {
+			if !p.key { // (the keys of a map are text: checked below)
+				ps.append(p)
+			}
+		}
+		return ps
+	}, func(x types.Type, path string) Result<bool, Fail> { // (the path in a message explains where the type is)
+		where := ""
+		if path != "" {
+			where = " (" + path + ")"
+		}
+		in := x.rules()
+		if in.noJSON {
+			if in.jsonWhy != "" {
+				where += ": " + in.jsonWhy
+			}
+			return Err(fail(pos, what + ": " + x.text() + " cannot be converted to JSON" + where))
+		}
+		if x.isMap() {
+			k := x.info().mapKey.or(x)
+			switch k.kind {
+			case types.INT, types.BYTE, types.UINT, types.CHAR, types.BOOL, types.STRING:
+			default:
+				return Err(fail(pos, what + ": " + x.text() + " cannot be converted to JSON" + where +
+					": the keys of a JSON object are text, and a " + k.text() + " key has no text form; use a map with string keys"))
+			}
+		}
+		return Ok(true)
+	})
+}

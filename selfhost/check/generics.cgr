@@ -46,10 +46,16 @@ type Instances struct {
 	genStructs   []GenStruct        // by number - 1
 	pendingOrder []ast.FuncDecl     // methods of instances of generic structs not checked yet
 	genQueue     []GenQueued
-	unions       map<int, UnionDecl>        // constraints `type Number interface { int | float }`, by the number of their type
-	cells        map<int, types.StructInfo> // the cells for captured variables, by the number of their type
-	inner        map<string, int>           // the functions made inside a function, per function (see innerName)
-	sorts        map<string, ast.FuncDecl>  // the sort functions, by element type and kind of comparison (see sort.cgr)
+	unions       map<int, UnionDecl>                 // constraints `type Number interface { int | float }`, by the number of their type
+	cells        map<int, types.StructInfo>          // the cells for captured variables, by the number of their type
+	inner        map<string, int>                    // the functions made inside a function, per function (see innerName)
+	sorts        map<string, ast.FuncDecl>           // the sort functions, by element type and kind of comparison (see sort.cgr)
+	shows        map<int, ast.Module>                // the modules with the text form of a type (see show.cgr), by its number
+	codecs       map<int, ast.Module>                // the modules with the JSON conversion of a type (see json.cgr)
+	all          []ast.Module                        // the modules of the program
+	dispatch     map<int, map<string, ast.FuncDecl>> // the dispatchers of the methods of interfaces, by interface number
+	dispatchs    []ast.FuncDecl                      // in the order they were made
+	equals       map<int, ast.FuncDecl>              // the functions of == on a type (see equal.cgr), by its number
 }
 
 const MAX_INSTANCES = 100

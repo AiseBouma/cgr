@@ -154,7 +154,29 @@ type Call struct {
 	callee  Option<FuncDecl>
 	value   bool
 	changes bool
+	// (checker) a verb of fmt.printf (builtin #fmt), the argument #fmtarg refers to, and fmt.sscanf used as a bool
+	verb     Option<FmtVerb>
+	argIndex int
+	scanBool bool
 }
+
+// A FmtVerb is a verb of a format of fmt.printf: %-8.2f.
+type FmtVerb struct {
+	verb        char
+	flags       int
+	width, prec int // -1: not given; FMT_STAR: from the arguments
+}
+
+const FMT_STAR = -2
+
+// The flags of a FmtVerb.
+const (
+	FMT_MINUS = 1 << iota
+	FMT_PLUS
+	FMT_SPACE
+	FMT_ZERO
+	FMT_SHARP
+)
 
 type Selector struct {
 	pos      diag.Pos // the dot
@@ -868,6 +890,8 @@ type FuncDecl struct {
 	// A function literal: the struct of its closure object, and its captured variables as it sees them.
 	closure  Option<types.StructInfo>
 	captures []Var
+	// isDispatch: the function that calls a method of an interface on the struct inside it (made by the checker).
+	isDispatch bool
 }
 
 // An Extern is a block with the functions and types of a C library: extern "lib" { ... }.
@@ -1285,6 +1309,9 @@ type Module struct {
 	// languages that have a table (also an empty one), sorted.
 	translations []Translation
 	tableLangs   []string
+	// Only in the main program: the contents of the files of embed.file, embed.text and embed.dir (number k for
+	// embed.sysBlob(k)).
+	embeds [][]byte
 }
 
 // A Translation is a line of a translation table: the translation of source into lang.

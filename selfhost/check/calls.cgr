@@ -42,13 +42,13 @@ private func (c Checker) call(e ast.Call, hint Option<types.Type>) Result<types.
 	case Selector(sel):
 		if dep := c.importedModule(sel.x)? { // module.function(...)
 			if dep.std && dep.name == "json" && JSON_MAGIC.has(sel.name) {
-				return Err(unsupported(e.pos, "json." + sel.name))
+				return c.jsonCall(e, sel.name)
 			}
 			if dep.std && dep.name == "embed" && EMBED_MAGIC.has(sel.name) {
-				return Err(unsupported(e.pos, "embed." + sel.name))
+				return c.embedCall(e, sel.name)
 			}
 			if dep.std && dep.name == "fmt" && FMT_MAGIC.has(sel.name) {
-				return Err(unsupported(e.pos, "fmt." + sel.name))
+				return c.fmtCall(e, sel)
 			}
 			sc := c.scopeOf(dep)
 			if g := sc.genFuncs.get(sel.name) {
@@ -153,10 +153,8 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		nargs(2)?
 		lt := c.value(e.args[0])?
 		rt := c.value(e.args[1])?
-		if lt.kind == types.INTERFACE || rt.kind == types.INTERFACE {
-			return Err(unsupported(e.pos, "sameObject on an interface"))
-		}
-		ok := lt.is(rt) && (lt.kind == types.STRUCT || lt.kind == types.ARRAY || lt.kind == types.CHAN || lt.kind == types.FUNC)
+		ok := lt.is(rt) && (lt.kind == types.STRUCT || lt.kind == types.ARRAY || lt.kind == types.CHAN || lt.kind == types.FUNC) ||
+			(lt.kind == types.INTERFACE || rt.kind == types.INTERFACE) && c.sameObjectKind(lt, rt)
 		if !ok || lt.isTuple() || lt.isPrimitive() {
 			return Err(fail(e.pos, "sameObject compares two structs, arrays, maps, sets, channels, functions or interface values of the same type, not " +
 				lt.text() + " and " + rt.text()))
@@ -201,9 +199,9 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		e.builtin = "char"
 		return Ok(c.u.tChar)
 	case "print", "println":
-		for _, a := range e.args {
+		for i, a := range e.args {
 			if t := c.value(a)?; !printable(t) { // structs, Options, maps, ...: the text form the compiler writes
-				return Err(unsupported(a.pos(), "printing a " + t.text()))
+				e.args[i] = c.showCall(a, t, false)?
 			}
 		}
 		e.builtin = name
@@ -361,7 +359,7 @@ private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.T
 		return c.resultMethod(e, sel, xt)
 	}
 	if xt.kind == types.INTERFACE {
-		return Err(unsupported(e.pos, "a method of an interface"))
+		return c.ifaceCall(e, sel, xt.ifaceInfo())
 	}
 	if xt.kind != types.STRUCT {
 		return Err(fail(sel.pos, "type " + xt.text() + " has no methods"))
@@ -396,7 +394,15 @@ private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.T
 	}
 	if m := fn.module {
 		if m.std && m.name == "testing" && TESTING_MSG.has(sel.name) {
-			return Err(unsupported(e.pos, "the messages of testing"))
+			if c.testingCall(e, sel)? { // t.errorf(...): the message is formatted and checked already
+				var args []ast.Expr
+				args.append(sel.x)
+				args.append(e.args)
+				e.args = args
+				e.callee = Some(fn)
+				c.cur().calls.append(fn)
+				return Ok(fn.ret)
+			}
 		}
 	}
 	if e.args.len() != fn.params.len() - 1 {
@@ -626,4 +632,52 @@ private func (c Checker) sliceMethod(e ast.Call, sel ast.Selector, xt types.Type
 	e.callee = Some(fn)
 	c.cur().calls.append(fn)
 	return Ok(fn.ret)
+}
+
+// ifaceCall checks x.m(args) with x an interface: a call of the dispatcher of m, with x as its first argument.
+private func (c Checker) ifaceCall(e ast.Call, sel ast.Selector, i types.IfaceInfo) Result<types.Type, Fail> {
+	m := i.method(sel.name) else {
+		return Err(fail(sel.pos, "interface " + i.typ.text() + " has no method '" + sel.name + "'"))
+	}
+	if e.args.len() != m.params.len() {
+		return Err(fail(e.pos, i.typ.text() + "." + m.name + " expects " + strings.itoa(m.params.len()) + " argument(s), got " +
+			strings.itoa(e.args.len())))
+	}
+	for k, a := range e.args {
+		c.assignable(m.params[k], c.valueTo(a, m.params[k])?, a)?
+	}
+	fn := c.dispatcher(i, m)
+	var args []ast.Expr
+	args.append(sel.x)
+	args.append(e.args)
+	e.args = args
+	e.callee = Some(fn)
+	c.cur().calls.append(fn)
+	return Ok(m.ret)
+}
+
+// dispatcher gives the function that calls method m on a value of interface i (its body is made when all structs are
+// known).
+private func (c Checker) dispatcher(i types.IfaceInfo, m types.IfaceMethod) ast.FuncDecl {
+	byName := c.inst.dispatch.get(i.id) else {
+		ms := map<string, ast.FuncDecl>{}
+		c.inst.dispatch[i.id] = ms
+		return c.newDispatcher(i, m, ms)
+	}
+	if fn := byName.get(m.name) {
+		return fn
+	}
+	return c.newDispatcher(i, m, byName)
+}
+
+private func (c Checker) newDispatcher(i types.IfaceInfo, m types.IfaceMethod, byName map<string, ast.FuncDecl>) ast.FuncDecl {
+	fn := ast.FuncDecl{name: m.name, cName: "cgr_if_" + i.typ.mangle() + "_" + m.name, ret: m.ret, isDispatch: true}
+	fn.params.append(ast.Param{name: "self", t: i.typ, v: Some(ast.Var{name: "self", t: i.typ, cName: "self"})})
+	for k, p := range m.params {
+		n := "a" + strings.itoa(k)
+		fn.params.append(ast.Param{name: n, t: p, v: Some(ast.Var{name: n, t: p, cName: n})})
+	}
+	byName[m.name] = fn
+	c.inst.dispatchs.append(fn)
+	return fn
 }

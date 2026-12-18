@@ -1,0 +1,659 @@
+// fmt.printf, fmt.sprintf, fmt.sscanf and fmt.scanf, and the messages of testing (a port of internal/check/format.go).
+//
+// The format must be a constant, so the checker checks it as Go's vet does, but as an error: every verb must fit the
+// type of its argument, and the number of arguments must match. The call then becomes the concatenation of the text
+// between the verbs (string literals) and one "#fmt" builtin per verb, which the code generator turns into a call of a
+// cgr_fmt_* function of the runtime. printf is print(that string), sprintf the string itself (builtin "#str").
+
+import "ast"
+import "diag"
+import "lexer"
+import "types"
+
+// A FmtPiece is text from the format (verb None) or a verb with the places of its arguments: arg for the value, and
+// for a width or precision from the arguments (* in the format) widthArg and precArg (otherwise -1).
+private type FmtPiece struct {
+	text     string
+	verb     Option<ast.FmtVerb>
+	arg      int
+	widthArg int
+	precArg  int
+}
+
+// A FmtFormat is a parsed format: its pieces, the number of arguments it uses, and whether it uses * or [n] (then the
+// arguments are evaluated first, see fmtCall); msg: what is wrong with it ("" if nothing).
+private type FmtFormat struct {
+	pieces  []FmtPiece
+	nargs   int
+	star    bool
+	indexed bool
+	msg     string
+}
+
+// A FormatParser reads a format, character by character.
+private type FormatParser struct {
+	f      []char
+	i      int
+	argNum int
+	out    FmtFormat
+}
+
+private func (p FormatParser) use() int {
+	n := p.argNum
+	p.argNum++
+	if p.argNum > p.out.nargs {
+		p.out.nargs = p.argNum
+	}
+	return n
+}
+
+private func (p FormatParser) num() int {
+	n := -1
+	for p.i < p.f.len() && p.f[p.i] >= '0' && p.f[p.i] <= '9' {
+		if n < 0 {
+			n = 0
+		}
+		if n < 1000000 {
+			n = n * 10 + (int(p.f[p.i]) - int('0'))
+		}
+		p.i++
+	}
+	return n
+}
+
+// index reads [n]: it chooses argument n (from 1) for the * or verb that follows.
+private func (p FormatParser) index(start int) string {
+	if p.i >= p.f.len() || p.f[p.i] != '[' {
+		return ""
+	}
+	p.i++
+	n := p.num()
+	if p.i >= p.f.len() || p.f[p.i] != ']' || n < 1 {
+		end := p.i + 1
+		if end > p.f.len() {
+			end = p.f.len()
+		}
+		return string(p.f[start..end]) + ": an argument index is [n] with n from 1, as in %[2]d"
+	}
+	p.i++
+	p.argNum = n - 1
+	p.out.indexed = true
+	return ""
+}
+
+// parseFormat splits a format into text and verbs (or sets msg). As in Go, [n] chooses argument n (from 1) for the *
+// or verb that follows, and the ones after it go on from there.
+private func parseFormat(s string) FmtFormat {
+	p := FormatParser{f: []char(s)}
+	f := p.f
+	var text []char
+	for p.i < f.len() {
+		if f[p.i] != '%' {
+			text.append(f[p.i])
+			p.i++
+			continue
+		}
+		start := p.i
+		p.i++
+		if p.i < f.len() && f[p.i] == '%' {
+			text.append('%')
+			p.i++
+			continue
+		}
+		v := ast.FmtVerb{width: -1, prec: -1}
+		piece := FmtPiece{widthArg: -1, precArg: -1}
+		for p.i < f.len() {
+			flag := 0
+			switch f[p.i] {
+			case '-':
+				flag = ast.FMT_MINUS
+			case '+':
+				flag = ast.FMT_PLUS
+			case ' ':
+				flag = ast.FMT_SPACE
+			case '0':
+				flag = ast.FMT_ZERO
+			case '#':
+				flag = ast.FMT_SHARP
+			}
+			if flag == 0 {
+				break
+			}
+			v.flags = v.flags | flag
+			p.i++
+		}
+		if msg := p.index(start); msg != "" {
+			p.out.msg = msg
+			return p.out
+		}
+		if p.i < f.len() && f[p.i] == '*' {
+			p.i++
+			v.width = ast.FMT_STAR
+			piece.widthArg = p.use()
+			p.out.star = true
+		} else {
+			v.width = p.num()
+		}
+		if p.i < f.len() && f[p.i] == '.' {
+			p.i++
+			if msg := p.index(start); msg != "" {
+				p.out.msg = msg
+				return p.out
+			}
+			if p.i < f.len() && f[p.i] == '*' {
+				p.i++
+				v.prec = ast.FMT_STAR
+				piece.precArg = p.use()
+				p.out.star = true
+			} else {
+				v.prec = p.num()
+				if v.prec < 0 {
+					v.prec = 0 // %.f is precision 0, as in Go
+				}
+			}
+		}
+		if msg := p.index(start); msg != "" {
+			p.out.msg = msg
+			return p.out
+		}
+		if p.i >= f.len() {
+			p.out.msg = "the format ends in the middle of a verb (" + ast.goQuote(string(f[start..])) + "); write %% for a % sign"
+			return p.out
+		}
+		v.verb = f[p.i]
+		p.i++
+		if text.len() > 0 {
+			p.out.pieces.append(FmtPiece{text: string(text), widthArg: -1, precArg: -1})
+			text = []char{}
+		}
+		piece.verb = Some(v)
+		piece.arg = p.use()
+		p.out.pieces.append(piece)
+	}
+	if text.len() > 0 {
+		p.out.pieces.append(FmtPiece{text: string(text), widthArg: -1, precArg: -1})
+	}
+	return p.out
+}
+
+// verbsFor gives the verbs that can format a value of type t, or "" if none can.
+private func (c Checker) verbsFor(t types.Type) string {
+	switch t.kind {
+	case types.INT, types.UNTYPED_INT, types.BYTE, types.UINT:
+		return "vdboOxXcqU"
+	case types.FLOAT:
+		return "veEfFgG"
+	case types.BOOL:
+		return "vt"
+	case types.STRING:
+		return "vsqxX"
+	case types.CHAR:
+		return "vcqUdboOxX"
+	}
+	if t.is(c.u.tBytes) {
+		return "vsqxX"
+	}
+	if t.kind == types.ARRAY {
+		if w := c.verbsFor(t.elem()); w != "" && t.elem().kind != types.ARRAY {
+			return w
+		}
+	}
+	return ""
+}
+
+private func describeVerb(r char) string {
+	switch r {
+	case 'd', 'b', 'o', 'O', 'x', 'X':
+		return "an integer"
+	case 'e', 'E', 'f', 'F', 'g', 'G':
+		return "a float"
+	case 's', 'q':
+		return "a string"
+	case 't':
+		return "a bool"
+	case 'c', 'U':
+		return "a char or integer"
+	}
+	return ""
+}
+
+private func (c Checker) suggestVerb(t types.Type) string {
+	if t.kind == types.FLOAT {
+		return "f, %g or %v"
+	}
+	if t.kind == types.STRING || t.is(c.u.tBytes) {
+		return "s or %q"
+	}
+	switch t.kind {
+	case types.BOOL:
+		return "t or %v"
+	case types.CHAR:
+		return "c or %q"
+	case types.ARRAY:
+		return "v"
+	}
+	return "d or %v"
+}
+
+// formatText: the constant text of a format, checked (name: printf, sprintf, ...; extra: the end of the message when
+// it is not a constant).
+private func (c Checker) formatText(format ast.Expr, name, extra string) Result<FmtFormat, Fail> {
+	markData(format)
+	if t := c.value(format)?; t.kind != types.STRING {
+		return Err(fail(format.pos(), "the format of fmt." + name + " must be a string, not " + t.text()))
+	}
+	notConst := fail(format.pos(), "the format of fmt." + name + " must be a constant (a literal or const), so that the compiler can check it" +
+		extra)
+	cv := c.eval(format)? else {
+		return Err(notConst)
+	}
+	var fs string
+	switch cv {
+	case CStr(s):
+		fs = s
+	default:
+		return Err(notConst)
+	}
+	ff := parseFormat(fs)
+	if ff.msg != "" {
+		return Err(fail(format.pos(), "fmt." + name + ": " + ff.msg))
+	}
+	return Ok(ff)
+}
+
+// fmtCall checks fmt.printf and fmt.sprintf and turns the call into its parts.
+private func (c Checker) fmtCall(e ast.Call, sel ast.Selector) Result<types.Type, Fail> {
+	name := sel.name
+	if name == "sscanf" || name == "scanf" {
+		return c.scanCall(e, sel)
+	}
+	if e.typeArgs.len() != 0 {
+		return Err(fail(e.pos, "fmt." + name + " takes no type arguments"))
+	}
+	if e.args.len() == 0 {
+		return Err(fail(e.pos, "fmt." + name + " expects a format: fmt." + name + "(\"%d items\\n\", n)"))
+	}
+	format := e.args[0]
+	ff := c.formatText(format, name, "; for text that is only known at run time use fmt." + name + "(\"%s\", text)")?
+	pieces := ff.pieces
+	args := e.args[1..]
+	if ff.indexed { // with [n] every argument must be used, and no index may go past the last
+		if ff.nargs > args.len() {
+			return Err(fail(format.pos(), "fmt." + name + ": the format uses argument " + strings.itoa(ff.nargs) + " but there are " +
+				strings.itoa(args.len()) + " argument(s)"))
+		}
+		var used []bool
+		for i := 0; i < args.len(); i++ {
+			used.append(false)
+		}
+		for _, p := range pieces {
+			if p.verb.isSome() {
+				used[p.arg] = true
+				if p.widthArg >= 0 {
+					used[p.widthArg] = true
+				}
+				if p.precArg >= 0 {
+					used[p.precArg] = true
+				}
+			}
+		}
+		for i, u := range used {
+			if !u {
+				return Err(fail(args[i].pos(), "fmt." + name + ": argument " + strings.itoa(i + 1) + " is not used by the format"))
+			}
+		}
+	} else if ff.nargs != args.len() {
+		where := e.pos
+		if args.len() > ff.nargs {
+			where = args[ff.nargs].pos()
+		}
+		if ff.star {
+			return Err(fail(where, "fmt." + name + ": the format takes " + strings.itoa(ff.nargs) + " argument(s) (its verbs and *) but there are " +
+				strings.itoa(args.len())))
+		}
+		return Err(fail(where, "fmt." + name + ": the format has " + strings.itoa(ff.nargs) + " verb(s) but there are " +
+			strings.itoa(args.len()) + " argument(s)"))
+	}
+	// the types of the arguments, in their order
+	var argTypes []types.Type
+	for _, a := range args {
+		t := c.value(a)?
+		if t.kind == types.UNTYPED_INT {
+			t = c.u.tInt
+			a.setType(t)
+		}
+		argTypes.append(t)
+	}
+	// with * or [n] the arguments are evaluated first, once, left to right ("#fmtargs"); the verbs refer to them
+	ref := func(i int) ast.Expr {
+		if !ff.star && !ff.indexed {
+			return args[i]
+		}
+		return ast.Expr.Call(ast.Call{pos: args[i].pos(), t: argTypes[i], builtin: "#fmtarg", argIndex: i})
+	}
+	// the parts, from left to right
+	var parts []ast.Expr
+	for _, p := range pieces {
+		v := p.verb else {
+			parts.append(c.dataLit(format.pos(), p.text))
+			continue
+		}
+		a := ref(p.arg)
+		t := argTypes[p.arg]
+		var extra []ast.Expr // the width and precision from the arguments
+		for _, w := range []int{p.widthArg, p.precArg} {
+			if w < 0 {
+				continue
+			}
+			if argTypes[w].kind != types.INT {
+				return Err(fail(args[w].pos(), "fmt." + name + ": a width or precision from the arguments (*) must be an int, not " +
+					argTypes[w].text()))
+			}
+			extra.append(ref(w))
+		}
+		minus := ast.Expr.IntLit(ast.IntLit{pos: a.pos(), t: c.u.tInt, value: -1})
+		if p.widthArg >= 0 && p.precArg < 0 {
+			extra.append(minus)
+		} else if p.widthArg < 0 && p.precArg >= 0 {
+			var x []ast.Expr
+			x.append(minus)
+			x.append(extra)
+			extra = x
+		}
+		if v.verb == 'T' { // the type of the argument
+			parts.append(fmtPart(a, extra, v, c.u.tString))
+			continue
+		}
+		verbs := c.verbsFor(t)
+		if v.verb == 'v' && !plainShow(t) { // %v and %+v of a struct, Option, map, ...: its text form, then the width
+			sv := ast.FmtVerb{verb: v.verb, flags: v.flags - (v.flags & ast.FMT_PLUS), width: v.width, prec: v.prec}
+			parts.append(fmtPart(c.showCall(a, t, v.flags & ast.FMT_PLUS != 0)?, extra, sv, c.u.tString))
+			continue
+		}
+		if verbs == "" {
+			hint := ""
+			switch t.kind {
+			case types.STRUCT, types.INTERFACE:
+				hint = "; use %v (or %+v with the field names), or format its fields"
+			case types.OPTION:
+				hint = "; use %v, or unpack it first (if x := o { ... }) or use o.or(default)"
+			}
+			return Err(fail(args[p.arg].pos(), "fmt." + name + ": %" + string(v.verb) + " cannot format " + t.text() + hint))
+		}
+		if !strings.contains(verbs, string(v.verb)) {
+			want := describeVerb(v.verb)
+			if want == "" {
+				return Err(fail(format.pos(), "fmt." + name + ": unknown verb %" + string(v.verb) +
+					" (use %v, %d, %s, %q, %f, %x, %c, %t, %T, ...)"))
+			}
+			return Err(fail(args[p.arg].pos(), "fmt." + name + ": %" + string(v.verb) + " needs " + want + ", not " + t.text() + " (for " +
+				t.text() + " use %" + c.suggestVerb(t) + ")"))
+		}
+		parts.append(fmtPart(a, extra, v, c.u.tString))
+	}
+	var s ast.Expr
+	if parts.len() == 0 {
+		s = c.dataLit(format.pos(), "")
+	}
+	for _, p := range parts {
+		if s == ast.Expr.Nil {
+			s = p
+		} else {
+			s = ast.Expr.Binary(ast.Binary{pos: p.pos(), t: c.u.tString, op: lexer.ADD, x: s, y: p})
+		}
+	}
+	if ff.star || ff.indexed {
+		var all []ast.Expr
+		all.append(args)
+		all.append(s)
+		s = ast.Expr.Call(ast.Call{pos: e.pos, t: c.u.tString, builtin: "#fmtargs", args: all})
+	}
+	if name == "printf" {
+		e.builtin = "print"
+		e.args = []ast.Expr{s}
+		return Ok(c.u.tVoid)
+	}
+	e.builtin = "#str"
+	e.args = []ast.Expr{s}
+	return Ok(c.u.tString)
+}
+
+// fmtPart makes the #fmt builtin for value a with verb v (and the width and precision in extra).
+private func fmtPart(a ast.Expr, extra []ast.Expr, v ast.FmtVerb, ts types.Type) ast.Expr {
+	var args []ast.Expr
+	args.append(a)
+	args.append(extra)
+	return ast.Expr.Call(ast.Call{pos: a.pos(), t: ts, builtin: "#fmt", args: args, verb: Some(v)})
+}
+
+// dataLit: a string literal the checker makes, that is data (not translated).
+private func (c Checker) dataLit(pos diag.Pos, s string) ast.Expr {
+	return ast.Expr.StringLit(ast.StringLit{pos: pos, t: c.u.tString, value: []byte(s), data: true})
+}
+
+// ---------- t.error(...), t.errorf(...), ... of the module testing ----------
+
+// testingCall: the methods of testing.T that report a message get the place of the call (file:line) as their last
+// argument, and for the f-forms the arguments are formatted first, as fmt.sprintf. It reports whether the call is
+// checked already (the f-forms).
+private func (c Checker) testingCall(e ast.Call, sel ast.Selector) Result<bool, Fail> {
+	name := sel.name
+	file := ""
+	if e.pos.file > 0 {
+		file = c.files[e.pos.file - 1]
+	}
+	at := filepathBase(file) + ":" + strings.itoa(e.pos.line)
+	atLit := ast.Expr.StringLit(ast.StringLit{pos: e.pos, t: c.u.tString, value: []byte(at), data: true})
+	if strings.hasSuffix(name, "f") {
+		if e.args.len() == 0 {
+			return Err(fail(e.pos, "t." + name + " expects a format: t." + name + "(\"got %d, want %d\", got, want)"))
+		}
+		f := ast.Call{pos: e.pos, args: e.args}
+		t := c.fmtCall(f, ast.Selector{name: "sprintf"})?
+		f.t = t
+		e.args = []ast.Expr{ast.Expr.Call(f), atLit}
+		return Ok(true)
+	}
+	if name == "panics" && e.args.len() != 1 {
+		return Err(fail(e.pos, "t.panics expects one argument, a function without parameters: t.panics(divideByZero)"))
+	}
+	if name == "panicsWith" && e.args.len() != 2 {
+		return Err(fail(e.pos, "t.panicsWith expects a function without parameters and a text: t.panicsWith(divideByZero, \"division by zero\")"))
+	}
+	if name != "panics" && name != "panicsWith" && e.args.len() != 1 {
+		return Err(fail(e.pos, "t." + name + " expects one argument, the message (t." + name + "f formats one: t." + name +
+			"f(\"got %d\", n))"))
+	}
+	e.args.append(atLit)
+	return Ok(false)
+}
+
+private func filepathBase(f string) string {
+	i := strings.lastIndex(f, "/")
+	j := strings.lastIndex(f, "\\")
+	if j > i {
+		i = j
+	}
+	if i >= 0 {
+		return f[i + 1..]
+	}
+	return f
+}
+
+// ---------- fmt.sscanf(text, format, variables...), fmt.scanf(format, variables...) ----------
+//
+// The format is a constant: every verb is checked against the type of its variable, and the call becomes builtin
+// "#sscanf" with the text, the spec for cgr_scan in the runtime and the variables; its function is fmt.scanResult,
+// which makes the Result.
+
+private func (c Checker) fmtFunc(fm ast.Module, name string) ast.FuncDecl {
+	return c.scopeOf(fm).funcs.get(name) else {
+		panic("check: no fmt." + name)
+	}
+}
+
+private func (c Checker) scanCall(e ast.Call, sel ast.Selector) Result<types.Type, Fail> {
+	name := sel.name
+	fm := c.std.get("fmt") else {
+		panic("check: no module fmt")
+	}
+	args := e.args
+	var text ast.Expr
+	if name == "sscanf" {
+		if args.len() < 2 {
+			return Err(fail(e.pos, "fmt.sscanf expects the text, a format and the variables: fmt.sscanf(line, \"%d,%d\", x, y)"))
+		}
+		text = args[0]
+		args = args[1..]
+		markData(text)
+		if t := c.value(text)?; t.kind != types.STRING {
+			return Err(fail(text.pos(), "fmt.sscanf reads from a string, not from " + t.text()))
+		}
+	} else {
+		if args.len() < 1 {
+			return Err(fail(e.pos, "fmt.scanf expects a format and the variables: fmt.scanf(\"%d %d\", x, y)"))
+		}
+		fn := c.fmtFunc(fm, "stdinLine")
+		c.cur().calls.append(fn)
+		c.cur().impure = true
+		text = ast.Expr.Call(ast.Call{pos: e.pos, t: fn.ret, callee: Some(fn)})
+	}
+	format := args[0]
+	ff := c.formatText(format, name, "")?
+	if ff.star || ff.indexed {
+		return Err(fail(format.pos(), "fmt." + name + ": * and [n] are not supported when reading"))
+	}
+	targets := args[1..]
+	spec := ""
+	k := 0
+	for _, p := range ff.pieces {
+		v := p.verb else {
+			space := false
+			for _, r := range []char(p.text) {
+				if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
+					space = true
+					continue
+				}
+				if space {
+					spec += " "
+					space = false
+				}
+				if r == '%' {
+					spec += "%%"
+				} else {
+					spec += string(r)
+				}
+			}
+			if space {
+				spec += " "
+			}
+			continue
+		}
+		if v.flags != 0 || v.width >= 0 || v.prec >= 0 {
+			return Err(fail(format.pos(), "fmt." + name + ": flags, widths and precisions (%5d) are not supported when reading"))
+		}
+		if k >= targets.len() {
+			k++
+			continue
+		}
+		a := targets[k]
+		k++
+		t := c.scanTarget(name, a)?
+		kind := ""
+		switch v.verb {
+		case 'd', 'v':
+			switch t.kind {
+			case types.INT:
+				kind = "i"
+			case types.BYTE:
+				kind = "b"
+			case types.UINT:
+				kind = "u"
+			}
+		case 'x':
+			switch t.kind {
+			case types.INT:
+				kind = "x"
+			case types.UINT:
+				kind = "U"
+			}
+		}
+		if kind != "" {
+		} else if (v.verb == 'f' || v.verb == 'v') && t.kind == types.FLOAT {
+			kind = "f"
+		} else if (v.verb == 's' || v.verb == 'v') && t.kind == types.STRING {
+			kind = "s"
+		} else if (v.verb == 'c' || v.verb == 'v') && t.kind == types.CHAR {
+			kind = "c"
+		} else if (v.verb == 't' || v.verb == 'v') && t.kind == types.BOOL {
+			kind = "t"
+		} else if !strings.contains("dxfsctv", string(v.verb)) {
+			return Err(fail(format.pos(), "fmt." + name + ": unknown verb %" + string(v.verb) +
+				" for reading (use %d, %x, %f, %s, %c, %t or %v)"))
+		} else {
+			return Err(fail(a.pos(), "fmt." + name + ": %" + string(v.verb) + " cannot read into " + t.text() +
+				" (%d and %x for int, byte and uint, %f for float, %s for string, %c for char, %t for bool, %v for any of those)"))
+		}
+		spec += "%" + kind
+	}
+	if k != targets.len() {
+		return Err(fail(e.pos, "fmt." + name + ": the format has " + strings.itoa(k) + " verb(s) but there are " +
+			strings.itoa(targets.len()) + " variable(s)"))
+	}
+	res := c.fmtFunc(fm, "scanResult")
+	if e.scanBool { // if fmt.sscanf(...) {: true when the text matched
+		res = c.fmtFunc(fm, "scanMatched")
+	}
+	c.cur().calls.append(res)
+	var all []ast.Expr
+	all.append(text)
+	all.append(c.dataLit(format.pos(), spec))
+	all.append(targets)
+	e.builtin = "#sscanf"
+	e.callee = Some(res)
+	e.args = all
+	return Ok(res.ret)
+}
+
+// scanTarget checks a variable that sscanf fills: a variable, a field or an array element (not a constant, not a map
+// element, not a character of a string).
+private func (c Checker) scanTarget(name string, a ast.Expr) Result<types.Type, Fail> {
+	switch a {
+	case Ident(_), Selector(_):
+	case Index(ix):
+		c.value(ix.x)?
+		if xt := ix.x.typeOf(); xt.isMap() || xt.kind == types.STRING {
+			return Err(fail(a.pos(), "fmt." + name + " cannot fill a map element or a character of a string: read into a variable and store that"))
+		}
+	default:
+		return Err(fail(a.pos(), "fmt." + name + " fills variables (as &x in C): give a variable, a field or an array element, not an expression"))
+	}
+	t := c.value(a)?
+	switch a {
+	case Ident(l):
+		v := l.v else {
+			return Err(fail(l.pos, "'" + l.name + "' is a constant and cannot change"))
+		}
+		if l.lit != ast.Expr.Nil {
+			return Err(fail(l.pos, "'" + l.name + "' is a constant and cannot change"))
+		}
+		v.assigned = true
+	case Selector(l):
+		f := l.field else {
+			return Err(fail(l.pos, "fmt." + name + " fills variables, fields or array elements"))
+		}
+		if l.lit != ast.Expr.Nil {
+			return Err(fail(l.pos, "fmt." + name + " fills variables, fields or array elements"))
+		}
+		if f.typ.isHeap() {
+			c.cur().impure = true
+		}
+	case Index(_):
+		if t.isHeap() {
+			c.cur().impure = true
+		}
+	default:
+	}
+	c.noChange(a)?
+	return Ok(t)
+}

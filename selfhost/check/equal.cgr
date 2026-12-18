@@ -1,0 +1,215 @@
+// == on structs, arrays, maps, sets and interfaces: the content (a port of internal/check/equal.go).
+//
+// cgr has no pointers, so == asks whether two values are the same value, not whether two names refer to the same
+// object: two structs are equal when all their fields are, two arrays when they have the same length and equal
+// elements, two maps when they have the same keys with equal values, two sets when they have the same elements, two
+// interface values when they hold the same type with equal content. x == y becomes a call of the function eq of a
+// module made for the type (as show.cgr does for println): one function per type that occurs in the value. A struct
+// type that can contain itself can form cycles, so its function remembers which pairs it is comparing
+// (eqEnter/eqLeave, in the runtime): a pair that is met again while it is being compared counts as equal.
+
+import "ast"
+import "diag"
+import "lexer"
+import "types"
+
+// contentEqual lowers x == y (or !=) on two values of type t (an interface type when one side is an interface) to a
+// call of the eq function for t.
+private func (c Checker) contentEqual(e ast.Binary, t types.Type, pos diag.Pos) Result<bool, Fail> {
+	fn := c.eqFunc(pos, t)?
+	if f := c.fn {
+		f.calls.append(fn)
+	}
+	c.lowerEqual(e, fn)
+	return Ok(true)
+}
+
+// lowerEqual sets the lowered form of e: a call of fn, negated for !=.
+private func (c Checker) lowerEqual(e ast.Binary, fn ast.FuncDecl) {
+	x := ast.Expr.Call(ast.Call{pos: e.pos, t: c.u.tBool, callee: Some(fn), args: []ast.Expr{e.x, e.y}})
+	if e.op == lexer.NEQ {
+		x = ast.Expr.Unary(ast.Unary{pos: e.pos, t: c.u.tBool, op: lexer.NOT, x: x})
+	}
+	e.lowered = x
+}
+
+// tupleEqual lowers == on a tuple to the function same of its module.
+private func (c Checker) tupleEqual(e ast.Binary, t types.Type, pos diag.Pos) Result<bool, Fail> {
+	fn := c.inst.tupleEq.get(t.info().id) else {
+		return Err(fail(pos, t.text() + " cannot be compared with " + lexer.kindName(e.op) + ": an element cannot be compared"))
+	}
+	if f := c.fn {
+		f.calls.append(fn)
+	}
+	c.lowerEqual(e, fn)
+	return Ok(true)
+}
+
+// sameObjectKind: can an interface value be compared with the other value (an interface, or a struct that implements
+// it)?
+private func (c Checker) sameObjectKind(l, r types.Type) bool {
+	if l.kind == types.INTERFACE && r.kind == types.INTERFACE {
+		return true
+	}
+	lt := l
+	rt := r
+	if lt.kind != types.INTERFACE {
+		lt = r
+		rt = l
+	}
+	return rt.kind == types.STRUCT && c.implements(rt.info(), lt.ifaceInfo()) == ""
+}
+
+// ownEquals: the method equals(o T) bool of t, if it has one.
+private func (c Checker) ownEquals(t types.Type) Option<ast.FuncDecl> {
+	return c.ownMethod(t, "equals", true, c.u.tBool)
+}
+
+// eqFunc gives the function eq(a, b T) bool for type t, made the first time.
+private func (c Checker) eqFunc(pos diag.Pos, t types.Type) Result<ast.FuncDecl, Fail> {
+	if fn := c.inst.equals.get(t.id) {
+		return Ok(fn)
+	}
+	d := c.deriveTypes(t, func(d Derivation, x types.Type) []Part {
+		if c.ownEquals(x).isSome() { // its own equals: not looked into
+			return []Part{}
+		}
+		if x.shape() == types.SH_INTERFACE {
+			return c.derivedParts(d, x)
+		}
+		return contentsOf(x, true)
+	}, noCheck)?
+	// cmp: the comparison of two values of type e (x and y are expressions)
+	cmp := func(e types.Type, x, y string) string {
+		if c.ownEquals(e).isSome() {
+			return "eq" + strings.itoa(d.at(e)) + "(" + x + ", " + y + ")"
+		}
+		switch types.eqOf(e) {
+		case types.EQ_IDENTITY:
+			return "sameObject(" + x + ", " + y + ")" // (no content to compare)
+		case types.EQ_VALUE:
+			return x + " == " + y
+		}
+		return "eq" + strings.itoa(d.at(e)) + "(" + x + ", " + y + ")"
+	}
+	w := Writer{}
+	w.raw("func eq(a, b T0) bool {\n\treturn eq0(a, b)\n}\n")
+	for i, x := range d.list {
+		r := types.eqOf(x)
+		if (r == types.EQ_VALUE || r == types.EQ_IDENTITY) && c.ownEquals(x).isNone() {
+			continue // compared directly (see cmp)
+		}
+		n := strings.itoa(i)
+		w.raw("\nprivate func eq" + n + "(a, b T" + n + ") bool {\n")
+		if c.ownEquals(x).isSome() {
+			w.line("return a.equals(b)")
+			w.raw("}\n")
+			continue
+		}
+		c.eqBody(w, d, x, cmp)
+		w.raw("}\n")
+	}
+	m := c.instantiate("equal", w.text(), d.aliases(), false, noBetween)?
+	fn := c.scopeOf(m).funcs.get("eq") else {
+		panic("check: an equal module without eq")
+	}
+	c.inst.equals[t.id] = fn
+	return Ok(fn)
+}
+
+// eqBody writes the body of the function that compares two values of type t.
+private func (c Checker) eqBody(w Writer, d Derivation, t types.Type, cmp func(types.Type, string, string) string) {
+	same := "if sameObject(a, b) {\n\t\treturn true\n\t}"
+	switch t.shape() {
+	case types.SH_MAP:
+		si := t.info()
+		w.line(same)
+		w.line("if a.len() != b.len() {\n\t\treturn false\n\t}")
+		w.line("for k, v := range a {")
+		w.line("\tswitch b.get(k) {\n\tcase Some(w):\n\t\tif !(" + cmp(si.mapVal.or(t), "v", "w") +
+			") {\n\t\t\treturn false\n\t\t}\n\tcase None:\n\t\treturn false\n\t}")
+		w.line("}")
+		w.line("return true")
+	case types.SH_SET:
+		w.line(same)
+		w.line("if a.len() != b.len() {\n\t\treturn false\n\t}")
+		w.line("for x := range a {\n\t\tif !b.has(x) {\n\t\t\treturn false\n\t\t}\n\t}")
+		w.line("return true")
+	case types.SH_TUPLE:
+		si := t.info()
+		var conds []string
+		for k, f := range si.fields {
+			conds.append(cmp(si.tuple[k], "a." + f.name, "b." + f.name))
+		}
+		w.line("return " + strings.join(conds, " && "))
+	case types.SH_STRUCT, types.SH_ENUM:
+		si := t.info()
+		w.line(same)
+		guard := d.cyclic(t)
+		if guard {
+			w.line("if !eqEnter(a, b) { // (being compared already, further up: equal as far as this pair goes)\n\t\treturn true\n\t}")
+		}
+		var conds []string
+		if t.isEnum() {
+			conds.append("a._tag == b._tag")
+			var alts []string
+			for _, v := range si.variants {
+				var vc []string
+				for _, f := range v.fields {
+					vc.append(cmp(f.typ, "a." + f.name, "b." + f.name))
+				}
+				tag := "a._tag == " + strings.itoa(v.tag)
+				if vc.len() > 0 {
+					alts.append(tag + " && " + strings.join(vc, " && "))
+				} else {
+					alts.append(tag)
+				}
+			}
+			conds.append("(" + strings.join(alts, " || ") + ")")
+		} else {
+			for _, f := range si.fields {
+				conds.append(cmp(f.typ, "a." + f.name, "b." + f.name))
+			}
+		}
+		if conds.len() == 0 {
+			conds = []string{"true"}
+		}
+		if guard {
+			w.line("r := " + strings.join(conds, " && "))
+			w.line("eqLeave(a, b)")
+			w.line("return r")
+		} else {
+			w.line("return " + strings.join(conds, " && "))
+		}
+	case types.SH_ARRAY:
+		w.line(same)
+		w.line("n := a.len()")
+		w.line("if n != b.len() {\n\t\treturn false\n\t}")
+		w.line("for i := 0; i < n; i++ {\n\t\tif !(" + cmp(t.elem(), "a[i]", "b[i]") + ") {\n\t\t\treturn false\n\t\t}\n\t}")
+		w.line("return true")
+	case types.SH_OPTION:
+		w.line("switch a {\n\tcase Some(x):\n\t\tswitch b {\n\t\tcase Some(y):\n\t\t\treturn " + cmp(t.elem(), "x", "y") +
+			"\n\t\tcase None:\n\t\t}\n\tcase None:\n\t\treturn b.isNone()\n\t}")
+		w.line("return false")
+	case types.SH_RESULT:
+		w.line("switch a {\n\tcase Ok(x):\n\t\tswitch b {\n\t\tcase Ok(y):\n\t\t\treturn " + cmp(t.elem(), "x", "y") +
+			"\n\t\tcase Err(_):\n\t\t}\n\tcase Err(x):\n\t\tswitch b {\n\t\tcase Err(y):\n\t\t\treturn " +
+				cmp(t.errType(), "x", "y") + "\n\t\tcase Ok(_):\n\t\t}\n\t}")
+		w.line("return false")
+	case types.SH_INTERFACE:
+		w.line(same)
+		impls := d.impls.get(t.id).or([]types.StructInfo{})
+		if impls.len() > 0 {
+			w.line("switch x := a.(type) {")
+			for _, s := range impls {
+				k := "T" + strings.itoa(d.at(s.typ))
+				w.line("case " + k + ":\n\t\tswitch b.(" + k + ") {\n\t\tcase Some(y):\n\t\t\treturn " + cmp(s.typ, "x", "y") +
+					"\n\t\tcase None:\n\t\t}")
+			}
+			w.line("default:\n\t}")
+		}
+		w.line("return false")
+	default:
+		w.line("return false")
+	}
+}

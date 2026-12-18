@@ -11,6 +11,7 @@ import "types"
 private type Part struct {
 	t     types.Type
 	where string
+	key   bool // the key of a map
 }
 
 // keyWhy: why t cannot be a map key or a set element ("" if it can).
@@ -72,11 +73,17 @@ private func (c Checker) keyWhyIn(t types.Type, seen []types.Type) string {
 // contents gives the types a value of type t contains (the values of the variants of an enum), as the derived
 // functions visit them; not for an interface.
 private func contents(t types.Type) []Part {
+	return contentsOf(t, false)
+}
+
+// contentsOf is contents; enumFields: for an enum the fields of its struct (for the variants after the first one an
+// Option of the value), otherwise the values of the variants themselves.
+private func contentsOf(t types.Type, enumFields bool) []Part {
 	var ps []Part
 	switch t.shape() {
 	case types.SH_MAP:
 		si := t.info()
-		ps.append(Part{t: si.mapKey.or(t), where: "a key of " + t.text()}, Part{t: si.mapVal.or(t), where: "a value of " + t.text()})
+		ps.append(Part{t: si.mapKey.or(t), where: "a key of " + t.text(), key: true}, Part{t: si.mapVal.or(t), where: "a value of " + t.text()})
 	case types.SH_SET:
 		ps.append(Part{t: t.info().setElem.or(t), where: "an element of " + t.text()})
 	case types.SH_TUPLE:
@@ -85,6 +92,12 @@ private func contents(t types.Type) []Part {
 		}
 	case types.SH_ENUM:
 		for _, v := range t.info().variants {
+			if enumFields {
+				for _, f := range v.fields { // (a field that holds a value of the variant as an Option: that Option)
+					ps.append(Part{t: f.typ, where: "field " + f.name + " of " + t.text()})
+				}
+				continue
+			}
 			for i, vt := range v.types {
 				ps.append(Part{t: vt, where: "field " + v.params[i] + " of " + t.text() + "." + v.name})
 			}

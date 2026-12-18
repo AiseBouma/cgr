@@ -107,6 +107,7 @@ type Checked struct {
 func declareProgram(mods []ast.Module, files []string, stdDir string) Checked {
 	c := Checker{u: types.newUniverse(), files: files, stdDir: stdDir}
 	c.inst.nextID = mods.len()
+	c.inst.all = mods
 	c.inst.mainMod = mods[mods.len() - 1]
 	c.declarePhases(mods) else {
 	}
@@ -118,6 +119,7 @@ func declareProgram(mods []ast.Module, files []string, stdDir string) Checked {
 func checkBodies(mods []ast.Module, files []string, stdDir string) Checked {
 	c := Checker{u: types.newUniverse(), files: files, stdDir: stdDir}
 	c.inst.nextID = mods.len()
+	c.inst.all = mods
 	c.inst.mainMod = mods[mods.len() - 1]
 	c.bodyPhases(mods) else {
 	}
