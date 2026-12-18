@@ -61,8 +61,8 @@ func DeclDump(mods []*ast.Module) string {
 	return b.String()
 }
 
-// BodyDump checks a program as Check does, up to and including the bodies of the functions of its modules (not the
-// instances of generics or the modules the checker makes), and gives a trace of that: per function and constant (begin
+// BodyDump checks a program as Check does, up to and including the bodies of the functions of its modules, of the
+// instances of generics and of the modules the checker makes, and gives a trace of that: per function and constant (begin
 // ... end, nested where a constant is evaluated while another is checked) the position, kind and type of every
 // expression in the order the checker checks them, and the errors where they are found. It is a test aid for the port
 // of the checker to cgr (selfhost/gobody and selfhost/bodydump.cgr print the same trace); the compiler does not use it.
@@ -125,6 +125,7 @@ func BodyDump(mods []*ast.Module) string {
 				}
 			}
 		}
+		c.instancePhases(mods)
 	}()
 	if b.Len() == 0 { // an error in a declaring phase
 		for _, e := range c.errs.Errs {

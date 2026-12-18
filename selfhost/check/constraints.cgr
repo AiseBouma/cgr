@@ -453,3 +453,165 @@ private func (c Checker) satisfies(pos diag.Pos, name string, params []string, c
 	}
 	return Ok(true)
 }
+
+// ---------- Checking generics against their constraints ----------
+
+// A Probe: the instances made to check the body of a generic against its constraints. of names the generic (see
+// probeGenerics), why says for messages which type it is checked with ("T: Number allows float").
+type Probe struct {
+	of  string
+	why string
+}
+
+// builtinProbe: the types the body of a generic is checked with for built-in constraint name.
+private func (c Checker) builtinProbe(name string) []types.Type {
+	u := c.u
+	switch name {
+	case "Number":
+		return []types.Type{u.tInt, u.tByte, u.tUint, u.tFloat}
+	case "Integer":
+		return []types.Type{u.tInt, u.tByte, u.tUint}
+	case "Ordered":
+		return []types.Type{u.tInt, u.tByte, u.tUint, u.tFloat, u.tChar, u.tString}
+	case "Comparable":
+		return []types.Type{u.tInt, u.tByte, u.tUint, u.tFloat, u.tBool, u.tChar, u.tString}
+	case "Key":
+		return []types.Type{u.tInt, u.tByte, u.tUint, u.tChar, u.tBool, u.tString}
+	}
+	return []types.Type{}
+}
+
+// probeSet: the types the body is checked with for constraint con, or none when they are not known (an interface).
+private func (c Checker) probeSet(con Option<Cons>) []types.Type {
+	var out []types.Type
+	k := con else {
+		return out
+	}
+	if k.ifaces.len() > 0 {
+		return out
+	}
+	seen := set<int>{}
+	for _, b := range k.builtins {
+		for _, t := range c.builtinProbe(b) {
+			if !seen.has(t.id) {
+				seen.add(t.id)
+				out.append(t)
+			}
+		}
+	}
+	for _, t := range k.types {
+		if !seen.has(t.id) {
+			seen.add(t.id)
+			out.append(t)
+		}
+	}
+	return out
+}
+
+// A Gen is a generic function or struct for probeGenerics.
+private type Gen struct {
+	pos     diag.Pos
+	name    string
+	params  []string
+	fun     Option<GenFunc>
+	strct   Option<GenStruct>
+	of      string
+	hasCons bool
+}
+
+// probeGenerics checks the constraints of the generics of module m, and the bodies of those whose every type parameter
+// has a constraint with a known set of types: the body is checked with every type of the set (one parameter at a
+// time, the others at their first type). Not for the standard library.
+private func (c Checker) probeGenerics(m ast.Module) Result<bool, Fail> {
+	if m.std {
+		return Ok(true)
+	}
+	sc := c.scopeOf(m)
+	var gens []Gen
+	for _, g := range sc.genFuncs.values() {
+		gens.append(Gen{pos: g.decl.pos, name: g.decl.name, params: g.decl.typeParams, fun: Some(g),
+			of: "f" + strings.itoa(m.id) + "." + g.decl.name, hasCons: g.decl.constraints.len() > 0})
+	}
+	for _, g := range sc.genStructs.values() {
+		gens.append(Gen{pos: g.decl.pos, name: g.decl.name, params: g.decl.typeParams, strct: Some(g),
+			of: "s" + strings.itoa(g.id), hasCons: g.decl.constraints.len() > 0})
+	}
+	gens.sort(func(a, b Gen) bool {
+		return a.pos.line < b.pos.line || (a.pos.line == b.pos.line && a.pos.col < b.pos.col)
+	})
+	for _, g := range gens {
+		if !g.hasCons {
+			continue
+		}
+		cons := c.genCons(g) else err {
+			c.try(Err(err))?
+			continue
+		}
+		var sets [][]types.Type
+		ok := cons.len() == g.params.len()
+		for i := 0; ok && i < cons.len(); i++ {
+			sets.append(c.probeSet(cons[i]))
+			ok = sets[i].len() > 0
+		}
+		if !ok {
+			continue
+		}
+		var base []types.Type
+		for _, s := range sets {
+			base.append(s[0])
+		}
+		for i, s := range sets {
+			for k, t := range s {
+				if (i > 0 && k == 0) || c.inst.probeBad.has(g.of) {
+					continue // the instance with only first types is made once
+				}
+				var args []types.Type
+				for _, b := range base {
+					args.append(b)
+				}
+				args[i] = t
+				ks := cons[i] else {
+					panic("check: a probe without a constraint")
+				}
+				p := Probe{of: g.of, why: g.params[i] + ": " + ks.text + " allows " + t.text()}
+				saved := c.inst.probing
+				c.inst.probing = Some(p)
+				n := c.errs.len()
+				c.try(c.probeInst(g, args, p))?
+				c.inst.probing = saved
+				if c.errs.len() > n {
+					c.inst.probeBad.add(g.of)
+				}
+			}
+		}
+	}
+	return Ok(true)
+}
+
+// genCons: the constraints of generic g.
+private func (c Checker) genCons(g Gen) Result<[]Option<Cons>, Fail> {
+	if f := g.fun {
+		return c.constraints(f.cons, f.decl.typeParams, f.decl.constraints, f.mod)
+	}
+	s := g.strct else {
+		panic("check: a generic that is neither a function nor a struct")
+	}
+	return c.constraints(s.cons, s.decl.typeParams, s.decl.constraints, s.mod)
+}
+
+// probeInst makes the instance of g for args; an error says which instance and why.
+private func (c Checker) probeInst(g Gen, args []types.Type, p Probe) Result<bool, Fail> {
+	var e Option<Fail>
+	if f := g.fun {
+		e = c.instFunc(f.decl.pos, f, args).err()
+	} else if s := g.strct {
+		e = c.instStruct(s.decl.pos, s, args).err()
+	}
+	f := e else {
+		return Ok(true)
+	}
+	if !f.stop && !f.silent && !f.unsup {
+		return Err(Fail{pos: f.pos, msg: f.msg + " (in " + shownName(g.name, args) + ": " + p.why + ")"})
+	}
+	return Err(f)
+}

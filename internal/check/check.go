@@ -221,30 +221,7 @@ func checkWith(mods []*ast.Module, library bool, info *Info) (all []*ast.Module,
 			}
 		}
 	}
-	// The constraints of generics, and their bodies with the types the constraints allow (see constraints.go).
-	for _, m := range mods {
-		c.enter(m)
-		c.probeGenerics(m)
-	}
-	// The instances of generics and the map modules (both can create more of either).
-	for i := 0; ; {
-		c.checkInstances()
-		if i == len(c.inst.mods) {
-			if c.useMethods(mods) { // methods of generic structs that the code checked so far uses
-				continue
-			}
-			break
-		}
-		for ; i < len(c.inst.mods); i++ {
-			m := c.inst.mods[i]
-			c.enter(m)
-			for _, fn := range m.File.Funcs {
-				if !fn.Extern && fn.TypeArgs == nil { // (the instances of generics are checked from the queue)
-					c.try(func() { c.funcBody(fn) })
-				}
-			}
-		}
-	}
+	c.instancePhases(mods)
 	if failed() {
 		return nil, nil
 	}
@@ -1637,6 +1614,35 @@ func (c *checker) comparable(pos diag.Pos, op lexer.Kind, x, y ast.Expr, lt, rt 
 		c.fail(pos, "cannot compare %s and %s with %s", lt, rt, op)
 	default:
 		c.fail(pos, "cannot compare %s and %s with %s", lt, rt, op)
+	}
+}
+
+// instancePhases checks the constraints of generics (and their bodies with the types the constraints allow, see
+// constraints.go), then the instances of generics and the modules the checker makes; both can create more of either.
+func (c *checker) instancePhases(mods []*ast.Module) {
+	// The constraints of generics, and their bodies with the types the constraints allow (see constraints.go).
+	for _, m := range mods {
+		c.enter(m)
+		c.probeGenerics(m)
+	}
+	// The instances of generics and the map modules (both can create more of either).
+	for i := 0; ; {
+		c.checkInstances()
+		if i == len(c.inst.mods) {
+			if c.useMethods(mods) { // methods of generic structs that the code checked so far uses
+				continue
+			}
+			break
+		}
+		for ; i < len(c.inst.mods); i++ {
+			m := c.inst.mods[i]
+			c.enter(m)
+			for _, fn := range m.File.Funcs {
+				if !fn.Extern && fn.TypeArgs == nil { // (the instances of generics are checked from the queue)
+					c.try(func() { c.funcBody(fn) })
+				}
+			}
+		}
 	}
 }
 

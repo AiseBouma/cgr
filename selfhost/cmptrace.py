@@ -10,10 +10,14 @@ import sys
 
 def parse(path):
     blocks = collections.OrderedDict()  # header -> (lines, unsupported reasons)
+    seen = collections.Counter()  # (the functions of the modules the checker makes repeat their names: show0, eq0)
     top = []
     stack = []
     for line in open(path, encoding="utf-8", errors="replace").read().split("\n"):
         if line.startswith("begin "):
+            seen[line] += 1
+            if seen[line] > 1:
+                line += " #" + str(seen[line])
             stack.append((line, [], []))
         elif line == "end" and stack:
             header, lines, unsup = stack.pop()

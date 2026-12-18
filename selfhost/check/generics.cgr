@@ -29,8 +29,24 @@ type GenFunc struct {
 
 // A GenQueued is the body of an instance, to be checked after the functions of all modules.
 type GenQueued struct {
-	fn   ast.FuncDecl
-	site diag.Pos // where the instance was first needed
+	fn     ast.FuncDecl
+	site   diag.Pos             // where the instance was first needed
+	probe  Option<Probe>        // made to check a generic against its constraints (see probeGenerics)
+	caller Option<ast.FuncDecl> // a method of an instance of a generic struct: a function that calls it
+}
+
+// A PendingMethod is a method of an instance of a generic struct whose body has not been checked yet.
+type PendingMethod struct {
+	q   GenQueued
+	mod ast.Module
+	si  types.StructInfo
+}
+
+// A MethodUse is where such a method is first called (in: the method of a map that the program calls there, if
+// another).
+type MethodUse struct {
+	pos diag.Pos
+	in  string
 }
 
 // Instances keeps track of the modules and instances the checker makes; shared by the whole check.
@@ -42,9 +58,13 @@ type Instances struct {
 	mods         []ast.Module
 	nextID       int
 	mainMod      ast.Module
-	colls        Option<ast.Module> // the module with Map<K, V> and Set<K>
-	genStructs   []GenStruct        // by number - 1
-	pendingOrder []ast.FuncDecl     // methods of instances of generic structs not checked yet
+	colls        Option<ast.Module>         // the module with Map<K, V> and Set<K>
+	genStructs   []GenStruct                // by number - 1
+	pendingOrder []ast.FuncDecl             // methods of instances of generic structs not checked yet, in the order they were made
+	pending      map<string, PendingMethod> // the same, by methodKey
+	usedAt       map<string, MethodUse>     // where such a method is first called, by methodKey
+	probing      Option<Probe>              // set while the checker makes the instances that check a constraint
+	probeBad     set<string>                // the generics whose check against their constraints failed (Probe.of)
 	genQueue     []GenQueued
 	unions       map<int, UnionDecl>                 // constraints `type Number interface { int | float }`, by the number of their type
 	cells        map<int, types.StructInfo>          // the cells for captured variables, by the number of their type
@@ -271,7 +291,17 @@ private func (c Checker) declareInstStruct(pos diag.Pos, g GenStruct, sd ast.Str
 		c.aliases = fn.typeArgs // the method may name the parameters differently from the struct
 		c.declareMethod(fn)?
 		c.declareSignature(fn)?
-		// The body is checked (and the method generated) only when it is used.
+		q := GenQueued{fn: fn, site: pos, probe: c.inst.probing}
+		if g.mod.isMap { // a method of map or set: also while checking a constraint, only when it is used
+			q.probe = None
+		} else if c.inst.probing.isSome() { // checking a constraint: every method (see probeGenerics)
+			g.mod.file.funcs.append(fn)
+			c.inst.genQueue.append(q)
+			continue
+		}
+		// The body is checked (and the method generated) only when it is used (see useMethods): a method that the type
+		// arguments do not allow (sortedKeys of a map whose keys have no order) is no error until it is called.
+		c.inst.pending[methodKey(fn)] = PendingMethod{q: q, mod: g.mod, si: sd.info}
 		c.inst.pendingOrder.append(fn)
 	}
 	return Ok(true)
@@ -431,7 +461,7 @@ private func (c Checker) instFunc(pos diag.Pos, g GenFunc, args []types.Type) Re
 		return Err(e)
 	}
 	g.mod.file.funcs.append(fn)
-	c.inst.genQueue.append(GenQueued{fn: fn, site: pos})
+	c.inst.genQueue.append(GenQueued{fn: fn, site: pos, probe: c.inst.probing})
 	return Ok(fn)
 }
 
@@ -646,4 +676,183 @@ private func (c Checker) unify(pos diag.Pos, otr Option<ast.TypeRef>, t types.Ty
 		}
 	}
 	return Ok(true)
+}
+
+// ---------- Checking the instances ----------
+
+// checkInstances checks the bodies of the instances that were made (which can make more instances).
+private func (c Checker) checkInstances() Result<bool, Fail> {
+	for c.inst.genQueue.len() > 0 {
+		q := c.inst.genQueue[0]
+		c.inst.genQueue = c.inst.genQueue[1..]
+		if p := q.probe {
+			if c.inst.probeBad.has(p.of) {
+				continue
+			}
+		}
+		n := c.errs.len()
+		c.try(c.checkInstance(q))?
+		if p := q.probe {
+			if c.errs.len() > n {
+				c.inst.probeBad.add(p.of)
+			}
+		}
+	}
+	return Ok(true)
+}
+
+private func (c Checker) checkInstance(q GenQueued) Result<bool, Fail> {
+	// errors say for which instance, and where it is used
+	in := display(q.fn)
+	if in.len() > 60 {
+		in = in[..57] + "..."
+	}
+	errCtx := " (in " + in + ", used at " + c.posText(q.site) + ")"
+	var errAt diag.Pos
+	errIn := in
+	if u := c.inst.usedAt.get(methodKey(q.fn)) {
+		errCtx = " (in " + in + ", called at " + c.posText(u.pos) + ")"
+		if sameModuleStd(q.fn) { // a method of the standard library (also map and set): the error belongs to the call
+			if u.in != "" { // (called by another method of a map that the program calls)
+				errIn = u.in
+			}
+			errCtx = " (in " + errIn + ")"
+			errAt = u.pos
+		}
+	} else if caller := q.caller {
+		if display(caller) != "" {
+			errCtx = " (in " + in + ", called in " + display(caller) + ")"
+		}
+	}
+	if p := q.probe {
+		errCtx = " (in " + in + ": " + p.why + ")"
+	}
+	mod, sc, al, ctx, at, ein, au, frames := c.mod, c.sc, c.aliases, c.errCtx, c.errAt, c.errIn, c.allowUnion, c.frames
+	body := c.saveBody()
+	c.errCtx, c.errAt, c.errIn = errCtx, errAt, errIn
+	c.enter(q.fn.module.or(c.mod))
+	c.aliases = q.fn.typeArgs
+	c.vars, c.fn, c.loops, c.hint, c.inConst = []map<string, ast.Var>{}, None, 0, None, false
+	r := c.funcBody(q.fn)
+	nvar := c.nvar
+	c.restoreBody(body)
+	c.nvar = nvar
+	c.mod, c.sc, c.aliases, c.errCtx, c.errAt, c.errIn, c.allowUnion, c.frames = mod, sc, al, ctx, at, ein, au, frames
+	switch r {
+	case Err(f):
+		if !f.stop && !f.silent && !f.unsup { // not caught by a statement: say for which instance
+			pos := f.pos
+			if errAt.line > 0 {
+				pos = errAt
+			}
+			return Err(Fail{pos: pos, msg: f.msg + errCtx})
+		}
+		return Err(f)
+	case Ok(_):
+	}
+	return Ok(true)
+}
+
+// sameModuleStd: is fn in a module of the standard library?
+private func sameModuleStd(fn ast.FuncDecl) bool {
+	if m := fn.module {
+		return m.std
+	}
+	return false
+}
+
+// methodKey: the key of a method in Instances.pending and usedAt (the number of its struct and its name); "" for a
+// function that is not a method.
+private func methodKey(fn ast.FuncDecl) string {
+	if si := fn.recv {
+		return strings.itoa(si.id) + "." + fn.name
+	}
+	return ""
+}
+
+// useMethods queues the bodies of the pending methods that are used: called by a function that has been checked (or by
+// a constant), or needed for an interface that the instance implements (a call through the interface may reach it).
+// It reports whether it queued any; their bodies can use more methods, so the caller repeats until none is left.
+private func (c Checker) useMethods(mods []ast.Module) bool {
+	if c.inst.pending.len() == 0 {
+		return false
+	}
+	used := map<string, ast.FuncDecl>{} // a used method and a function that calls it
+	var ifaces []types.IfaceInfo
+	var all []ast.Module
+	for _, m := range mods {
+		all.append(m)
+	}
+	for _, m := range c.inst.mods {
+		all.append(m)
+	}
+	for _, m := range all {
+		for _, fn := range m.file.funcs {
+			markUsed(fn, used)
+		}
+		for _, d := range m.file.consts {
+			if f := d.initFn {
+				markUsed(f, used)
+			}
+		}
+		if sc := c.scopes.get(m.id) {
+			for _, i := range sc.ifaces.values() {
+				ifaces.append(i)
+			}
+		}
+	}
+	queued := false
+	var left []ast.FuncDecl
+	for _, fn := range c.inst.pendingOrder { // (in the order they were made: the same program every time)
+		key := methodKey(fn)
+		p := c.inst.pending[key]
+		p.q.caller = used.get(key)
+		need := p.q.caller.isSome()
+		for _, i := range ifaces {
+			if !need && i.method(fn.name).isSome() && c.implements(p.si, i) == "" {
+				need = true
+			}
+		}
+		if need {
+			c.inst.pending.delete(key)
+			p.mod.file.funcs.append(fn)
+			c.inst.genQueue.append(p.q)
+			queued = true
+		} else {
+			left.append(fn)
+		}
+	}
+	c.inst.pendingOrder = left
+	return queued
+}
+
+// markUsed records the methods fn calls (and those of the constants it reads) as used, with fn as their caller.
+private func markUsed(fn ast.FuncDecl, used map<string, ast.FuncDecl>) {
+	for _, callee := range fn.calls {
+		key := methodKey(callee)
+		if key != "" && !used.has(key) {
+			used[key] = fn
+		}
+	}
+	for _, d := range fn.consts {
+		if f := d.initFn {
+			markUsed(f, used)
+		}
+	}
+}
+
+// methodUsedAt records where a method of an instance of a generic struct that is not checked yet is first called.
+private func (c Checker) methodUsedAt(fnOpt Option<ast.FuncDecl>, pos diag.Pos) {
+	fn := fnOpt else {
+		return
+	}
+	key := methodKey(fn)
+	if key == "" || !c.inst.pending.has(key) || c.inst.usedAt.has(key) {
+		return
+	}
+	u := MethodUse{pos: pos}
+	if c.errAt.line > 0 { // in the body of a method of a map: the call in the program counts
+		u = MethodUse{pos: c.errAt, in: c.errIn}
+	}
+	c.inst.usedAt[key] = u
 }

@@ -365,6 +365,7 @@ private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.T
 		return Err(fail(sel.pos, "type " + xt.text() + " has no methods"))
 	}
 	fnOpt := c.method(xt.info(), sel.name)
+	c.methodUsedAt(fnOpt, sel.pos)
 	hidden := true
 	if fn := fnOpt {
 		hidden = fn.priv && !c.mod.isMap

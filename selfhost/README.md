@@ -15,7 +15,7 @@ files. So far:
    `map<K, V>`, `set<T>` and tuples made from their templates, and the constraints of type parameters. `decldump`
    prints what was declared (every struct with its fields and methods, every function with its C name and types), so
    it can be compared with the Go checker.
-4. **The bodies of functions** (under way): constants (evaluated at compile time or at start-up), scopes and
+4. **The bodies of functions**: constants (evaluated at compile time or at start-up), scopes and
    variables, all statements (switch on values, patterns and enums, range over arrays, strings, maps, sets, channels
    and iterators, select, run, defer) and most expressions and calls (function values, closures with their cells,
    calls of generic functions with the inference of their type arguments, the methods of arrays from `slices`,
@@ -23,8 +23,11 @@ files. So far:
    and `<` on `bigint.Int`), methods as values, == on every type, `embed`) and the functions the compiler writes
    for a type (printing with `println` and `%v`, `json.encode` and `json.decode`, ==), and `fmt.sprintf`, `printf`
    and `sscanf` with their formats checked, `db.exec` and the other methods of `sqlite` and `sql` with values for
-   their `?`, `w.bindAll`, `hashOf` and `keyCopy`. Not yet: the checking of the instances of generics (the bodies
-   of generic functions and of the methods of `map<K, V>` and the other templates for each type they are used with).
+   their `?`, `w.bindAll`, `hashOf` and `keyCopy`. Then the instances: the bodies of generic functions and of the
+   used methods of generic structs (`map<K, V>` and `set<T>` included) for each combination of types, the bodies of
+   generics checked against their constraints (`T: Number` with float), and the modules the checker writes, until no
+   new ones appear. That is the whole checking of `cgrc`, except the information for an editor (`info.go`), the
+   borrowing of values in a switch (`borrow.go`) and the translation tables.
    `bodydump` prints the trace of checking: per function and constant, the kind and type of every expression in the
    order the checker checks them, and the errors where they are found; a function with a construct that is not ported
    yet says so, and is left out of the comparison.
@@ -40,7 +43,7 @@ files. So far:
 | `astdump.cgr` | (a test tool; `godump/main.go` is its Go twin) | 495 / 165       |
 | `types.cgr`   | `internal/types`                              | 806 / 709        |
 | `load.cgr`    | `internal/load/load.go` (without packages and tests) and the tables of `internal/std` | 783 / 632 |
-| `check/`      | `internal/check`: the declaring phases, and the bodies of functions in part (about 9,200 of its 11,000 lines) | 10268 / about 9,200 |
+| `check/`      | `internal/check`: the declaring phases, the bodies of functions and the instances (about 9,700 of its 11,000 lines) | 10684 / about 9,700 |
 | `decldump.cgr`| (a test tool; `check.DeclDump` and `godecl/main.go` are its Go twin) | 184 / 237 |
 | `bodydump.cgr`, `cmptrace.py` | (test tools; `check.BodyDump` and `gobody/main.go` are the Go twin) | 41 + 92 / 110 |
 
@@ -64,7 +67,7 @@ cgrc -o cgrfmt cgrfmt.cgr
 - **The tree**: `godump` prints every field of every node that the Go parser fills in, by reflection, so a field the
   port forgets or fills in differently shows up as a difference.
 - **Tokens**: the tokens of `lexer.cgr` (kind, position, offsets, text) are those of the Go lexer on every file.
-- **Declarations**: `compare-decl.sh` takes every `.cgr` file of the repository as the main file of a program (363,
+- **Declarations**: `compare-decl.sh` takes every `.cgr` file of the repository as the main file of a program (366,
   with the whole standard library each time; a test file without `main` gives an error, which is compared too): all
   the same. Also the programs of `errors.txt`, 38 small programs written to reach the errors of the declaring
   phases and the loader (map keys, constraints, unions that contain themselves, cycles of imports, folder modules, C
@@ -72,16 +75,20 @@ cgrc -o cgrfmt cgrfmt.cgr
   the Go checker and prints its result in the same form.
 - **Bodies**: `compare-body.sh` compares the traces of the two checkers per function and constant (the Go checker
   writes its trace when `check.BodyDump` turns it on; otherwise it costs one test of a nil pointer per expression). On
-  the 363 files of the repository (each with the whole standard library) 228,200 functions and constants are compared,
-  all the same, none skipped. The same on the programs of `errors.txt`, the 118 error programs written earlier and
-  the test programs of the port (187,700 compared), errors included. (What `w.bindAll` records for `cgrc bindings`
-  is not in the trace.)
+  the 366 files of the repository (each with the whole standard library, the instances of generics and the modules
+  the checker writes) 270,700 functions and constants are compared, all the same, none skipped. The same on the
+  programs of `errors.txt`, the 118 error programs written earlier and the test programs of the port (226,300
+  compared), errors included. (What `w.bindAll` records for `cgrc bindings` is not in the trace.)
 - **Derived functions**: printing, JSON and == are cgr code that the checker writes per type (one module per type,
-  with a function per type it contains), so the port writes the same text as cgrc, character for character, and the
-  comparison covers the generated modules too.
+  with a function per type it contains), so the port writes the same text as cgrc, character for character; since
+  `check.BodyDump` runs the instance phases too, the comparison covers the bodies of those modules.
 - **A bug found on the way**: porting the pre-pass that moves captured variables into cells showed that cgrc
   forgot the cells of a function literal inside the initial value of a variable that goes into a cell itself
   (`unknown name '#cell4_y'`); fixed in cgrc for 0.9.1, and the port does the same.
+- **And a second one**: porting the check of generics against their constraints showed that cgrc mostly skipped it
+  in a module with several generics. With `go 1.21` in `go.mod` a Go loop variable is shared by the closures made in
+  the loop, so each closure saw the last generic of a Go map, which one depending on the run. The port (where a
+  closure captures the value) found the error that cgrc missed; the fix for cgrc is on its own branch, for 0.9.1.
 
 ## Speed and memory
 
@@ -176,7 +183,7 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 
 ## Next
 
-The rest of the checker (the checking of the instances of generics and of the methods of generic structs that are
-used, the information for the editor (`info.go`), borrowing (`borrow.go`), translations; about 1,800 lines) and the
-code generator (`internal/codegen`, about 4,500 lines; the runtime stays in C). Next: the instances of generics, so
-that the whole program is checked, then the code generator.
+The rest of the checker (the information for the editor in `info.go`, borrowing in `borrow.go`, the translation
+tables, the propagation of impurity and which functions are reached; about 1,300 lines) and the code generator
+(`internal/codegen`, about 4,500 lines; the runtime stays in C). Next: borrowing, impurity and reachability (what
+the code generator needs from the checker), then the code generator.

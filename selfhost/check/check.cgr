@@ -66,8 +66,10 @@ type Checker struct {
 	errs       []string
 	errSet     set<string>
 	tooMany    bool
-	errCtx     string // added to an error: for which instance of a generic, and where it is used
-	library    bool   // the last module needs no main
+	errCtx     string   // added to an error: for which instance of a generic, and where it is used
+	errAt      diag.Pos // if set: the place of such an error (a method of a map or set: where the program calls it)
+	errIn      string   // ... and the method the program calls there
+	library    bool     // the last module needs no main
 	// Checking a body (see body.cgr): the blocks of the function (innermost last), the number of variables so far (for
 	// their C names), the function, the number of enclosing loops, the expected type of the expression being checked
 	// (expr takes it), and in a constant (inConst) the value of iota.
@@ -115,7 +117,8 @@ func declareProgram(mods []ast.Module, files []string, stdDir string) Checked {
 }
 
 // checkBodies runs the declaring phases and then checks the constants and the bodies of the functions of the modules
-// of a program, with the trace on (see bodydump.cgr). The instances of generics are not checked yet.
+// of a program, of the instances of generics and of the modules the checker makes, with the trace on (see
+// bodydump.cgr).
 func checkBodies(mods []ast.Module, files []string, stdDir string) Checked {
 	c := Checker{u: types.newUniverse(), files: files, stdDir: stdDir}
 	c.inst.nextID = mods.len()
@@ -154,7 +157,39 @@ private func (c Checker) bodyPhases(mods []ast.Module) Result<bool, Fail> {
 			}
 		}
 	}
+	c.instancePhases(mods)?
 	return Ok(c.errs.len() == 0)
+}
+
+// instancePhases checks the constraints of generics (and their bodies with the types the constraints allow, see
+// probeGenerics), then the instances of generics and the modules the checker makes; both can create more of either.
+private func (c Checker) instancePhases(mods []ast.Module) Result<bool, Fail> {
+	for _, m := range mods {
+		c.enter(m)
+		c.probeGenerics(m)?
+	}
+	i := 0
+	for {
+		c.checkInstances()?
+		if i == c.inst.mods.len() {
+			if c.useMethods(mods) { // methods of generic structs that the code checked so far uses
+				continue
+			}
+			break
+		}
+		for ; i < c.inst.mods.len(); i++ {
+			m := c.inst.mods[i]
+			c.enter(m)
+			n := m.file.funcs.len()
+			for k := 0; k < n; k++ {
+				fn := m.file.funcs[k]
+				if !fn.extern && fn.typeArgs.len() == 0 && !fn.isInst { // (the instances of generics are checked from the queue)
+					c.try(c.funcBody(fn))?
+				}
+			}
+		}
+	}
+	return Ok(true)
 }
 
 private func (c Checker) topConstOK(m ast.Module, d ast.ConstDecl) Result<bool, Fail> {
@@ -204,7 +239,15 @@ func (c Checker) try(r Result<bool, Fail>) Result<bool, Fail> {
 			}
 			return Ok(false)
 		}
-		c.add(f.pos, f.msg + c.errCtx)?
+		if c.errCtx != "" {
+			pos := f.pos
+			if c.errAt.line > 0 {
+				pos = c.errAt
+			}
+			c.add(pos, f.msg + c.errCtx)?
+			return Ok(false)
+		}
+		c.add(f.pos, f.msg)?
 		return Ok(false)
 	}
 }
