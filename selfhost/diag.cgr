@@ -13,11 +13,11 @@ func (p Pos) text() string {
 	return strings.itoa(p.line) + ":" + strings.itoa(p.col)
 }
 
-// native writes a file name as Go's cgrc shows it: with \ on Windows. The port keeps the names with / (as the std
-// modules write paths), and turns them into this form where they are shown: in messages, comments and the file table
-// of the runtime messages.
+// native writes a file name as Go's cgrc shows it: a file of the program with \ on Windows (the std modules are
+// std/name.cgr everywhere). The port keeps the names with / (as the std modules write paths), and turns them into this
+// form where they are shown: in messages, comments and the file table of the runtime messages.
 func native(name string) string {
-	if os.platform() == "windows" {
+	if os.platform() == "windows" && !strings.hasPrefix(name, "std/") {
 		return strings.replace(name, "/", "\\")
 	}
 	return name
