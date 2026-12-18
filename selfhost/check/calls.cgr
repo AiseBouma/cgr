@@ -680,5 +680,6 @@ private func (c Checker) newDispatcher(i types.IfaceInfo, m types.IfaceMethod, b
 	}
 	byName[m.name] = fn
 	c.inst.dispatchs.append(fn)
+	c.inst.dispatchOf.append(i)
 	return fn
 }

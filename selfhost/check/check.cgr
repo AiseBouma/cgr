@@ -93,6 +93,10 @@ type Checker struct {
 	// The function literals being checked (see closures.cgr), and the number of cells so far.
 	frames []ClosureFrame
 	ncell  int
+	// The number of walks over the functions so far (see FuncDecl.mark), and the strings of the program (see
+	// translate.cgr).
+	nmark int
+	text  Option<TextState>
 }
 
 // The result of checking: the modules (those of the program, then those the checker made), and the errors.
@@ -140,6 +144,7 @@ private func (c Checker) bodyPhases(mods []ast.Module) Result<bool, Fail> {
 		return Ok(false)
 	}
 	c.tracing = true
+	c.initText(mods[mods.len() - 1])
 	// Evaluate all constants (also unused ones, so their errors are reported).
 	for _, m := range mods {
 		for _, d := range m.file.consts {
@@ -158,6 +163,9 @@ private func (c Checker) bodyPhases(mods []ast.Module) Result<bool, Fail> {
 		}
 	}
 	c.instancePhases(mods)?
+	if c.errs.len() == 0 {
+		c.try(c.traceProgram(mods))?
+	}
 	return Ok(c.errs.len() == 0)
 }
 

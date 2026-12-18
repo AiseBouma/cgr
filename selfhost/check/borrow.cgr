@@ -1,0 +1,342 @@
+// This file decides for every pattern switch which bound variables may borrow from the subject (see
+// ast.CaseClause.borrowed). It runs after the purity of all functions is known (see finishProgram).
+
+// markBorrows walks through the whole function and fills in Switch.noRoot and CaseClause.borrowed.
+func markBorrows(body []ast.Stmt) {
+	for _, s := range body {
+		var all []ast.Stmt
+		collectStmts(s, all)
+		for _, st := range all {
+			switch st {
+			case Switch(sw):
+				if sw.pattern {
+					base := subjectBase(sw.tag)
+					sw.noRoot = base.isSome()
+					for _, cc := range sw.clauses {
+						if v := cc.bind {
+							if v.t.isHeap() {
+								cc.borrowed = stableBody(cc.body, v, base)
+							}
+						}
+					}
+				}
+			default:
+			}
+		}
+	}
+}
+
+// subjectBase: is the subject a variable or a chain of fields of a variable? Then it gives the variable.
+private func subjectBase(e ast.Expr) Option<ast.Var> {
+	switch e {
+	case Ident(x):
+		return x.v
+	case Selector(x):
+		return subjectBase(x.x)
+	default:
+	}
+	return None
+}
+
+// stableBody: can the branch not release the object of v? That is the case if no reference field (or reference in an
+// array) is overwritten, no impure function is called, v itself is not assigned again, and the variable that was
+// switched on (base) is only assigned as the very last action, without v being used afterwards.
+private func stableBody(body []ast.Stmt, v ast.Var, base Option<ast.Var>) bool {
+	if v.assigned {
+		return false
+	}
+	baseAssignedAt := -1
+	for top, st := range body {
+		var all []ast.Stmt
+		collectStmts(st, all)
+		for k, s := range all {
+			switch s {
+			case Assign(a):
+				switch a.lhs {
+				case Selector(sel):
+					if f := sel.field {
+						if f.typ.isHeap() {
+							return false // overwrites a reference field
+						}
+					}
+				case Index(ix):
+					if ix.t.isHeap() {
+						return false // overwrites a reference in an array
+					}
+				case Ident(id):
+					if b := base {
+						if isVar(id.v, b) {
+							if k != 0 {
+								return false // assignment to the subject, not directly in the branch
+							}
+							if baseAssignedAt < 0 {
+								baseAssignedAt = top
+							}
+						}
+					}
+				default:
+				}
+			case SelectStmt(_):
+				return false // can wait
+			case Send(_):
+				return false // can wait: another coroutine may overwrite a reference meanwhile
+			default:
+			}
+			for _, e := range stmtExprs(s) {
+				if hasImpureCall(e) || blocks(e) {
+					return false
+				}
+			}
+		}
+	}
+	if baseAssignedAt >= 0 {
+		for j := baseAssignedAt + 1; j < body.len(); j++ {
+			if stmtRefsVar(body[j], v) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isVar: is o the variable v?
+private func isVar(o Option<ast.Var>, v ast.Var) bool {
+	if x := o {
+		return sameObject(x, v)
+	}
+	return false
+}
+
+// ---------- helpers for walking the syntax tree ----------
+
+// collectStmts appends s and all statements nested in it to out (s first).
+func collectStmts(s ast.Stmt, out []ast.Stmt) {
+	if s == ast.Stmt.Nil {
+		return
+	}
+	out.append(s)
+	switch s {
+	case Block(x):
+		for _, c := range x.stmts {
+			collectStmts(c, out)
+		}
+	case Seq(x):
+		for _, c := range x.stmts {
+			collectStmts(c, out)
+		}
+	case MultiAssign(x):
+		for _, a := range x.assigns {
+			collectStmts(ast.Stmt.Assign(a), out)
+		}
+	case If(x):
+		collectStmts(x.init, out)
+		collectStmts(ast.Stmt.Block(x.then), out)
+		collectStmts(x.els, out)
+	case For(x):
+		collectStmts(x.init, out)
+		collectStmts(x.post, out)
+		collectStmts(ast.Stmt.Block(x.body), out)
+	case RangeFor(x):
+		collectStmts(x.lowered, out) // the lowered loop also contains the body
+	case SelectStmt(x):
+		for _, cl := range x.clauses {
+			for _, c := range cl.body {
+				collectStmts(c, out)
+			}
+		}
+	case Switch(x):
+		if x.lowered != ast.Stmt.Nil { // a type switch: the lowered if chain contains everything
+			collectStmts(x.lowered, out)
+			return
+		}
+		collectStmts(x.init, out)
+		for _, cc := range x.clauses {
+			for _, c := range cc.body {
+				collectStmts(c, out)
+			}
+		}
+	default:
+	}
+}
+
+// stmtExprs gives the expressions directly in this statement (not those of nested statements).
+private func stmtExprs(s ast.Stmt) []ast.Expr {
+	var out []ast.Expr
+	add := func(e ast.Expr) {
+		if e != ast.Expr.Nil {
+			out.append(e)
+		}
+	}
+	switch s {
+	case VarDecl(x):
+		add(x.init)
+		add(x.cap)
+	case Assign(x):
+		add(x.lhs)
+		add(x.rhs)
+	case ExprStmt(x):
+		add(x.x)
+	case Send(x):
+		add(x.ch)
+		add(x.value)
+	case SelectStmt(x):
+		for _, cl := range x.clauses {
+			add(cl.ch)
+			add(cl.value)
+		}
+	case RunStmt(x):
+		add(ast.Expr.Call(x.call))
+	case DeferStmt(x):
+		add(ast.Expr.Call(x.call))
+	case Return(x):
+		add(x.x)
+	case If(x):
+		add(x.cond)
+	case For(x):
+		add(x.cond)
+	case Switch(x):
+		if x.lowered == ast.Stmt.Nil {
+			add(x.tag)
+			for _, cc := range x.clauses {
+				for _, e := range cc.exprs {
+					add(e)
+				}
+			}
+		}
+	default:
+	}
+	return out
+}
+
+// collectExprs appends e and all expressions in it to out.
+private func collectExprs(e ast.Expr, out []ast.Expr) {
+	if e == ast.Expr.Nil {
+		return
+	}
+	out.append(e)
+	switch e {
+	case Unary(x):
+		if x.lowered != ast.Expr.Nil {
+			collectExprs(x.lowered, out)
+		} else {
+			collectExprs(x.x, out)
+		}
+	case Binary(x):
+		if x.lowered != ast.Expr.Nil {
+			collectExprs(x.lowered, out)
+		} else {
+			collectExprs(x.x, out)
+			collectExprs(x.y, out)
+		}
+	case Call(x):
+		if x.value {
+			collectExprs(x.fun, out)
+		}
+		for _, a := range x.args {
+			collectExprs(a, out)
+		}
+	case RunExpr(x):
+		collectExprs(ast.Expr.Call(x.call), out)
+	case Selector(x):
+		if x.bound != ast.Expr.Nil {
+			collectExprs(x.bound, out)
+		} else {
+			collectExprs(x.x, out)
+		}
+	case Index(x):
+		collectExprs(x.x, out)
+		collectExprs(x.index, out)
+	case Slice(x):
+		collectExprs(x.x, out)
+		collectExprs(x.lo, out)
+		collectExprs(x.hi, out)
+	case Make(x):
+		collectExprs(x.length, out)
+	case Conv(x):
+		collectExprs(x.x, out)
+	case Composite(x):
+		for _, kv := range x.elems {
+			collectExprs(kv.value, out)
+		}
+	case TupleLit(x):
+		for _, y := range x.elems {
+			collectExprs(y, out)
+		}
+	case ArrayLit(x):
+		for _, y := range x.elems {
+			collectExprs(y, out)
+		}
+	case SetLit(x):
+		for _, y := range x.elems {
+			collectExprs(y, out)
+		}
+	case MapLit(x):
+		for i := 0; i < x.keys.len(); i++ {
+			collectExprs(x.keys[i], out)
+			collectExprs(x.vals[i], out)
+		}
+	case Question(x):
+		collectExprs(x.x, out)
+	case TypeAssert(x):
+		collectExprs(x.x, out)
+	default:
+	}
+}
+
+// blocks: can e wait (receive from a channel, yield)? Then other coroutines run meanwhile.
+private func blocks(e ast.Expr) bool {
+	var all []ast.Expr
+	collectExprs(e, all)
+	for _, x := range all {
+		switch x {
+		case Unary(u):
+			if u.op == lexer.ARROW {
+				return true
+			}
+		case Call(c):
+			if c.builtin == "yield" || c.builtin == "#recv" {
+				return true
+			}
+		default:
+		}
+	}
+	return false
+}
+
+private func hasImpureCall(e ast.Expr) bool {
+	var all []ast.Expr
+	collectExprs(e, all)
+	for _, x := range all {
+		switch x {
+		case Call(c):
+			if fn := c.callee {
+				if fn.impure {
+					return true
+				}
+			}
+		default:
+		}
+	}
+	return false
+}
+
+private func stmtRefsVar(s ast.Stmt, v ast.Var) bool {
+	var stmts []ast.Stmt
+	collectStmts(s, stmts)
+	for _, st := range stmts {
+		for _, e := range stmtExprs(st) {
+			var all []ast.Expr
+			collectExprs(e, all)
+			for _, x := range all {
+				switch x {
+				case Ident(id):
+					if isVar(id.v, v) {
+						return true
+					}
+				default:
+				}
+			}
+		}
+	}
+	return false
+}

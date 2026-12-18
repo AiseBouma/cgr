@@ -226,57 +226,7 @@ func checkWith(mods []*ast.Module, library bool, info *Info) (all []*ast.Module,
 		return nil, nil
 	}
 	c.textWarnings()
-	if d := c.finishDispatch(); d != nil {
-		all = append(all, d)
-	}
-	if d := c.finishFuncValues(); d != nil {
-		all = append(all, d)
-	}
-	all = append(append(all, c.inst.mods...), mods...)
-	var funcs []*ast.FuncDecl
-	for _, m := range all {
-		funcs = append(funcs, m.File.Funcs...)
-	}
-	// Impurity propagates through the call graph (also with recursion).
-	for changed := true; changed; {
-		changed = false
-		for _, fn := range funcs {
-			if fn.Impure {
-				continue
-			}
-			for _, callee := range fn.Calls {
-				if callee.Impure {
-					fn.Impure, changed = true, true
-					break
-				}
-			}
-		}
-	}
-	// Now that the purity of all functions is known, we can decide which bound variables in a switch may borrow.
-	for _, fn := range funcs {
-		if fn.Body != nil {
-			markBorrows(fn.Body.Stmts)
-		}
-	}
-	// Only functions reachable from main end up in the program (also from the standard library).
-	var reach func(fn *ast.FuncDecl)
-	reach = func(fn *ast.FuncDecl) {
-		if fn.Reached {
-			return
-		}
-		fn.Reached = true
-		for _, callee := range fn.Calls {
-			reach(callee)
-		}
-		for _, d := range fn.Consts { // read, not called: computed at start-up
-			reach(d.InitFn)
-		}
-	}
-	if m := mods[len(mods)-1].Scope.(*modScope).funcs["main"]; m != nil {
-		reach(m)
-	}
-	mods[len(mods)-1].RuntimeConsts = c.orderConsts(all)
-	return all, nil
+	return c.finishProgram(mods), nil
 }
 
 // enter makes m the current module: names without a module in front are the names of m.
@@ -1615,6 +1565,65 @@ func (c *checker) comparable(pos diag.Pos, op lexer.Kind, x, y ast.Expr, lt, rt 
 	default:
 		c.fail(pos, "cannot compare %s and %s with %s", lt, rt, op)
 	}
+}
+
+// finishProgram completes the checked program: the modules of the dispatchers of interfaces and of the helpers of
+// function values, the impurity of every function (through the call graph), the borrowing of the bound variables of
+// pattern switches, which functions are reachable from main, and the order of the constants computed at start-up. It
+// gives all modules: those the checker made, then those of the program.
+func (c *checker) finishProgram(mods []*ast.Module) []*ast.Module {
+	var all []*ast.Module
+	if d := c.finishDispatch(); d != nil {
+		all = append(all, d)
+	}
+	if d := c.finishFuncValues(); d != nil {
+		all = append(all, d)
+	}
+	all = append(append(all, c.inst.mods...), mods...)
+	var funcs []*ast.FuncDecl
+	for _, m := range all {
+		funcs = append(funcs, m.File.Funcs...)
+	}
+	// Impurity propagates through the call graph (also with recursion).
+	for changed := true; changed; {
+		changed = false
+		for _, fn := range funcs {
+			if fn.Impure {
+				continue
+			}
+			for _, callee := range fn.Calls {
+				if callee.Impure {
+					fn.Impure, changed = true, true
+					break
+				}
+			}
+		}
+	}
+	// Now that the purity of all functions is known, we can decide which bound variables in a switch may borrow.
+	for _, fn := range funcs {
+		if fn.Body != nil {
+			markBorrows(fn.Body.Stmts)
+		}
+	}
+	// Only functions reachable from main end up in the program (also from the standard library).
+	var reach func(fn *ast.FuncDecl)
+	reach = func(fn *ast.FuncDecl) {
+		if fn.Reached {
+			return
+		}
+		fn.Reached = true
+		for _, callee := range fn.Calls {
+			reach(callee)
+		}
+		for _, d := range fn.Consts { // read, not called: computed at start-up
+			reach(d.InitFn)
+		}
+	}
+	if m := mods[len(mods)-1].Scope.(*modScope).funcs["main"]; m != nil {
+		reach(m)
+	}
+	mods[len(mods)-1].RuntimeConsts = c.orderConsts(all)
+	return all
 }
 
 // instancePhases checks the constraints of generics (and their bodies with the types the constraints allow, see

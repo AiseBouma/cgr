@@ -1,0 +1,72 @@
+// The translation of the strings of a program (see internal/check/translate.go): every string literal of the program
+// that is text and that has a translation in some table (translations/<language>.txt, read by load into the main
+// module) is replaced by a call of text.literal(i, s), which gives the translation in the current language, or s
+// itself. A literal used as data (see markData) is not translated. The warnings about the tables (translations of
+// strings the program does not have) are not ported: they are only warnings.
+
+// TextState holds what the checker collects about the strings of the program.
+private type TextState struct {
+	main    ast.Module
+	index   map<string, int> // source string -> number (translationKeys)
+	seen    set<string>      // translatable literals (main.textLits)
+	literal Option<ast.FuncDecl>
+}
+
+private func (c Checker) initText(main ast.Module) {
+	t := TextState{main: main}
+	for i, k := range translationKeys(main.translations) {
+		t.index[k] = i
+	}
+	if m := c.std.get("text") {
+		t.literal = c.scopeOf(m).funcs.get("literal")
+	}
+	c.text = Some(t)
+}
+
+// translationKeys gives the source strings of the tables, each once, sorted: the number of a string is its index.
+func translationKeys(trs []ast.Translation) []string {
+	seen := set<string>{}
+	var keys []string
+	for _, t := range trs {
+		if !seen.has(t.source) {
+			seen.add(t.source)
+			keys.append(t.source)
+		}
+	}
+	keys.sort(func(a, b string) bool { return a < b })
+	return keys
+}
+
+private func hasLetter(b []byte) bool {
+	for _, r := range []char(string(b)) {
+		if r.isLetter() {
+			return true
+		}
+	}
+	return false
+}
+
+// textLit is called for every string literal the checker sees.
+private func (c Checker) textLit(e ast.StringLit) {
+	t := c.text else {
+		return
+	}
+	if c.mod.std || e.fixed || c.inConst || e.data || !hasLetter(e.value) {
+		return
+	}
+	s := string(e.value)
+	if !t.seen.has(s) {
+		t.seen.add(s)
+		t.main.textLits.append(ast.TextLit{source: s, pos: e.pos})
+	}
+	i := t.index.get(s) else {
+		return
+	}
+	lit := t.literal else {
+		return
+	}
+	if fn := c.fn {
+		e.translate, e.trIndex = Some(lit), i
+		fn.calls.append(lit)
+	}
+}

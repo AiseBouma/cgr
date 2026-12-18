@@ -1,0 +1,261 @@
+// This file finishes the program once all bodies are checked: the dispatchers of interface methods and the helpers of
+// function values get their callees, impurity spreads through the call graph, the pattern switches learn which bound
+// variables may borrow (borrow.cgr), the functions reached from main are marked, and the constants computed at
+// start-up are put in order.
+
+// finishProgram gives all modules of the program: the dispatchers, the function values, the modules the checker made
+// and mods.
+private func (c Checker) finishProgram(mods []ast.Module) Result<[]ast.Module, Fail> {
+	var all []ast.Module
+	if d := c.finishDispatch() {
+		all.append(d)
+	}
+	if d := c.finishFuncValues() {
+		all.append(d)
+	}
+	for _, m := range c.inst.mods {
+		all.append(m)
+	}
+	for _, m := range mods {
+		all.append(m)
+	}
+	var funcs []ast.FuncDecl
+	for _, m := range all {
+		for _, fn := range m.file.funcs {
+			funcs.append(fn)
+		}
+	}
+	// Impurity propagates through the call graph (also with recursion).
+	changed := true
+	for changed {
+		changed = false
+		for _, fn := range funcs {
+			if fn.impure {
+				continue
+			}
+			for _, callee := range fn.calls {
+				if callee.impure {
+					fn.impure = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	// Now that the purity of all functions is known, we can decide which bound variables in a switch may borrow.
+	for _, fn := range funcs {
+		if b := fn.body {
+			markBorrows(b.stmts)
+		}
+	}
+	// Only functions reachable from main end up in the program (also from the standard library).
+	last := mods[mods.len() - 1]
+	if m := c.scopeOf(last).funcs.get("main") {
+		reach(m)
+	}
+	last.runtimeConsts = c.orderConsts(all)?
+	return Ok(all)
+}
+
+// reach marks fn and everything it calls or reads (the functions of the constants it reads, computed at start-up).
+private func reach(fn ast.FuncDecl) {
+	var stack []ast.FuncDecl
+	stack.append(fn)
+	for {
+		f := stack.pop() else {
+			break
+		}
+		if f.reached {
+			continue
+		}
+		f.reached = true
+		for _, callee := range f.calls {
+			stack.append(callee)
+		}
+		for _, d := range f.consts {
+			if i := d.initFn {
+				stack.append(i)
+			}
+		}
+	}
+}
+
+// finishDispatch fills the dispatchers with the methods of all structs that can end up in their interface (directly,
+// or through another interface). It gives a module with the dispatchers, if there are any.
+private func (c Checker) finishDispatch() Option<ast.Module> {
+	if c.inst.dispatchs.len() == 0 {
+		return None
+	}
+	for k, fn := range c.inst.dispatchs {
+		seenI := set<int>{}
+		seenS := set<int>{}
+		var stack []types.IfaceInfo
+		stack.append(c.inst.dispatchOf[k])
+		// (depth first, in the order of the recursive walk of the Go checker)
+		for {
+			i := stack.pop() else {
+				break
+			}
+			if seenI.has(i.id) {
+				continue
+			}
+			seenI.add(i.id)
+			for _, s := range c.impls.get(i.id).or([]types.StructInfo{}) {
+				if !seenS.has(s.id) {
+					seenS.add(s.id)
+					m := c.methods[s.id][fn.name]
+					fn.dispatch.append(m)
+					fn.dispatchFor.append(s)
+					fn.calls.append(m)
+				}
+			}
+			flows := c.flows.get(i.id).or([]types.IfaceInfo{})
+			for j := flows.len() - 1; j >= 0; j-- {
+				stack.append(flows[j])
+			}
+		}
+	}
+	m := ast.Module{path: "#interfaces", name: "interfaces", id: c.inst.nextID, tag: "x_interfaces",
+		file: ast.File{funcs: c.inst.dispatchs}}
+	c.inst.nextID++
+	return Some(m)
+}
+
+// finishFuncValues gives every helper function the functions that can be behind a value of its type.
+private func (c Checker) finishFuncValues() Option<ast.Module> {
+	if c.fv.order.len() == 0 {
+		return None
+	}
+	var fns []ast.FuncDecl
+	for _, t := range c.fv.order {
+		p := c.fv.pseudo[t.id]
+		for _, fn := range c.fv.taken.get(t.id).or([]ast.FuncDecl{}) {
+			p.calls.append(fn)
+		}
+		fns.append(p)
+	}
+	m := ast.Module{path: "#funcvalues", name: "funcvalues", id: c.inst.nextID, tag: "x_funcvalues", file: ast.File{funcs: fns}}
+	c.inst.nextID++
+	return Some(m)
+}
+
+// orderConsts determines the order in which the constants computed at start-up are computed: each one after the
+// constants that its expression reads, also through the functions it calls. A constant that needs itself that way is
+// an error.
+private func (c Checker) orderConsts(mods []ast.Module) Result<[]ast.ConstDecl, Fail> {
+	var order []ast.ConstDecl
+	for _, m := range mods {
+		for _, d := range m.file.consts {
+			if i := d.initFn {
+				if d.runtime && i.reached {
+					c.visitConst(d, order)?
+				}
+			}
+		}
+	}
+	return Ok(order)
+}
+
+private func (c Checker) visitConst(d ast.ConstDecl, order []ast.ConstDecl) Result<bool, Fail> {
+	if d.state == 2 {
+		return Ok(true)
+	}
+	if d.state == 1 {
+		return Err(fail(d.pos, "constant '" + d.name + "' needs itself to be computed (through other constants or the functions it calls)"))
+	}
+	d.state = 1
+	for _, dep := range c.constDeps(d) {
+		c.visitConst(dep, order)?
+	}
+	d.state = 2
+	order.append(d)
+	return Ok(true)
+}
+
+// constDeps gives the constants computed at start-up that the function of d reads, also through the functions it
+// calls (in the order of a depth-first walk over the calls).
+private func (c Checker) constDeps(d ast.ConstDecl) []ast.ConstDecl {
+	var out []ast.ConstDecl
+	start := d.initFn else {
+		return out
+	}
+	c.nmark++
+	mark := c.nmark
+	var stack []ast.FuncDecl
+	stack.append(start)
+	for {
+		fn := stack.pop() else {
+			break
+		}
+		if fn.mark == mark {
+			continue
+		}
+		fn.mark = mark
+		for _, k := range fn.consts {
+			out.append(k)
+		}
+		for j := fn.calls.len() - 1; j >= 0; j-- {
+			stack.append(fn.calls[j])
+		}
+	}
+	return out
+}
+
+// traceProgram finishes the program and writes what finishProgram decided, as one block of the trace (as gobody does):
+// per module its functions with their C name, impurity, reachability and callees (and the methods behind a
+// dispatcher), the borrowing in the pattern switches of their bodies, the order of the constants computed at
+// start-up, and the string literals that are translated when a table has them.
+private func (c Checker) traceProgram(mods []ast.Module) Result<bool, Fail> {
+	all := c.finishProgram(mods)?
+	t := c.trace
+	t.append("begin program")
+	for _, m := range all {
+		t.append("module " + m.name + " id=" + strings.itoa(m.id) + " tag=" + m.tag)
+		for _, fn := range m.file.funcs {
+			var calls []string
+			for _, callee := range fn.calls {
+				calls.append(callee.cName)
+			}
+			t.append("func " + display(fn) + " " + fn.cName + " impure=" + boolText(fn.impure) + " reached=" + boolText(fn.reached) +
+				" calls=[" + calls.join(" ") + "]")
+			for k, d := range fn.dispatch {
+				t.append("  dispatch " + fn.dispatchFor[k].typ.text() + " " + d.cName)
+			}
+			b := fn.body else {
+				continue
+			}
+			for _, st := range b.stmts {
+				var stmts []ast.Stmt
+				collectStmts(st, stmts)
+				for _, x := range stmts {
+					switch x {
+					case Switch(sw):
+						if sw.pattern {
+							var bs []string
+							for _, cc := range sw.clauses {
+								bs.append(boolText(cc.borrowed))
+							}
+							t.append("  switch " + c.posText(sw.pos) + " noRoot=" + boolText(sw.noRoot) + " borrowed=[" + bs.join(" ") + "]")
+						}
+					default:
+					}
+				}
+			}
+		}
+	}
+	for _, d := range mods[mods.len() - 1].runtimeConsts {
+		t.append("runtime const " + d.name + " " + c.posText(d.pos))
+	}
+	for _, x := range mods[mods.len() - 1].textLits {
+		t.append("text " + cgrString(x.source) + " " + c.posText(x.pos))
+	}
+	t.append("end")
+	return Ok(true)
+}
+
+private func boolText(b bool) string {
+	if b {
+		return "true"
+	}
+	return "false"
+}

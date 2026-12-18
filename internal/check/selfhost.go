@@ -126,6 +126,9 @@ func BodyDump(mods []*ast.Module) string {
 			}
 		}
 		c.instancePhases(mods)
+		if len(c.errs.Errs) == 0 {
+			c.try(func() { c.dumpProgram(&b, c.finishProgram(mods), mods) })
+		}
 	}()
 	if b.Len() == 0 { // an error in a declaring phase
 		for _, e := range c.errs.Errs {
@@ -136,6 +139,49 @@ func BodyDump(mods []*ast.Module) string {
 		b.WriteString("error: too many errors\n")
 	}
 	return b.String()
+}
+
+// dumpProgram writes what finishProgram decided, as one block of the trace: per module its functions with their C
+// name, impurity, reachability and callees (and the methods behind a dispatcher), the borrowing in the pattern switches
+// of their bodies, the order of the constants computed at start-up, and the string literals that are translated when a
+// table has them.
+func (c *checker) dumpProgram(b *strings.Builder, all, mods []*ast.Module) {
+	b.WriteString("begin program\n")
+	for _, m := range all {
+		fmt.Fprintf(b, "module %s id=%d tag=%s\n", m.Name, m.ID, m.Tag)
+		for _, fn := range m.File.Funcs {
+			var calls []string
+			for _, callee := range fn.Calls {
+				calls = append(calls, callee.CName)
+			}
+			fmt.Fprintf(b, "func %s %s impure=%v reached=%v calls=[%s]\n", fn.Display(), fn.CName, fn.Impure, fn.Reached,
+				strings.Join(calls, " "))
+			for k, d := range fn.Dispatch {
+				fmt.Fprintf(b, "  dispatch %s %s\n", fn.DispatchFor[k].Type, d.CName)
+			}
+			if fn.Body == nil {
+				continue
+			}
+			for _, st := range fn.Body.Stmts {
+				walkStmts(st, func(x ast.Stmt) {
+					if sw, ok := x.(*ast.Switch); ok && sw.Pattern {
+						var bs []string
+						for _, cc := range sw.Clauses {
+							bs = append(bs, fmt.Sprint(cc.Borrowed))
+						}
+						fmt.Fprintf(b, "  switch %s noRoot=%v borrowed=[%s]\n", sw.Pos, sw.NoRoot, strings.Join(bs, " "))
+					}
+				})
+			}
+		}
+	}
+	for _, d := range mods[len(mods)-1].RuntimeConsts {
+		fmt.Fprintf(b, "runtime const %s %s\n", d.Name, d.Pos)
+	}
+	for _, x := range mods[len(mods)-1].TextLits {
+		fmt.Fprintf(b, "text %s %s\n", cgrString(x.Source), x.Pos)
+	}
+	b.WriteString("end\n")
 }
 
 func (c *checker) traceBegin(what, name string, pos diag.Pos) {

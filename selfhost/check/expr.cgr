@@ -59,7 +59,8 @@ private func (c Checker) expr0(e ast.Expr, hint Option<types.Type>) Result<types
 		return Ok(c.u.tFloat)
 	case CharLit(_):
 		return Ok(c.u.tChar)
-	case StringLit(_):
+	case StringLit(n):
+		c.textLit(n)
 		return Ok(c.u.tString)
 	case BoolLit(_):
 		return Ok(c.u.tBool)

@@ -26,8 +26,12 @@ files. So far:
    their `?`, `w.bindAll`, `hashOf` and `keyCopy`. Then the instances: the bodies of generic functions and of the
    used methods of generic structs (`map<K, V>` and `set<T>` included) for each combination of types, the bodies of
    generics checked against their constraints (`T: Number` with float), and the modules the checker writes, until no
-   new ones appear. That is the whole checking of `cgrc`, except the information for an editor (`info.go`), the
-   borrowing of values in a switch (`borrow.go`) and the translation tables.
+   new ones appear. Last what the code generator needs to know of the whole program: the dispatchers of interface
+   methods and the helpers of function values get their callees, impurity spreads through the call graph, the
+   pattern switches learn which bound variables may borrow from their subject (`borrow.go`), the functions reached
+   from `main` are marked, and the constants computed at start-up are put in order; string literals with a
+   translation in a table of the program became calls of `text.literal` on the way. That is the whole checking of
+   `cgrc`, except the information for an editor (`info.go`) and the warnings about the translation tables.
    `bodydump` prints the trace of checking: per function and constant, the kind and type of every expression in the
    order the checker checks them, and the errors where they are found; a function with a construct that is not ported
    yet says so, and is left out of the comparison.
@@ -43,7 +47,7 @@ files. So far:
 | `astdump.cgr` | (a test tool; `godump/main.go` is its Go twin) | 495 / 165       |
 | `types.cgr`   | `internal/types`                              | 806 / 709        |
 | `load.cgr`    | `internal/load/load.go` (without packages and tests) and the tables of `internal/std` | 783 / 632 |
-| `check/`      | `internal/check`: the declaring phases, the bodies of functions and the instances (about 9,700 of its 11,000 lines) | 10684 / about 9,700 |
+| `check/`      | `internal/check`: the declaring phases, the bodies of functions, the instances and the finishing of the program (about 10,200 of its 11,000 lines) | 11370 / about 10,200 |
 | `decldump.cgr`| (a test tool; `check.DeclDump` and `godecl/main.go` are its Go twin) | 184 / 237 |
 | `bodydump.cgr`, `cmptrace.py` | (test tools; `check.BodyDump` and `gobody/main.go` are the Go twin) | 41 + 92 / 110 |
 
@@ -76,9 +80,12 @@ cgrc -o cgrfmt cgrfmt.cgr
 - **Bodies**: `compare-body.sh` compares the traces of the two checkers per function and constant (the Go checker
   writes its trace when `check.BodyDump` turns it on; otherwise it costs one test of a nil pointer per expression). On
   the 366 files of the repository (each with the whole standard library, the instances of generics and the modules
-  the checker writes) 270,700 functions and constants are compared, all the same, none skipped. The same on the
+  the checker writes) 271,000 functions and constants are compared, all the same, none skipped. The same on the
   programs of `errors.txt`, the 118 error programs written earlier and the test programs of the port (226,300
-  compared), errors included. (What `w.bindAll` records for `cgrc bindings` is not in the trace.)
+  compared), errors included. (What `w.bindAll` records for `cgrc bindings` is not in the trace.) A program without
+  errors ends its trace with what finishing it decided: per function its C name, impurity, reachability and callees,
+  the methods behind each dispatcher, the borrowing in each pattern switch, the order of the constants computed at
+  start-up and the string literals that a table can translate.
 - **Derived functions**: printing, JSON and == are cgr code that the checker writes per type (one module per type,
   with a function per type it contains), so the port writes the same text as cgrc, character for character; since
   `check.BodyDump` runs the instance phases too, the comparison covers the bodies of those modules.
@@ -183,7 +190,6 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 
 ## Next
 
-The rest of the checker (the information for the editor in `info.go`, borrowing in `borrow.go`, the translation
-tables, the propagation of impurity and which functions are reached; about 1,300 lines) and the code generator
-(`internal/codegen`, about 4,500 lines; the runtime stays in C). Next: borrowing, impurity and reachability (what
-the code generator needs from the checker), then the code generator.
+The rest of the checker (the information for the editor in `info.go` and the warnings about the translation tables;
+about 600 lines, which the compiler does not need) and the code generator (`internal/codegen`, about 4,500 lines; the
+runtime stays in C). Next: the code generator.

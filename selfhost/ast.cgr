@@ -95,6 +95,10 @@ type StringLit struct {
 	value []byte
 	fixed bool // written between backquotes, never translated
 	data  bool // (checker) used as data (compared, a map key, ...): not translated
+	// (checker) the call text.literal(trIndex, s) that replaces the string at run time, because the program has a
+	// translation of it
+	translate Option<FuncDecl>
+	trIndex   int
 }
 
 type BoolLit struct {
@@ -725,6 +729,8 @@ type Switch struct {
 	// becomes (a switch on an enum)
 	pattern bool
 	lowered Stmt
+	// (finishProgram) the subject is a variable or a chain of its fields (see borrow.cgr)
+	noRoot bool
 }
 
 // A LetElse is x := e else { ... } while a block is read; the block turns it into a Switch (see nestLetElse).
@@ -763,6 +769,8 @@ type CaseClause struct {
 	// (checker) the pattern ("Some", "None", "Ok" or "Err"), and the variable it binds
 	variant string
 	bind    Option<Var>
+	// (finishProgram) the bound variable may borrow from the subject (see borrow.cgr)
+	borrowed bool
 }
 
 type SelectClause struct {
@@ -900,6 +908,12 @@ type FuncDecl struct {
 	captures []Var
 	// isDispatch: the function that calls a method of an interface on the struct inside it (made by the checker).
 	isDispatch bool
+	// (finishProgram) reached from main; for a dispatcher the methods it calls and their structs (dispatchFor[k] for
+	// dispatch[k]); mark is for walks over the functions (see orderConsts).
+	reached     bool
+	dispatch    []FuncDecl
+	dispatchFor []types.StructInfo
+	mark        int
 }
 
 // An Extern is a block with the functions and types of a C library: extern "lib" { ... }.
@@ -976,6 +990,7 @@ type ConstDecl struct {
 	runtime bool
 	initFn  Option<FuncDecl>
 	cName   string
+	state   int // (orderConsts) 1 being ordered, 2 ordered
 }
 
 // ---------- Mentions and clones ----------
@@ -1326,6 +1341,16 @@ type Module struct {
 	// object types.
 	bound   []BoundAPI
 	jsTypes []JSType
+	// Only in the main program: the constants computed at start-up, in the order they are computed, and the string
+	// literals of the program that are translated when a table has them.
+	runtimeConsts []ConstDecl
+	textLits      []TextLit
+}
+
+// A TextLit is a string literal of the program that is translated when a table has it.
+type TextLit struct {
+	source string
+	pos    diag.Pos
 }
 
 // A BoundAPI is a struct bound with w.bindAll: in the page window.name.method(...) for every public method.
