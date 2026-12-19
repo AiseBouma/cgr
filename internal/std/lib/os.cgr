@@ -508,6 +508,9 @@ type Command struct {
 	dir   string              // the working directory ("": the current one)
 	env   map<string, string> // extra environment variables (the others are inherited)
 	unset []string            // environment variables the program should not get
+	// inherit gives the program the standard input, output and error of this program (a terminal stays a terminal),
+	// as a shell does: output then gives empty stdout and stderr, and a Process from start no lines (only the end)
+	inherit bool
 }
 
 // Output is what a program that has finished left behind.
@@ -526,6 +529,10 @@ func (o Output) ok() bool {
 // could not be started (for example: not found); a program that fails is Ok with an exit code other than 0. While it
 // runs, the other coroutines go on.
 func (c Command) output() Result<Output, string> {
+	if c.inherit {
+		p := c.start()?
+		return Ok(Output{code: p.wait()})
+	}
 	var envs []string
 	for _, k := range c.env.sortedKeys() {
 		envs.append(k + "=" + c.env[k])
@@ -543,26 +550,29 @@ func (c Command) output() Result<Output, string> {
 // Process is a program that runs alongside this one, started with Command.start. Its standard output and error come
 // in as one stream of lines; its input is empty.
 type Process struct {
-	h    int
-	pid  int    // the process id
-	rest string // output that has come in but has not been read yet
-	code int
+	h       int
+	pid     int    // the process id
+	rest    string // output that has come in but has not been read yet
+	code    int
+	inherit bool // started with Command.inherit: in the process group of this program
 }
 
 // start starts the program and returns at once; read its output with readLine (or for line := range p) and end with
-// wait. The program gets a process group of its own (on Unix), so kill also stops what it starts. Use the Process in
-// the worker that started it.
+// wait. The program gets a process group of its own (on Unix), so kill also stops what it starts; with inherit it
+// shares the input and output of this program, and its process group (Ctrl+C in a terminal reaches both). Use the
+// Process in the worker that started it.
 func (c Command) start() Result<Process, string> {
 	var envs []string
 	for _, k := range c.env.sortedKeys() {
 		envs.append(k + "=" + c.env[k])
 	}
-	h := sysStart(c.name, c.args.join("\0"), c.args.len(), c.dir, envs.join("\0"), envs.len(), c.unset.join("\0"), c.unset.len())
+	h := sysStart(c.name, c.args.join("\0"), c.args.len(), c.dir, envs.join("\0"), envs.len(), c.unset.join("\0"), c.unset.len(),
+		c.inherit)
 	if e := sysStartError(h); e != 0 {
 		sysStartFree(h)
 		return Err(failure("os.run", c.name, e))
 	}
-	return Ok(Process{h: h, pid: sysStartPid(h), code: -1})
+	return Ok(Process{h: h, pid: sysStartPid(h), code: -1, inherit: c.inherit})
 }
 
 // readLine gives the next line of output (without the "\n" or "\r\n"), and None when the program has ended and
@@ -613,7 +623,7 @@ func (p Process) running() bool {
 }
 
 // kill stops the program and everything it started: on Unix SIGTERM to its process group (and SIGKILL three seconds
-// later), on Windows taskkill /T /F. Read on or wait to see it end.
+// later; with inherit to the program alone), on Windows taskkill /T /F. Read on or wait to see it end.
 func (p Process) kill() Result<bool, string> {
 	if p.h == 0 {
 		return Ok(true)
@@ -625,7 +635,7 @@ func (p Process) kill() Result<bool, string> {
 		}
 		return Ok(true)
 	}
-	if e := sysKillGroup(p.pid); e != 0 {
+	if e := sysKillGroup(p.pid, !p.inherit); e != 0 {
 		return Err(reason(e))
 	}
 	return Ok(true)
@@ -743,14 +753,15 @@ private func sysProcError(h int) int
 private func sysProcOut(h int, which int) string
 private func sysProcCode(h int) int
 private func sysProcFree(h int)
-private func sysStart(name string, args string, nargs int, dir string, env string, nenv int, unset string, nunset int) int
+private func sysStart(name string, args string, nargs int, dir string, env string, nenv int, unset string, nunset int,
+	inherit bool) int
 private func sysStartError(h int) int
 private func sysStartPid(h int) int
 private func sysStartRead(h int, take bool) string
 private func sysStartDone(h int) bool
 private func sysStartCode(h int) int
 private func sysStartFree(h int)
-private func sysKillGroup(pid int) int
+private func sysKillGroup(pid int, group bool) int
 private func sysCatchStop()
 private func sysTakeStop() int
 private func sysExecutable(path string) bool
