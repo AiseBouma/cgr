@@ -11174,3 +11174,53 @@ static cgr_str *cgr_ext_strings_slice(cgr_str *s, int64_t from, int64_t to) {
     int64_t a = cgr_str_off(s, from), b = cgr_str_off(s, to);
     return cgr_str_lit((const char *)s->data + a, b - a, to - from);
 }
+/* Searching on the bytes. A string is valid UTF-8, so equal characters are equal bytes, and a match of a whole
+   string (which starts with the first byte of a character) starts at a character too: the positions in characters
+   follow from the byte offsets, which the cursor of the string turns into characters cheaply when the search goes
+   forward. */
+static const uint8_t *cgr_memfind(const uint8_t *h, size_t hn, const uint8_t *n, size_t nn) {
+    if (nn == 0) return h;
+    if (nn > hn) return NULL;
+    const uint8_t *end = h + (hn - nn) + 1;
+    for (const uint8_t *q = h; q < end;) {
+        q = (const uint8_t *)memchr(q, n[0], (size_t)(end - q));
+        if (!q) return NULL;
+        if (memcmp(q, n, nn) == 0) return q;
+        q++;
+    }
+    return NULL;
+}
+/* the character position of byte offset b, counted from character ci at byte cb (cb <= b); it moves the cursor */
+static int64_t cgr_str_charpos(cgr_str *s, int64_t ci, int64_t cb, int64_t b) {
+    if (s->nchars == s->size) return b;
+    for (int64_t k = cb; k < b; k++) ci += (s->data[k] & 0xC0) != 0x80;
+    if (b < s->size) { s->ci = ci; s->cb = b; }
+    return ci;
+}
+/* strings.indexFrom: the position of the first sub in s at or after character from, or -1 */
+static int64_t cgr_ext_strings_indexFrom(cgr_str *s, cgr_str *sub, int64_t from) {
+    if (from < 0) from = 0;
+    if (from > s->nchars) return -1;
+    int64_t a = cgr_str_off(s, from);
+    const uint8_t *q = cgr_memfind(s->data + a, (size_t)(s->size - a), sub->data, (size_t)sub->size);
+    if (!q) return -1;
+    return cgr_str_charpos(s, from, a, q - s->data);
+}
+/* strings.lastIndex: the position of the last sub in s, or -1 */
+static int64_t cgr_ext_strings_lastIndex(cgr_str *s, cgr_str *sub) {
+    if (sub->size > s->size) return -1;
+    for (int64_t b = s->size - sub->size; b >= 0; b--)
+        if ((sub->size == 0 || s->data[b] == sub->data[0]) && memcmp(s->data + b, sub->data, (size_t)sub->size) == 0) {
+            if (s->nchars == s->size) return b;
+            int64_t n = 0;   /* (characters before b: counted from the start, as the cursor moves forward only) */
+            for (int64_t k = 0; k < b; k++) n += (s->data[k] & 0xC0) != 0x80;
+            return n;
+        }
+    return -1;
+}
+static bool cgr_ext_strings_hasPrefix(cgr_str *s, cgr_str *prefix) {
+    return prefix->size <= s->size && memcmp(s->data, prefix->data, (size_t)prefix->size) == 0;
+}
+static bool cgr_ext_strings_hasSuffix(cgr_str *s, cgr_str *suffix) {
+    return suffix->size <= s->size && memcmp(s->data + (s->size - suffix->size), suffix->data, (size_t)suffix->size) == 0;
+}
