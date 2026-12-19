@@ -65,6 +65,17 @@ func main() {
 		child(args)
 		return
 	}
+	if args.len() >= 2 && args[1] == "--inherit" { // started by the test of inherit: a program with our input and output
+		println("before")
+		o := (os.Command{name: "cmd", args: []string{"/c", "more & exit 3"}, inherit: true}).output()
+		switch o {
+		case Ok(out):
+			println("code " + strings.itoa(out.code) + ", captured " + strings.itoa(out.stdout.len()))
+		case Err(e):
+			println(e)
+		}
+		return
+	}
 	t := Tally{}
 	println("cgr runtime test on " + os.platform())
 	println("unicode output (should look right): ünïcödé ✓ € 日本 🙂")
@@ -365,6 +376,15 @@ func programs(t Tally, self string) {
 				lines.join(",") + " " + strings.itoa(code))
 		case Err(e):
 			t.check("start", false, e)
+		}
+		// inherit: the program that this one starts (with --inherit) passes its input and output on to cmd
+		switch (os.Command{name: self, args: []string{"--inherit"}, input: "through\n"}).output() {
+		case Ok(o):
+			got := strings.replace(strings.trim(o.stdout), "\r\n", "\n")
+			t.check("inherit: the input and output of the program go to the program it starts",
+				got == "before\nthrough\ncode 3, captured 0", got)
+		case Err(e):
+			t.check("inherit", false, e)
 		}
 		switch (os.Command{name: "cmd", args: []string{"/c", "ping -n 30 127.0.0.1 > nul"}}).start() {
 		case Ok(p):

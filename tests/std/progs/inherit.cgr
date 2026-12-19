@@ -1,0 +1,11 @@
+// os.Command.inherit (system_test.cgr, testCommandInherit): the program it starts reads the input of this one and
+// writes to its output, after what this one wrote before.
+func main() {
+	println("parent first")
+	o := os.Command{name: "sh", args: []string{"-c", "read x; echo \"child $x\"; echo \"child error\" >&2; exit 5"},
+		inherit: true}.output() else e {
+		println(e)
+		return
+	}
+	println("parent: code " + strings.itoa(o.code) + ", captured " + strings.itoa(o.stdout.len() + o.stderr.len()))
+}

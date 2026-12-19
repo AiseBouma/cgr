@@ -31,6 +31,8 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   Ctrl+Break, closing the console window, logging off and shutting down on Windows), which then come in a channel
   (`"interrupt"`, `"terminate"`), so that it can stop what it started and end itself. Without it they end the program
   at once, as before.
+* `os.Command.inherit`: a program started with `inherit: true` gets the standard input, output and error of the
+  program that starts it, as from a shell (an editor, a program that asks questions, colours in a terminal).
 
 ## 0.9
 
