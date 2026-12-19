@@ -87,7 +87,7 @@ private func (g Gen) expr(e ast.Expr) string {
 			idx := ast.Expr.IntLit(ast.IntLit{pos: n.pos, t: g.u.tInt, value: n.trIndex})
 			return g.call(ast.Call{pos: n.pos, t: g.u.tString, callee: Some(tr), args: []ast.Expr{idx, ast.Expr.StringLit(lit)}})
 		}
-		return g.newTemp(g.u.tString, "cgr_str_lit(" + cstring(n.value) + ", " + itoa(n.value.len()) + ", " + itoa(runeCount(n.value)) + ")", false)
+		return g.strLit(n.value)
 	case CharLit(n):
 		return "INT32_C(" + itoa(int(n.value)) + ")"
 	case Conv(n):
@@ -226,6 +226,28 @@ private func (g Gen) expr(e ast.Expr) string {
 
 // runeCount: the number of characters (code points) of UTF-8 text (as utf8.RuneCount: every byte that does not
 // continue a character counts).
+// strLit returns the C code for a string literal: the string is made once per thread, in a static slot, and kept for
+// the whole program (see cgr_str_k), so it needs no temporary on the shadow stack either. In a function the slots are
+// declared at the start of its body, one per different literal (a block of its own in the expression would give the
+// line a second place for a breakpoint in gdb, so that a step stopped there first).
+private func (g Gen) strLit(s []byte) string {
+	if s.len() == 0 {
+		return "CGR_STR_EMPTY()"
+	}
+	args := cstring(s) + ", " + itoa(s.len()) + ", " + itoa(runeCount(s))
+	if !g.inFn {
+		return "({ static CGR_TLS cgr_str *_k; cgr_str_k(&_k, " + args + "); })"
+	}
+	text := string(s)
+	k := g.lits.get(text) else {
+		name := "_k" + itoa(g.litSlots.len() + 1)
+		g.lits[text] = name
+		g.litSlots.append(name)
+		return "cgr_str_k(&" + name + ", " + args + ")"
+	}
+	return "cgr_str_k(&" + k + ", " + args + ")"
+}
+
 private func runeCount(b []byte) int {
 	n := 0
 	for _, c := range b {

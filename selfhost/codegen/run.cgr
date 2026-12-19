@@ -548,7 +548,7 @@ private func (g Gen) scan(e ast.Call) string {
 	}
 	g.hoist.append("if (!" + se + ") { " + stores.join(" ") + " }")
 	g.gc = true
-	errS := g.newTemp(g.u.tString, "(" + se + " ? " + se + " : cgr_str_lit(\"\", 0, 0))", false)
+	errS := g.newTemp(g.u.tString, "(" + se + " ? " + se + " : CGR_STR_EMPTY())", false)
 	errArg := cexpr(e.pos, g.u.tString, errS)
 	nArg := cexpr(e.pos, g.u.tInt, itoa(targets.len()))
 	return g.call(ast.Call{pos: e.pos, t: e.t, callee: e.callee, args: []ast.Expr{errArg, nArg}})

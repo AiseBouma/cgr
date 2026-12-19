@@ -3027,6 +3027,44 @@ static cgr_str *cgr_str_lit(const char *p, int64_t size, int64_t nchars) {
     return s;
 }
 
+/* A string literal of the program: made once per thread at its first use, and kept, so that evaluating a literal does
+   not allocate (strings are immutable; the cursor is a hint per thread). Like the value of a constant it is kept alive
+   by the support cgr_kanchor; cgr_klits_release lets go of them all at the end of the program or worker. The slot is a
+   static thread-local variable of its own per literal in the generated code. */
+static CGR_TLS cgr_str ***cgr_klits = NULL;
+static CGR_TLS size_t cgr_nklits = 0, cgr_capklits = 0;
+CGR_COLD cgr_str *cgr_str_kmake(cgr_str **slot, const char *p, int64_t size, int64_t nchars) {
+    if (cgr_nklits == cgr_capklits) {
+        cgr_capklits = cgr_capklits ? cgr_capklits * 2 : 256;
+        cgr_klits = (cgr_str ***)realloc(cgr_klits, cgr_capklits * sizeof(*cgr_klits));
+        if (!cgr_klits) cgr_panic("out of memory", 0);
+    }
+    cgr_str *s = cgr_str_lit(p, size, nchars);
+    s->h.sup = &cgr_kanchor;
+    cgr_klits[cgr_nklits++] = slot;
+    *slot = s;
+    return s;
+}
+static inline cgr_str *cgr_str_k(cgr_str **slot, const char *p, int64_t size, int64_t nchars) {
+    cgr_str *s = *slot;
+    return __builtin_expect(s != NULL, 1) ? s : cgr_str_kmake(slot, p, size, nchars);
+}
+/* the empty string (the zero value of string) */
+static CGR_TLS cgr_str *cgr_kempty = NULL;
+#define CGR_STR_EMPTY() cgr_str_k(&cgr_kempty, "", 0, 0)
+static void cgr_klits_release(void) {
+    for (size_t i = 0; i < cgr_nklits; i++) {
+        cgr_str *s = *cgr_klits[i];
+        if (s->h.sup == &cgr_kanchor) s->h.sup = NULL;
+        cgr_cand_push(&s->h);
+        *cgr_klits[i] = NULL;
+    }
+    cgr_nklits = 0;
+    free(cgr_klits);
+    cgr_klits = NULL;
+    cgr_capklits = 0;
+}
+
 /* Decode one character (as Go does): invalid UTF-8 (also overlong, surrogates, > U+10FFFF) gives U+FFFD and 1 byte. */
 static int32_t cgr_utf8_dec(const uint8_t *p, int64_t n, int *len) {
     uint8_t c = p[0];
@@ -3824,6 +3862,7 @@ static void *cgr_worker_thread(void *p) {
     cgr_net_shutdown();
     cgr_co_shutdown();
     if (cgr_krelease) cgr_krelease();
+    cgr_klits_release();
     cgr_popto(0);
     cgr_flush();
     if (cgr_tl()) {

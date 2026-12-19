@@ -131,6 +131,9 @@ private func (g Gen) function(fn ast.FuncDecl) {
 	// rest of the program (see ast.Module.tag)
 	g.ntmp, g.nlabel, g.nrun = 0, 0, 0
 	g.fnBase = strings.trimPrefix(fn.cName, "cgr_")
+	g.inFn = true
+	g.lits.clear()
+	g.litSlots = []string{}
 	g.hoist, g.temps, g.gc, g.loops = []string{}, []string{}, false, []LoopInfo{}
 	nDecl, nDefs, nFw := g.runDecl.len(), g.runDefs.len(), g.fwDefs.len()
 	g.mark(fn.pos)
@@ -199,6 +202,7 @@ private func (g Gen) function(fn ast.FuncDecl) {
 		g.out.append("/*@UNSUPPORTED " + fn.cName + ": " + g.unsup + "*/\n")
 		g.out.append(MARK_C + "\n")
 		g.userFn = false
+		g.inFn = false
 		return
 	}
 	code := fb.join("")
@@ -206,7 +210,16 @@ private func (g Gen) function(fn ast.FuncDecl) {
 		code = stripUcall(code)
 	}
 	g.userFn = false
-	g.out.append(stripUnusedFrame(code, g.pushed))
+	code = stripUnusedFrame(code, g.pushed)
+	if g.litSlots.len() > 0 { // the slots of the literals, declared at the start of the body
+		open := signature(fn) + " {\n"
+		if i := strings.index(code, open); i >= 0 {
+			i += open.len()
+			code = code[..i] + "    static CGR_TLS cgr_str *" + g.litSlots.join(", *") + ";\n" + code[i..]
+		}
+	}
+	g.inFn = false
+	g.out.append(code)
 	g.out.append(MARK_C + "\n") // what follows is C of its own again
 }
 
