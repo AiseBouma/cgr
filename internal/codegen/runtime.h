@@ -6109,7 +6109,9 @@ static void cgr_ext_os_sysProcFree(int64_t h) { cgr_proc_unref((cgr_proc *)(intp
    into a buffer and waits for the program; every time it adds something it writes a byte to a notify pipe, on which the
    coroutine that reads waits (the worker goes on meanwhile). When the program has ended but something it started
    keeps the output open, the thread stops reading two seconds later (as Go's WaitDelay). On Unix the program gets a
-   process group of its own, so that kill can stop everything it started. */
+   process group of its own, so that kill can stop everything it started.
+   With inherit (Command.inherit) the program gets the standard input, output and error of this program instead and
+   stays in its process group (on Windows: its console), as a program started from a shell; the thread only waits. */
 typedef struct cgr_sproc {
     pthread_mutex_t mu;
     uint8_t *buf;
@@ -6117,6 +6119,7 @@ typedef struct cgr_sproc {
     bool done;
     int err, code;
     int64_t pid;
+    bool inherit;                     /* the program has the standard input, output and error of this program */
     int fds[2];                       /* the notify pipe */
     cgr_netfd *n;                     /* fds[0], for the waiting coroutine */
     atomic_int refs;                  /* the thread and the program: the last one frees it */
@@ -6169,7 +6172,7 @@ static void *cgr_sproc_thread(void *arg) {
     int st = 0;
     bool exited = false;
     int64_t until = 0;
-    for (;;) {
+    for (; p->rd >= 0;) {   /* (with inherit there is nothing to read: only wait) */
         struct pollfd pf = { .fd = p->rd, .events = POLLIN };
         int r = poll(&pf, 1, 200);
         if (r < 0 && errno != EINTR) break;
@@ -6183,24 +6186,29 @@ static void *cgr_sproc_thread(void *arg) {
             if (waitpid(pid, &st, WNOHANG) == pid) { exited = true; until = cgr_mono() + 2000000000LL; }
         } else if (cgr_mono() > until) break;
     }
-    close(p->rd);
+    if (p->rd >= 0) close(p->rd);
     if (!exited) while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     cgr_sproc_end(p, WIFEXITED(st) ? WEXITSTATUS(st) : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1);
     return NULL;
 }
 
 static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, char *dir) {
-    int out[2];
-    if (pipe2(out, O_CLOEXEC)) return errno;
+    int out[2] = { -1, -1 };
+    if (!p->inherit && pipe2(out, O_CLOEXEC)) return errno;
     posix_spawn_file_actions_t fa;
     posix_spawnattr_t at;
     posix_spawn_file_actions_init(&fa);
     posix_spawnattr_init(&at);
-    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
-    posix_spawnattr_setpgroup(&at, 0);
-    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_adddup2(&fa, out[1], 1);
-    posix_spawn_file_actions_adddup2(&fa, out[1], 2);
+    if (!p->inherit) {
+        posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
+        posix_spawnattr_setpgroup(&at, 0);
+        posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+        posix_spawn_file_actions_adddup2(&fa, out[1], 1);
+        posix_spawn_file_actions_adddup2(&fa, out[1], 2);
+    } else {
+        fflush(stdout);   /* (what this program wrote comes before what the other one writes) */
+        fflush(stderr);
+    }
     int r = 0;
     if (dir) {
 #if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29))
@@ -6213,8 +6221,8 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
     if (!r) r = posix_spawnp(&pid, name, &fa, &at, argv, envp);
     posix_spawn_file_actions_destroy(&fa);
     posix_spawnattr_destroy(&at);
-    close(out[1]);
-    if (r) { close(out[0]); return r; }
+    if (out[1] >= 0) close(out[1]);
+    if (r) { if (out[0] >= 0) close(out[0]); return r; }
     p->pid = pid;
     p->rd = out[0];
     return 0;
@@ -6231,7 +6239,7 @@ static void *cgr_sproc_reader(void *arg) {
 static void *cgr_sproc_thread(void *arg) {
     cgr_sproc *p = (cgr_sproc *)arg;
     pthread_t rt;
-    bool rok = pthread_create(&rt, NULL, cgr_sproc_reader, p) == 0;
+    bool rok = !p->inherit && pthread_create(&rt, NULL, cgr_sproc_reader, p) == 0;
     if (rok) p->reader = pthread_gethandle(rt);
     WaitForSingleObject(p->proc, INFINITE);
     DWORD code = 1;
@@ -6242,7 +6250,7 @@ static void *cgr_sproc_thread(void *arg) {
         while (!atomic_load(&p->rdone)) { CancelSynchronousIo(p->reader); Sleep(10); }
         pthread_join(rt, NULL);
     }
-    CloseHandle(p->rd);
+    if (p->rd) CloseHandle(p->rd);
     cgr_sproc_end(p, (int)code);
     return NULL;
 }
@@ -6267,7 +6275,32 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
     if (k == 1) wenv[k++] = 0;
     HANDLE in[2] = { 0, 0 }, out[2] = { 0, 0 };
     pthread_mutex_lock(&cgr_proc_lock);
-    if (!CreatePipe(&in[0], &in[1], &sa, 0) || !CreatePipe(&out[0], &out[1], &sa, 0)) {
+    if (p->inherit) {   /* this program's standard handles (copies that the program inherits), and its console */
+        fflush(stdout);
+        fflush(stderr);
+        HANDLE std[3] = { 0, 0, 0 };
+        DWORD ids[3] = { STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE };
+        for (int i = 0; i < 3; i++) {
+            HANDLE h = GetStdHandle(ids[i]);
+            if (h && h != INVALID_HANDLE_VALUE)
+                DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &std[i], 0, TRUE, DUPLICATE_SAME_ACCESS);
+        }
+        STARTUPINFOW si;
+        PROCESS_INFORMATION pi;
+        memset(&si, 0, sizeof si);
+        memset(&pi, 0, sizeof pi);
+        si.cb = sizeof si;
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = std[0];
+        si.hStdOutput = std[1];
+        si.hStdError = std[2];
+        if (CreateProcessW(NULL, wcmd, NULL, NULL, TRUE, CREATE_UNICODE_ENVIRONMENT, wenv, wdir, &si, &pi)) {
+            CloseHandle(pi.hThread);
+            p->proc = pi.hProcess;
+            p->pid = (int64_t)pi.dwProcessId;
+        } else err = cgr_w_errno(GetLastError());
+        for (int i = 0; i < 3; i++) if (std[i]) CloseHandle(std[i]);
+    } else if (!CreatePipe(&in[0], &in[1], &sa, 0) || !CreatePipe(&out[0], &out[1], &sa, 0)) {
         err = cgr_w_errno(GetLastError());
     } else {
         SetHandleInformation(in[1], HANDLE_FLAG_INHERIT, 0);
@@ -6299,9 +6332,10 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
 
 /* starts the program; the handle, also when it failed (sysProcStartError tells) */
 static int64_t cgr_ext_os_sysStart(cgr_str *name, cgr_str *args, int64_t nargs, cgr_str *dir, cgr_str *env, int64_t nenv,
-                                   cgr_str *unset, int64_t nunset) {
+                                   cgr_str *unset, int64_t nunset, bool inherit) {
     cgr_sproc *p = (cgr_sproc *)calloc(1, sizeof *p);
     if (!p) cgr_panic("out of memory", 0);
+    p->inherit = inherit;
     pthread_mutex_init(&p->mu, NULL);
     p->fds[0] = p->fds[1] = -1;
     atomic_init(&p->refs, 1);
@@ -6422,7 +6456,8 @@ static void cgr_ext_os_sysStartFree(int64_t h) {
     }
     cgr_sproc_unref(p);
 }
-/* Unix: SIGTERM to the process group pid, and three seconds later SIGKILL (no effect when the group is gone); 0 or an errno */
+/* Unix: SIGTERM to the process group pid (without group: to the program pid alone), and three seconds later SIGKILL (no
+   effect when it is gone); 0 or an errno */
 #ifndef _WIN32
 static void *cgr_killer(void *arg) {
     struct timespec ts = { 3, 0 };
@@ -6464,12 +6499,13 @@ static void cgr_ext_os_sysCatchStop(void) {
 }
 static int64_t cgr_ext_os_sysTakeStop(void) { return atomic_exchange(&cgr_stop_sig, 0); }
 
-static int64_t cgr_ext_os_sysKillGroup(int64_t pid) {
+static int64_t cgr_ext_os_sysKillGroup(int64_t pid, bool group) {
 #ifdef _WIN32
-    (void)pid;
+    (void)pid; (void)group;
     return ENOSYS;
 #else
     if (pid <= 0) return EINVAL;
+    if (!group) pid = -pid;   /* (only the program: cgr_killer sends SIGKILL to -pid) */
     if (kill(-(pid_t)pid, SIGTERM)) return errno;
     pthread_t th;
     pthread_attr_t at;

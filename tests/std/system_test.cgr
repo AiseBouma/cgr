@@ -546,6 +546,41 @@ func testStopSignals(t testing.T) {
 	}
 }
 
+// os.Command.inherit: the program gets the input and output of this one (progs/inherit.cgr), and kill stops it alone
+// (it is in the process group of this program). Needs cgrc on the PATH; on Unix (sh, sleep).
+func testCommandInherit(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	if os.platform() == "windows" {
+		t.skip("sh and sleep")
+	}
+	exe := t.tempDir() + "/inherit"
+	b := os.exec(cgrc, []string{"-o", exe, "progs/inherit.cgr"}).or(os.Output{code: 1})
+	os.remove("progs/inherit.c").or(false) // (cgrc writes the C file next to the program)
+	if !b.ok() {
+		t.fatal(b.stderr)
+	}
+	o := os.Command{name: exe, input: "hello\n"}.output().or(os.Output{code: -1})
+	if o.stdout != "parent first\nchild hello\nparent: code 5, captured 0\n" || o.stderr != "child error\n" || o.code != 0 {
+		t.errorf("stdout %q, stderr %q, code %d", o.stdout, o.stderr, o.code)
+	}
+	p := os.Command{name: "sleep", args: []string{"30"}, inherit: true}.start() else e {
+		t.fatal(e)
+		return
+	}
+	p.kill() else e {
+		t.error(e)
+	}
+	for line := range p {
+		t.errorf("a line from a program with inherit: %q", line)
+	}
+	if code := p.wait(); code != 128 + 15 {
+		t.errorf("killed: exit code %d", code)
+	}
+}
+
 // After a window opened under a Dutch locale, numbers still read and write with a point (progs/locale.cgr). Needs
 // cgrc on the PATH, xvfb-run (or a display) and the locale nl_NL.UTF-8.
 func testLocaleAfterWindow(t testing.T) {
