@@ -2903,6 +2903,10 @@ object in the value has the bit `frozen` in its header (one bit taken from the s
 `cgr_w` before every change of an object; the map and sort modules skip that test, because their changing functions are
 only called through a call that has already tested the map or array.
 
+**Dissolving.** When an object loses its support, the objects it supported lose theirs; each of them first tries
+another parent with a lower level (`cgr_try_link`) and keeps everything below it if that works. Only the rest is
+detached and examined again in the flush.
+
 **Diagnostics.**
 `CGR_TRACE=1` reports at the end how many objects are still alive, `CGR_TRACE=2` also every free, and `CGR_TRACE=3` prints the
 shadow stack at every flush, so *who holds what*:
