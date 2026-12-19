@@ -2903,6 +2903,13 @@ object in the value has the bit `frozen` in its header (one bit taken from the s
 `cgr_w` before every change of an object; the map and sort modules skip that test, because their changing functions are
 only called through a call that has already tested the map or array.
 
+**String literals.** A string literal is made once per thread, at its first evaluation, in a static thread-local slot
+(`cgr_str_k(&_k1, "text", 4, 4)`, with `static CGR_TLS cgr_str *_k1, ...;` at the start of the function, one slot per
+different literal), and gets the same fixed support `cgr_kanchor`, so it needs no temporary on the shadow stack; the
+empty string (the zero value) has one slot for the whole program. At the end `cgr_klits_release` lets go of them, as
+with constants. Strings are immutable (the cursor of `s[i]` is only a
+hint), so sharing one is not visible; in the compiler written in cgr it saved a quarter of all objects.
+
 **Dissolving.** When an object loses its support, the objects it supported lose theirs; each of them first tries
 another parent with a lower level (`cgr_try_link`) and keeps everything below it if that works. Only the rest is
 detached and examined again in the flush.

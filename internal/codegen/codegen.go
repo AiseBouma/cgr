@@ -250,11 +250,13 @@ type gen struct {
 	markFiles map[string]int // the files of the #line markers (see mark)
 	markNames []string
 	out       strings.Builder
-	cur       *strings.Builder // where line() writes to: g.out, or the buffer of the function being generated
-	pushed    bool             // has the current function put anything on the shadow stack?
-	trusted   bool             // the current function is part of a map or sort module: no frozen checks (see w)
-	userFn    bool             // the current function belongs to the program, not to the standard library
-	ucalls    bool             // ... and calls the standard library (see cgr_ucall in the runtime)
+	cur       *strings.Builder  // where line() writes to: g.out, or the buffer of the function being generated
+	pushed    bool              // has the current function put anything on the shadow stack?
+	lits      map[string]string // the slots of the string literals of the current function (see strLit)
+	litSlots  []string          // their names, in order
+	trusted   bool              // the current function is part of a map or sort module: no frozen checks (see w)
+	userFn    bool              // the current function belongs to the program, not to the standard library
+	ucalls    bool              // ... and calls the standard library (see cgr_ucall in the runtime)
 	ind       int
 	scopes    []scopeInfo
 	ntmp      int
@@ -567,6 +569,7 @@ func Generate(mods []*ast.Module) string {
 	g.line("    cgr_fn_main();")
 	g.line("    cgr_co_shutdown(); /* main is done: the other coroutines no longer hold anything */")
 	g.line("    cgr_consts_release();")
+	g.line("    cgr_klits_release();")
 	g.line("    cgr_flush(); /* clean up whatever is still in the candidate buffer */")
 	g.line("    cgr_report();")
 	g.line("    return 0;")
@@ -820,7 +823,7 @@ func (g *gen) defaultExpr(t *types.Type) string {
 	case types.Char:
 		return "0"
 	case types.String:
-		return `cgr_str_lit("", 0, 0)`
+		return "CGR_STR_EMPTY()"
 	case types.Chan:
 		return fmt.Sprintf("cgr_chan_new(%s, 0, 0)", tidName(t)) // an unbuffered channel
 	case types.Link:
@@ -981,6 +984,7 @@ func (g *gen) function(fn *ast.FuncDecl) {
 	g.ntmp, g.nlabel, g.nrun = 0, 0, 0
 	g.gc = false // (a gc check that the code before the function left pending)
 	g.fnBase = strings.TrimPrefix(fn.CName, "cgr_")
+	g.lits, g.litSlots = map[string]string{}, nil
 	defer func() {
 		g.cur = &g.out
 		code := fb.String()
@@ -988,7 +992,16 @@ func (g *gen) function(fn *ast.FuncDecl) {
 			code = stripUcall(code)
 		}
 		g.userFn = false
-		g.out.WriteString(stripUnusedFrame(code, g.pushed))
+		code = stripUnusedFrame(code, g.pushed)
+		if len(g.litSlots) > 0 { // the slots of the literals, declared at the start of the body
+			open := signature(fn) + " {\n"
+			if i := strings.Index(code, open); i >= 0 {
+				i += len(open)
+				code = code[:i] + "    static CGR_TLS cgr_str *" + strings.Join(g.litSlots, ", *") + ";\n" + code[i:]
+			}
+		}
+		g.lits, g.litSlots = nil, nil
+		g.out.WriteString(code)
 		g.out.WriteString(markC + "\n") // what follows is C of its own again
 	}()
 	g.mark(fn.Pos)
@@ -1126,6 +1139,27 @@ func (g *gen) flush(forceBlock bool, finals ...string) {
 
 // newTemp makes a temporary stack slot. Heap temporaries go on the shadow stack (as a root);
 // for a function result the slot takes over the root of the return register.
+// strLit returns the C code for a string literal: the string is made once per thread, in a static slot, and kept for
+// the whole program (see cgr_str_k), so it needs no temporary on the shadow stack either. In a function the slots are
+// declared at the start of its body, one per different literal (a block of its own in the expression would give the
+// line a second place for a breakpoint in gdb, so that a step stopped there first).
+func (g *gen) strLit(s []byte) string {
+	if len(s) == 0 {
+		return "CGR_STR_EMPTY()"
+	}
+	args := fmt.Sprintf("%s, %d, %d", cstring(s), len(s), utf8.RuneCount(s))
+	if g.lits == nil {
+		return "({ static CGR_TLS cgr_str *_k; cgr_str_k(&_k, " + args + "); })"
+	}
+	k, ok := g.lits[string(s)]
+	if !ok {
+		k = fmt.Sprintf("_k%d", len(g.litSlots)+1)
+		g.lits[string(s)] = k
+		g.litSlots = append(g.litSlots, k)
+	}
+	return "cgr_str_k(&" + k + ", " + args + ")"
+}
+
 func (g *gen) newTemp(t *types.Type, init string, fromCall bool) string {
 	g.ntmp++
 	name := fmt.Sprintf("_t%d", g.ntmp)
@@ -2211,7 +2245,7 @@ func (g *gen) expr(e ast.Expr) string {
 			return g.expr(&ast.Call{Base: ast.Base{Pos: e.Pos, T: types.TString}, Func: e.Translate,
 				Args: []ast.Expr{&ast.IntLit{Base: ast.Base{Pos: e.Pos, T: types.TInt}, Value: int64(e.TrIndex)}, &lit}})
 		}
-		return g.newTemp(types.TString, fmt.Sprintf("cgr_str_lit(%s, %d, %d)", cstring(e.Value), len(e.Value), utf8.RuneCount(e.Value)), false)
+		return g.strLit(e.Value)
 	case *ast.CharLit:
 		return fmt.Sprintf("INT32_C(%d)", e.Value)
 	case *ast.Conv:
@@ -3329,7 +3363,7 @@ func (g *gen) scan(e *ast.Call) string {
 	}
 	g.hoist = append(g.hoist, fmt.Sprintf("if (!%s) { %s }", se, strings.Join(stores, " ")))
 	g.gc = true
-	errS := g.newTemp(types.TString, fmt.Sprintf("(%s ? %s : cgr_str_lit(\"\", 0, 0))", se, se), false)
+	errS := g.newTemp(types.TString, fmt.Sprintf("(%s ? %s : CGR_STR_EMPTY())", se, se), false)
 	errArg := &ast.CExpr{Base: ast.Base{Pos: e.Pos, T: types.TString}, Code: errS}
 	nArg := &ast.CExpr{Base: ast.Base{Pos: e.Pos, T: types.TInt}, Code: fmt.Sprint(len(targets))}
 	return g.call(&ast.Call{Base: e.Base, Func: e.Func, Args: []ast.Expr{errArg, nArg}})
