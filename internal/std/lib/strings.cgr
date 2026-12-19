@@ -3,24 +3,12 @@
 
 // index returns the position where sub first occurs in s, or -1.
 func index(s, sub string) int {
-	n := s.len()
-	m := sub.len()
-	for i := 0; i + m <= n; i++ {
-		if matchAt(s, sub, i) {
-			return i
-		}
-	}
-	return 0 - 1
+	return indexFrom(s, sub, 0)
 }
 
-private func matchAt(s, sub string, i int) bool {
-	for j := 0; j < sub.len(); j++ {
-		if s[i + j] != sub[j] {
-			return false
-		}
-	}
-	return true
-}
+// indexFrom returns the position where sub first occurs in s at or after position from, or -1: to go through all
+// the places of sub without taking s apart (indexFrom("a,b,c", ",", 2) is 3).
+func indexFrom(s, sub string, from int) int
 
 // contains reports whether sub occurs in s.
 func contains(s, sub string) bool {
@@ -28,14 +16,10 @@ func contains(s, sub string) bool {
 }
 
 // hasPrefix reports whether s starts with prefix.
-func hasPrefix(s, prefix string) bool {
-	return prefix.len() <= s.len() && matchAt(s, prefix, 0)
-}
+func hasPrefix(s, prefix string) bool
 
 // hasSuffix reports whether s ends with suffix.
-func hasSuffix(s, suffix string) bool {
-	return suffix.len() <= s.len() && matchAt(s, suffix, s.len() - suffix.len())
-}
+func hasSuffix(s, suffix string) bool
 
 // substr returns the characters from position from up to (not including) position to.
 func substr(s string, from, to int) string {
@@ -52,15 +36,13 @@ func split(s, sep string) []string {
 		return r
 	}
 	begin := 0
-	i := 0
-	for i + sep.len() <= s.len() {
-		if matchAt(s, sep, i) {
-			r.append(substr(s, begin, i))
-			i += sep.len()
-			begin = i
-		} else {
-			i++
+	for {
+		i := indexFrom(s, sep, begin)
+		if i < 0 {
+			break
 		}
+		r.append(substr(s, begin, i))
+		begin = i + sep.len()
 	}
 	r.append(substr(s, begin, s.len()))
 	return r
@@ -254,14 +236,7 @@ private func lowerChar(c char) char {
 }
 
 // lastIndex returns the position where sub last occurs in s, or -1.
-func lastIndex(s, sub string) int {
-	for i := s.len() - sub.len(); i >= 0; i-- {
-		if matchAt(s, sub, i) {
-			return i
-		}
-	}
-	return -1
-}
+func lastIndex(s, sub string) int
 
 // count returns how often sub occurs in s (without overlap); for an empty sub the number of characters plus one.
 func count(s, sub string) int {
@@ -269,14 +244,8 @@ func count(s, sub string) int {
 		return s.len() + 1
 	}
 	n := 0
-	i := 0
-	for i + sub.len() <= s.len() {
-		if matchAt(s, sub, i) {
-			n++
-			i += sub.len()
-		} else {
-			i++
-		}
+	for i := indexFrom(s, sub, 0); i >= 0; i = indexFrom(s, sub, i + sub.len()) {
+		n++
 	}
 	return n
 }
@@ -358,15 +327,13 @@ func splitN(s, sep string, n int) []string {
 	}
 	var r []string
 	begin := 0
-	i := 0
-	for r.len() < n - 1 && i + sep.len() <= s.len() {
-		if matchAt(s, sep, i) {
-			r.append(substr(s, begin, i))
-			i += sep.len()
-			begin = i
-		} else {
-			i++
+	for r.len() < n - 1 {
+		i := indexFrom(s, sep, begin)
+		if i < 0 {
+			break
 		}
+		r.append(substr(s, begin, i))
+		begin = i + sep.len()
 	}
 	r.append(substr(s, begin, s.len()))
 	return r
