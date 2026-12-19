@@ -55,6 +55,7 @@ type Gen struct {
 	userFn    bool     // the current function belongs to the program, not to the standard library
 	ucalls    bool     // ... and calls the standard library (see cgr_ucall in the runtime)
 	ind       int
+	pads      []string // the indentations, by level (made as they are needed; see line)
 	scopes    []ScopeInfo
 	ntmp      int
 	hoist     []string // lines that must come before the current statement
@@ -719,11 +720,14 @@ private func (g Gen) ln(p diag.Pos) int {
 
 // line writes a line of C at the current indentation (an empty line without it).
 private func (g Gen) line(s string) {
-	if s != "" {
-		g.cur.append(strings.repeat("    ", g.ind))
+	if s == "" {
+		g.cur.append("\n")
+		return
 	}
-	g.cur.append(s)
-	g.cur.append("\n")
+	for g.pads.len() <= g.ind {
+		g.pads.append(strings.repeat("    ", g.pads.len()))
+	}
+	g.cur.append(g.pads[g.ind] + s + "\n") // (one piece per line: the pieces are joined at the end)
 }
 
 // ---------- structs ----------
