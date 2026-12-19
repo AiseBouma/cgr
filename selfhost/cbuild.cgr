@@ -16,6 +16,33 @@ type Build struct {
 	stderr   os.File
 }
 
+// A Timer reports the steps of a build on standard error when the environment variable CGR_TIME is set (to anything
+// but 0), as cgrc does (timing.go): how long each step took and the time since the start.
+type Timer struct {
+	on    bool
+	start int // (nanoseconds)
+	last  int
+}
+
+// newTimer starts the clock of the steps.
+func newTimer() Timer {
+	v := os.getenv("CGR_TIME").or("")
+	now := time.now().unixNano()
+	return Timer{on: v != "" && v != "0", start: now, last: now}
+}
+
+// mark reports a step that ends now.
+func (t Timer) mark(step string) {
+	if !t.on {
+		return
+	}
+	now := time.now().unixNano()
+	e := os.stderr()
+	e.write(fmt.sprintf("[cgrc time] %-34s %7.3fs   (at %.3fs)\n", step, float(now - t.last) / 1e9, float(now - t.start) / 1e9))
+	e.flush()
+	t.last = now
+}
+
 // die writes msg to standard error and ends the program.
 func die(msg string) {
 	e := os.stderr()

@@ -104,16 +104,19 @@ func main() {
 	}
 	path := cbuild.toSlash(args[0]) // (the program's own arguments, with -run, are left as they are)
 	output := cbuild.toSlash(f.str("o"))
+	tm := cbuild.newTimer()
 	b := cbuild.Build{root: cbuild.findRoot(path), compiler: cbuild.cCompiler(f.str("cc")), cacheDir: cbuild.cacheDir(), stderr: os.stderr()}
 	std := pathJoin(b.root, "internal/std")
 	prog := load.load(path, std, true)
 	if prog.errs.len() > 0 {
 		dieErrors(prog.errs, prog.tooMany)
 	}
+	tm.mark("load (read and parse)")
 	r := check.checkProgram(prog.mods, prog.files, std)
 	if r.errs.len() > 0 {
 		dieErrors(r.errs, r.tooMany)
 	}
+	tm.mark("check")
 	if r.checker.nunsup > 0 {
 		die("cgrc: the checker in cgr does not support this program yet")
 	}
@@ -133,6 +136,7 @@ func main() {
 	}
 	cfile := cbuild.absPath(cpath)
 	raw := codegen.generate(r.checker.u, r.checker.program, prog.files, prog.stdPaths, runtimeC)
+	tm.mark("generate C")
 	if strings.contains(raw, "\n/*@UNSUPPORTED ") { // (a marker of its own line, not the text in a string literal)
 		die("cgrc: the code generator in cgr does not support this program yet")
 	}
@@ -155,6 +159,7 @@ func main() {
 	if e := os.writeFile(cpath, csrc).err() {
 		die("cgrc: " + e)
 	}
+	tm.mark("write C (" + strings.itoa(csrc.size() / 1024) + " KB)")
 	if f.boolean("S") {
 		return
 	}
