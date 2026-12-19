@@ -7,10 +7,10 @@
 //	cgrc app doctor        check what is needed to build apps
 //
 // The templates come from the repository (cmd/cgrc/apptemplate and apptemplate_vite), as the standard library does.
-// Ctrl+C (and a request to end) stops the app and the dev server of the frontend, as in cgrc (os.stopSignals): the
-// programs that the port starts do not get Ctrl+C themselves (on Unix they have a process group of their own, on
-// Windows no console). On Unix they also run under a small shell that stops them when cgrc app dev has gone in another
-// way (killed). The app gets no input (as with -run).
+// Ctrl+C (and a request to end) stops the app and the dev server of the frontend, as in cgrc (os.stopSignals). The app
+// has the input and output of cgrc app dev (Command.inherit), as in cgrc; the dev server does not get Ctrl+C itself (on
+// Unix it has a process group of its own, on Windows no console), and on Unix it runs under a small shell that also
+// stops it when cgrc app dev has gone in another way (killed).
 
 import "cbuild"
 import "tools"
@@ -531,8 +531,7 @@ private func (a App) dev(args []string) int {
 	return code
 }
 
-// Running is the app while it runs: its process, and done, which gives its exit code when it has ended and its
-// output has been shown.
+// Running is the app while it runs: its process, and done, which gives its exit code when it has ended.
 private type Running struct {
 	proc os.Process
 	done chan int
@@ -709,7 +708,7 @@ private func (a App) devBuild(dir, mainFile, tmp string, b cbuild.Build) Option<
 	return Some(exe)
 }
 
-// startApp runs the app, with its output shown as it comes.
+// startApp runs the app, with the input and output of cgrc app dev.
 private func (a App) startApp(exe, dir, frontend, versionFile string, server Option<DevServer>) Option<Running> {
 	env := map<string, string>{}
 	// CGRC: this compiler, for an app that runs cgrc itself (such as cgr GUI Designer), so that it uses the same one
@@ -723,7 +722,7 @@ private func (a App) startApp(exe, dir, frontend, versionFile string, server Opt
 		env["CGR_DEV_ASSETS"] = frontend
 		env["CGR_DEV_VERSION"] = versionFile
 	}
-	p := guarded(os.Command{name: cbuild.absPath(exe), dir: dir, env: env}).start() else e {
+	p := os.Command{name: cbuild.absPath(exe), dir: dir, env: env, inherit: true}.start() else e {
 		a.fail(e)
 		return None
 	}
@@ -732,11 +731,8 @@ private func (a App) startApp(exe, dir, frontend, versionFile string, server Opt
 	return Some(r)
 }
 
-// relayApp shows the output of the app and gives its exit code on done.
+// relayApp gives the exit code of the app on done (its output goes straight to that of cgrc app dev).
 private func (a App) relayApp(r Running) {
-	for line := range r.proc {
-		a.say(line)
-	}
 	r.done <- r.proc.wait()
 }
 

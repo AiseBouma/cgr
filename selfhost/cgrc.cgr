@@ -281,18 +281,13 @@ private func dieErrors(errs []string, tooMany bool) {
 	die(msg)
 }
 
-// runProgram runs the program and passes its output on as it comes; it gives the exit code.
+// runProgram runs the program with the input and output of cgrc (as cgrc does); it gives the exit code.
 private func runProgram(exe string, args []string) int {
-	p := os.Command{name: exe, args: args}.start() else e {
+	o := os.Command{name: exe, args: args, inherit: true}.output() else e {
 		die("cgrc: " + e)
 		return 1
 	}
-	out := os.stdout()
-	for line := range p {
-		out.write(line + "\n")
-		out.flush()
-	}
-	return p.wait()
+	return o.code
 }
 
 private func pathJoin(a, b string) string {

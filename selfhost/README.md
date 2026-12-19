@@ -56,9 +56,8 @@ and tests (see 7), and that compiler compiles itself; it also serves an editor (
    building in parts, SQLite) is the module `cbuild.cgr`, which `cgrc app` uses too, with the hints of a failed
    build as `cgrc` gives them: on Windows gcc by default, and for OpenSSL and zlib the MSYS2 package of the compiler's
    own environment, or where another MSYS2 environment has the library and how to use its gcc. With `-run` the
-   program's output comes
-   through line by line and the program gets no input (the standard library cannot yet start a program with the
-   input and output of its own).
+   program gets the input and output of `cgrc`, as in Go (with `os.Command.inherit`, which the standard library got for
+   this).
 7. **Packages and tests**: `pkgs.cgr` is the package manager (`internal/pkgs`): `cgr.mod` and `cgr.sum`, versions and
    minimal version selection, fetching with git into the cache of `cgrc` (with the same hash of the files), replaces,
    and the language versions of `internal/lang`. The loader finds the modules of packages and gives every module the
@@ -95,8 +94,9 @@ and tests (see 7), and that compiler compiles itself; it also serves an editor (
    filter, compressed with `gzip.compress` in the zlib format) and reads it (8 bits per channel, not interlaced: the
    PNG files the templates and image programs make). Ctrl+C and a request to end are caught as in Go, with
    `os.stopSignals()`, which the standard library got for this (SIGINT and SIGTERM on Unix, the console events on
-   Windows): `cgrc app dev` stops the app and the dev server and says "stopped". On Unix the app and the dev server
-   also run under a small shell that stops them when `cgrc app dev` has gone in another way (killed).
+   Windows): `cgrc app dev` stops the app and the dev server and says "stopped". The app has the input and output of
+   `cgrc app dev`, as in Go (`os.Command.inherit`); on Unix the dev server also runs under a small shell that stops it
+   when `cgrc app dev` has gone in another way (killed).
 
 | cgr           | ported from                                   | lines (cgr / Go) |
 |---------------|-----------------------------------------------|------------------|
@@ -360,4 +360,6 @@ The cgr sources are about as long as the Go ones, and the code reads much the sa
 commands `fmt`, `doc`, `bindings` and `app`, with the hints that `cgrc` gives on Windows, and the port passes the whole
 Windows test kit with all three compilers. Ctrl+C in `cgrc app dev` stops the app and the dev server on Windows too,
 with `os.stopSignals()`, new in the standard library; a `cgrc app dev` killed outright (`taskkill /F`) still leaves
-them running there, as Go's does. The runtime stays in C.
+them running there, as Go's does. With `-run` and in `cgrc app dev` the program has the input and output of `cgrc`
+(`os.Command.inherit`, also new), so the port now behaves as `cgrc` in these too. What could come next is speed: the
+port takes about twice as long as `cgrc` (see above), and nothing in it has been tuned. The runtime stays in C.
