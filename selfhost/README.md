@@ -281,7 +281,33 @@ One program (`examples/basics.cgr` with the whole standard library, about 14,000
 | `godecl` (Go) | 0.06 s | 19 MB |
 | `decldump` (cgr) | 0.18 s | 37 MB |
 
-The cgr versions take about twice as long; they have not been tuned. When `cgrfmt` was first ported it was faster than
+The whole compiler on itself (`cgrc.cgr` with the standard library, `CGR_TIME=1` shows the steps):
+
+| | `-check` | `-S` (27 MB of C) | peak memory (`-S`) |
+|-|----------|-------------------|--------------------|
+| `cgrc` (Go) | 0.35 s | 0.8 s | 203 MB |
+| the port, before tuning | 2.0 s | 3.2 s | 520 MB |
+| the port, now | 1.4 s | 1.9 s | 403 MB |
+
+What the tuning was, measured with callgrind (`valgrind --tool=callgrind`, and the port's C compiled with `-O2 -g` for
+the lines): about two thirds of the time went to the memory manager, the flush most of all. Each of these changes made
+the same C and helped every cgr program, not only the port:
+
+- `strings.index`, `split`, `count`, `hasPrefix` and the like searched character by character; they now search the
+  bytes in C, and `strings.indexFrom` (new) goes through a long text without cutting it up (a quarter less time).
+- Every evaluation of a string literal made a new string, as did every zero value of string: a quarter of all 8.4
+  million objects. A literal is now made once per thread and kept (19% fewer instructions).
+- When an object went away, the objects it supported were detached and examined again with everything below them,
+  also when another array held them; now they try that other parent first.
+- Four comments of the runtime had letters outside ASCII, so the C was not ASCII and every `s[i]` in the port's
+  `lineDirectives` walked a cursor through the 27 MB.
+- The port no longer frees the program and the checker object by object at the end (as `cgrc` does not): it ends
+  with `os.exit(0)`, which saved a fifth of the time of `-check`.
+
+In the port itself, `lineDirectives` and the indentation of the C lines make fewer strings. What is left is still mostly
+the memory manager at work for many small objects: the flush, and the shadow stack (see Next).
+
+The smaller programs above take about twice as long in cgr; they have not been tuned. When `cgrfmt` was first ported it was faster than
 `cgrc fmt` (1.4 s against 4.5 s), for a reason that had little to do with the languages: the formatter rebuilt the list
 of code tokens for each `(` after a name, which made it quadratic in the size of a file. In Go most of that time went
 to growing slices and collecting the garbage; a cgr array that grows reallocates in place and is freed at once
@@ -361,5 +387,7 @@ commands `fmt`, `doc`, `bindings` and `app`, with the hints that `cgrc` gives on
 Windows test kit with all three compilers. Ctrl+C in `cgrc app dev` stops the app and the dev server on Windows too,
 with `os.stopSignals()`, new in the standard library; a `cgrc app dev` killed outright (`taskkill /F`) still leaves
 them running there, as Go's does. With `-run` and in `cgrc app dev` the program has the input and output of `cgrc`
-(`os.Command.inherit`, also new), so the port now behaves as `cgrc` in these too. What could come next is speed: the
-port takes about twice as long as `cgrc` (see above), and nothing in it has been tuned. The runtime stays in C.
+(`os.Command.inherit`, also new), so the port now behaves as `cgrc` in these too. The port is now 2 to 4 times
+slower than `cgrc` on itself (see "Speed and memory"); what could come next there is the shadow stack, where most of
+the remaining time of the memory manager goes (a variable that lets go of an object looks through the stack for
+another one that still holds it). The runtime stays in C.

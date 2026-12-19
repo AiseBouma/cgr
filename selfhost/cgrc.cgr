@@ -123,7 +123,7 @@ func main() {
 	main := prog.mods[prog.mods.len() - 1]
 	if f.boolean("check") {
 		printAll(main.warnings)
-		return
+		finish()
 	}
 	runtimeC := os.readFile(pathJoin(b.root, "internal/codegen/runtime.h")) else e {
 		die("cgrc: " + e)
@@ -161,7 +161,7 @@ func main() {
 	}
 	tm.mark("write C (" + strings.itoa(csrc.size() / 1024) + " KB)")
 	if f.boolean("S") {
-		return
+		finish()
 	}
 	exe := base
 	if output != "" {
@@ -197,6 +197,14 @@ func main() {
 			os.exit(code)
 		}
 	}
+	finish()
+}
+
+// finish ends cgrc after a build that succeeded. It exits at once, as the Go cgrc does, instead of returning from
+// main: the program and the checker are still in memory, and freeing them object by object at the end of main took a
+// fifth of the time of cgrc -check.
+func finish() {
+	os.exit(0)
 }
 
 // printAll writes the lines to standard error.
