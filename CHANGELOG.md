@@ -37,6 +37,9 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   the bytes of the string instead of comparing characters one by one: several times faster on long strings, also with
   characters other than ASCII. New: `strings.indexFrom(s, sub, from)` searches from a position, to go through all the
   places of sub without taking s apart.
+* The memory manager does less work when an object that holds many others goes away: those of them that are also in
+  another array or object now hang on to that one at once, instead of being examined again, with everything they
+  hold, at the next collection.
 
 ## 0.9
 

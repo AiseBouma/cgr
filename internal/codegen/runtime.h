@@ -1204,6 +1204,7 @@ static void cgr_dissolve_children(cgr_header *x) {
     CGR_EACH_CHILD(x, c, f,
         if (c && c->sup == x) {
             c->sup = NULL;
+            if (cgr_try_link(c)) continue;   /* another parent supports c (and its subtree) at once */
             if (c->rmark != cgr_epoch) cgr_pend_push(c);
         }
     );
@@ -1449,7 +1450,7 @@ static int cgr_adopt(cgr_header *o) {
 CGR_COLD void cgr_drop_slow(cgr_header *o) {
     /* with other coroutines: also scan their shadow stacks (as long as they are small together) */
     if (o->nparents == 0 && !o->queued && cgr_sp + cgr_other_sp + cgr_ndeferroots <= CGR_FAST_MAXSTACK && cgr_ngs <= 8 && cgr_fastfree) {
-        for (size_t i = 0; i < cgr_sp; i++)
+        for (size_t i = cgr_sp; i-- > 0;)   /* from the top: another root is usually that of a caller close by */
             if (*(cgr_header **)cgr_stack[i].slot == o) return;   /* still rooted by another variable */
         if ((cgr_header *)cgr_retreg == o) return;                /* the current return value */
         if (cgr_ndeferroots && cgr_rooted_by_defer(o)) return;    /* an argument of a deferred call */
