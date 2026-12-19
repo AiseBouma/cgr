@@ -74,3 +74,16 @@ func TestRuntimeFuzz(t *testing.T) {
 	// The same test with the object pool enabled (without a sanitizer): checks the logic of the pool itself.
 	run("fuzz test with pool", build("fuzz_pool", false, "-O2"), nil, "400", "600")
 }
+
+// The runtime is ASCII (also its comments), so that the C that cgrc writes is ASCII as long as the program is: the port
+// of cgrc in selfhost goes through that C with s[i], which is direct only for a string without other characters.
+func TestRuntimeASCII(t *testing.T) {
+	for i, line := range strings.Split(runtimeC, "\n") {
+		for _, c := range line {
+			if c > 127 {
+				t.Errorf("runtime.h:%d: character %q outside ASCII: %s", i+1, c, line)
+				break
+			}
+		}
+	}
+}

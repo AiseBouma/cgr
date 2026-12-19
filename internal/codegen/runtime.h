@@ -3076,7 +3076,8 @@ static inline int64_t cgr_char_digit(int32_t c) {
    other scripts (Hebrew, Arabic, CJK, kana, Hangul, ...) count as letters without case. */
 /* The rest of Latin Extended-B, Greek and Cyrillic: pairs of an upper and a lower case letter next to each other (in
    these ranges the upper case one is at an even code point, or an odd one in the second list), and the digraphs
-   DŽ Dž dž, LJ Lj lj, NJ Nj nj, DZ Dz dz (upper, title, lower). */
+   U+01C4-U+01CC and U+01F1-U+01F3 (DZ with caron, LJ, NJ, DZ: upper, title, lower). (The comments of the runtime are
+   ASCII: then the C that cgrc writes is ASCII, which the port of cgrc can index directly.) */
 static int cgr_case_pair(int32_t c) {   /* 1: upper case at even code points, 2: at odd ones, 0: none */
     if ((c >= 0x1DE && c <= 0x1EF) || (c >= 0x1F8 && c <= 0x21F) || (c >= 0x222 && c <= 0x233) || (c >= 0x246 && c <= 0x24F) ||
         (c >= 0x3D8 && c <= 0x3EF) || (c >= 0x4D0 && c <= 0x52F)) return 1;
@@ -3086,10 +3087,10 @@ static int cgr_case_pair(int32_t c) {   /* 1: upper case at even code points, 2:
 static int32_t cgr_char_lower(int32_t c) {
     if (c >= 'A' && c <= 'Z') return c + 32;
     if (c < 0xC0) return c;
-    if (c == 0x130) return 'i';             /* İ: (Turkish) i with a dot */
+    if (c == 0x130) return 'i';             /* capital I with a dot (Turkish) */
     if (c == 0x1C4 || c == 0x1C5 || c == 0x1C7 || c == 0x1C8 || c == 0x1CA || c == 0x1CB) return c - (c - 0x1C4) % 3 + 2;
     if (c == 0x1F1 || c == 0x1F2) return 0x1F3;
-    if (c == 0x1E9E) return 0xDF;           /* ẞ */
+    if (c == 0x1E9E) return 0xDF;           /* capital sharp s */
     switch (cgr_case_pair(c)) {
     case 1: return c % 2 == 0 ? c + 1 : c;
     case 2: return c % 2 == 1 ? c + 1 : c;
@@ -3109,7 +3110,7 @@ static int32_t cgr_char_lower(int32_t c) {
 static int32_t cgr_char_upper(int32_t c) {
     if (c >= 'a' && c <= 'z') return c - 32;
     if (c < 0xC0) return c;
-    if (c == 0x131) return 'I';             /* ı: dotless i */
+    if (c == 0x131) return 'I';             /* dotless i */
     if (c == 0x130) return c;
     if (c >= 0x1C4 && c <= 0x1CC) return c - (c - 0x1C4) % 3;
     if (c >= 0x1F1 && c <= 0x1F3) return 0x1F1;
