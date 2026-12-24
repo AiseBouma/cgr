@@ -123,28 +123,38 @@ func fill(t string, args map<string, string>) string {
 	if args.len() == 0 {
 		return t
 	}
-	s := ""
+	// The characters are collected in one array and made a string once: adding them to a string one by one made two
+	// strings per character.
+	var out []char
 	i := 0
 	n := t.len()
 	for i < n {
 		c := t[i]
 		if c == '{' {
 			j := i + 1
-			name := ""
 			for j < n && t[j] != '}' {
-				name += string(t[j])
 				j++
 			}
-			if j < n && args.has(name) {
-				s += args[name]
-				i = j + 1
-				continue
+			if j < n {
+				var name []char(j - i - 1)
+				for k := i + 1; k < j; k++ {
+					name[k - i - 1] = t[k]
+				}
+				switch args.get(string(name)) {
+				case Some(v):
+					for _, vc := range v {
+						out.append(vc)
+					}
+					i = j + 1
+					continue
+				case None:
+				}
 			}
 		}
-		s += string(c)
+		out.append(c)
 		i++
 	}
-	return s
+	return string(out)
 }
 
 // Written in C: the current language (shared by all workers) and the language of the environment.
