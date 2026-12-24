@@ -47,6 +47,14 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   first as if it could still be reachable, and the scan of the variables for an object that might be freed directly is
   limited to 16 entries (it was 32; deeper scans cost more than they saved). The benchmarks `churn`, `list` and `bst`
   run 13, 5 and 3% faster, and the compiler written in cgr 14%.
+* `text.fill` (and so `text.format` and every error message of the standard library with a value in it, such as that
+  of a failed `strings.atoi`) makes one string instead of two per character of the message: about twice as fast.
+* `string(b[i..j])` on bytes makes the string from the bytes in place, without first copying them into a new array.
+* `x == E.V` (or `!=`, either way round) where `E.V` is a variant without fields of an enum with fields compares only
+  the variant of `x`, without making the value `E.V` and calling the comparison of the whole enum (unless the enum has
+  its own `equals`).
+* A chain of `+` on strings (`"f(" + a + ", " + b + ")"`) makes one string instead of one for every `+`; as before,
+  `s = s + x + y` adds behind `s` in its buffer when there is room, so building a string in a loop stays linear.
 
 ## 0.9
 

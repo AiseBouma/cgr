@@ -243,3 +243,35 @@ func (c *checker) enumCompare(e *ast.Binary, t *types.Type) {
 	e.X = &ast.Selector{Base: ast.Base{Pos: e.X.Position(), T: types.TInt}, X: e.X, Name: "_tag", Field: f}
 	e.Y = &ast.Selector{Base: ast.Base{Pos: e.Y.Position(), T: types.TInt}, X: e.Y, Name: "_tag", Field: f}
 }
+
+// variantCompare: a == Shape.Empty (or Shape.Empty == a) on an enum with fields compares only the variant of a, if the
+// variant on the other side has no fields: a._tag == its tag. That spares making the value Shape.Empty and the call of
+// the eq function (see equal.go), which compares the same. False, and nothing changed, if neither side is such a
+// variant, or if the enum has its own equals.
+func (c *checker) variantCompare(e *ast.Binary, t *types.Type) bool {
+	if c.ownMethod(t, "equals", true, types.TBool) != nil {
+		return false
+	}
+	tag := func(x ast.Expr) *ast.IntLit {
+		sel, ok := x.(*ast.Selector)
+		if !ok || sel.Lit == nil {
+			return nil
+		}
+		lit, ok := sel.Lit.(*ast.Composite)
+		if !ok || !lit.Enum || len(lit.Elems) != 1 || lit.Elems[0].Key != "_tag" {
+			return nil
+		}
+		n, _ := lit.Elems[0].Value.(*ast.IntLit)
+		return n
+	}
+	x, n := e.X, tag(e.Y)
+	if n == nil {
+		x, n = e.Y, tag(e.X)
+		if n == nil {
+			return false
+		}
+	}
+	e.X = &ast.Selector{Base: ast.Base{Pos: x.Position(), T: types.TInt}, X: x, Name: "_tag", Field: t.Struct.Field("_tag")}
+	e.Y = &ast.IntLit{Base: ast.Base{Pos: n.Pos, T: types.TInt}, Value: n.Value}
+	return true
+}

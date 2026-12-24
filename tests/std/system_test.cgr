@@ -436,6 +436,13 @@ func testText(t testing.T) {
 	if text.fill("a {x} b {y}{x}", map<string, string>{"x": "1"}) != "a 1 b {y}1" {
 		t.errorf("fill: %s", text.fill("a {x} b {y}{x}", map<string, string>{"x": "1"}))
 	}
+	fills := map<string, string>{"x": "1", "": "empty", "é": "{x}"}
+	for _, c := range [](string, string){("{", "{"), ("a {x", "a {x"), ("{}", "empty"), ("{{x}}", "{1}"), ("é{x}ü{é}", "é1ü{x}"),
+		("", ""), ("no names", "no names")} {
+		if text.fill(c.0, fills) != c.1 {
+			t.errorf("fill(%s): %s, want %s", c.0, text.fill(c.0, fills), c.1)
+		}
+	}
 	if !text.languages().contains("en") || !text.languages().contains("nl") {
 		t.error("languages")
 	}

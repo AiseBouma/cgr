@@ -46,6 +46,22 @@ type Expr enum {
 	Neg(x Expr)
 }
 
+type Slot enum {
+	Empty
+	Full(n int)
+	Broken
+}
+
+// Mood has an equals of its own, which == must use also for a variant without fields.
+type Mood enum {
+	Calm
+	Angry(level int)
+}
+
+func (m Mood) equals(o Mood) bool {
+	return true
+}
+
 type Handler struct {
 	name string
 	act  func() int
@@ -127,6 +143,25 @@ func testInterfacesAndEnums(t testing.T) {
 	e3 := Expr.Add(Expr.Num(1), Expr.Num(2))
 	if e1 != e2 || e1 == e3 || Expr.Num(1) == Expr.Neg(Expr.Num(1)) {
 		t.error("enums with fields")
+	}
+	// a variant without fields on one side: only the variant of the other side counts
+	full, empty := Slot.Full(1), Slot.Empty
+	if full == Slot.Empty || Slot.Empty == full || !(full != Slot.Empty) || empty != Slot.Empty || Slot.Empty != empty {
+		t.error("a variant without fields")
+	}
+	if empty == Slot.Broken || Slot.Broken == empty || Slot.Empty == Slot.Broken || Slot.Broken != Slot.Broken {
+		t.error("two variants without fields")
+	}
+	calls := 0
+	next := func(s Slot) Slot {
+		calls++
+		return s
+	}
+	if next(Slot.Broken) != Slot.Broken || Slot.Empty == next(Slot.Full(2)) || calls != 2 {
+		t.errorf("each side is evaluated once (%d)", calls)
+	}
+	if Mood.Angry(3) != Mood.Calm || Mood.Calm != Mood.Angry(1) {
+		t.error("an enum with its own equals")
 	}
 }
 

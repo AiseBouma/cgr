@@ -131,6 +131,58 @@ func grow(h Holder) {
 	h.text += "x"
 }
 
+// a + b + c + ... makes one string for the whole chain: the same as adding one at a time.
+func testChains(t testing.T) {
+	a, b, e, u := "ab", "c", "", "é€"
+	c := 'x'
+	if a + b + a != "abcab" || a + e + e + b != "abc" || e + e + e != "" || a + (b + a) + b != "abcabc" {
+		t.error("chains of strings")
+	}
+	if u + a + u != "é€abé€" || (u + a + u).len() != 6 || (u + a + u).size() != 12 {
+		t.errorf("non-ASCII: %q", u + a + u)
+	}
+	if a + b + c + a != "abcxab" || c + a + b + a != "xabcab" || a + string(c) + b != "abxc" {
+		t.error("chains with a char")
+	}
+	// s = s + x + y keeps adding behind s in its buffer; the earlier values stay what they were
+	s := "start"
+	old := []string{}
+	for i := 0; i < 1000; i++ {
+		old.append(s)
+		s = s + strings.itoa(i % 10) + u + a
+	}
+	want := "start"
+	for i := 0; i < 1000; i++ {
+		if old[i] != want {
+			t.fatalf("value %d changed", i)
+		}
+		want += strings.itoa(i % 10)
+		want += u
+		want += a
+	}
+	if s != want || s.len() != 5 + 1000 * 5 {
+		t.errorf("the chain in a loop: %d characters", s.len())
+	}
+	// the same string twice, and the string being extended among the parts
+	x := "x" + strings.itoa(7)
+	y := x + x + x
+	z := y + y + x
+	if y != "x7x7x7" || z != "x7x7x7x7x7x7x7" || x != "x7" {
+		t.errorf("short parts: %q %q %q", x, y, z)
+	}
+	// a long string has a buffer with room behind it: the chain is added there, copied from that same buffer
+	long := strings.repeat("ab", 40)
+	long += "7"
+	twice := long + e + long
+	again := long + b + long
+	if twice != strings.repeat("ab", 40) + "7" + strings.repeat("ab", 40) + "7" || again != twice[..81] + "c" + twice[81..] {
+		t.error("parts from the buffer that the chain is added to")
+	}
+	if long != strings.repeat("ab", 40) + "7" || twice.len() != 162 || again.len() != 163 {
+		t.errorf("long: %d %d %d", long.len(), twice.len(), again.len())
+	}
+}
+
 func testCompare(t testing.T) {
 	words := []string{"", "a", "A", "ab", "b", "é", "e", "z", "€", "😀", "a\u{0}", "a\u{0}b", "Z"}
 	for _, a := range words {
@@ -223,6 +275,27 @@ func testInvalidUTF8(t testing.T) {
 	if []byte(s)[0] != byte(0x61) || s[0] != 'a' {
 		t.error("first")
 	}
+}
+
+// string(b[i..j]) makes the string from the bytes in place: the same as making the slice first.
+func testStringOfSlice(t testing.T) {
+	b := []byte("héllo wörld")
+	n := b.len()
+	for i := 0; i <= n; i++ {
+		for j := i; j <= n; j++ {
+			part := b[i..j]
+			if string(b[i..j]) != string(part) || string(b[i..j]).len() != string(part).len() {
+				t.errorf("string(b[%d..%d]) is %q, not %q", i, j, string(b[i..j]), string(part))
+			}
+		}
+	}
+	if string(b[..2]) != "h\u{FFFD}" || string(b[2..]) != "\u{FFFD}llo wörld" || string(b[..]) != "héllo wörld" {
+		t.errorf("open ends: %q %q %q", string(b[..2]), string(b[2..]), string(b[..]))
+	}
+	t.panicsWith(func() {
+		k := n + 1
+		println(string(b[1..k]))
+	}, "slice [1..14] out of range for an array of length 13")
 }
 
 func testRemoveChars(t testing.T) {

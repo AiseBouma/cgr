@@ -1804,6 +1804,9 @@ func (c *checker) expr0(e ast.Expr, hint *types.Type) *types.Type {
 				c.enumCompare(e, lt)
 				return types.TBool
 			}
+			if lt.IsEnum() && lt == rt && c.variantCompare(e, lt) {
+				return types.TBool
+			}
 			c.comparable(e.Pos, e.Op, e.X, e.Y, lt, rt, e)
 			return types.TBool
 		case lexer.LSS, lexer.LEQ, lexer.GTR, lexer.GEQ:

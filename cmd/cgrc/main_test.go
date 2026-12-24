@@ -3322,6 +3322,8 @@ both
 		{"a := []int{1, 2}\ni := -1\nprintln(a[i..])", "panic: slice [-1..2] out of range for an array of length 2"},
 		{"a := []int{1, 2}\ni := 2\nprintln(a[i..1])", "panic: slice [2..1] out of range"},
 		{"s := \"hé\"\ni := 3\nprintln(s[..i])", "panic: slice [0..3] out of range for a string of length 2"},
+		{"b := []byte(\"hé\")\ni := 4\nprintln(string(b[1..i]))", "panic: slice [1..4] out of range for an array of length 3 (line 4)"},
+		{"b := []byte(\"hé\")\ni := 2\nprintln(string(b[i..1]))", "panic: slice [2..1] out of range for an array of length 3"},
 	} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "p.cgr")
