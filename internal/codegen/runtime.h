@@ -3095,19 +3095,25 @@ static cgr_str *cgr_str_lit(const char *p, int64_t size, int64_t nchars) {
 /* A string literal of the program: made once per thread at its first use, and kept, so that evaluating a literal does
    not allocate (strings are immutable; the cursor is a hint per thread). Like the value of a constant it is kept alive
    by the support cgr_kanchor; cgr_klits_release lets go of them all at the end of the program or worker. The slot is a
-   static thread-local variable of its own per literal in the generated code. */
-static CGR_TLS cgr_str ***cgr_klits = NULL;
+   static thread-local variable of its own per literal in the generated code. The variants without fields of an enum
+   are kept the same way (cgr_kkeep): one object per variant and thread, shared by every value that is that variant. */
+static CGR_TLS cgr_header ***cgr_klits = NULL;
 static CGR_TLS size_t cgr_nklits = 0, cgr_capklits = 0;
-CGR_COLD cgr_str *cgr_str_kmake(cgr_str **slot, const char *p, int64_t size, int64_t nchars) {
+/* o, just made, is kept in slot until cgr_klits_release: frozen, with the support cgr_kanchor. */
+CGR_COLD void cgr_kkeep(cgr_header **slot, cgr_header *o) {
     if (cgr_nklits == cgr_capklits) {
         cgr_capklits = cgr_capklits ? cgr_capklits * 2 : 256;
-        cgr_klits = (cgr_str ***)realloc(cgr_klits, cgr_capklits * sizeof(*cgr_klits));
+        cgr_klits = (cgr_header ***)realloc(cgr_klits, cgr_capklits * sizeof(*cgr_klits));
         if (!cgr_klits) cgr_panic("out of memory", 0);
     }
-    cgr_str *s = cgr_str_lit(p, size, nchars);
-    s->h.sup = &cgr_kanchor;
+    cgr_freeze(o);
+    o->sup = &cgr_kanchor;
     cgr_klits[cgr_nklits++] = slot;
-    *slot = s;
+    *slot = o;
+}
+CGR_COLD cgr_str *cgr_str_kmake(cgr_str **slot, const char *p, int64_t size, int64_t nchars) {
+    cgr_str *s = cgr_str_lit(p, size, nchars);
+    cgr_kkeep((cgr_header **)slot, &s->h);
     return s;
 }
 static inline cgr_str *cgr_str_k(cgr_str **slot, const char *p, int64_t size, int64_t nchars) {
@@ -3119,9 +3125,9 @@ static CGR_TLS cgr_str *cgr_kempty = NULL;
 #define CGR_STR_EMPTY() cgr_str_k(&cgr_kempty, "", 0, 0)
 static void cgr_klits_release(void) {
     for (size_t i = 0; i < cgr_nklits; i++) {
-        cgr_str *s = *cgr_klits[i];
-        if (s->h.sup == &cgr_kanchor) s->h.sup = NULL;
-        cgr_cand_push(&s->h);
+        cgr_header *s = *cgr_klits[i];
+        if (s->sup == &cgr_kanchor) s->sup = NULL;
+        cgr_cand_push(s);
         *cgr_klits[i] = NULL;
     }
     cgr_nklits = 0;

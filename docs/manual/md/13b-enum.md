@@ -165,7 +165,9 @@ first example.
 * **Map keys** (compared by content), arrays, fields, function parameters and results, links to workers (the value is
   copied), `private type Shape enum`.
 * An enum is a reference, like a struct: assigning it gives the same value, which never changes (a variant's data can
-  only be read).
+  only be read). Because of that, all default values of an enum whose first variant holds nothing that can change (no
+  fields, or only numbers, bool, char, strings and Options) are one shared object (per worker): `sameObject` is true
+  for two of them. With an array, a map or a struct in the first variant every default is an object of its own.
 
 
 ## Generic enums
