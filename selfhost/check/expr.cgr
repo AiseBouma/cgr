@@ -325,6 +325,9 @@ private func (c Checker) binary(e ast.Binary) Result<types.Type, Fail> {
 			c.enumCompare(e, lt)
 			return Ok(c.u.tBool)
 		}
+		if lt.isEnum() && lt.is(rt) && c.variantCompare(e, lt) {
+			return Ok(c.u.tBool)
+		}
 		c.comparable(e.pos, e.op, e.x, e.y, lt, rt, e)?
 		return Ok(c.u.tBool)
 	case lexer.LSS, lexer.LEQ, lexer.GTR, lexer.GEQ:
@@ -342,6 +345,46 @@ private func (c Checker) enumCompare(e ast.Binary, t types.Type) {
 	f := t.info().field("_tag")
 	e.x = ast.Expr.Selector(ast.Selector{pos: e.x.pos(), t: c.u.tInt, x: e.x, name: "_tag", field: f})
 	e.y = ast.Expr.Selector(ast.Selector{pos: e.y.pos(), t: c.u.tInt, x: e.y, name: "_tag", field: f})
+}
+
+// variantCompare: a == Shape.Empty (or Shape.Empty == a) on an enum with fields compares only the variant of a, if the
+// variant on the other side has no fields: a._tag == its tag. That spares making the value Shape.Empty and the call of
+// the eq function (see equal.cgr), which compares the same. False, and nothing changed, if neither side is such a
+// variant, or if the enum has its own equals.
+private func (c Checker) variantCompare(e ast.Binary, t types.Type) bool {
+	if c.ownMethod(t, "equals", true, c.u.tBool).isSome() {
+		return false
+	}
+	x, n := e.x, variantTag(e.y)
+	if n.isNone() {
+		x, n = e.y, variantTag(e.x)
+	}
+	tag := n else {
+		return false
+	}
+	e.x = ast.Expr.Selector(ast.Selector{pos: x.pos(), t: c.u.tInt, x: x, name: "_tag", field: t.info().field("_tag")})
+	e.y = ast.Expr.IntLit(ast.IntLit{pos: tag.pos, t: c.u.tInt, value: tag.value})
+	return true
+}
+
+// variantTag gives the tag of x if x is a variant without fields (Shape.Empty).
+private func variantTag(x ast.Expr) Option<ast.IntLit> {
+	switch x {
+	case Selector(sel):
+		switch sel.lit {
+		case Composite(lit):
+			if lit.isEnum && lit.elems.len() == 1 && lit.elems[0].key == "_tag" {
+				switch lit.elems[0].value {
+				case IntLit(n):
+					return Some(n)
+				default:
+				}
+			}
+		default:
+		}
+	default:
+	}
+	return None
 }
 
 private func (c Checker) selector(e ast.Selector, hint Option<types.Type>) Result<types.Type, Fail> {
