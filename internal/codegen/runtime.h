@@ -3028,6 +3028,53 @@ static cgr_str *cgr_str_append(cgr_str *a, const uint8_t *p, int64_t n, int64_t 
     return s;
 }
 
+/* a + q[0] + ... + q[k-1], a chain of + on strings, as one string: as cgr_str_append (in the buffer of a if there is
+   room behind it, so that s = s + x + y in a loop does not copy s each time), without a string for every +. */
+static cgr_str *cgr_str_catv(cgr_str *a, int k, cgr_str *const *q) {
+    int64_t n = 0, nch = 0;
+    for (int i = 0; i < k; i++) {
+        n += q[i]->size;
+        nch += q[i]->nchars;
+    }
+    int64_t size = a->size + n;
+    cgr_strbuf *b = a->buf;
+    cgr_str *s;
+    uint8_t *to;
+    if (b && a->data + a->size == b->bytes + b->used && b->cap - b->used >= n) {
+        b->refs++;                   /* first: the allocation below may free other strings of b */
+        s = (cgr_str *)cgr_alloc(sizeof(cgr_str), CGR_STR_TID);
+        to = b->bytes + b->used;
+        b->used += n;
+        s->data = a->data;
+        s->buf = b;
+    } else if (size < CGR_STRBUF_MIN) {
+        s = cgr_str_alloc(size, 0);
+        memcpy(s->data, a->data, (size_t)a->size);
+        to = s->data + a->size;
+    } else {
+        if ((uint64_t)size > SIZE_MAX / 4) cgr_panic("out of memory", 0);
+        int64_t cap = size < (1 << 24) ? 2 * size : size + size / 4;
+        cgr_strbuf *nb = (cgr_strbuf *)malloc(sizeof(cgr_strbuf) + (size_t)cap);
+        if (!nb) cgr_panic("out of memory", 0);
+        nb->refs = 1;
+        nb->cap = cap;
+        nb->used = size;
+        memcpy(nb->bytes, a->data, (size_t)a->size);
+        s = (cgr_str *)cgr_alloc(sizeof(cgr_str), CGR_STR_TID);   /* a and the parts are rooted by the caller */
+        s->data = nb->bytes;
+        s->buf = nb;
+        to = nb->bytes + a->size;
+    }
+    for (int i = 0; i < k; i++) {
+        memcpy(to, q[i]->data, (size_t)q[i]->size);
+        to += q[i]->size;
+    }
+    s->size = size;
+    s->nchars = a->nchars + nch;
+    s->ci = s->cb = 0;
+    return s;
+}
+
 /* panic("message") */
 static void cgr_panic_str(cgr_str *s, int line) __attribute__((noreturn));
 static void cgr_panic_str(cgr_str *s, int line) {

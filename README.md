@@ -2411,7 +2411,7 @@ t := s + "!" + '€'         // a new string; s stays unchanged
   appending keeps its bytes in a buffer with room to spare; `s + t` copies only `t` into that room, and the new string shares the
   buffer, if `s` ends exactly where the used part of the buffer ends. `s` itself still sees only its own bytes, so nothing about
   it changes: two strings made from the same `s` (`s + "a"` and `s + "b"`) simply do not share. A buffer is freed when the last
-  string that uses it is freed.
+  string that uses it is freed. A chain `a + b + c` makes one string for the whole chain, not one for every `+`.
 * **`a.join(sep)`** puts the strings of a `[]string` one after another with `sep` between them; without an argument, without a
   separator: `[]string{"a", "b"}.join(", ")` is `"a, b"`, `.join()` is `"ab"`. It computes the size first and makes the string in
   one go.
