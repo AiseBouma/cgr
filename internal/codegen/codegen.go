@@ -2174,6 +2174,22 @@ func (g *gen) workerStart(s *ast.RunStmt, done *types.Type, doneArg string) stri
 	return fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
 }
 
+// strParts gives the strings that a chain of + on strings adds, from left to right (a + b + c, also a + (b + c)); nil if
+// e is not such a +, or if one of them is a char.
+func strParts(e ast.Expr) []ast.Expr {
+	if b, ok := e.(*ast.Binary); ok && b.Op == lexer.ADD && b.Lowered == nil && b.Type().Kind == types.String {
+		l, r := strParts(b.X), strParts(b.Y)
+		if l == nil || r == nil {
+			return nil
+		}
+		return append(l, r...)
+	}
+	if e.Type().Kind != types.String {
+		return nil
+	}
+	return []ast.Expr{e}
+}
+
 // strCat returns x + y for strings (also with a char on one side) as a new string in a rooted temporary.
 func (g *gen) strCat(x string, xt *types.Type, y string, yt *types.Type) string {
 	var code string
@@ -2319,6 +2335,13 @@ func (g *gen) expr(e ast.Expr) string {
 		}
 		if e.Op == lexer.LAND || e.Op == lexer.LOR {
 			return g.shortCircuit(e)
+		}
+		if parts := strParts(e); len(parts) > 2 { // a + b + c: one string, not one per +
+			cs := make([]string, len(parts))
+			for i, p := range parts {
+				cs[i] = g.expr(p)
+			}
+			return g.newTemp(types.TString, fmt.Sprintf("cgr_str_catv(%s, %d, (cgr_str *[]){%s})", cs[0], len(cs)-1, strings.Join(cs[1:], ", ")), false)
 		}
 		x, y := g.expr(e.X), g.expr(e.Y)
 		switch e.Op {

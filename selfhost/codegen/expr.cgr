@@ -290,6 +290,18 @@ private func (g Gen) binary(e ast.Binary) string {
 	if e.op == lexer.LAND || e.op == lexer.LOR {
 		return g.shortCircuit(e)
 	}
+	if isStrAdd(e) {
+		if parts := strParts(e) {
+			if parts.len() > 2 { // a + b + c: one string, not one per +
+				var cs []string
+				for _, p := range parts {
+					cs.append(g.expr(p))
+				}
+				return g.newTemp(g.u.tString, "cgr_str_catv(" + cs[0] + ", " + itoa(cs.len() - 1) + ", (cgr_str *[]){" +
+					strings.join(cs[1..], ", ") + "})", false)
+			}
+		}
+	}
 	x, y := g.expr(e.x), g.expr(e.y)
 	xt := e.x.typeOf()
 	if e.op == lexer.EQL || e.op == lexer.NEQ {
@@ -448,6 +460,41 @@ private func (g Gen) lpath(e ast.Expr) (string, bool) {
 	default:
 	}
 	return g.expr(e), false
+}
+
+// isStrAdd: is b a + of two strings (not through a method)?
+private func isStrAdd(b ast.Binary) bool {
+	return b.op == lexer.ADD && b.lowered == ast.Expr.Nil && b.t.kind == types.STRING
+}
+
+// strParts gives the strings that the chain of + on strings b adds, from left to right (a + b + c, also a + (b + c));
+// None if one of them is a char.
+private func strParts(b ast.Binary) Option<[]ast.Expr> {
+	l := operandParts(b.x) else {
+		return None
+	}
+	r := operandParts(b.y) else {
+		return None
+	}
+	for _, x := range r {
+		l.append(x)
+	}
+	return Some(l)
+}
+
+// operandParts is strParts for an operand: the strings of a chain, or the operand itself.
+private func operandParts(e ast.Expr) Option<[]ast.Expr> {
+	switch e {
+	case Binary(b):
+		if isStrAdd(b) {
+			return strParts(b)
+		}
+	default:
+	}
+	if e.typeOf().kind != types.STRING {
+		return None
+	}
+	return Some([]ast.Expr{e})
 }
 
 // strCat gives x + y for strings (also with a char on one side) as a new string in a rooted temporary.

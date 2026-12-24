@@ -53,6 +53,8 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 * `x == E.V` (or `!=`, either way round) where `E.V` is a variant without fields of an enum with fields compares only
   the variant of `x`, without making the value `E.V` and calling the comparison of the whole enum (unless the enum has
   its own `equals`).
+* A chain of `+` on strings (`"f(" + a + ", " + b + ")"`) makes one string instead of one for every `+`; as before,
+  `s = s + x + y` adds behind `s` in its buffer when there is room, so building a string in a loop stays linear.
 
 ## 0.9
 
