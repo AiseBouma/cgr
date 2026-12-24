@@ -1400,7 +1400,8 @@ CGR_COLD void cgr_free_now(cgr_header *o) {
             cgr_cand_push(c);
         }
     );
-    if (cgr_tl() >= 2) fprintf(stderr, "[cgr] freed (direct): %s\n", CGR_TYPE(o)->name);
+    if (__builtin_expect(cgr_tracelevel != 0, 0) && cgr_tl() >= 2)   /* (-1: not read yet in this thread) */
+        fprintf(stderr, "[cgr] freed (direct): %s\n", CGR_TYPE(o)->name);
     cgr_free_parents(o);
     cgr_free_data(o);
     cgr_raw_free(o);
