@@ -481,6 +481,31 @@ private func (l Lexer) str(line, col int) {
 		return
 	}
 	quote := l.advance() // the opening " or `
+	// The usual case, a string without \ (and a raw string without \r): the text straight from the source, without
+	// collecting it in an array first (string(b[i..j]) makes no array).
+	stop := BSLASH // (where the slow path below is needed)
+	if quote == BQUOTE {
+		stop = CR
+	}
+	j := l.i
+	for j < l.src.len() && l.src[j] != quote && l.src[j] != stop && (quote == BQUOTE || l.src[j] != NL) {
+		j++
+	}
+	if j < l.src.len() && l.src[j] == quote {
+		if !validUTF8In(l.src, l.i, j) {
+			l.fail(line, col, "string contains invalid UTF-8 (save the source file as UTF-8)")
+			return
+		}
+		text := string(l.src[l.i..j])
+		for l.i <= j {
+			l.advance()
+		}
+		l.emit(STRING, text, line, col)
+		if quote == BQUOTE {
+			l.toks[l.toks.len() - 1].fixed = true
+		}
+		return
+	}
 	var buf []byte
 	if quote == BQUOTE { // a raw string, as in Go: no escapes, may span lines (a \r is left out)
 		for {
@@ -913,8 +938,12 @@ func decodeRune(b []byte, i int) (char, int) {
 
 // validUTF8: is b valid UTF-8?
 func validUTF8(b []byte) bool {
-	i := 0
-	for i < b.len() {
+	return validUTF8In(b, 0, b.len())
+}
+
+// validUTF8In: are the bytes b[i..n] valid UTF-8?
+func validUTF8In(b []byte, i, n int) bool {
+	for i < n {
 		if b[i] < 128 { // (without the tuple of decodeRune)
 			i++
 			continue
