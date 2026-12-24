@@ -57,6 +57,12 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   `s = s + x + y` adds behind `s` in its buffer when there is room, so building a string in a loop stays linear.
 * `strings.itoa` and `strings.utoa` are written in C: one string per call, where they made two arrays of characters
   and the string.
+* **Breaking** (only for `sameObject`): the default value of an enum (`var d Dir`, a field a struct literal leaves
+  out, a new element of an array) is one object per worker, shared by all such defaults, when the first variant holds
+  nothing that can change (no fields, or only numbers, bool, char, strings and Options): it was a new object each
+  time. The value of an enum never changes, so only `sameObject` sees the difference: it is now true for two such
+  defaults. A tree with many leaves left at their default (such as the syntax tree of the compiler written in cgr)
+  makes far fewer objects.
 
 ## 0.9
 
