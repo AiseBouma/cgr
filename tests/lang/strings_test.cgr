@@ -225,6 +225,27 @@ func testInvalidUTF8(t testing.T) {
 	}
 }
 
+// string(b[i..j]) makes the string from the bytes in place: the same as making the slice first.
+func testStringOfSlice(t testing.T) {
+	b := []byte("héllo wörld")
+	n := b.len()
+	for i := 0; i <= n; i++ {
+		for j := i; j <= n; j++ {
+			part := b[i..j]
+			if string(b[i..j]) != string(part) || string(b[i..j]).len() != string(part).len() {
+				t.errorf("string(b[%d..%d]) is %q, not %q", i, j, string(b[i..j]), string(part))
+			}
+		}
+	}
+	if string(b[..2]) != "h\u{FFFD}" || string(b[2..]) != "\u{FFFD}llo wörld" || string(b[..]) != "héllo wörld" {
+		t.errorf("open ends: %q %q %q", string(b[..2]), string(b[2..]), string(b[..]))
+	}
+	t.panicsWith(func() {
+		k := n + 1
+		println(string(b[1..k]))
+	}, "slice [1..14] out of range for an array of length 13")
+}
+
 func testRemoveChars(t testing.T) {
 	cases := [][]string{
 		{"a-b c-d", "- ", "abcd"},

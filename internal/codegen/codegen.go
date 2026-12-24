@@ -2637,6 +2637,17 @@ func (g *gen) callEx(e *ast.Call, noTemp bool) string {
 		}
 		return fmt.Sprintf("cgr_char_from_int((int64_t)(%s))", g.expr(e.Args[0]))
 	case "string":
+		if s, ok := e.Args[0].(*ast.Slice); ok && s.X.Type() == types.TBytes {
+			// string(b[i..j]): the string straight from the bytes, without the array that b[i..j] would make.
+			x, lo, hi := g.expr(s.X), "0", "INT64_MIN"
+			if s.Lo != nil {
+				lo = g.expr(s.Lo)
+			}
+			if s.Hi != nil {
+				hi = g.expr(s.Hi)
+			}
+			return g.newTemp(types.TString, fmt.Sprintf("cgr_str_from_slice(%s, %s, %s, %d)", x, lo, hi, g.ln(s.Pos)), false)
+		}
 		at, x := e.Args[0].Type(), g.expr(e.Args[0])
 		switch {
 		case at.Kind == types.String:

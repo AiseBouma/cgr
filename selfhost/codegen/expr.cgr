@@ -821,6 +821,21 @@ private func (g Gen) builtin(e ast.Call) Option<string> {
 		}
 		return Some("cgr_char_from_int((int64_t)(" + g.expr(e.args[0]) + "))")
 	case "string":
+		switch e.args[0] {
+		case Slice(s):
+			if s.x.typeOf().is(g.u.tBytes) {
+				// string(b[i..j]): the string straight from the bytes, without the array that b[i..j] would make.
+				x, lo, hi := g.expr(s.x), "0", "INT64_MIN"
+				if s.lo != ast.Expr.Nil {
+					lo = g.expr(s.lo)
+				}
+				if s.hi != ast.Expr.Nil {
+					hi = g.expr(s.hi)
+				}
+				return Some(g.newTemp(g.u.tString, "cgr_str_from_slice(" + x + ", " + lo + ", " + hi + ", " + itoa(g.ln(s.pos)) + ")", false))
+			}
+		default:
+		}
 		at, x := e.args[0].typeOf(), g.expr(e.args[0])
 		if at.kind == types.STRING {
 			return Some(x)
