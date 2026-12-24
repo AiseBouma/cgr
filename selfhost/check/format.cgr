@@ -451,8 +451,8 @@ private func (c Checker) testingCall(e ast.Call, sel ast.Selector) Result<bool, 
 		if e.args.len() == 0 {
 			return Err(fail(e.pos, "t." + name + " expects a format: t." + name + "(\"got %d, want %d\", got, want)"))
 		}
-		f := ast.Call{pos: e.pos, args: e.args}
-		t := c.fmtCall(f, ast.Selector{name: "sprintf"})?
+		f := ast.Call{t: types.NO_TYPE, pos: e.pos, args: e.args}
+		t := c.fmtCall(f, ast.Selector{t: types.NO_TYPE, name: "sprintf"})?
 		f.t = t
 		e.args = []ast.Expr{ast.Expr.Call(f), atLit}
 		return Ok(true)

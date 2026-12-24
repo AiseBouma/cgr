@@ -257,7 +257,7 @@ private func (c Checker) stmtSafe(s ast.Stmt) Result<bool, Fail> {
 	top := c.vars[c.vars.len() - 1]
 	poison := func(name string) {
 		if !top.has(name) {
-			top[name] = ast.Var{name: name, failed: true}
+			top[name] = ast.Var{t: types.NO_TYPE, name: name, failed: true}
 		}
 	}
 	switch s {
@@ -431,7 +431,7 @@ private func (c Checker) assign(s ast.Assign) Result<bool, Fail> {
 	lt := c.assignTarget(s.lhs)?
 	rt := c.valueTo(s.rhs, lt)?
 	if s.op != lexer.EOF && c.hasOperators(lt) { // a += b: a = a.add(b) (see bigops.cgr)
-		b := ast.Binary{pos: s.pos, op: s.op, x: s.lhs, y: s.rhs}
+		b := ast.Binary{t: types.NO_TYPE, pos: s.pos, op: s.op, x: s.lhs, y: s.rhs}
 		name := OP_METHODS.get(s.op) else {
 			return Err(fail(s.pos, "operator " + lexer.kindName(s.op) + "= is not defined on " + lt.text()))
 		}

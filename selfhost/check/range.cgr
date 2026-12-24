@@ -7,16 +7,16 @@ import "lexer"
 import "types"
 
 private func ident(pos diag.Pos, name string) ast.Expr {
-	return ast.Expr.Ident(ast.Ident{pos: pos, name: name})
+	return ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: pos, name: name})
 }
 
 private func intLit(pos diag.Pos, v int) ast.Expr {
-	return ast.Expr.IntLit(ast.IntLit{pos: pos, value: v})
+	return ast.Expr.IntLit(ast.IntLit{t: types.NO_TYPE, pos: pos, value: v})
 }
 
 // methodCallExpr makes x.name(args).
 private func methodCallExpr(pos diag.Pos, x ast.Expr, name string, args []ast.Expr) ast.Expr {
-	return ast.Expr.Call(ast.Call{pos: pos, fun: ast.Expr.Selector(ast.Selector{pos: pos, x: x, name: name}), args: args})
+	return ast.Expr.Call(ast.Call{t: types.NO_TYPE, pos: pos, fun: ast.Expr.Selector(ast.Selector{t: types.NO_TYPE, pos: pos, x: x, name: name}), args: args})
 }
 
 // rangeFor checks for i, c := range x { body } and lowers it. With one name (for c := range x) that is the value,
@@ -70,11 +70,11 @@ private func (c Checker) rangeFor(s ast.RangeFor) Result<bool, Fail> {
 	}
 	if s.val != "" && s.val != "_" {
 		body.stmts.append(ast.Stmt.VarDecl(ast.VarDecl{pos: s.valPos, name: s.val,
-			init: ast.Expr.Index(ast.Index{pos: pos, x: ident(pos, "#rx"), index: ident(pos, "#ri")})}))
+			init: ast.Expr.Index(ast.Index{t: types.NO_TYPE, pos: pos, x: ident(pos, "#rx"), index: ident(pos, "#ri")})}))
 	}
 	body.stmts.append(ast.Stmt.Block(s.body))
 	loop := ast.For{pos: pos, init: ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: "#ri", init: intLit(pos, 0)}),
-		cond: ast.Expr.Binary(ast.Binary{pos: pos, op: lexer.LSS, x: ident(pos, "#ri"), y: ident(pos, "#rn")}),
+		cond: ast.Expr.Binary(ast.Binary{t: types.NO_TYPE, pos: pos, op: lexer.LSS, x: ident(pos, "#ri"), y: ident(pos, "#rn")}),
 		post: ast.Stmt.Assign(ast.Assign{pos: pos, lhs: ident(pos, "#ri"), rhs: intLit(pos, 1), op: lexer.ADD}), body: body}
 	c.stmt(ast.Stmt.VarDecl(rn))?
 	c.stmt(ast.Stmt.For(loop))?
@@ -122,7 +122,7 @@ private func (c Checker) rangeMap(s ast.RangeFor, rx ast.VarDecl) Result<bool, F
 	rn := ast.VarDecl{pos: pos, name: "#rn", init: methodCallExpr(pos, ident(pos, "#rk"), "len", []ast.Expr{})}
 	var inner ast.Stmt
 	if s.val != "" && s.val != "_" {
-		some := ast.Expr.Call(ast.Call{pos: pos, fun: ident(pos, "Some"), args: []ast.Expr{ident(s.valPos, s.val)}})
+		some := ast.Expr.Call(ast.Call{t: types.NO_TYPE, pos: pos, fun: ident(pos, "Some"), args: []ast.Expr{ident(s.valPos, s.val)}})
 		inner = ast.Stmt.Switch(ast.Switch{pos: pos, tag: methodCallExpr(pos, ident(pos, "#rx"), "get", []ast.Expr{ident(pos, key)}),
 			clauses: []ast.CaseClause{ast.CaseClause{pos: pos, exprs: []ast.Expr{some}, body: []ast.Stmt{ast.Stmt.Block(s.body)}},
 				ast.CaseClause{pos: pos, isDefault: true}}})
@@ -131,9 +131,9 @@ private func (c Checker) rangeMap(s ast.RangeFor, rx ast.VarDecl) Result<bool, F
 			then: s.body})
 	}
 	body := ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.VarDecl(ast.VarDecl{pos: s.keyPos, name: key,
-		init: ast.Expr.Index(ast.Index{pos: pos, x: ident(pos, "#rk"), index: ident(pos, "#ri")})}), inner}}
+		init: ast.Expr.Index(ast.Index{t: types.NO_TYPE, pos: pos, x: ident(pos, "#rk"), index: ident(pos, "#ri")})}), inner}}
 	loop := ast.For{pos: pos, init: ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: "#ri", init: intLit(pos, 0)}),
-		cond: ast.Expr.Binary(ast.Binary{pos: pos, op: lexer.LSS, x: ident(pos, "#ri"), y: ident(pos, "#rn")}),
+		cond: ast.Expr.Binary(ast.Binary{t: types.NO_TYPE, pos: pos, op: lexer.LSS, x: ident(pos, "#ri"), y: ident(pos, "#rn")}),
 		post: ast.Stmt.Assign(ast.Assign{pos: pos, lhs: ident(pos, "#ri"), rhs: intLit(pos, 1), op: lexer.ADD}), body: body}
 	c.stmt(ast.Stmt.VarDecl(rk))?
 	c.stmt(ast.Stmt.VarDecl(rn))?
@@ -214,7 +214,7 @@ private func (c Checker) rangeIter(s ast.RangeFor, rx ast.VarDecl, xt types.Type
 	}
 	next := methodCallExpr(pos, ident(pos, "#it"), "next", []ast.Expr{})
 	if itType.kind == types.FUNC {
-		next = ast.Expr.Call(ast.Call{pos: pos, fun: ident(pos, "#it")})
+		next = ast.Expr.Call(ast.Call{t: types.NO_TYPE, pos: pos, fun: ident(pos, "#it")})
 	}
 	if s.key != "_" && s.key == s.val {
 		return Err(fail(s.valPos, "'" + s.val + "' is already declared in this block"))
@@ -224,7 +224,7 @@ private func (c Checker) rangeIter(s ast.RangeFor, rx ast.VarDecl, xt types.Type
 			then: ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.Break(ast.Break{pos: pos})}}})}}
 	if s.val != "" && s.val != "_" {
 		body.stmts.append(ast.Stmt.VarDecl(ast.VarDecl{pos: s.valPos, name: s.val,
-			init: ast.Expr.Call(ast.Call{pos: pos, fun: ident(pos, "#unwrap"), args: []ast.Expr{ident(pos, "#nx")}})}))
+			init: ast.Expr.Call(ast.Call{t: types.NO_TYPE, pos: pos, fun: ident(pos, "#unwrap"), args: []ast.Expr{ident(pos, "#nx")}})}))
 	}
 	var stmts []ast.Stmt
 	stmts.append(ast.Stmt.VarDecl(rx))

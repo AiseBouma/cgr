@@ -711,7 +711,7 @@ private func (c Checker) fromElided(el ast.ElidedLit, t types.Type) Result<ast.E
 		return Ok(ast.Expr.SetLit(ast.SetLit{pos: el.pos, t: t, elems: el.vals}))
 	}
 	if t.kind == types.STRUCT {
-		comp := ast.Composite{pos: el.pos, typeName: t.info().name, st: Some(t.info())}
+		comp := ast.Composite{t: types.NO_TYPE, pos: el.pos, typeName: t.info().name, st: Some(t.info())}
 		for i, k := range el.keys {
 			switch k {
 			case Ident(id):
@@ -834,12 +834,12 @@ private func (c Checker) enumValue(pos diag.Pos, si types.StructInfo, module, na
 		return Err(fail(pos, si.display() + "." + name + " has " + strings.itoa(v.params.len()) + " field(s): " + si.display() + "." +
 			variantSig(v) + ", got " + strings.itoa(args.len()) + " value(s)"))
 	}
-	lit := ast.Composite{pos: pos, module: module, typeName: si.name, isEnum: true, st: Some(si)}
-	lit.elems.append(ast.KeyValue{pos: pos, key: "_tag", value: ast.Expr.IntLit(ast.IntLit{pos: pos, value: v.tag})})
+	lit := ast.Composite{t: types.NO_TYPE, pos: pos, module: module, typeName: si.name, isEnum: true, st: Some(si)}
+	lit.elems.append(ast.KeyValue{pos: pos, key: "_tag", value: ast.Expr.IntLit(ast.IntLit{t: types.NO_TYPE, pos: pos, value: v.tag})})
 	for i, a := range args {
 		val := a
 		if v.wrapped[i] {
-			val = ast.Expr.Call(ast.Call{pos: a.pos(), fun: ast.Expr.Ident(ast.Ident{pos: a.pos(), name: "Some"}), args: []ast.Expr{a}})
+			val = ast.Expr.Call(ast.Call{t: types.NO_TYPE, pos: a.pos(), fun: ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: a.pos(), name: "Some"}), args: []ast.Expr{a}})
 		}
 		lit.elems.append(ast.KeyValue{pos: a.pos(), key: v.fields[i].name, value: val})
 	}

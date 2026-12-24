@@ -312,10 +312,10 @@ private func (c Checker) rangeChan(s ast.RangeFor, rx ast.VarDecl) Result<bool, 
 		name = "#rv"
 	}
 	body := ast.Block{pos: pos, stmts: []ast.Stmt{
-		ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: "#ok", init: ast.Expr.BoolLit(ast.BoolLit{pos: pos, value: false})}),
+		ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: "#ok", init: ast.Expr.BoolLit(ast.BoolLit{t: types.NO_TYPE, pos: pos, value: false})}),
 		ast.Stmt.VarDecl(ast.VarDecl{pos: s.keyPos, name: name, init: methodCallExpr(pos, ident(pos, "#rx"), "#recv",
 			[]ast.Expr{ident(pos, "#ok")})}),
-		ast.Stmt.If(ast.If{pos: pos, cond: ast.Expr.Unary(ast.Unary{pos: pos, op: lexer.NOT, x: ident(pos, "#ok")}),
+		ast.Stmt.If(ast.If{pos: pos, cond: ast.Expr.Unary(ast.Unary{t: types.NO_TYPE, pos: pos, op: lexer.NOT, x: ident(pos, "#ok")}),
 			then: ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.Break(ast.Break{pos: pos})}}}),
 		ast.Stmt.Block(s.body)}}
 	loop := ast.For{pos: pos, body: body}
@@ -452,10 +452,10 @@ private func (c Checker) boundMethod(e ast.Selector, xt types.Type, params []typ
 	var args []ast.Expr
 	for i, t := range params {
 		name := "#p" + strings.itoa(i)
-		inner.append(ast.Param{pos: pos, name: name, typ: tref(t)})
-		args.append(ast.Expr.Ident(ast.Ident{pos: pos, name: name}))
+		inner.append(ast.Param{t: types.NO_TYPE, pos: pos, name: name, typ: tref(t)})
+		args.append(ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: pos, name: name}))
 	}
-	call := ast.Expr.Call(ast.Call{pos: pos, fun: ast.Expr.Selector(ast.Selector{pos: pos, x: ast.Expr.Ident(ast.Ident{pos: pos, name: "#r"}),
+	call := ast.Expr.Call(ast.Call{t: types.NO_TYPE, pos: pos, fun: ast.Expr.Selector(ast.Selector{t: types.NO_TYPE, pos: pos, x: ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: pos, name: "#r"}),
 		name: e.name, namePos: e.namePos}), args: args})
 	body := ast.Stmt.ExprStmt(ast.ExprStmt{pos: pos, x: call})
 	var result Option<ast.TypeRef>
@@ -464,9 +464,9 @@ private func (c Checker) boundMethod(e ast.Selector, xt types.Type, params []typ
 		result = Some(tref(ret))
 	}
 	ft := c.u.funcType(params, ret)
-	closure := ast.Expr.FuncLit(ast.FuncLit{pos: pos, params: inner, result: result, body: ast.Block{pos: pos, stmts: []ast.Stmt{body}}})
-	outer := ast.Expr.FuncLit(ast.FuncLit{pos: pos, params: []ast.Param{ast.Param{pos: pos, name: "#r", typ: tref(xt)}},
+	closure := ast.Expr.FuncLit(ast.FuncLit{t: types.NO_TYPE, pos: pos, params: inner, result: result, body: ast.Block{pos: pos, stmts: []ast.Stmt{body}}})
+	outer := ast.Expr.FuncLit(ast.FuncLit{t: types.NO_TYPE, pos: pos, params: []ast.Param{ast.Param{t: types.NO_TYPE, pos: pos, name: "#r", typ: tref(xt)}},
 		result: Some(tref(ft)), body: ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.Return(ast.Return{pos: pos, x: closure})}}})
-	e.bound = ast.Expr.Call(ast.Call{pos: pos, fun: outer, args: []ast.Expr{e.x}})
+	e.bound = ast.Expr.Call(ast.Call{t: types.NO_TYPE, pos: pos, fun: outer, args: []ast.Expr{e.x}})
 	return c.value(e.bound)
 }

@@ -174,7 +174,7 @@ private func (c Checker) pattern(e ast.Expr, tt types.Type) Result<Pattern, Fail
 		if name == "" || p.args.len() != 1 {
 			return Err(bad)
 		}
-		arg := ast.Ident{}
+		arg := ast.Ident{t: types.NO_TYPE}
 		switch p.args[0] {
 		case Ident(a):
 			arg = a
@@ -344,7 +344,7 @@ private func (c Checker) enumSwitch(s ast.Switch, tt types.Type) Result<bool, Fa
 	pos := s.pos
 	es := c.declareVar(pos, "#es", tt)?
 	rx := ast.VarDecl{pos: pos, name: "#es", init: s.tag, v: Some(es)}
-	tag := ast.Expr.Selector(ast.Selector{pos: pos, x: ast.Expr.Ident(ast.Ident{pos: pos, name: "#es"}), name: "_tag"})
+	tag := ast.Expr.Selector(ast.Selector{t: types.NO_TYPE, pos: pos, x: ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: pos, name: "#es"}), name: "_tag"})
 	inner := ast.Switch{pos: pos, tag: tag}
 	var seen set<string>
 	hasDefault := false
@@ -404,7 +404,7 @@ private func (c Checker) enumSwitch(s ast.Switch, tt types.Type) Result<bool, Fa
 					" (use _ for a field you do not need)"))
 			}
 			for i, a := range args {
-				id := ast.Ident{}
+				id := ast.Ident{t: types.NO_TYPE}
 				switch a {
 				case Ident(x):
 					id = x
@@ -417,15 +417,15 @@ private func (c Checker) enumSwitch(s ast.Switch, tt types.Type) Result<bool, Fa
 				if cc.exprs.len() > 1 {
 					return Err(fail(id.pos, "a case with several variants cannot bind names; give each variant a case of its own"))
 				}
-				init := ast.Expr.Selector(ast.Selector{pos: id.pos, x: ast.Expr.Ident(ast.Ident{pos: id.pos, name: "#es"}),
+				init := ast.Expr.Selector(ast.Selector{t: types.NO_TYPE, pos: id.pos, x: ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: id.pos, name: "#es"}),
 					name: v.fields[i].name})
 				if v.wrapped[i] {
-					init = ast.Expr.Call(ast.Call{pos: id.pos, fun: ast.Expr.Ident(ast.Ident{pos: id.pos, name: "#unwrap"}),
+					init = ast.Expr.Call(ast.Call{t: types.NO_TYPE, pos: id.pos, fun: ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: id.pos, name: "#unwrap"}),
 						args: []ast.Expr{init}})
 				}
 				binds.append(ast.Stmt.VarDecl(ast.VarDecl{pos: id.pos, name: id.name, init: init}))
 			}
-			ic.exprs.append(ast.Expr.IntLit(ast.IntLit{pos: npos, value: v.tag}))
+			ic.exprs.append(ast.Expr.IntLit(ast.IntLit{t: types.NO_TYPE, pos: npos, value: v.tag}))
 		}
 		binds.append(cc.body)
 		ic.body = binds
@@ -534,7 +534,7 @@ private type TypeBranch struct {
 private func (c Checker) typeSwitch(s ast.Switch, ta ast.TypeAssert) Result<bool, Fail> {
 	pos := s.pos
 	id := func(n string) ast.Expr {
-		return ast.Expr.Ident(ast.Ident{pos: pos, name: n})
+		return ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: pos, name: n})
 	}
 	rx := ast.VarDecl{pos: pos, name: "#ts", init: ta.x}
 	c.stmt(ast.Stmt.VarDecl(rx))?
@@ -583,18 +583,18 @@ private func (c Checker) typeSwitch(s ast.Switch, ta ast.TypeAssert) Result<bool
 				return Err(fail(e.pos(), "type " + t.text() + " occurs twice in this switch"))
 			}
 			seen.add(t.info().id)
-			test := ast.Expr.TypeAssert(ast.TypeAssert{pos: pos, x: id("#ts"), info: Some(t.info()), mode: 1})
+			test := ast.Expr.TypeAssert(ast.TypeAssert{t: types.NO_TYPE, pos: pos, x: id("#ts"), info: Some(t.info()), mode: 1})
 			if cond == ast.Expr.Nil {
 				cond = test
 				only = Some(t.info())
 			} else {
-				cond = ast.Expr.Binary(ast.Binary{pos: pos, op: lexer.LOR, x: cond, y: test})
+				cond = ast.Expr.Binary(ast.Binary{t: types.NO_TYPE, pos: pos, op: lexer.LOR, x: cond, y: test})
 				only = None
 			}
 		}
 		init := id("#ts") // several types: the value stays the interface
 		if o := only {
-			init = ast.Expr.TypeAssert(ast.TypeAssert{pos: pos, x: id("#ts"), info: Some(o), mode: 2})
+			init = ast.Expr.TypeAssert(ast.TypeAssert{t: types.NO_TYPE, pos: pos, x: id("#ts"), info: Some(o), mode: 2})
 		}
 		stmts := bind(init)
 		for _, st := range cc.body {

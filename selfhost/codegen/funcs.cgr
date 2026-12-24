@@ -532,7 +532,7 @@ private func (g Gen) exprStmt(s ast.ExprStmt) {
 		return
 	default:
 	}
-	call := ast.Call{}
+	call := ast.Call{t: types.NO_TYPE}
 	switch s.x {
 	case Call(c):
 		call = c

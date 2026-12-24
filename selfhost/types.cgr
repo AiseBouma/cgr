@@ -41,6 +41,10 @@ type Type struct {
 	params []Type
 }
 
+// NO_TYPE is the type of a node that has not been checked yet: the parser and the checker give it to the nodes they
+// make, so that they share one (frozen) Type instead of making an empty Type with two empty arrays for each node.
+const NO_TYPE = Type{}
+
 // is: are t and u the same type?
 func (t Type) is(u Type) bool {
 	return t.id == u.id

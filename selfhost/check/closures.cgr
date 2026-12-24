@@ -488,12 +488,12 @@ private func (b Boxer) scanned(call ast.Call) {
 
 // cellRef makes cell.v, a use of a variable in a cell.
 private func cellRef(pos diag.Pos, cell string) ast.Expr {
-	return ast.Expr.Selector(ast.Selector{pos: pos, x: ident(pos, cell), name: "v"})
+	return ast.Expr.Selector(ast.Selector{t: types.NO_TYPE, pos: pos, x: ident(pos, cell), name: "v"})
 }
 
 // cellDecl makes cell := #cell{v: init}.
 private func cellDecl(pos diag.Pos, cell string, init ast.Expr) ast.Stmt {
-	return ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: cell, init: ast.Expr.Composite(ast.Composite{pos: pos, typeName: "#cell",
+	return ast.Stmt.VarDecl(ast.VarDecl{pos: pos, name: cell, init: ast.Expr.Composite(ast.Composite{t: types.NO_TYPE, pos: pos, typeName: "#cell",
 		elems: []ast.KeyValue{ast.KeyValue{pos: pos, key: "v", value: init}}})})
 }
 
@@ -833,7 +833,7 @@ private func (c Checker) valueStarter(e ast.Call, keep bool) {
 	pos := e.pos
 	fn := ast.FuncDecl{pos: pos, namePos: pos, name: "func", module: Some(c.mod), ret: c.u.tVoid,
 		cName: "cgr_callv_" + c.innerName(), shown: "call through a function value"}
-	inner := ast.Call{pos: pos, fun: ident(pos, "f")}
+	inner := ast.Call{t: types.NO_TYPE, pos: pos, fun: ident(pos, "f")}
 	fn.params.append(ast.Param{pos: pos, name: "f", t: ft})
 	for i, t := range ft.params {
 		n := "a" + strings.itoa(i)

@@ -229,7 +229,7 @@ private func (c Checker) sortWith(e ast.Call, sel ast.Selector, xt types.Type) R
 				t.text() + ") bool" + structHint(t)))
 		}
 		natural := c.naturalLess(t, c.naturalOrder(sel, t)?)?
-		id := ast.Ident{pos: sel.namePos, name: "less", funcRef: Some(natural)}
+		id := ast.Ident{t: types.NO_TYPE, pos: sel.namePos, name: "less", funcRef: Some(natural)}
 		id.t = c.funcValue(natural)?
 		e.args = []ast.Expr{ast.Expr.Ident(id)}
 	} else if e.args.len() > 1 && xt.isSet() {
