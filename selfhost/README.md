@@ -288,7 +288,7 @@ taken in turns on the same machine):
 |-|----------|-------------------|--------------------|
 | `cgrc` (Go) | 0.35 s | 0.8 s | 203 MB |
 | the port, before tuning | 2.6 s | 3.7 s | 520 MB |
-| the port, now | 1.6 s | 2.1 s | 402 MB |
+| the port, now | 1.2 s | 1.7 s | 357 MB |
 
 What the tuning was, measured with callgrind (`valgrind --tool=callgrind`, and the port's C compiled with `-O2 -g` for
 the lines): about two thirds of the time went to the memory manager, the flush most of all. Each of these changes made
@@ -310,6 +310,13 @@ the same C and helped every cgr program, not only the port:
   of the direct free stops at 16 entries instead of 32, as a deeper scan cost more than the flush it saved; and the
   function every such drop goes through no longer has the rare paths inlined (14% fewer instructions, 6% less time:
   the rest is memory traffic).
+- Fewer objects: nodes share one `types.NO_TYPE` until they are checked (it was an empty `types.Type` with two empty
+  arrays per node); a field selector no longer tries `strings.atoi` on the name, whose failure made a translated
+  message; tokens of one character share their text. Three changes to the compiler itself, which every cgr program
+  gets: `string(b[i..j])` makes the string without the array `b[i..j]`, `x == E.V` for a variant without fields
+  compares the tag without making `E.V`, and a chain of `+` on strings makes one string instead of one per `+`; also
+  `text.fill` (the messages of the standard library) makes one string, not two per character. Together 8.7 to 6.4
+  billion instructions for `-S`, and a quarter less time.
 
 In the port itself, `lineDirectives` and the indentation of the C lines make fewer strings. What is left is spread
 more evenly: the flush and freeing objects (a quarter), allocating them (a tenth), and the program itself.
@@ -394,7 +401,7 @@ commands `fmt`, `doc`, `bindings` and `app`, with the hints that `cgrc` gives on
 Windows test kit with all three compilers. Ctrl+C in `cgrc app dev` stops the app and the dev server on Windows too,
 with `os.stopSignals()`, new in the standard library; a `cgrc app dev` killed outright (`taskkill /F`) still leaves
 them running there, as Go's does. With `-run` and in `cgrc app dev` the program has the input and output of `cgrc`
-(`os.Command.inherit`, also new), so the port now behaves as `cgrc` in these too. The port is now 2.5 to 4.5
+(`os.Command.inherit`, also new), so the port now behaves as `cgrc` in these too. The port is now 2 to 3.5
 times slower than `cgrc` on itself (see "Speed and memory"). The shadow stack turned out not to be the cost it seemed:
-it was the flush that the deep stack sent every object through. What would help most now is a checker that
-makes fewer, larger objects. The runtime stays in C.
+it was the flush that the deep stack sent every object through; and fewer objects helped most (several of the changes
+for that were to the compiler itself, so every cgr program has them). The runtime stays in C.
