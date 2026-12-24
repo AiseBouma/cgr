@@ -3296,6 +3296,13 @@ static int cgr_str_cmp(cgr_str *a, cgr_str *b) {
 /* string(b): invalid UTF-8 becomes U+FFFD (3 bytes) per byte. */
 static cgr_str *cgr_str_from_buf(const uint8_t *p, int64_t n);
 static cgr_str *cgr_str_from_bytes(cgr_arr *b) { return cgr_str_from_buf((const uint8_t *)b->data, b->len); }
+/* string(b[lo..hi]) for bytes b: the string made from the bytes in place, without the array that b[lo..hi] makes (the same
+   panic if the range is not within b). */
+static cgr_str *cgr_str_from_slice(cgr_arr *b, int64_t lo, int64_t hi, int line) {
+    if (hi == INT64_MIN) hi = b->len;
+    if (lo < 0 || hi > b->len || lo > hi) cgr_slice_panic(lo, hi, b->len, "an array", line);
+    return cgr_str_from_buf((const uint8_t *)b->data + lo, hi - lo);
+}
 /* A string from n bytes at p, as string(b). */
 static cgr_str *cgr_str_from_buf(const uint8_t *p, int64_t n) {
     int64_t size = 0, nchars = 0;
