@@ -288,7 +288,7 @@ taken in turns on the same machine):
 |-|----------|-------------------|--------------------|
 | `cgrc` (Go) | 0.35 s | 0.8 s | 203 MB |
 | the port, before tuning | 2.6 s | 3.7 s | 520 MB |
-| the port, now | 1.2 s | 1.7 s | 357 MB |
+| the port, now | 1.2 s | 1.6 s | 357 MB |
 
 What the tuning was, measured with callgrind (`valgrind --tool=callgrind`, and the port's C compiled with `-O2 -g` for
 the lines): about two thirds of the time went to the memory manager, the flush most of all. Each of these changes made
@@ -315,7 +315,9 @@ the same C and helped every cgr program, not only the port:
   message; tokens of one character share their text. Three changes to the compiler itself, which every cgr program
   gets: `string(b[i..j])` makes the string without the array `b[i..j]`, `x == E.V` for a variant without fields
   compares the tag without making `E.V`, and a chain of `+` on strings makes one string instead of one per `+`; also
-  `text.fill` (the messages of the standard library) makes one string, not two per character. Together 8.7 to 6.4
+  `text.fill` (the messages of the standard library) makes one string, not two per character, and `strings.itoa` is
+  written in C (one string, not two arrays and a string). Then a block shares one empty scope until it declares a
+  name, and a string literal without escapes is made straight from the source. Together 8.7 to 6.2
   billion instructions for `-S`, and a quarter less time.
 
 In the port itself, `lineDirectives` and the indentation of the C lines make fewer strings. What is left is spread
