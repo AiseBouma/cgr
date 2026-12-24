@@ -887,10 +887,12 @@ private func (c Checker) tupleLit(e ast.TupleLit, hint Option<types.Type>) Resul
 // tupleElem checks t.0, t.1, ... (and the selectors that a, b := e makes, unpack); None if e is not about a tuple.
 private func (c Checker) tupleElem(e ast.Selector, xt types.Type) Result<Option<types.Type>, Fail> {
 	n, isNum := 0, false
-	switch strings.atoi(e.name) {
-	case Ok(i):
-		n, isNum = i, true
-	case Err(_):
+	if e.name.len() > 0 && e.name[0] >= '0' && e.name[0] <= '9' { // (atoi of every field name would make a message)
+		switch strings.atoi(e.name) {
+		case Ok(i):
+			n, isNum = i, true
+		case Err(_):
+		}
 	}
 	if e.unpack > 0 && !xt.isTuple() {
 		return Err(fail(e.pos, strings.itoa(e.unpack) + " names on the left need a tuple on the right (as a function that returns (int, string)), not " +
