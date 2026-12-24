@@ -464,6 +464,22 @@ func generate(u types.Universe, mods []ast.Module, files []string, stdPaths []st
 			g.line("static " + resC(r) + " *" + resC(r) + "_default(void);")
 		}
 	}
+	// The default value of an enum whose first variant holds nothing that can change is one object per thread (see
+	// sharedDefault), kept like a string literal. (The slot is in the function, like that of a literal: built in parts,
+	// every C file has one of its own.)
+	for _, s := range structs {
+		if types.hasDefault(s.info.typ) && sharedDefault(s.info) {
+			c := structC(s.info)
+			g.line("static inline " + c + " *" + c + "_kdefault(void) {")
+			g.line("    static CGR_TLS " + c + " *kd;")
+			g.line("    " + c + " *o = kd;")
+			g.line("    if (__builtin_expect(o != NULL, 1)) return o;")
+			g.line("    o = " + c + "_default();")
+			g.line("    cgr_kkeep((cgr_header **)&kd, (cgr_header *)o);")
+			g.line("    return o;")
+			g.line("}")
+		}
+	}
 	for _, s := range structs {
 		if types.hasDefault(s.info.typ) {
 			g.structDefault(s)
@@ -858,6 +874,9 @@ private func (g Gen) defaultExpr(t types.Type) string {
 		if t.info().primitive {
 			return "((" + structC(t.info()) + "){0})"
 		}
+		if sharedDefault(t.info()) {
+			return structC(t.info()) + "_kdefault()"
+		}
 		return structC(t.info()) + "_default()"
 	case types.RESULT:
 		return resC(t) + "_default()"
@@ -906,6 +925,22 @@ private func (g Gen) noneValue(t types.Type) string {
 private func (g Gen) attachDefault(owner string, fieldC string, fidx int, ft types.Type, tmp string) string {
 	return "{ " + ctype(ft) + tmp + " = " + g.defaultExpr(ft) + "; CGR_FSTORE(" + owner + ", " + fieldC + ", " + itoa(fidx) + ", " + tmp +
 		"); cgr_drop((cgr_header *)" + tmp + "); }"
+}
+
+// sharedDefault: is the default value of this struct an enum value that every default can share? The value of an enum
+// never changes, so that is so when its first variant holds nothing that can: its fields (if any) are numbers, bool,
+// char, strings or Options. (With an array in it, a switch would hand out the array, and appending to it would
+// change every default.) sameObject on two such defaults is true.
+private func sharedDefault(s types.StructInfo) bool {
+	if !s.isEnum || s.primitive {
+		return false
+	}
+	for _, t := range s.variants[0].types {
+		if needsObject(t) && t.kind != types.STRING {
+			return false
+		}
+	}
+	return true
 }
 
 private func (g Gen) structDefault(s ast.StructDecl) {

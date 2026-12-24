@@ -288,7 +288,7 @@ taken in turns on the same machine):
 |-|----------|-------------------|--------------------|
 | `cgrc` (Go) | 0.35 s | 0.8 s | 203 MB |
 | the port, before tuning | 2.6 s | 3.7 s | 520 MB |
-| the port, now | 1.2 s | 1.6 s | 357 MB |
+| the port, now | 1.0 s | 1.3 s | 308 MB |
 
 What the tuning was, measured with callgrind (`valgrind --tool=callgrind`, and the port's C compiled with `-O2 -g` for
 the lines): about two thirds of the time went to the memory manager, the flush most of all. Each of these changes made
@@ -317,8 +317,11 @@ the same C and helped every cgr program, not only the port:
   compares the tag without making `E.V`, and a chain of `+` on strings makes one string instead of one per `+`; also
   `text.fill` (the messages of the standard library) makes one string, not two per character, and `strings.itoa` is
   written in C (one string, not two arrays and a string). Then a block shares one empty scope until it declares a
-  name, and a string literal without escapes is made straight from the source. Together 8.7 to 6.2
-  billion instructions for `-S`, and a quarter less time.
+  name, and a string literal without escapes is made straight from the source.
+- The default value of an enum whose first variant holds nothing that can change is one shared object per thread
+  (a change to the compiler): every `ast.Ident` and `ast.Selector` gave its `lit` and `bound` a new `Expr.Nil`, and so
+  on through the tree (9% fewer instructions, 14% less memory). Together 8.7 to 5.6 billion instructions for
+  `-S`.
 
 In the port itself, `lineDirectives` and the indentation of the C lines make fewer strings. What is left is spread
 more evenly: the flush and freeing objects (a quarter), allocating them (a tenth), and the program itself.
