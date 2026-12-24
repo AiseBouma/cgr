@@ -401,7 +401,7 @@ private func (l Lexer) run() {
 				return
 			}
 			l.advance()
-			l.emit(k, string(char(int(c))), line, col)
+			l.emit(k, KIND_NAMES[k], line, col) // (shared, not a string of one character for each token)
 		}
 	}
 	if l.err.isSome() {
@@ -915,6 +915,10 @@ func decodeRune(b []byte, i int) (char, int) {
 func validUTF8(b []byte) bool {
 	i := 0
 	for i < b.len() {
+		if b[i] < 128 { // (without the tuple of decodeRune)
+			i++
+			continue
+		}
 		d := decodeRune(b, i)
 		if d.1 == 0 {
 			return false
