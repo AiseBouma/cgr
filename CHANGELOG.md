@@ -43,6 +43,10 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 * The memory manager does less work when an object that holds many others goes away: those of them that are also in
   another array or object now hang on to that one at once, instead of being examined again, with everything they
   hold, at the next collection.
+* The memory manager frees an object that nothing holds any more at once also in a collection, without examining it
+  first as if it could still be reachable, and the scan of the variables for an object that might be freed directly is
+  limited to 16 entries (it was 32; deeper scans cost more than they saved). The benchmarks `churn`, `list` and `bst`
+  run 13, 5 and 3% faster, and the compiler written in cgr 14%.
 
 ## 0.9
 

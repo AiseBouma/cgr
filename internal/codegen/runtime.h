@@ -467,8 +467,9 @@ __attribute__((naked, noreturn, noinline, ms_abi)) static void cgr_w_longjmp(cgr
  * only put in a candidate buffer. Only at cgr_flush() (when the buffer is large enough, and always at the
  * end of the program) is the work done at once:
  *   1. one scan of the shadow stack marks all root objects (epoch stamp in the header);
- *   2. every candidate without support and without a root tries to find new support (a parent with a lower level);
- *      if that fails, its support subtree is detached ("pending");
+ *   2. every candidate without support and without a root is freed at once if it has no parents either; otherwise it
+ *      tries to find new support (a parent with a lower level), and if that fails, its support subtree is detached
+ *      ("pending");
  *   3. pending objects are attached again from anchors (rooted, or with a parent outside the pending set);
  *      what remains is unreachable and is freed (cycles too).
  * Invariant: every object without support that is not rooted is in the candidate buffer.
@@ -1384,7 +1385,10 @@ static void cgr_free_parents(cgr_header *h) {
    free it right away (the memory is then hot and available for the next allocation) instead of
    letting it go through the candidate buffer and a flush. */
 static int cgr_fastfree = 1;
-#define CGR_FAST_MAXSTACK 32      /* only scan the stack if it is not deeper than this */
+/* Only scan the stack if it is not deeper than this. Measured on the compiler written in cgr, whose stack is mostly 32 to
+   128 deep: a scan of 16 to 32 entries cost twice what the flush it saved costs (32: 10.2 billion instructions for
+   cgrc -S of itself, 16: 9.9); the benchmarks in bench/vsgo were the same or slightly faster. */
+#define CGR_FAST_MAXSTACK 16
 
 CGR_COLD void cgr_free_now(cgr_header *o) {
     /* o has no parents, no roots and is in no buffer. Its children lose their parent. */
@@ -1413,7 +1417,7 @@ CGR_COLD void cgr_free_now(cgr_header *o) {
    it, every such element would wait in the candidate buffer for a flush. Levels are only raised, so nothing else is
    affected. The work is bounded (CGR_ADOPT_MAX objects, and only small arrays); beyond that o goes to the candidates. */
 #define CGR_ADOPT_MAX 2
-static int cgr_adopt(cgr_header *o) {
+CGR_COLD int cgr_adopt(cgr_header *o) {
     if (o->pend || o->dead) return 0;
     if (cgr_try_link(o)) return 1;
     cgr_header *p = NULL;
@@ -1447,18 +1451,28 @@ static int cgr_adopt(cgr_header *o) {
     return 1;
 }
 
+/* o has no parents and no support: free it if no other root holds it. */
+CGR_COLD void cgr_drop_unrooted(cgr_header *o) {
+    for (size_t i = cgr_sp; i-- > 0;)   /* from the top: another root is usually that of a caller close by */
+        if (*(cgr_header **)cgr_stack[i].slot == o) return;   /* still rooted by another variable */
+    if ((cgr_header *)cgr_retreg == o) return;                /* the current return value */
+    if (cgr_ndeferroots && cgr_rooted_by_defer(o)) return;    /* an argument of a deferred call */
+    if (cgr_ngs > 1 && cgr_rooted_elsewhere(o)) return;       /* rooted in another coroutine */
+    cgr_free_now(o);
+}
+
+/* Called millions of times, mostly to put o in the candidate buffer: kept small (the scan and the adoption are functions
+   of their own), so that it saves and restores few registers. */
 CGR_COLD void cgr_drop_slow(cgr_header *o) {
-    /* with other coroutines: also scan their shadow stacks (as long as they are small together) */
-    if (o->nparents == 0 && !o->queued && cgr_sp + cgr_other_sp + cgr_ndeferroots <= CGR_FAST_MAXSTACK && cgr_ngs <= 8 && cgr_fastfree) {
-        for (size_t i = cgr_sp; i-- > 0;)   /* from the top: another root is usually that of a caller close by */
-            if (*(cgr_header **)cgr_stack[i].slot == o) return;   /* still rooted by another variable */
-        if ((cgr_header *)cgr_retreg == o) return;                /* the current return value */
-        if (cgr_ndeferroots && cgr_rooted_by_defer(o)) return;    /* an argument of a deferred call */
-        if (cgr_ngs > 1 && cgr_rooted_elsewhere(o)) return;       /* rooted in another coroutine */
-        cgr_free_now(o);
+    if (o->nparents == 0) {
+        /* with other coroutines: also scan their shadow stacks (as long as they are small together) */
+        if (!o->queued && cgr_sp + cgr_other_sp + cgr_ndeferroots <= CGR_FAST_MAXSTACK && cgr_ngs <= 8 && cgr_fastfree) {
+            cgr_drop_unrooted(o);
+            return;
+        }
+    } else if (cgr_fastfree && cgr_adopt(o)) {
         return;
     }
-    if (o->nparents > 0 && cgr_fastfree && cgr_adopt(o)) return;
     cgr_cand_push(o);
 }
 
@@ -1601,6 +1615,9 @@ static void cgr_flush(void) {
         cgr_header *o = cgr_cand[i];
         o->queued = 0;
         if (o->dead || o->pend || o->sup || o->rmark == cgr_epoch) continue;
+        /* no root (the marks above cover them all) and no parent: dead, without the detour through pending. What it
+           supported becomes a candidate and comes later in this loop. */
+        if (o->nparents == 0 && cgr_fastfree) { cgr_free_now(o); continue; }
         cgr_lost_support(o);
     }
     cgr_ncand = 0;

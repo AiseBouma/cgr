@@ -2869,8 +2869,9 @@ Under AddressSanitizer the pool is off.
 candidate buffer (an object with support stays provably reachable and costs nothing). Only at `cgr_flush()` is the work done in one go:
 
 1. one scan of the shadow stack marks all root objects (epoch stamp in the header)
-2. every candidate without support and without a root looks for new support (a parent with a lower level); if that fails,
-   its support subtree is detached
+2. every candidate without support and without a root is freed at once if it has no parents either (as on the fast path
+   below; what it supported becomes a candidate later in the same loop); otherwise it looks for new support (a parent with
+   a lower level), and if that fails, its support subtree is detached
 3. detached objects are hung up again from anchors (rooted, or with a parent outside the detached set);
    what remains is unreachable and is freed, **cycles included**
 
@@ -2881,7 +2882,7 @@ is in the candidate buffer. Because of that an object is sometimes only freed at
 The costs are proportional to the size of the stack (the scan) and of the detached subtree, never to the whole heap.
 
 **Direct freeing (fast path).** An object without support and without parents can only still be reachable through the shadow stack.
-When a variable lets go of such an object, the runtime scans the (small, at most 32 entries deep) stack: if the object is
+When a variable lets go of such an object, the runtime scans the stack, if it is at most 16 entries deep: if the object is
 nowhere else on it and is not the current return value, it is dead now and is freed at once, without the candidate buffer and
 without a flush. The memory is then immediately available, hot, for the next allocation, and children that had support from this object become
 candidates. If a variable got the result of a function call, that result goes directly into the variable,
