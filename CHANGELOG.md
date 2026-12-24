@@ -55,6 +55,8 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   its own `equals`).
 * A chain of `+` on strings (`"f(" + a + ", " + b + ")"`) makes one string instead of one for every `+`; as before,
   `s = s + x + y` adds behind `s` in its buffer when there is room, so building a string in a loop stays linear.
+* `strings.itoa` and `strings.utoa` are written in C: one string per call, where they made two arrays of characters
+  and the string.
 
 ## 0.9
 

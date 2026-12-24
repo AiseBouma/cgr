@@ -11311,6 +11311,19 @@ static int64_t cgr_str_charpos(cgr_str *s, int64_t ci, int64_t cb, int64_t b) {
     return ci;
 }
 /* strings.indexFrom: the position of the first sub in s at or after character from, or -1 */
+/* strings.itoa and utoa: the digits written backwards into a buffer, and one string made from them. */
+static cgr_str *cgr_utoa_sign(uint64_t u, int neg) {
+    char b[24], *p = b + sizeof b;
+    do {
+        *--p = (char)('0' + u % 10);
+        u /= 10;
+    } while (u);
+    if (neg) *--p = '-';
+    return cgr_str_lit(p, b + sizeof b - p, b + sizeof b - p);
+}
+static cgr_str *cgr_ext_strings_itoa(int64_t n) { return cgr_utoa_sign(n < 0 ? 0 - (uint64_t)n : (uint64_t)n, n < 0); }
+static cgr_str *cgr_ext_strings_utoa(uint64_t n) { return cgr_utoa_sign(n, 0); }
+
 static int64_t cgr_ext_strings_indexFrom(cgr_str *s, cgr_str *sub, int64_t from) {
     if (from < 0) from = 0;
     if (from > s->nchars) return -1;

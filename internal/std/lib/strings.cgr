@@ -425,29 +425,7 @@ private func slice(s string, from, to int) string
 // ---------- numbers as text and back ----------
 
 // itoa returns an int as text: itoa(-42) is "-42".
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	var digits []char(20)
-	for n != 0 {
-		d := n % 10
-		if d < 0 {
-			d = 0 - d // also for the smallest int, where 0 - n does not fit
-		}
-		digits.append(char(48 + d))
-		n = n / 10
-	}
-	var r []char(21)
-	if neg {
-		r.append('-')
-	}
-	for i := digits.len() - 1; i >= 0; i-- {
-		r.append(digits[i])
-	}
-	return string(r)
-}
+func itoa(n int) string
 
 // atoi reads an integer ("42", "-7", "+3"); otherwise an error (in the language of the user, see text).
 func atoi(s string) Result<int, string> {
@@ -484,21 +462,7 @@ func atoi(s string) Result<int, string> {
 }
 
 // utoa returns a uint as text: utoa(18446744073709551615) is "18446744073709551615".
-func utoa(n uint) string {
-	if n == 0 {
-		return "0"
-	}
-	var digits []char(20)
-	for n != 0 {
-		digits.append(char(48 + int(n % 10)))
-		n = n / 10
-	}
-	var r []char(20)
-	for i := digits.len() - 1; i >= 0; i-- {
-		r.append(digits[i])
-	}
-	return string(r)
-}
+func utoa(n uint) string
 
 // atou reads an unsigned integer ("42", "+3", up to 18446744073709551615); otherwise an error.
 func atou(s string) Result<uint, string> {
