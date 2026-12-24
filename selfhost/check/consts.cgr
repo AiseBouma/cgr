@@ -117,15 +117,15 @@ func (c Checker) topConst(m ast.Module, d ast.ConstDecl) Result<ast.Var, Fail> {
 
 // localConst declares a constant inside a function (in the current block).
 func (c Checker) localConst(d ast.ConstDecl) Result<bool, Fail> {
-	top := c.vars[c.vars.len() - 1]
-	if top.has(d.name) {
+	if c.vars[c.vars.len() - 1].has(d.name) {
 		return Err(fail(d.pos, "'" + d.name + "' is already declared in this block"))
 	}
 	if RESERVED.has(d.name) {
 		return Err(fail(d.pos, "'" + d.name + "' is a reserved name"))
 	}
 	c.noShadow(d.pos, d.name)?
-	top[d.name] = c.evalConst(d, false)? // visible only afterwards: const x = x + 1 refers to an outer x
+	cv := c.evalConst(d, false)?
+	c.topVars()[d.name] = cv // visible only afterwards: const x = x + 1 refers to an outer x
 	return Ok(true)
 }
 

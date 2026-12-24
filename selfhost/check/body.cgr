@@ -68,8 +68,21 @@ private func (c Checker) traceEnd() {
 
 // ---------- Scopes ----------
 
+// NO_VARS is the scope of a block until it declares a name: most blocks declare none, and an empty map is five
+// objects. It is a constant (frozen); topVars gives the block a map of its own for its first name.
+const NO_VARS = map<string, ast.Var>{}
+
 private func (c Checker) push() {
-	c.vars.append(map<string, ast.Var>{})
+	c.vars.append(NO_VARS)
+}
+
+// topVars gives the scope of the current block, to declare a name in.
+private func (c Checker) topVars() map<string, ast.Var> {
+	i := c.vars.len() - 1
+	if c.vars[i].len() == 0 { // (NO_VARS, or a map of its own that is still empty)
+		c.vars[i] = map<string, ast.Var>{}
+	}
+	return c.vars[i]
 }
 
 private func (c Checker) pop() {
@@ -77,15 +90,14 @@ private func (c Checker) pop() {
 }
 
 private func (c Checker) declareVar(pos diag.Pos, name string, t types.Type) Result<ast.Var, Fail> {
-	top := c.vars[c.vars.len() - 1]
-	if top.has(name) {
+	if c.vars[c.vars.len() - 1].has(name) {
 		return Err(fail(pos, "'" + name + "' is already declared in this block"))
 	}
 	c.noShadow(pos, name)?
 	// hidden variables (of a range loop) start with #; that cannot be part of a C name
 	v := ast.Var{pos: pos, name: name, t: t, cName: "v_" + strings.replace(name, "#", "_h") + "_" + strings.itoa(c.nvar)}
 	c.nvar++
-	top[name] = v
+	c.topVars()[name] = v
 	c.refVar(pos, name, v)
 	return Ok(v)
 }
@@ -254,10 +266,9 @@ private func (c Checker) stmtSafe(s ast.Stmt) Result<bool, Fail> {
 	}
 	c.vars.truncate(nvars)
 	c.loops, c.fn, c.hint, c.inConst = loops, fn, None, false
-	top := c.vars[c.vars.len() - 1]
 	poison := func(name string) {
-		if !top.has(name) {
-			top[name] = ast.Var{t: types.NO_TYPE, name: name, failed: true}
+		if !c.vars[c.vars.len() - 1].has(name) {
+			c.topVars()[name] = ast.Var{t: types.NO_TYPE, name: name, failed: true}
 		}
 	}
 	switch s {
