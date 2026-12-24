@@ -3939,7 +3939,7 @@ func TestDocCommand(t *testing.T) {
 	expect(out, st, "strings   working with text.", "net       TCP connections", "builtin")
 	out, st = run("strings")
 	expect(out, st, "module strings // the standard library", "func split(s, sep string) []string", "\nfunc trim(s string) string\n")
-	if strings.Contains(out, "matchAt") {
+	if strings.Contains(out, "isWordByte") {
 		t.Errorf("a private function is shown:\n%s", out)
 	}
 	out, st = run("strings.split")
@@ -3958,8 +3958,8 @@ func TestDocCommand(t *testing.T) {
 	expect(out, st, "func (t T) errorf(format string, args ...)")
 	out, st = run("-src", "strings.trim")
 	expect(out, st, "func trim(s string) string {", "\n}\n")
-	out, st = run("-u", "strings.matchAt")
-	expect(out, st, "func matchAt(s, sub string, i int) bool")
+	out, st = run("-u", "strings.isWordByte")
+	expect(out, st, "func isWordByte(c byte) bool")
 	out, st = run("builtin")
 	expect(out, st, "println(x, ...)", "o.isSome()")
 	if _, st := run("strings.splt"); st != 1 {

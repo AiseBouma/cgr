@@ -147,6 +147,30 @@ func testStrings(t testing.T) {
 	t.logf("%d cases", cases.len())
 }
 
+// testIndexFrom checks strings.indexFrom, which has no Go counterpart, on ASCII and on other characters.
+func testIndexFrom(t testing.T) {
+	cases := [][]string{
+		{"a,b,c", ",", "0", "1"},
+		{"a,b,c", ",", "2", "3"},
+		{"a,b,c", ",", "4", "-1"},
+		{"a,b,c", "", "2", "2"},
+		{"a,b,c", "", "5", "5"},
+		{"a,b,c", "", "6", "-1"},
+		{"é,ü,ö,", ",", "0", "1"},
+		{"é,ü,ö,", ",", "2", "3"},
+		{"é,ü,ö,", "ö,", "1", "4"},
+		{"日本日本", "本", "2", "3"},
+		{"日本日本", "日", "-3", "0"},
+	}
+	for _, c := range cases {
+		from := strings.atoi(c[2]).or(0)
+		got := strings.itoa(strings.indexFrom(c[0], c[1], from))
+		if got != c[3] {
+			t.errorf("indexFrom(%q, %q, %d) = %s, want %s", c[0], c[1], from, got, c[3])
+		}
+	}
+}
+
 type ReCase struct {
 	pattern   string
 	err       bool

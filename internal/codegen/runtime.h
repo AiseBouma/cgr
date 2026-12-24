@@ -1204,6 +1204,7 @@ static void cgr_dissolve_children(cgr_header *x) {
     CGR_EACH_CHILD(x, c, f,
         if (c && c->sup == x) {
             c->sup = NULL;
+            if (cgr_try_link(c)) continue;   /* another parent supports c (and its subtree) at once */
             if (c->rmark != cgr_epoch) cgr_pend_push(c);
         }
     );
@@ -1449,7 +1450,7 @@ static int cgr_adopt(cgr_header *o) {
 CGR_COLD void cgr_drop_slow(cgr_header *o) {
     /* with other coroutines: also scan their shadow stacks (as long as they are small together) */
     if (o->nparents == 0 && !o->queued && cgr_sp + cgr_other_sp + cgr_ndeferroots <= CGR_FAST_MAXSTACK && cgr_ngs <= 8 && cgr_fastfree) {
-        for (size_t i = 0; i < cgr_sp; i++)
+        for (size_t i = cgr_sp; i-- > 0;)   /* from the top: another root is usually that of a caller close by */
             if (*(cgr_header **)cgr_stack[i].slot == o) return;   /* still rooted by another variable */
         if ((cgr_header *)cgr_retreg == o) return;                /* the current return value */
         if (cgr_ndeferroots && cgr_rooted_by_defer(o)) return;    /* an argument of a deferred call */
@@ -3026,6 +3027,44 @@ static cgr_str *cgr_str_lit(const char *p, int64_t size, int64_t nchars) {
     return s;
 }
 
+/* A string literal of the program: made once per thread at its first use, and kept, so that evaluating a literal does
+   not allocate (strings are immutable; the cursor is a hint per thread). Like the value of a constant it is kept alive
+   by the support cgr_kanchor; cgr_klits_release lets go of them all at the end of the program or worker. The slot is a
+   static thread-local variable of its own per literal in the generated code. */
+static CGR_TLS cgr_str ***cgr_klits = NULL;
+static CGR_TLS size_t cgr_nklits = 0, cgr_capklits = 0;
+CGR_COLD cgr_str *cgr_str_kmake(cgr_str **slot, const char *p, int64_t size, int64_t nchars) {
+    if (cgr_nklits == cgr_capklits) {
+        cgr_capklits = cgr_capklits ? cgr_capklits * 2 : 256;
+        cgr_klits = (cgr_str ***)realloc(cgr_klits, cgr_capklits * sizeof(*cgr_klits));
+        if (!cgr_klits) cgr_panic("out of memory", 0);
+    }
+    cgr_str *s = cgr_str_lit(p, size, nchars);
+    s->h.sup = &cgr_kanchor;
+    cgr_klits[cgr_nklits++] = slot;
+    *slot = s;
+    return s;
+}
+static inline cgr_str *cgr_str_k(cgr_str **slot, const char *p, int64_t size, int64_t nchars) {
+    cgr_str *s = *slot;
+    return __builtin_expect(s != NULL, 1) ? s : cgr_str_kmake(slot, p, size, nchars);
+}
+/* the empty string (the zero value of string) */
+static CGR_TLS cgr_str *cgr_kempty = NULL;
+#define CGR_STR_EMPTY() cgr_str_k(&cgr_kempty, "", 0, 0)
+static void cgr_klits_release(void) {
+    for (size_t i = 0; i < cgr_nklits; i++) {
+        cgr_str *s = *cgr_klits[i];
+        if (s->h.sup == &cgr_kanchor) s->h.sup = NULL;
+        cgr_cand_push(&s->h);
+        *cgr_klits[i] = NULL;
+    }
+    cgr_nklits = 0;
+    free(cgr_klits);
+    cgr_klits = NULL;
+    cgr_capklits = 0;
+}
+
 /* Decode one character (as Go does): invalid UTF-8 (also overlong, surrogates, > U+10FFFF) gives U+FFFD and 1 byte. */
 static int32_t cgr_utf8_dec(const uint8_t *p, int64_t n, int *len) {
     uint8_t c = p[0];
@@ -3075,7 +3114,8 @@ static inline int64_t cgr_char_digit(int32_t c) {
    other scripts (Hebrew, Arabic, CJK, kana, Hangul, ...) count as letters without case. */
 /* The rest of Latin Extended-B, Greek and Cyrillic: pairs of an upper and a lower case letter next to each other (in
    these ranges the upper case one is at an even code point, or an odd one in the second list), and the digraphs
-   DŽ Dž dž, LJ Lj lj, NJ Nj nj, DZ Dz dz (upper, title, lower). */
+   U+01C4-U+01CC and U+01F1-U+01F3 (DZ with caron, LJ, NJ, DZ: upper, title, lower). (The comments of the runtime are
+   ASCII: then the C that cgrc writes is ASCII, which the port of cgrc can index directly.) */
 static int cgr_case_pair(int32_t c) {   /* 1: upper case at even code points, 2: at odd ones, 0: none */
     if ((c >= 0x1DE && c <= 0x1EF) || (c >= 0x1F8 && c <= 0x21F) || (c >= 0x222 && c <= 0x233) || (c >= 0x246 && c <= 0x24F) ||
         (c >= 0x3D8 && c <= 0x3EF) || (c >= 0x4D0 && c <= 0x52F)) return 1;
@@ -3085,10 +3125,10 @@ static int cgr_case_pair(int32_t c) {   /* 1: upper case at even code points, 2:
 static int32_t cgr_char_lower(int32_t c) {
     if (c >= 'A' && c <= 'Z') return c + 32;
     if (c < 0xC0) return c;
-    if (c == 0x130) return 'i';             /* İ: (Turkish) i with a dot */
+    if (c == 0x130) return 'i';             /* capital I with a dot (Turkish) */
     if (c == 0x1C4 || c == 0x1C5 || c == 0x1C7 || c == 0x1C8 || c == 0x1CA || c == 0x1CB) return c - (c - 0x1C4) % 3 + 2;
     if (c == 0x1F1 || c == 0x1F2) return 0x1F3;
-    if (c == 0x1E9E) return 0xDF;           /* ẞ */
+    if (c == 0x1E9E) return 0xDF;           /* capital sharp s */
     switch (cgr_case_pair(c)) {
     case 1: return c % 2 == 0 ? c + 1 : c;
     case 2: return c % 2 == 1 ? c + 1 : c;
@@ -3108,7 +3148,7 @@ static int32_t cgr_char_lower(int32_t c) {
 static int32_t cgr_char_upper(int32_t c) {
     if (c >= 'a' && c <= 'z') return c - 32;
     if (c < 0xC0) return c;
-    if (c == 0x131) return 'I';             /* ı: dotless i */
+    if (c == 0x131) return 'I';             /* dotless i */
     if (c == 0x130) return c;
     if (c >= 0x1C4 && c <= 0x1CC) return c - (c - 0x1C4) % 3;
     if (c >= 0x1F1 && c <= 0x1F3) return 0x1F1;
@@ -3822,6 +3862,7 @@ static void *cgr_worker_thread(void *p) {
     cgr_net_shutdown();
     cgr_co_shutdown();
     if (cgr_krelease) cgr_krelease();
+    cgr_klits_release();
     cgr_popto(0);
     cgr_flush();
     if (cgr_tl()) {
@@ -11173,4 +11214,54 @@ static cgr_str *cgr_ext_strings_slice(cgr_str *s, int64_t from, int64_t to) {
     if (from < 0 || to > s->nchars || from > to) cgr_panic_lib("index out of range in strings.substr");
     int64_t a = cgr_str_off(s, from), b = cgr_str_off(s, to);
     return cgr_str_lit((const char *)s->data + a, b - a, to - from);
+}
+/* Searching on the bytes. A string is valid UTF-8, so equal characters are equal bytes, and a match of a whole
+   string (which starts with the first byte of a character) starts at a character too: the positions in characters
+   follow from the byte offsets, which the cursor of the string turns into characters cheaply when the search goes
+   forward. */
+static const uint8_t *cgr_memfind(const uint8_t *h, size_t hn, const uint8_t *n, size_t nn) {
+    if (nn == 0) return h;
+    if (nn > hn) return NULL;
+    const uint8_t *end = h + (hn - nn) + 1;
+    for (const uint8_t *q = h; q < end;) {
+        q = (const uint8_t *)memchr(q, n[0], (size_t)(end - q));
+        if (!q) return NULL;
+        if (memcmp(q, n, nn) == 0) return q;
+        q++;
+    }
+    return NULL;
+}
+/* the character position of byte offset b, counted from character ci at byte cb (cb <= b); it moves the cursor */
+static int64_t cgr_str_charpos(cgr_str *s, int64_t ci, int64_t cb, int64_t b) {
+    if (s->nchars == s->size) return b;
+    for (int64_t k = cb; k < b; k++) ci += (s->data[k] & 0xC0) != 0x80;
+    if (b < s->size) { s->ci = ci; s->cb = b; }
+    return ci;
+}
+/* strings.indexFrom: the position of the first sub in s at or after character from, or -1 */
+static int64_t cgr_ext_strings_indexFrom(cgr_str *s, cgr_str *sub, int64_t from) {
+    if (from < 0) from = 0;
+    if (from > s->nchars) return -1;
+    int64_t a = cgr_str_off(s, from);
+    const uint8_t *q = cgr_memfind(s->data + a, (size_t)(s->size - a), sub->data, (size_t)sub->size);
+    if (!q) return -1;
+    return cgr_str_charpos(s, from, a, q - s->data);
+}
+/* strings.lastIndex: the position of the last sub in s, or -1 */
+static int64_t cgr_ext_strings_lastIndex(cgr_str *s, cgr_str *sub) {
+    if (sub->size > s->size) return -1;
+    for (int64_t b = s->size - sub->size; b >= 0; b--)
+        if ((sub->size == 0 || s->data[b] == sub->data[0]) && memcmp(s->data + b, sub->data, (size_t)sub->size) == 0) {
+            if (s->nchars == s->size) return b;
+            int64_t n = 0;   /* (characters before b: counted from the start, as the cursor moves forward only) */
+            for (int64_t k = 0; k < b; k++) n += (s->data[k] & 0xC0) != 0x80;
+            return n;
+        }
+    return -1;
+}
+static bool cgr_ext_strings_hasPrefix(cgr_str *s, cgr_str *prefix) {
+    return prefix->size <= s->size && memcmp(s->data, prefix->data, (size_t)prefix->size) == 0;
+}
+static bool cgr_ext_strings_hasSuffix(cgr_str *s, cgr_str *suffix) {
+    return suffix->size <= s->size && memcmp(s->data + (s->size - suffix->size), suffix->data, (size_t)suffix->size) == 0;
 }

@@ -33,6 +33,16 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   at once, as before.
 * `os.Command.inherit`: a program started with `inherit: true` gets the standard input, output and error of the
   program that starts it, as from a shell (an editor, a program that asks questions, colours in a terminal).
+* `strings.index`, `lastIndex`, `contains`, `hasPrefix`, `hasSuffix`, `split`, `splitN`, `count` and `cut` search
+  the bytes of the string instead of comparing characters one by one: several times faster on long strings, also with
+  characters other than ASCII. New: `strings.indexFrom(s, sub, from)` searches from a position, to go through all the
+  places of sub without taking s apart.
+* A string literal is made once (per worker) and then kept, instead of each time it is evaluated, and so is the empty
+  string that is the zero value of string: a program that compares with or stores literals makes far fewer objects
+  (a quarter fewer in the compiler written in cgr, and a fifth less work).
+* The memory manager does less work when an object that holds many others goes away: those of them that are also in
+  another array or object now hang on to that one at once, instead of being examined again, with everything they
+  hold, at the next collection.
 
 ## 0.9
 
