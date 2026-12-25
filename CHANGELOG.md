@@ -69,6 +69,10 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   so only `sameObject` sees the difference: it is now true for two such defaults. A tree with many leaves left at
   their default (such as the syntax tree of the compiler written in cgr) makes far fewer objects. If the first variant
   has no fields, writing it (`Tree.Nil`) gives that same object too.
+* The memory manager no longer takes apart and rebuilds everything below an object that loses the object holding it
+  while an older array or object still holds it (a list of modules, a table of functions): it now checks that the
+  older one is not below the object itself and lets it hold the object at once. The compiler written in cgr checks
+  itself with 28% fewer instructions.
 * An array that holds the same object in many elements no longer makes adding and removing elements slow: each time
   the memory manager went through all the other elements with that object. Filling an array with one string literal
   (which is now one object) took time quadratic in its length: 80,000 appends took 20 seconds, now milliseconds.
