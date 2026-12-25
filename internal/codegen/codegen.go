@@ -920,6 +920,16 @@ func sharedDefault(s *types.StructInfo) bool {
 	return true
 }
 
+// sharedVariant: is this literal the first variant of an enum with a shared default, without fields (E.V, as the
+// checker makes it: only the tag, 0)? Its value is that default.
+func sharedVariant(e *ast.Composite) bool {
+	if !e.Enum || len(e.Elems) != 1 || e.Elems[0].Key != "_tag" || !types.HasDefault(e.Struct.Type) || !sharedDefault(e.Struct) {
+		return false
+	}
+	n, ok := e.Elems[0].Value.(*ast.IntLit)
+	return ok && n.Value == 0
+}
+
 func (g *gen) structDefault(s *ast.StructDecl) {
 	c := structC(s.Info)
 	g.line("static %s *%s_default(void) {", c, c)
@@ -2481,6 +2491,9 @@ func (g *gen) expr(e ast.Expr) string {
 			return "((" + structC(e.Struct) + "){ " + strings.Join(fs, ", ") + " })"
 		}
 		c := structC(e.Struct)
+		if sharedVariant(e) { // E.V for the first variant, without fields: the shared default value (see sharedDefault)
+			return c + "_kdefault()"
+		}
 		t := g.newTemp(e.Struct.Type, c+"_new()", false)
 		given := map[*types.Field]bool{}
 		for _, kv := range e.Elems {
