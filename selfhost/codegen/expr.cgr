@@ -302,6 +302,17 @@ private func (g Gen) binary(e ast.Binary) string {
 			}
 		}
 	}
+	if e.op == lexer.ADD && e.x.typeOf().kind == types.STRING {
+		switch e.y {
+		case Slice(_):
+			if e.y.typeOf().kind == types.STRING { // x + t[i..j]: appended from t itself
+				x := g.expr(e.x)
+				args := g.sliceArgs(e.y).or("")
+				return g.newTemp(g.u.tString, "cgr_str_cats(" + x + ", " + args + ")", false)
+			}
+		default:
+		}
+	}
 	x, y := g.expr(e.x), g.expr(e.y)
 	xt := e.x.typeOf()
 	if e.op == lexer.EQL || e.op == lexer.NEQ {
@@ -495,6 +506,27 @@ private func operandParts(e ast.Expr) Option<[]ast.Expr> {
 		return None
 	}
 	return Some([]ast.Expr{e})
+}
+
+// sliceArgs: for a slice of a string t[i..j], the arguments of cgr_str_cats that append it from t itself, without the
+// string t[i..j] (t, i, j and the line; INT64_MIN: up to the end).
+private func (g Gen) sliceArgs(e ast.Expr) Option<string> {
+	switch e {
+	case Slice(n):
+		if n.x.typeOf().kind != types.STRING {
+			return None
+		}
+		x, lo, hi := g.expr(n.x), "0", "INT64_MIN"
+		if n.lo != ast.Expr.Nil {
+			lo = g.expr(n.lo)
+		}
+		if n.hi != ast.Expr.Nil {
+			hi = g.expr(n.hi)
+		}
+		return Some(x + ", " + lo + ", " + hi + ", " + itoa(g.ln(n.pos)))
+	default:
+	}
+	return None
 }
 
 // strCat gives x + y for strings (also with a char on one side) as a new string in a rooted temporary.

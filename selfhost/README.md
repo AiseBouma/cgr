@@ -325,8 +325,11 @@ the same C and helped every cgr program, not only the port:
   (`lexer.Tokens`), instead of an object per token (5% fewer instructions for `-check`). On the way this showed that
   the hash index of the parents of an object made adding and removing slow when one array held the same object in
   many elements (all those entries were equal): filling an array with one string literal took quadratic time. The
-  index now keeps such entries in a chain (a change to the runtime). Together 8.7 to 5.4 billion instructions for
-  `-S`.
+  index now keeps such entries in a chain (a change to the runtime).
+- `s += t[i..j]` appends from `t` without making the string `t[i..j]` (a change to the compiler; `lineDirectives`
+  copies the C line by line that way), and the removal of the unused bookkeeping (`_ucF`, `_spF`) from the C of a
+  function looks only at the lines that name it, instead of splitting every function into lines and joining them
+  again (5% fewer instructions for `-S`). Together 8.7 to 5.1 billion instructions for `-S`.
 
 In the port itself, `lineDirectives` and the indentation of the C lines make fewer strings. What is left is spread
 more evenly: the flush and freeing objects (a quarter), allocating them (a tenth), and the program itself.

@@ -234,14 +234,74 @@ private func (g Gen) unsupported(what string) string {
 // stripUcall leaves out the lines of code that save and restore cgr_ucall (see function): the declaration of _ucF
 // and cgr_ucall = _ucF. Only whole lines are matched: a string literal of the program may contain the same text.
 private func stripUcall(code string) string {
-	var out []string
-	for _, l := range strings.split(code, "\n") {
+	return dropLines(code, "_ucF", func(l, next string) int {
 		t := strings.trim(l)
-		if t != "cgr_ucall = _ucF;" && !strings.hasPrefix(t, "int64_t _ucF = cgr_ucall;") {
-			out.append(l)
+		if t == "cgr_ucall = _ucF;" || strings.hasPrefix(t, "int64_t _ucF = cgr_ucall;") {
+			return 1
 		}
+		return 0
+	})
+}
+
+// dropLines gives code without some of its lines, as split into lines, filtered and joined again with \n, but only
+// the lines that contain marker are looked at: drop gets such a line and the one after it ("" at the end) and says how
+// many lines go from it on (0, 1 or 2). The other lines are copied in one piece, without a string for every line.
+private func dropLines(code, marker string, drop func(string, string) int) string {
+	k := strings.indexFrom(code, marker, 0)
+	if k < 0 {
+		return code
 	}
-	return out.join("\n")
+	n := code.len()
+	out := ""
+	keep := 0  // the code before keep is in out
+	start := 0 // the start of the line being looked at
+	for k >= 0 {
+		e := strings.indexFrom(code, "\n", start)
+		for e >= 0 && e < k { // to the line of k
+			start = e + 1
+			e = strings.indexFrom(code, "\n", start)
+		}
+		if e < 0 {
+			e = n
+		}
+		ne := e // the end of the next line
+		next := ""
+		if e < n {
+			ne = strings.indexFrom(code, "\n", e + 1)
+			if ne < 0 {
+				ne = n
+			}
+			next = code[e + 1..ne]
+		}
+		d := drop(code[start..e], next)
+		if d == 0 {
+			if e >= n {
+				break
+			}
+			start = e + 1
+		} else {
+			stop := e // the end of the last line that goes
+			if d == 2 && e < n {
+				stop = ne
+			}
+			out += code[keep..start]
+			if stop < n { // the line end after it goes too
+				keep = stop + 1
+			} else { // the last lines go, and so does the line end before them
+				if out.len() > 0 && out[out.len() - 1] == '\n' {
+					out = out[..out.len() - 1]
+				}
+				keep = n
+				break
+			}
+			start = keep
+		}
+		k = strings.indexFrom(code, marker, start)
+	}
+	if keep < n {
+		out += code[keep..]
+	}
+	return out
 }
 
 // stripUnusedFrame removes the bookkeeping of the stack level from a function that puts nothing on the shadow stack:
@@ -250,22 +310,19 @@ private func stripUnusedFrame(code string, pushed bool) string {
 	if pushed {
 		return code
 	}
-	lines := strings.split(code, "\n")
-	var out []string
-	for i := 0; i < lines.len(); i++ {
-		t := trimSpace(lines[i])
+	return dropLines(code, "_spF", func(l, next string) int {
+		t := trimSpace(l)
 		if strings.hasPrefix(t, "size_t _spF = cgr_sp;") {
-			continue
+			return 1
 		}
 		if t == "CGR_POPTO(_spF);" {
-			if i + 1 < lines.len() && trimSpace(lines[i + 1]) == "cgr_gc();" {
-				i++
+			if trimSpace(next) == "cgr_gc();" {
+				return 2
 			}
-			continue
+			return 1
 		}
-		out.append(lines[i])
-	}
-	return out.join("\n")
+		return 0
+	})
 }
 
 // ---------- the shadow stack and scopes ----------
@@ -724,6 +781,17 @@ private func (g Gen) assign(s ast.Assign) {
 			}
 		}
 	default:
+	}
+	if s.op != 0 && s.lhs.typeOf().kind == types.STRING {
+		switch s.lhs {
+		case Ident(l):
+			if args := g.sliceArgs(s.rhs) { // s += t[i..j]: appended from t itself
+				v := varOf(l.v)
+				g.flushLines([]string{g.store(v.cName, v.t, g.newTemp(g.u.tString, "cgr_str_cats(" + v.cName + ", " + args + ")", false))})
+				return
+			}
+		default:
+		}
 	}
 	rhs := g.expr(s.rhs)
 	if s.op != 0 && s.lhs.typeOf().kind == types.STRING {
