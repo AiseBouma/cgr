@@ -479,6 +479,22 @@ func Generate(mods []*ast.Module) string {
 			g.line("static %s *%s_default(void);", resC(r), resC(r))
 		}
 	}
+	// The default value of an enum whose first variant holds nothing that can change is one object per thread
+	// (see sharedDefault), kept like a string literal. (The slot is in the function, like that of a literal: built in
+	// parts, every C file has one of its own.)
+	for _, s := range f.Structs {
+		if types.HasDefault(s.Info.Type) && sharedDefault(s.Info) {
+			c := structC(s.Info)
+			g.line("static inline %s *%s_kdefault(void) {", c, c)
+			g.line("    static CGR_TLS %s *kd;", c)
+			g.line("    %s *o = kd;", c)
+			g.line("    if (__builtin_expect(o != NULL, 1)) return o;")
+			g.line("    o = %s_default();", c)
+			g.line("    cgr_kkeep((cgr_header **)&kd, (cgr_header *)o);")
+			g.line("    return o;")
+			g.line("}")
+		}
+	}
 	for _, s := range f.Structs {
 		if types.HasDefault(s.Info.Type) {
 			g.structDefault(s)
@@ -834,6 +850,9 @@ func (g *gen) defaultExpr(t *types.Type) string {
 		if t.Struct.Primitive {
 			return "((" + structC(t.Struct) + "){0})"
 		}
+		if sharedDefault(t.Struct) {
+			return structC(t.Struct) + "_kdefault()"
+		}
 		return structC(t.Struct) + "_default()"
 	case types.Result:
 		return resC(t) + "_default()"
@@ -883,6 +902,22 @@ func (g *gen) noneValue(t *types.Type) string {
 func (g *gen) attachDefault(owner string, fieldC string, fidx int, ft *types.Type, tmp string) string {
 	return fmt.Sprintf("{ %s%s = %s; CGR_FSTORE(%s, %s, %d, %s); cgr_drop((cgr_header *)%s); }",
 		ctype(ft), tmp, g.defaultExpr(ft), owner, fieldC, fidx, tmp, tmp)
+}
+
+// sharedDefault: is the default value of this struct an enum value that every default can share? The value of an enum
+// never changes, so that is so when its first variant holds nothing that can: its fields (if any) are numbers, bool,
+// char, strings or Options. (With an array in it, a switch would hand out the array, and appending to it would
+// change every default.) sameObject on two such defaults is true.
+func sharedDefault(s *types.StructInfo) bool {
+	if s.Variants == nil || s.Primitive {
+		return false
+	}
+	for _, t := range s.Variants[0].Types {
+		if needsObject(t) && t.Kind != types.String {
+			return false
+		}
+	}
+	return true
 }
 
 func (g *gen) structDefault(s *ast.StructDecl) {

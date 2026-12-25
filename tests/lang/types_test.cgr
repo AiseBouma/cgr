@@ -174,6 +174,62 @@ func testEnums(t testing.T) {
 	}
 }
 
+type Bag enum {
+	Items(xs []int)
+	Empty
+}
+
+type Leaf struct {
+	dir  Dir
+	expr Expr
+	bag  Bag
+}
+
+// The default value of an enum whose first variant holds nothing that can change is one shared object; with an array
+// in the first variant every default is an object of its own.
+func testEnumDefaults(t testing.T) {
+	a := Leaf{}
+	b := Leaf{}
+	var d Dir
+	if !sameObject(a.dir, b.dir) || !sameObject(a.dir, d) || !sameObject(a.expr, b.expr) {
+		t.error("defaults of Dir and Expr are not shared")
+	}
+	if sameObject(a.bag, b.bag) {
+		t.error("defaults of Bag are shared")
+	}
+	switch a.bag {
+	case Items(xs):
+		xs.append(1)
+	default:
+	}
+	switch b.bag {
+	case Items(xs):
+		if xs.len() != 0 {
+			t.errorf("default of Bag changed by another: %v", xs)
+		}
+	default:
+	}
+	// a shared default in arrays, maps, a copy and a worker; a field that gets another value
+	ls := []Leaf{}
+	for i := 0; i < 100; i++ {
+		ls.append(Leaf{})
+	}
+	ls[7].dir = Dir.West
+	c := ls.clone()[3]
+	if ls[7].dir != Dir.West || ls[8].dir != Dir.North || c.dir != Dir.North || fmt.sprintf("%v", c.expr) != "Num(0)" {
+		t.error("shared defaults in an array")
+	}
+	res := make(link Leaf)
+	worker func(dst link Leaf) {
+		var l Leaf
+		dst <- l
+	}(res)
+	got := <-res
+	if got.dir != Dir.North || fmt.sprintf("%v", got.expr) != "Num(0)" {
+		t.errorf("default from a worker: %v", got.expr)
+	}
+}
+
 func half(n int) Option<int> {
 	if n % 2 != 0 {
 		return None
