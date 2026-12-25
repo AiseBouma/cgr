@@ -1199,13 +1199,44 @@ static int cgr_try_link(cgr_header *o) {
     return 0;
 }
 
+/* Slow path, before o and everything it supports are examined again (pending): a parent with a higher level can
+   support o too if it is not a descendant of o, that is, if its chain of supports, followed upward, ends without
+   meeting o or a pending or dead object. Then the levels along that chain are lowered where needed, so that every
+   support stays below what it supports (lowering a support keeps that true for its other children), and o is linked.
+   This is the usual case when what still holds o is older than o (levels count down with the allocations): a list
+   of modules, a table of functions. Without it, the whole subtree of o is detached and attached again. The work is
+   bounded: CGR_RELINK_TRIES parents, each with a chain of at most CGR_RELINK_MAX supports. */
+#define CGR_RELINK_MAX 64
+#define CGR_RELINK_TRIES 4
+static int cgr_try_relink(cgr_header *o) {
+    cgr_pref *pa = cgr_parr(o);
+    int tries = 0;
+    for (uint32_t k = 0; k < o->nparents && tries < CGR_RELINK_TRIES; k++) {
+        cgr_header *p = CGR_PREF_OWNER(pa[k]);
+        if (p == o || p->pend || p->dead) continue;
+        tries++;
+        cgr_header *q = p;
+        uint32_t n = 0;
+        while (q && q != o && !q->pend && !q->dead && n < CGR_RELINK_MAX) {
+            q = q->sup;
+            n++;
+        }
+        if (q || o->level <= n + 1) continue;   /* a descendant of o (or not proven otherwise), or no room below o */
+        uint32_t want = o->level - 1;
+        for (q = p; q && q->level > want; q = q->sup) q->level = want--;
+        o->sup = p;
+        return 1;
+    }
+    return 0;
+}
+
 /* The children of an object in the support forest are the heap children with sup == this object;
    so no separate child lists are needed. Rooted children need no support. */
 static void cgr_dissolve_children(cgr_header *x) {
     CGR_EACH_CHILD(x, c, f,
         if (c && c->sup == x) {
             c->sup = NULL;
-            if (cgr_try_link(c)) continue;   /* another parent supports c (and its subtree) at once */
+            if (cgr_try_link(c) || cgr_try_relink(c)) continue;   /* another parent supports c (and its subtree) */
             if (c->rmark != cgr_epoch) cgr_pend_push(c);
         }
     );
@@ -1221,7 +1252,7 @@ static void cgr_mark_pending(cgr_header *o) {
 
 static void cgr_lost_support(cgr_header *o) {
     if (o->pend || o->dead) return;
-    if (cgr_try_link(o)) return;
+    if (cgr_try_link(o) || cgr_try_relink(o)) return;
     cgr_mark_pending(o);
 }
 
