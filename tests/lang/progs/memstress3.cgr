@@ -1,0 +1,102 @@
+// A stress test of the parent lists of the memory manager: a few objects that are each held by many elements of the
+// same arrays (and by a string literal shared by all of them), while elements are set, appended, popped, truncated,
+// sorted, shuffled and reversed and whole arrays are dropped, checked against a model after every step. An object
+// with many parents has a hash index of them; there the many equal entries of one array must stay cheap and right.
+// Run by memory_test.cgr with CGR_TRACE=1, which must report that every object was freed at the end:
+//
+//	memstress3 <seed> <steps>
+
+import "os"
+import "random"
+import "strings"
+
+type Box struct {
+	id   int
+	name string
+}
+
+type Shelf struct {
+	boxes  []Box
+	labels []string
+	model  []int // the ids of boxes
+}
+
+func check(s Shelf, step int) {
+	if s.boxes.len() != s.model.len() || s.labels.len() != s.model.len() {
+		println("step", step, ": length", s.boxes.len(), s.labels.len(), s.model.len())
+		os.exit(1)
+	}
+	for i, b := range s.boxes {
+		if b.id != s.model[i] || b.name != "box " + strings.itoa(b.id) || s.labels[i] != "label" {
+			println("step", step, ": element", i, "is box", b.id, b.name, "label", s.labels[i], "; the model says", s.model[i])
+			os.exit(1)
+		}
+	}
+}
+
+func main() {
+	seed := strings.atoi(os.args()[1]).or(1)
+	steps := strings.atoi(os.args()[2]).or(1000)
+	rng := random.new(seed)
+	var boxes []Box
+	for id := 0; id < 3; id++ {
+		boxes.append(Box{id: id, name: "box " + strings.itoa(id)})
+	}
+	var shelves []Shelf
+	for i := 0; i < 4; i++ {
+		shelves.append(Shelf{})
+	}
+	for step := 0; step < steps; step++ {
+		s := shelves[rng.below(shelves.len())]
+		switch rng.below(10) {
+		case 0, 1, 2: // many appends of the same few objects
+			for k := rng.below(200); k > 0; k-- {
+				id := rng.below(boxes.len())
+				s.boxes.append(boxes[id])
+				s.labels.append("label")
+				s.model.append(id)
+			}
+		case 3: // set elements
+			for k := rng.below(100); k > 0 && s.model.len() > 0; k-- {
+				i, id := rng.below(s.model.len()), rng.below(boxes.len())
+				s.boxes[i] = boxes[id]
+				s.model[i] = id
+			}
+		case 4: // pop
+			for k := rng.below(150); k > 0 && s.model.len() > 0; k-- {
+				s.boxes.pop()
+				s.labels.pop()
+				s.model.pop()
+			}
+		case 5: // truncate
+			n := rng.below(s.model.len() + 1)
+			s.boxes.truncate(n)
+			s.labels.truncate(n)
+			s.model.truncate(n)
+		case 6: // sort, reverse
+			s.boxes.sort(func(a, b Box) bool {
+				return a.id < b.id
+			})
+			s.model.sort()
+			if rng.below(2) == 0 {
+				s.boxes.reverse()
+				s.model.reverse()
+			}
+		case 7: // a copy that lives on, and one that is dropped
+			c := Shelf{boxes: s.boxes.copy(), labels: s.labels.copy(), model: s.model.copy()}
+			check(c, step)
+			if rng.below(2) == 0 {
+				shelves[rng.below(shelves.len())] = c
+			}
+		case 8: // drop a whole shelf
+			shelves[rng.below(shelves.len())] = Shelf{}
+		case 9: // a new object takes the place of one of the few
+			id := rng.below(boxes.len())
+			boxes[id] = Box{id: id, name: "box " + strings.itoa(id)}
+		}
+		for _, sh := range shelves {
+			check(sh, step)
+		}
+	}
+	println("ok")
+}

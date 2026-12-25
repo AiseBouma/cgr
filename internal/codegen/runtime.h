@@ -1226,11 +1226,20 @@ static void cgr_lost_support(cgr_header *o) {
 }
 
 /* ---- parent bookkeeping with a hash index for objects with many parents ----
-   If an object has a heap array (cparents > 0), a pointer to the hash table lies before the array
-   (field address -> position+1 in the array), which exists from capacity 32 on; that way there is only one allocation. */
+   If an object has a heap array (cparents > 0), a pointer to the index lies before the array, which exists from
+   capacity 32 on; that way the array is one allocation. The index is one block: a hash table with 2 * capacity slots
+   (a value of the array -> its first position + 1), and per position of the array the next and the previous position
+   (+ 1) with the same value; they are 0 for the positions after the last, so that a value that is not there yet
+   needs no write to them. The same value occurs many times when one array holds the same object in many elements
+   (they all have the same field number): the table has one slot per value and the positions of a value are a chain,
+   so that adding and removing one stay constant time (a slot per position made them linear in the number of equal
+   values, and filling an array with one string literal quadratic). */
 #define CGR_IDX_MIN 5
 
 static inline uint32_t **cgr_idxp(cgr_header *h) { return (uint32_t **)((char *)h->parents.ptr - sizeof(void *)); }
+/* the chains: next and previous position + 1 (0: none) */
+static inline uint32_t *cgr_idx_next(cgr_header *h) { return *cgr_idxp(h) + ((size_t)2 << h->cparents); }
+static inline uint32_t *cgr_idx_prev(cgr_header *h) { return *cgr_idxp(h) + ((size_t)3 << h->cparents); }
 
 static inline uint32_t cgr_hash(cgr_pref e, unsigned bits) {
     return (uint32_t)((e * 0x9E3779B97F4A7C15ULL) >> (64 - bits));
@@ -1238,27 +1247,30 @@ static inline uint32_t cgr_hash(cgr_pref e, unsigned bits) {
 
 static void cgr_idx_insert(cgr_header *h, uint32_t pos) {
     unsigned bits = h->cparents + 1;
-    uint32_t mask = (1u << bits) - 1, *idx = *cgr_idxp(h);
-    uint32_t i = cgr_hash(h->parents.ptr[pos], bits);
-    while (idx[i]) i = (i + 1) & mask;
-    idx[i] = pos + 1;
+    uint32_t mask = (1u << bits) - 1, *idx = *cgr_idxp(h), *nx = cgr_idx_next(h), *pv = cgr_idx_prev(h);
+    cgr_pref e = h->parents.ptr[pos];
+    uint32_t i = cgr_hash(e, bits);
+    while (idx[i]) {
+        uint32_t hd = idx[i] - 1;
+        if (h->parents.ptr[hd] == e) {   /* the value is there: pos goes into its chain, after the first */
+            uint32_t n = nx[hd];
+            nx[pos] = n;
+            pv[pos] = hd + 1;
+            if (n) pv[n - 1] = pos + 1;
+            nx[hd] = pos + 1;
+            return;
+        }
+        i = (i + 1) & mask;
+    }
+    idx[i] = pos + 1;   /* (nx[pos] and pv[pos] are 0: see cgr_parent_remove_idx) */
 }
 
 static void cgr_idx_rebuild(cgr_header *h) {
     uint32_t **ip = cgr_idxp(h);
     free(*ip);
-    *ip = (uint32_t *)calloc((size_t)1 << (h->cparents + 1), sizeof(uint32_t));
+    *ip = (uint32_t *)calloc((size_t)4 << h->cparents, sizeof(uint32_t));
     if (!*ip) cgr_panic("out of memory", 0);
     for (uint32_t pos = 0; pos < h->nparents; pos++) cgr_idx_insert(h, pos);
-}
-
-/* table index of the entry that points to position pos in the array (e = the value at that position). Needed because
-   the same value can occur several times (a child that is in several elements of one array). */
-static uint32_t cgr_idx_findpos(cgr_header *h, cgr_pref e, uint32_t pos) {
-    unsigned bits = h->cparents + 1;
-    uint32_t mask = (1u << bits) - 1, *idx = *cgr_idxp(h), i = cgr_hash(e, bits);
-    while (idx[i] != pos + 1) i = (i + 1) & mask;
-    return i;
 }
 
 /* table index of the entry for e, or UINT32_MAX */
@@ -1334,13 +1346,26 @@ CGR_COLD int cgr_parent_remove_idx(cgr_header *h, cgr_pref e) {
     uint32_t t = cgr_idx_find(h, e);
     if (t == UINT32_MAX) return 0;
     cgr_pref *pa = h->parents.ptr;
-    uint32_t pos = (*cgr_idxp(h))[t] - 1, last = h->nparents - 1;
-    cgr_idx_erase(h, t);
-    if (pos != last) {
-        uint32_t t2 = cgr_idx_findpos(h, pa[last], last);
-        (*cgr_idxp(h))[t2] = pos + 1;
-        pa[pos] = pa[last];
+    uint32_t *idx = *cgr_idxp(h), *nx = cgr_idx_next(h), *pv = cgr_idx_prev(h);
+    uint32_t hd = idx[t] - 1, pos, last = h->nparents - 1;
+    if (nx[hd]) {   /* e occurs more than once: one of the others goes (any one will do) */
+        pos = nx[hd] - 1;
+        nx[hd] = nx[pos];
+        if (nx[pos]) pv[nx[pos] - 1] = hd + 1;
+    } else {
+        pos = hd;
+        cgr_idx_erase(h, t);
     }
+    if (pos != last) {   /* the last position moves to pos: its chain (or its slot) follows */
+        cgr_pref m = pa[last];
+        pa[pos] = m;
+        if (pv[last]) nx[pv[last] - 1] = pos + 1;
+        else idx[cgr_idx_find(h, m)] = pos + 1;
+        nx[pos] = nx[last];
+        pv[pos] = pv[last];
+        if (nx[pos]) pv[nx[pos] - 1] = pos + 1;
+    }
+    nx[last] = pv[last] = 0;
     h->nparents = last;
     return 1;
 }

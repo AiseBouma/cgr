@@ -312,3 +312,24 @@ func testNested(t testing.T) {
 	}
 	t.logf("range over an array that grows: %d steps", n)
 }
+
+// One object in very many elements of the same array: every element is a parent entry of the object with the same
+// field number, and adding or removing one must not take time in proportion to the others (it did: 80,000 appends
+// of one string literal took 20 seconds).
+func testSameElementMany(t testing.T) {
+	var xs []string
+	p := P{x: 1}
+	var ps []P
+	for i := 0; i < 300000; i++ {
+		xs.append(";")
+		ps.append(p)
+	}
+	for i := 0; i < 100000; i++ {
+		xs.pop()
+		ps[i] = P{x: 2}
+	}
+	ps.truncate(150000)
+	if xs.len() != 200000 || xs[199999] != ";" || ps[0].x != 2 || ps[149999].x != 1 || !sameObject(ps[100000], p) {
+		t.error("one object in many elements")
+	}
+}
