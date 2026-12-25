@@ -55,6 +55,9 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   its own `equals`).
 * A chain of `+` on strings (`"f(" + a + ", " + b + ")"`) makes one string instead of one for every `+`; as before,
   `s = s + x + y` adds behind `s` in its buffer when there is room, so building a string in a loop stays linear.
+* `s += t[i..j]` and `s + t[i..j]` on strings append the characters from `t` itself, without first making the string
+  `t[i..j]`; `strings.substr` of the whole string (and so `trim` and the like when there is nothing to cut off) is the
+  string itself, as `s[..]` already was.
 * `strings.itoa` and `strings.utoa` are written in C: one string per call, where they made two arrays of characters
   and the string.
 * The default value of an enum (`var d Dir`, a field a struct literal leaves out, a new element of an array) is one
