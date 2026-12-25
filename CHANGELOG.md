@@ -62,6 +62,9 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   only numbers, bool, char, strings and Options): it was a new object each time. The value of an enum never changes,
   so only `sameObject` sees the difference: it is now true for two such defaults. A tree with many leaves left at
   their default (such as the syntax tree of the compiler written in cgr) makes far fewer objects.
+* An array that holds the same object in many elements no longer makes adding and removing elements slow: each time
+  the memory manager went through all the other elements with that object. Filling an array with one string literal
+  (which is now one object) took time quadratic in its length: 80,000 appends took 20 seconds, now milliseconds.
 
 ## 0.9
 
