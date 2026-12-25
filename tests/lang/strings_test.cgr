@@ -275,6 +275,15 @@ func testInvalidUTF8(t testing.T) {
 	if []byte(s)[0] != byte(0x61) || s[0] != 'a' {
 		t.error("first")
 	}
+	// an ASCII start is copied as it is (one byte, one character); what follows it is decoded
+	m := string([]byte{0x61, 0x62, 0xff, 0x63, 0xc3, 0xa9})
+	if m != "ab\u{FFFD}cé" || m.len() != 5 || m.size() != 8 {
+		t.errorf("ASCII start: %q, %d characters, %d bytes", m, m.len(), m.size())
+	}
+	plain := string([]byte("plain"))
+	if plain != "plain" || plain.len() != 5 || string([]byte{}) != "" || string([]byte{}).len() != 0 {
+		t.errorf("ASCII: %q", plain)
+	}
 }
 
 // string(b[i..j]) makes the string from the bytes in place: the same as making the slice first.

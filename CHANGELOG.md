@@ -69,6 +69,8 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   so only `sameObject` sees the difference: it is now true for two such defaults. A tree with many leaves left at
   their default (such as the syntax tree of the compiler written in cgr) makes far fewer objects. If the first variant
   has no fields, writing it (`Tree.Nil`) gives that same object too.
+* `string(b)` and `string(b[i..j])` for bytes copy an ASCII text (or the ASCII start of one) at once, instead of
+  decoding it character by character twice.
 * The memory manager no longer takes apart and rebuilds everything below an object that loses the object holding it
   while an older array or object still holds it (a list of modules, a table of functions): it now checks that the
   older one is not below the object itself and lets it hold the object at once. The compiler written in cgr checks
