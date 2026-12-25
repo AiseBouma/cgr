@@ -337,8 +337,12 @@ the same C and helped every cgr program, not only the port:
   literal with bigints (now in a uint): 5% fewer instructions for `-check`.
 - The C is written into a `strings.Builder` (new in the standard library): `Gen.line` adds the indentation, the line
   and its end to it, and `lineDirectives` copies the lines into one with `addPart`, instead of a string per line and
-  a join at the end (4% fewer instructions for `-S`, 23 MB less memory). Together 8.7 to 4.7 billion instructions for
-  `-S`.
+  a join at the end (4% fewer instructions for `-S`, 23 MB less memory); the line markers are read in place.
+- A change to the runtime: when an object lost its support and only an older array or object still held it (levels
+  count down with the allocations, so an older holder has a higher level), the object and its whole subtree were
+  detached and attached again. Each switch of the checker to another module rebuilt that module's syntax tree, a
+  third of the work of the flush. The runtime now checks the holder's chain of supports and links the object at once
+  (28% fewer instructions for `-check`, 20% for `-S`). Together 8.7 to 3.8 billion instructions for `-S`.
 
 In the port itself, `lineDirectives` and the indentation of the C lines make fewer strings. What is left is spread
 more evenly: the flush and freeing objects (a quarter), allocating them (a tenth), and the program itself.
