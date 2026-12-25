@@ -55,6 +55,9 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   its own `equals`).
 * A chain of `+` on strings (`"f(" + a + ", " + b + ")"`) makes one string instead of one for every `+`; as before,
   `s = s + x + y` adds behind `s` in its buffer when there is room, so building a string in a loop stays linear.
+* `strings.Builder` builds a long text piece by piece (`b.add(s)`, `b.addPart(s, i, j)`, `b.addChar(c)`, `b.addInt(n)`,
+  `b.string()`): the pieces go into one string of its own, in place, without a new string object for every piece as
+  `s += x` makes. `b.string()` takes no time, and what it gave never changes.
 * `s += t[i..j]` and `s + t[i..j]` on strings append the characters from `t` itself, without first making the string
   `t[i..j]`; `strings.substr` of the whole string (and so `trim` and the like when there is nothing to cut off) is the
   string itself, as `s[..]` already was.
