@@ -3414,8 +3414,15 @@ static cgr_str *cgr_str_from_slice(cgr_arr *b, int64_t lo, int64_t hi, int line)
 }
 /* A string from n bytes at p, as string(b). */
 static cgr_str *cgr_str_from_buf(const uint8_t *p, int64_t n) {
-    int64_t size = 0, nchars = 0;
-    for (int64_t i = 0; i < n; ) {
+    int64_t a = 0;   /* the ASCII start (usually all of it) needs no decoding: one byte, one character */
+    while (a < n && p[a] < 0x80) a++;
+    if (a == n) {
+        cgr_str *s = cgr_str_alloc(n, n);
+        if (n) memcpy(s->data, p, (size_t)n);
+        return s;
+    }
+    int64_t size = a, nchars = a;
+    for (int64_t i = a; i < n; ) {
         int l; int32_t c = cgr_utf8_dec(p + i, n - i, &l);
         size += (c == 0xFFFD && l == 1) ? 3 : l;
         nchars++;
@@ -3423,7 +3430,9 @@ static cgr_str *cgr_str_from_buf(const uint8_t *p, int64_t n) {
     }
     cgr_str *s = cgr_str_alloc(size, nchars);
     uint8_t *o = s->data;
-    for (int64_t i = 0; i < n; ) {
+    memcpy(o, p, (size_t)a);
+    o += a;
+    for (int64_t i = a; i < n; ) {
         int l; int32_t c = cgr_utf8_dec(p + i, n - i, &l);
         if (c == 0xFFFD && l == 1) o += cgr_utf8_enc(0xFFFD, o);
         else { memcpy(o, p + i, (size_t)l); o += l; }
