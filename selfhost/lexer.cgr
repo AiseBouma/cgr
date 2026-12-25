@@ -183,6 +183,106 @@ const KEYWORDS = map<string, int>{
 	"import":   IMPORT, "private": PRIVATE, "const": CONST,
 }
 
+// keyword gives the kind of the keyword src[i..j], or -1 if it is none. It runs for every name, so it looks at the
+// first letter and the length before it compares (the same words as KEYWORDS).
+private func keyword(src []byte, i, j int) int {
+	n := j - i
+	switch int(src[i]) {
+	case int('b'):
+		if n == 5 && sameText(src, i, "break") {
+			return BREAK
+		}
+	case int('c'):
+		if n == 4 && sameText(src, i, "case") {
+			return CASE
+		}
+		if n == 5 && sameText(src, i, "const") {
+			return CONST
+		}
+		if n == 8 && sameText(src, i, "continue") {
+			return CONTINUE
+		}
+	case int('d'):
+		if n == 7 && sameText(src, i, "default") {
+			return DEFAULT
+		}
+		if n == 5 && sameText(src, i, "defer") {
+			return DEFER
+		}
+	case int('e'):
+		if n == 4 && sameText(src, i, "else") {
+			return ELSE
+		}
+	case int('f'):
+		if n == 5 && sameText(src, i, "false") {
+			return FALSE
+		}
+		if n == 3 && sameText(src, i, "for") {
+			return FOR
+		}
+		if n == 4 && sameText(src, i, "func") {
+			return FUNC
+		}
+	case int('i'):
+		if n == 2 && sameText(src, i, "if") {
+			return IF
+		}
+		if n == 6 && sameText(src, i, "import") {
+			return IMPORT
+		}
+	case int('p'):
+		if n == 7 && sameText(src, i, "private") {
+			return PRIVATE
+		}
+	case int('r'):
+		if n == 5 && sameText(src, i, "range") {
+			return RANGE
+		}
+		if n == 6 && sameText(src, i, "return") {
+			return RETURN
+		}
+		if n == 3 && sameText(src, i, "run") {
+			return RUN
+		}
+	case int('s'):
+		if n == 6 && sameText(src, i, "select") {
+			return SELECT
+		}
+		if n == 6 && sameText(src, i, "struct") {
+			return STRUCT
+		}
+		if n == 6 && sameText(src, i, "switch") {
+			return SWITCH
+		}
+	case int('t'):
+		if n == 4 && sameText(src, i, "true") {
+			return TRUE
+		}
+		if n == 4 && sameText(src, i, "type") {
+			return TYPE
+		}
+	case int('v'):
+		if n == 3 && sameText(src, i, "var") {
+			return VAR
+		}
+	case int('w'):
+		if n == 6 && sameText(src, i, "worker") {
+			return WORKER
+		}
+	}
+	return -1
+}
+
+// sameText reports whether src holds w at i (the caller has checked that there is room).
+private func sameText(src []byte, i int, w string) bool {
+	for k := 1; k < w.len(); k++ { // (the first byte has been compared)
+		if char(src[i + k]) != w[k] { // (keywords are ASCII)
+			return false
+		}
+	}
+	return true
+}
+
 // kindName gives the text of a kind of token, as in error messages ("" for a kind without one).
 func kindName(k int) string {
 	return KIND_NAMES.get(k).or("")
@@ -377,9 +477,9 @@ private func (l Lexer) run() {
 				l.advance()
 			}
 			word := string(l.src[start..l.i])
-			k := KEYWORDS.get(word)
-			if k.isSome() && l.last != DOT { // (after a dot a keyword is a name: w.run(), p.select)
-				l.emit(k.or(IDENT), word, line, col)
+			k := keyword(l.src, start, l.i)
+			if k >= 0 && l.last != DOT { // (after a dot a keyword is a name: w.run(), p.select)
+				l.emit(k, word, line, col)
 			} else {
 				l.emit(IDENT, word, line, col)
 			}
