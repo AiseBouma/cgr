@@ -251,30 +251,37 @@ func (c Checker) try(r Result<bool, Fail>) Result<bool, Fail> {
 	case Ok(_):
 		return Ok(true)
 	case Err(f):
-		if f.stop {
-			return Err(f)
-		}
-		if f.silent {
-			return Ok(false)
-		}
-		if f.unsup {
-			c.nunsup++
-			if c.tracing {
-				c.trace.append("unsupported: " + c.posText(f.pos) + ": " + f.msg)
-			}
-			return Ok(false)
-		}
-		if c.errCtx != "" {
-			pos := f.pos
-			if c.errAt.line > 0 {
-				pos = c.errAt
-			}
-			c.add(pos, f.msg + c.errCtx)?
-			return Ok(false)
-		}
-		c.add(f.pos, f.msg)?
+		return c.tryFail(f)
+	}
+}
+
+// tryFail is try of Err(f): it records f, if it is an error to report, and gives Ok(false), or an error when the
+// checker has to stop. (A caller that switches on a result itself makes no object for the Result, which a call of try
+// does.)
+private func (c Checker) tryFail(f Fail) Result<bool, Fail> {
+	if f.stop {
+		return Err(f)
+	}
+	if f.silent {
 		return Ok(false)
 	}
+	if f.unsup {
+		c.nunsup++
+		if c.tracing {
+			c.trace.append("unsupported: " + c.posText(f.pos) + ": " + f.msg)
+		}
+		return Ok(false)
+	}
+	if c.errCtx != "" {
+		pos := f.pos
+		if c.errAt.line > 0 {
+			pos = c.errAt
+		}
+		c.add(pos, f.msg + c.errCtx)?
+		return Ok(false)
+	}
+	c.add(f.pos, f.msg)?
+	return Ok(false)
 }
 
 // add records an error (once); the checker stops when there are too many.

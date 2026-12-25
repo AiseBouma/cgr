@@ -135,7 +135,7 @@ private func (c Checker) opsFuncIn(m ast.Module, name string) Result<ast.FuncDec
 
 // resultMethod checks r.isOk(), r.isErr(), r.or(d), r.ok() and r.err() on a Result xt.
 private func (c Checker) resultMethod(e ast.Call, sel ast.Selector, xt types.Type) Result<types.Type, Fail> {
-	var ret types.Type
+	ret := types.NO_TYPE // (assigned below; the shared NO_TYPE makes no object)
 	switch sel.name {
 	case "isOk", "isErr":
 		ret = c.u.tBool

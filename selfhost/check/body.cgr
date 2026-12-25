@@ -261,8 +261,11 @@ private func (c Checker) block(b ast.Block) Result<bool, Fail> {
 // exist (marked as failed), so their uses do not give errors of their own.
 private func (c Checker) stmtSafe(s ast.Stmt) Result<bool, Fail> {
 	nvars, loops, fn := c.vars.len(), c.loops, c.fn
-	if c.try(c.stmt(s))? {
+	switch c.stmt(s) { // (as c.try(c.stmt(s))?, without an object for the result)
+	case Ok(_):
 		return Ok(true)
+	case Err(f):
+		c.tryFail(f)?
 	}
 	c.vars.truncate(nvars)
 	c.loops, c.fn, c.hint, c.inConst = loops, fn, None, false
@@ -649,7 +652,7 @@ private func (c Checker) arith(pos diag.Pos, op int, x, y ast.Expr, lt, rt types
 	if op == lexer.REM && (lt.isFloat() || rt.isFloat()) {
 		return Err(fail(pos, "operator % cannot be applied to float"))
 	}
-	var t types.Type
+	t := types.NO_TYPE // (assigned below; the shared NO_TYPE makes no object)
 	if lt.is(rt) {
 		t = lt
 	} else if lt.kind == types.UNTYPED_INT {
@@ -753,12 +756,10 @@ func noDefaultWhy(t types.Type) string {
 
 // hasOperators: does t have the methods of the operators (add, sub, ..., as bigint.Int)?
 private func (c Checker) hasOperators(t types.Type) bool {
-	for _, n := range []string{"add", "sub", "mul", "div", "rem", "cmp"} {
-		if c.opMethod(t, n, 2).isSome() {
-			return true
-		}
-	}
-	return c.opMethod(t, "neg", 1).isSome()
+	// (A chain of ||, not a loop over an array of the names, which would make the array on every call.)
+	return c.opMethod(t, "add", 2).isSome() || c.opMethod(t, "sub", 2).isSome() || c.opMethod(t, "mul", 2).isSome() ||
+		c.opMethod(t, "div", 2).isSome() || c.opMethod(t, "rem", 2).isSome() || c.opMethod(t, "cmp", 2).isSome() ||
+		c.opMethod(t, "neg", 1).isSome()
 }
 
 // toIface checks that a value of type src can be the interface value i.

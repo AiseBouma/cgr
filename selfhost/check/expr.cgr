@@ -301,7 +301,7 @@ private func (c Checker) binary(e ast.Binary) Result<types.Type, Fail> {
 		c.boolScan(e.y)?
 	}
 	lt := c.value(e.x)?
-	var rt types.Type
+	rt := types.NO_TYPE // (assigned below; the shared NO_TYPE makes no object)
 	if (e.op == lexer.EQL || e.op == lexer.NEQ) && (lt.kind == types.OPTION || lt.kind == types.RESULT) {
 		rt = c.valueTo(e.y, lt)? // (o == None, r == Ok(1): the type of the left side)
 	} else {

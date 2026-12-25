@@ -15,7 +15,7 @@ private func (c Checker) jsonCall(e ast.Call, name string) Result<types.Type, Fa
 	if e.args.len() != 1 {
 		return Err(fail(e.pos, "json." + name + " expects 1 argument, got " + strings.itoa(e.args.len())))
 	}
-	var t types.Type
+	t := types.NO_TYPE // (assigned below; the shared NO_TYPE makes no object)
 	switch name {
 	case "decode", "fromValue":
 		if e.typeArgs.len() != 1 {

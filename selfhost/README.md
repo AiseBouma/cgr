@@ -331,7 +331,11 @@ the same C and helped every cgr program, not only the port:
   function looks only at the lines that name it, instead of splitting every function into lines and joining them
   again (5% fewer instructions for `-S`). And `E.V` for the first variant without fields of such an enum is the
   shared default too (a change to the compiler; `ast.Expr.Nil` is returned everywhere, 2% fewer instructions).
-  Together 8.7 to 5.0 billion instructions for `-S`.
+- Objects made for nothing in the checker and the parser: `c.try(c.stmt(s))` boxed the result of every statement to
+  pass it (now a switch on it), `var t types.Type` made an empty Type that was assigned right after (now the shared
+  `types.NO_TYPE`), `hasOperators` made an array of six names per call, and `validUint` checked every integer
+  literal with bigints (now in a uint): 5% fewer instructions for `-check`. Together 8.7 to 4.9 billion instructions
+  for `-S`.
 
 In the port itself, `lineDirectives` and the indentation of the C lines make fewer strings. What is left is spread
 more evenly: the flush and freeing objects (a quarter), allocating them (a tenth), and the program itself.

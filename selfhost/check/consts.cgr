@@ -150,7 +150,7 @@ private func (c Checker) evalConst0(d ast.ConstDecl, top bool) Result<ast.Var, F
 		t = Some(rt)
 	}
 	vt := c.valueToOpt(d.value, t)?
-	var ct types.Type
+	ct := types.NO_TYPE // (assigned below; the shared NO_TYPE makes no object)
 	if tt := t {
 		c.assignable(tt, vt, d.value)?
 		ct = tt

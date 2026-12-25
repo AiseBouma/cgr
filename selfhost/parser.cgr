@@ -2003,13 +2003,17 @@ private func (p Parser) typeUnion() Result<[]ast.TypeRef, string> {
 
 // validUint: does strconv.ParseUint(s, 0, 64) of Go accept s (a number with an optional prefix 0x, 0o, 0b or 0 and
 // underscores between the digits, that fits in 64 bits)?
+const MAX_UINT uint = 18446744073709551615
+
 private func validUint(s string) bool {
 	if s == "" {
 		return false
 	}
 	base, digits := numberBase(s)
-	n := bigint.zero()
-	b := bigint.of(base)
+	// The value in a uint; too large is remembered, but every digit is still checked.
+	n := uint(0)
+	b := uint(base)
+	tooLarge := false
 	underscores := false
 	for _, c := range digits {
 		if c == '_' {
@@ -2020,9 +2024,15 @@ private func validUint(s string) bool {
 		if d < 0 || d >= base {
 			return false
 		}
-		n = n.mul(b).add(bigint.of(d))
+		if !tooLarge {
+			if n > (MAX_UINT - uint(d)) / b {
+				tooLarge = true
+			} else {
+				n = n * b + uint(d)
+			}
+		}
 	}
-	if n.cmp(bigint.parse("18446744073709551615").or(bigint.zero())) > 0 {
+	if tooLarge {
 		return false
 	}
 	return !underscores || underscoreOK(s)
