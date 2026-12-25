@@ -634,6 +634,9 @@ private func (g Gen) composite(e ast.Composite) string {
 		return "((" + structC(si) + "){ " + fs.join(", ") + " })"
 	}
 	c := structC(si)
+	if sharedVariant(e, si) { // E.V for the first variant, without fields: the shared default value (see sharedDefault)
+		return c + "_kdefault()"
+	}
 	t := g.newTemp(si.typ, c + "_new()", false)
 	given := set<string>{}
 	for _, kv := range e.elems {

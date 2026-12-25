@@ -329,7 +329,9 @@ the same C and helped every cgr program, not only the port:
 - `s += t[i..j]` appends from `t` without making the string `t[i..j]` (a change to the compiler; `lineDirectives`
   copies the C line by line that way), and the removal of the unused bookkeeping (`_ucF`, `_spF`) from the C of a
   function looks only at the lines that name it, instead of splitting every function into lines and joining them
-  again (5% fewer instructions for `-S`). Together 8.7 to 5.1 billion instructions for `-S`.
+  again (5% fewer instructions for `-S`). And `E.V` for the first variant without fields of such an enum is the
+  shared default too (a change to the compiler; `ast.Expr.Nil` is returned everywhere, 2% fewer instructions).
+  Together 8.7 to 5.0 billion instructions for `-S`.
 
 In the port itself, `lineDirectives` and the indentation of the C lines make fewer strings. What is left is spread
 more evenly: the flush and freeing objects (a quarter), allocating them (a tenth), and the program itself.

@@ -943,6 +943,20 @@ private func sharedDefault(s types.StructInfo) bool {
 	return true
 }
 
+// sharedVariant: is this literal the first variant of an enum with a shared default, without fields (E.V, as the
+// checker makes it: only the tag, 0)? Its value is that default.
+private func sharedVariant(e ast.Composite, si types.StructInfo) bool {
+	if !e.isEnum || e.elems.len() != 1 || e.elems[0].key != "_tag" || !types.hasDefault(si.typ) || !sharedDefault(si) {
+		return false
+	}
+	switch e.elems[0].value {
+	case IntLit(n):
+		return n.value == 0
+	default:
+	}
+	return false
+}
+
 private func (g Gen) structDefault(s ast.StructDecl) {
 	c := structC(s.info)
 	g.line("static " + c + " *" + c + "_default(void) {")
