@@ -298,6 +298,44 @@ func testStringOfSlice(t testing.T) {
 	}, "slice [1..14] out of range for an array of length 13")
 }
 
+// s += t[i..j] and s + t[i..j] append the characters from t itself (cgr_str_cats), without the string t[i..j].
+func testAppendSlice(t testing.T) {
+	src := "héllo wörld"
+	n := src.len()
+	for i := 0; i <= n; i++ {
+		for j := i; j <= n; j++ {
+			part := src[i..j]
+			s := "ab"
+			s += src[i..j]
+			u := "ab" + src[i..j]
+			if s != "ab" + part || u != s || s.len() != 2 + j - i {
+				t.errorf("\"ab\" + src[%d..%d] is %q / %q, not %q", i, j, s, u, "ab" + part)
+			}
+		}
+	}
+	s := "xyz"
+	s += s[1..] // a part of the string itself
+	s += s[..2]
+	if s != "xyzyzxy" {
+		t.errorf("self: %q", s)
+	}
+	out := ""
+	for i := 0; i < 1000; i++ { // in the buffer of out, as s += t
+		out += src[i % 5..i % 5 + 2]
+	}
+	if out.len() != 2000 || out[..6] != "héélll" {
+		t.errorf("loop: %d %q", out.len(), out[..6])
+	}
+	t.panicsWith(func() {
+		k := n + 1
+		s += src[1..k]
+	}, "slice [1..12] out of range for a string of length 11")
+	t.panicsWith(func() {
+		k := n + 1
+		println("a" + src[1..k])
+	}, "slice [1..12] out of range for a string of length 11")
+}
+
 func testRemoveChars(t testing.T) {
 	cases := [][]string{
 		{"a-b c-d", "- ", "abcd"},
