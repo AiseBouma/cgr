@@ -61,6 +61,7 @@ private type Line struct {
 private type Formatter struct {
 	src   []byte
 	toks  []lexer.Token
+	texts []string // the texts of the tokens (see lexer.Tokens)
 	lines []Line
 	// per token (index into toks)
 	generic  []bool // a < > >> of a generic type
@@ -76,10 +77,15 @@ private type Formatter struct {
 	codePos  []int
 }
 
+// text gives the text of a token.
+private func (f Formatter) text(t lexer.Token) string {
+	return f.texts[t.i]
+}
+
 private func (f Formatter) tokText(i int) string {
 	t := f.toks[i]
 	if t.kind == lexer.COMMENT {
-		return t.text
+		return f.text(t)
 	}
 	raw := string(f.src[t.off..t.end])
 	ind := f.mlIndent[i]
@@ -132,8 +138,9 @@ private func (f Formatter) kind(i int) int {
 
 // prepare keeps the tokens that are written (not the implicit semicolons and EOF), splits them into lines and
 // classifies the tokens whose spacing depends on their role.
-private func (f Formatter) prepare(all []lexer.Token) {
-	for _, t := range all {
+private func (f Formatter) prepare(all lexer.Tokens) {
+	f.texts = all.texts
+	for _, t := range all.list {
 		if t.kind == lexer.SEMI && t.off == t.end { // an implicit ; ends the statement of the token before it
 			for j := f.toks.len() - 1; j >= 0; j-- {
 				if f.toks[j].kind != lexer.COMMENT {
@@ -156,7 +163,7 @@ private func (f Formatter) prepare(all []lexer.Token) {
 		}
 		l := f.lines[f.lines.len() - 1]
 		if t.kind == lexer.COMMENT {
-			l.comment = t.text
+			l.comment = f.text(t)
 		} else {
 			l.toks.append(i)
 		}
@@ -210,7 +217,7 @@ private func (f Formatter) methodNames() {
 	for j, i := range c {
 		t := f.toks[i]
 		if t.kind == lexer.LBRACE {
-			braces.append(j > 0 && f.toks[c[j - 1]].kind == lexer.IDENT && f.toks[c[j - 1]].text == "interface")
+			braces.append(j > 0 && f.toks[c[j - 1]].kind == lexer.IDENT && f.text(f.toks[c[j - 1]]) == "interface")
 		} else if t.kind == lexer.RBRACE && braces.len() > 0 {
 			braces.pop()
 		}
@@ -297,7 +304,7 @@ private func (f Formatter) inInterface(c []int, j int) bool {
 			d++
 		} else if k == lexer.LBRACE {
 			if d == 0 {
-				return e > 0 && f.toks[c[e - 1]].kind == lexer.IDENT && f.toks[c[e - 1]].text == "interface"
+				return e > 0 && f.toks[c[e - 1]].kind == lexer.IDENT && f.text(f.toks[c[e - 1]]) == "interface"
 			}
 			d--
 		}
@@ -322,7 +329,7 @@ private func (f Formatter) tupleType(a, b int) bool {
 	if ka != lexer.IDENT {
 		return false
 	}
-	t := f.toks[a].text
+	t := f.text(f.toks[a])
 	if t == "chan" || t == "link" {
 		return true
 	}
@@ -1106,19 +1113,19 @@ private func sameTokens(src, out []byte) Result<bool, string> {
 }
 
 // strip gives the tokens without semicolons and the end, as "kind text".
-private func strip(ts []lexer.Token) []string {
-	var r []string(ts.len())
-	for _, t := range ts {
+private func strip(ts lexer.Tokens) []string {
+	var r []string(ts.list.len())
+	for _, t := range ts.list {
 		if t.kind == lexer.SEMI || t.kind == lexer.EOF {
 			continue
 		}
-		r.append(strings.itoa(t.kind) + " " + t.text)
+		r.append(strings.itoa(t.kind) + " " + ts.text(t))
 	}
 	return r
 }
 
 // isPrimitiveKw: is token i the word primitive of type P primitive { ... }?
 private func (f Formatter) isPrimitiveKw(i int) bool {
-	return i >= 2 && f.toks[i].kind == lexer.IDENT && f.toks[i].text == "primitive" && f.toks[i - 1].kind == lexer.IDENT &&
+	return i >= 2 && f.toks[i].kind == lexer.IDENT && f.text(f.toks[i]) == "primitive" && f.toks[i - 1].kind == lexer.IDENT &&
 		f.toks[i - 2].kind == lexer.TYPE
 }

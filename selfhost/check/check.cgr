@@ -1069,9 +1069,7 @@ func (c Checker) instantiate(name, src string, aliases map<string, types.Type>, 
 	toks := lexer.lex([]byte(src)) else err {
 		panic("check: a template does not lex: " + err)
 	}
-	for _, t := range toks {
-		t.file = no
-	}
+	toks.setFile(no)
 	f, errs := parser.parse(toks)
 	if errs.list.len() > 0 {
 		panic("check: a template does not parse: " + errs.list[0])

@@ -189,15 +189,34 @@ func kindName(k int) string {
 }
 
 // A Token is a token of the source. off and end are its bytes in the source (src[off..end] is the text as written; for
-// an implicit ';' off == end); text is the token as read (a string with its escapes decoded). fixed: a string between
-// backquotes.
-type Token struct {
+// an implicit ';' off == end); i is the number of its text in Tokens.texts: the token as read (a string with its
+// escapes decoded). fixed: a string between backquotes. A Token is a value (a primitive): the tokens of a file are one
+// array, not an object each.
+type Token primitive {
 	kind      int
-	text      string
+	i         int
 	line, col int
 	off, end  int
 	fixed     bool
 	file      int // the number of the file (see diag.Pos); the loader fills it in
+}
+
+// Tokens are the tokens of a file and their texts.
+type Tokens struct {
+	list  []Token
+	texts []string
+}
+
+// text gives the text of a token of ts.
+func (ts Tokens) text(t Token) string {
+	return ts.texts[t.i]
+}
+
+// setFile gives every token the number of its file.
+func (ts Tokens) setFile(no int) {
+	for i := 0; i < ts.list.len(); i++ {
+		ts.list[i].file = no
+	}
 }
 
 // The bytes of the characters the lexer looks at.
@@ -232,6 +251,7 @@ private type Lexer struct {
 	i         int
 	line, col int
 	toks      []Token
+	texts     []string // (see Tokens)
 	last      int
 	start     int  // the byte where the current token starts
 	comments  bool // keep comments as COMMENT tokens
@@ -239,24 +259,24 @@ private type Lexer struct {
 }
 
 // lex gives the tokens of src (without comments), or the first error ("line:col: message").
-func lex(src []byte) Result<[]Token, string> {
+func lex(src []byte) Result<Tokens, string> {
 	return runLexer(Lexer{src: src, line: 1, col: 1, last: SEMI})
 }
 
 // lexComments is lex that also gives the comments, as COMMENT tokens (for the formatter). They do not change where
 // implicit semicolons go.
-func lexComments(src []byte) Result<[]Token, string> {
+func lexComments(src []byte) Result<Tokens, string> {
 	return runLexer(Lexer{src: src, line: 1, col: 1, last: SEMI, comments: true})
 }
 
-private func runLexer(l Lexer) Result<[]Token, string> {
+private func runLexer(l Lexer) Result<Tokens, string> {
 	l.run()
 	switch l.err {
 	case Some(e):
 		return Err(e)
 	case None:
 	}
-	return Ok(l.toks)
+	return Ok(Tokens{list: l.toks, texts: l.texts})
 }
 
 // fail records the first error and stops the lexer.
@@ -287,7 +307,8 @@ private func (l Lexer) advance() byte {
 }
 
 private func (l Lexer) emit(k int, text string, line, col int) {
-	l.toks.append(Token{kind: k, text: text, line: line, col: col, off: l.start, end: l.i})
+	l.toks.append(Token{kind: k, i: l.texts.len(), line: line, col: col, off: l.start, end: l.i})
+	l.texts.append(text)
 	l.last = k
 }
 
@@ -347,7 +368,8 @@ private func (l Lexer) run() {
 				for end > l.start && (l.src[end - 1] == SPACE || l.src[end - 1] == TAB || l.src[end - 1] == CR) {
 					end--
 				}
-				l.toks.append(Token{kind: COMMENT, text: string(l.src[l.start..end]), line: line, col: col, off: l.start, end: end})
+				l.toks.append(Token{kind: COMMENT, i: l.texts.len(), line: line, col: col, off: l.start, end: end})
+				l.texts.append(string(l.src[l.start..end]))
 			}
 		} else if isLetter(c) {
 			start := l.i

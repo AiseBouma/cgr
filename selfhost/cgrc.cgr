@@ -541,9 +541,7 @@ private func parseOnly(file string) Result<ast.File, string> {
 	toks := lexer.lex(src) else e {
 		return Err(file + ":" + e)
 	}
-	for _, t := range toks {
-		t.file = 1
-	}
+	toks.setFile(1)
 	f, errs := parser.parse(toks)
 	if errs.list.len() > 0 {
 		var msgs []string

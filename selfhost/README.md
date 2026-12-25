@@ -320,7 +320,12 @@ the same C and helped every cgr program, not only the port:
   name, and a string literal without escapes is made straight from the source.
 - The default value of an enum whose first variant holds nothing that can change is one shared object per thread
   (a change to the compiler): every `ast.Ident` and `ast.Selector` gave its `lit` and `bound` a new `Expr.Nil`, and so
-  on through the tree (9% fewer instructions, 14% less memory). Together 8.7 to 5.6 billion instructions for
+  on through the tree (9% fewer instructions, 14% less memory).
+- A token is a primitive (a value): the tokens of a file are one array, with their texts in a second one
+  (`lexer.Tokens`), instead of an object per token (5% fewer instructions for `-check`). On the way this showed that
+  the hash index of the parents of an object made adding and removing slow when one array held the same object in
+  many elements (all those entries were equal): filling an array with one string literal took quadratic time. The
+  index now keeps such entries in a chain (a change to the runtime). Together 8.7 to 5.4 billion instructions for
   `-S`.
 
 In the port itself, `lineDirectives` and the indentation of the C lines make fewer strings. What is left is spread

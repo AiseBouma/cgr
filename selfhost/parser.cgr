@@ -32,8 +32,9 @@ private type UndoTok struct {
 }
 
 private type Parser struct {
-	toks []lexer.Token
-	p    int
+	toks  []lexer.Token
+	texts []string // the texts of the tokens (see lexer.Tokens)
+	p     int
 	// undo: while trying to read type arguments (typeArgs), the tokens closeAngle changed, to put them back.
 	undo []UndoTok
 	// exprLev < 0 in the header of if/for: there Name{...} is not a struct literal (as in Go), unless it is in
@@ -45,8 +46,8 @@ private type Parser struct {
 }
 
 // parse reads the tokens of a file (from lexer.lex). On errors it still gives the part it could read, with the errors.
-func parse(toks []lexer.Token) (ast.File, Errors) {
-	p := Parser{toks: toks}
+func parse(toks lexer.Tokens) (ast.File, Errors) {
+	p := Parser{toks: toks.list, texts: toks.texts}
 	f := ast.File{}
 	p.file(f) else err {
 		if err != TOO_MANY {
@@ -57,7 +58,7 @@ func parse(toks []lexer.Token) (ast.File, Errors) {
 }
 
 // check reads the tokens of a file and gives its first syntax error, if any.
-func check(toks []lexer.Token) Result<bool, string> {
+func check(toks lexer.Tokens) Result<bool, string> {
 	_, errs := parse(toks)
 	if errs.list.len() > 0 {
 		return Err(errs.list[0])
@@ -102,7 +103,7 @@ private func (p Parser) recover(r Result<bool, string>, start, lev int, top bool
 		for {
 			t := p.tok()
 			if t.kind == lexer.EOF || (t.col == 1 && p.p > start && (t.kind == lexer.FUNC || t.kind == lexer.TYPE ||
-				t.kind == lexer.CONST || t.kind == lexer.PRIVATE || (t.kind == lexer.IDENT && t.text == "extern"))) {
+				t.kind == lexer.CONST || t.kind == lexer.PRIVATE || (t.kind == lexer.IDENT && p.text(t) == "extern"))) {
 				return Ok(false)
 			}
 			p.next()
@@ -151,6 +152,11 @@ private func (p Parser) here(msg string) string {
 
 private func posOf(t lexer.Token) diag.Pos {
 	return diag.Pos{line: t.line, col: t.col, file: t.file}
+}
+
+// text gives the text of a token.
+private func (p Parser) text(t lexer.Token) string {
+	return p.texts[t.i]
 }
 
 private func (p Parser) tok() lexer.Token {
@@ -203,7 +209,7 @@ private func (p Parser) accept(k int) bool {
 private func (p Parser) expect(k int) Result<lexer.Token, string> {
 	t := p.tok()
 	if t.kind != k {
-		return Err(p.here("expected '" + lexer.kindName(k) + "', got " + describe(t)))
+		return Err(p.here("expected '" + lexer.kindName(k) + "', got " + p.describe(t)))
 	}
 	return Ok(p.next())
 }
@@ -214,20 +220,20 @@ private func (p Parser) expectPos(k int) Result<diag.Pos, string> {
 }
 
 // describe gives a token as the messages name it.
-private func describe(t lexer.Token) string {
+private func (p Parser) describe(t lexer.Token) string {
 	switch t.kind {
 	case lexer.IDENT:
-		return "name '" + t.text + "'"
+		return "name '" + p.text(t) + "'"
 	case lexer.INT:
-		return "number " + t.text
+		return "number " + p.text(t)
 	case lexer.FLOAT:
-		return "float " + t.text
+		return "float " + p.text(t)
 	case lexer.STRING:
 		return "string"
 	case lexer.CHAR:
-		return "character '" + t.text + "'"
+		return "character '" + p.text(t) + "'"
 	case lexer.SEMI:
-		if t.text == "\n" {
+		if p.text(t) == "\n" {
 			return "end of line"
 		}
 	case lexer.EOF:
@@ -272,10 +278,10 @@ private func (p Parser) topDecl(f ast.File) Result<bool, string> {
 			f.consts.append(d)
 		}
 	case lexer.TYPE:
-		isEnum := p.peekKind(2) == lexer.IDENT && p.toks[p.p + 2].text == "enum"
+		isEnum := p.peekKind(2) == lexer.IDENT && p.text(p.toks[p.p + 2]) == "enum"
 		if p.peekKind(2) == lexer.LSS { // type E<T> enum { ... }
 			for k := p.p + 3; k < p.toks.len() && p.toks[k].kind != lexer.SEMI && p.toks[k].kind != lexer.LBRACE; k++ {
-				if p.toks[k].kind == lexer.IDENT && p.toks[k].text == "enum" && (p.toks[k - 1].kind == lexer.GTR || p.toks[k - 1].kind == lexer.SHR) {
+				if p.toks[k].kind == lexer.IDENT && p.text(p.toks[k]) == "enum" && (p.toks[k - 1].kind == lexer.GTR || p.toks[k - 1].kind == lexer.SHR) {
 					isEnum = true
 				}
 			}
@@ -284,7 +290,7 @@ private func (p Parser) topDecl(f ast.File) Result<bool, string> {
 			sd := p.enumDecl()?
 			sd.priv = priv
 			f.structs.append(sd)
-		} else if p.peekKind(2) == lexer.IDENT && p.toks[p.p + 2].text == "interface" {
+		} else if p.peekKind(2) == lexer.IDENT && p.text(p.toks[p.p + 2]) == "interface" {
 			id := p.interfaceDecl()?
 			id.priv = priv
 			f.ifaces.append(id)
@@ -301,10 +307,10 @@ private func (p Parser) topDecl(f ast.File) Result<bool, string> {
 		return Err(p.here("imports must be at the top of the file, before the types and functions"))
 	default:
 		t := p.tok()
-		if t.kind == lexer.IDENT && t.text == "extern" && !priv && (p.peekKind(1) == lexer.STRING || p.peekKind(1) == lexer.LBRACE) {
+		if t.kind == lexer.IDENT && p.text(t) == "extern" && !priv && (p.peekKind(1) == lexer.STRING || p.peekKind(1) == lexer.LBRACE) {
 			p.externDecl(f)?
 		} else {
-			return Err(p.here("expected 'type', 'func' or 'const', got " + describe(t)))
+			return Err(p.here("expected 'type', 'func' or 'const', got " + p.describe(t)))
 		}
 	}
 	return Ok(true)
@@ -317,7 +323,7 @@ private func (p Parser) str(what string) Result<string, string> {
 		return Err(p.here(what + " must be followed by a string in quotes"))
 	}
 	p.next()
-	return Ok(t.text)
+	return Ok(p.text(t))
 }
 
 // externDecl reads a block with the functions and types of a C library:
@@ -334,7 +340,7 @@ private func (p Parser) externDecl(f ast.File) Result<bool, string> {
 	t := p.tok()
 	if t.kind == lexer.STRING {
 		p.next()
-		ext.lib = t.text
+		ext.lib = p.text(t)
 	}
 	p.expect(lexer.LBRACE)?
 	for p.kind() != lexer.RBRACE {
@@ -363,46 +369,46 @@ private func (p Parser) externItem(f ast.File, ext ast.Extern) Result<bool, stri
 		p.next()
 		name := p.expect(lexer.IDENT)?
 		w := p.tok()
-		if w.kind != lexer.IDENT || w.text != "handle" {
-			return Err(p.here("in an extern block a type is a handle: type " + name.text + " handle \"c_type *\" free \"c_free\""))
+		if w.kind != lexer.IDENT || p.text(w) != "handle" {
+			return Err(p.here("in an extern block a type is a handle: type " + p.text(name) + " handle \"c_type *\" free \"c_free\""))
 		}
 		p.next()
 		h := ast.Handle{ext: ext, cType: p.str("handle")?}
 		w = p.tok()
-		if w.kind == lexer.IDENT && w.text == "free" {
+		if w.kind == lexer.IDENT && p.text(w) == "free" {
 			p.next()
 			h.free = p.str("free")?
 		}
-		f.structs.append(ast.StructDecl{pos: posOf(t), namePos: posOf(name), name: name.text, priv: priv, handle: Some(h)})
+		f.structs.append(ast.StructDecl{pos: posOf(t), namePos: posOf(name), name: p.text(name), priv: priv, handle: Some(h)})
 	} else if t.kind == lexer.FUNC {
 		p.next()
 		name := p.expect(lexer.IDENT)?
 		foreign := ast.Foreign{ext: ext}
-		fn := ast.FuncDecl{pos: posOf(t), namePos: posOf(name), name: name.text, priv: priv, extern: true,
+		fn := ast.FuncDecl{pos: posOf(t), namePos: posOf(name), name: p.text(name), priv: priv, extern: true,
 			foreign: Some(foreign)}
 		if p.kind() == lexer.LSS {
 			return Err(p.here("a C function has no type parameters"))
 		}
 		fn.params = p.params()?
 		k := p.kind()
-		if k != lexer.SEMI && k != lexer.ASSIGN && k != lexer.RBRACE && !(k == lexer.IDENT && p.tok().text == "free") {
+		if k != lexer.SEMI && k != lexer.ASSIGN && k != lexer.RBRACE && !(k == lexer.IDENT && p.text(p.tok()) == "free") {
 			fn.result = Some(p.typeRef()?)
 		}
 		if p.accept(lexer.ASSIGN) {
 			foreign.cName = p.str("=")?
 		}
 		w := p.tok()
-		if w.kind == lexer.IDENT && w.text == "free" {
+		if w.kind == lexer.IDENT && p.text(w) == "free" {
 			p.next()
 			foreign.free = p.str("free")?
 		}
 		f.funcs.append(fn)
 	} else if priv {
 		return Err(p.here("private must be followed by func or type"))
-	} else if t.kind == lexer.IDENT && (t.text == "header" || t.text == "link" || t.text == "cflags" || t.text == "source") {
+	} else if t.kind == lexer.IDENT && (p.text(t) == "header" || p.text(t) == "link" || p.text(t) == "cflags" || p.text(t) == "source") {
 		p.next()
-		v := p.str(t.text)?
-		switch t.text {
+		v := p.str(p.text(t))?
+		switch p.text(t) {
 		case "header":
 			ext.headers.append(v)
 		case "link":
@@ -413,7 +419,7 @@ private func (p Parser) externItem(f ast.File, ext ast.Extern) Result<bool, stri
 			ext.sources.append(v)
 		}
 	} else {
-		return Err(p.here("expected header, link, cflags, source, type or func in the extern block, got " + describe(t)))
+		return Err(p.here("expected header, link, cflags, source, type or func in the extern block, got " + p.describe(t)))
 	}
 	if p.kind() != lexer.RBRACE {
 		p.expect(lexer.SEMI)?
@@ -425,14 +431,14 @@ private func (p Parser) externItem(f ast.File, ext ast.Extern) Result<bool, stri
 private func (p Parser) importDecl() Result<ast.Import, string> {
 	imp := ast.Import{pos: p.expectPos(lexer.IMPORT)?}
 	if p.kind() == lexer.IDENT {
-		imp.alias = p.next().text
+		imp.alias = p.text(p.next())
 	}
 	t := p.tok()
 	if t.kind != lexer.STRING {
 		return Err(p.here("import must be followed by a path in quotes: import \"path/to/module\""))
 	}
 	p.next()
-	imp.path = t.text
+	imp.path = p.text(t)
 	p.expect(lexer.SEMI)?
 	return Ok(imp)
 }
@@ -486,13 +492,13 @@ private func (p Parser) typeRef() Result<ast.TypeRef, string> {
 		return Ok(ast.TypeRef{pos: pos, name: "[]", args: []ast.TypeRef{p.typeRef()?}})
 	}
 	id := p.expect(lexer.IDENT)?
-	if id.text == "chan" || id.text == "link" { // chan T, link T
-		return Ok(ast.TypeRef{pos: posOf(id), name: id.text, args: []ast.TypeRef{p.typeRef()?}})
+	if p.text(id) == "chan" || p.text(id) == "link" { // chan T, link T
+		return Ok(ast.TypeRef{pos: posOf(id), name: p.text(id), args: []ast.TypeRef{p.typeRef()?}})
 	}
-	tr := ast.TypeRef{pos: posOf(id), name: id.text}
+	tr := ast.TypeRef{pos: posOf(id), name: p.text(id)}
 	if p.kind() == lexer.DOT { // module.Name
 		p.next()
-		tr.module, tr.name = id.text, p.expect(lexer.IDENT)?.text
+		tr.module, tr.name = p.text(id), p.text(p.expect(lexer.IDENT)?)
 	}
 	if p.kind() == lexer.LSS { // Option<T>, Result<T, E>, Stack<T>, mod.Pair<A, B>
 		p.next()
@@ -513,7 +519,8 @@ private func (p Parser) closeAngle() Result<bool, string> {
 	t := p.tok()
 	if t.kind == lexer.SHR {
 		p.undo.append(UndoTok{i: p.p, tok: t})
-		p.toks[p.p] = lexer.Token{kind: lexer.GTR, text: ">", line: t.line, col: t.col + 1, off: t.off, end: t.end, fixed: t.fixed, file: t.file}
+		p.toks[p.p] = lexer.Token{kind: lexer.GTR, i: p.texts.len(), line: t.line, col: t.col + 1, off: t.off, end: t.end, fixed: t.fixed, file: t.file}
+		p.texts.append(">")
 		return Ok(true)
 	}
 	p.expect(lexer.GTR)?
@@ -591,7 +598,7 @@ private func (p Parser) constDecl() Result<[]ast.ConstDecl, string> {
 
 private func (p Parser) constSpec(prev Option<ast.ConstDecl>) Result<ast.ConstDecl, string> {
 	name := p.expect(lexer.IDENT)?
-	d := ast.ConstDecl{pos: posOf(name), name: name.text}
+	d := ast.ConstDecl{pos: posOf(name), name: p.text(name)}
 	k := p.kind()
 	if k != lexer.ASSIGN && k != lexer.SEMI && k != lexer.RPAREN {
 		d.typ = Some(p.typeRef()?)
@@ -601,10 +608,10 @@ private func (p Parser) constSpec(prev Option<ast.ConstDecl>) Result<ast.ConstDe
 		return Ok(d)
 	}
 	pd := prev else {
-		return Err(at(d.pos, "constant '" + name.text + "' needs a value: const " + name.text + " = ..."))
+		return Err(at(d.pos, "constant '" + p.text(name) + "' needs a value: const " + p.text(name) + " = ..."))
 	}
 	if d.typ.isSome() {
-		return Err(at(d.pos, "constant '" + name.text + "' needs a value: const " + name.text + " = ..."))
+		return Err(at(d.pos, "constant '" + p.text(name) + "' needs a value: const " + p.text(name) + " = ..."))
 	}
 	d.typ, d.value = pd.typ, pd.value // repeat the previous line (with a new iota)
 	return Ok(d)
@@ -619,7 +626,7 @@ private func (p Parser) enumDecl() Result<ast.StructDecl, string> {
 	p.next() // enum
 	p.expect(lexer.LBRACE)?
 	np := posOf(name)
-	d := ast.StructDecl{pos: pos, namePos: np, name: name.text, typeParams: tps.names, constraints: tps.cons}
+	d := ast.StructDecl{pos: pos, namePos: np, name: p.text(name), typeParams: tps.names, constraints: tps.cons}
 	d.fields.append(ast.FieldDecl{pos: np, name: "_tag", typ: ast.TypeRef{pos: np, name: "int"}})
 	seen := set<string>{}
 	for p.kind() != lexer.RBRACE {
@@ -627,20 +634,20 @@ private func (p Parser) enumDecl() Result<ast.StructDecl, string> {
 			continue
 		}
 		vn := p.expect(lexer.IDENT)?
-		if seen.has(vn.text) {
-			return Err(at(posOf(vn), "variant " + vn.text + " occurs twice in enum " + name.text))
+		if seen.has(p.text(vn)) {
+			return Err(at(posOf(vn), "variant " + p.text(vn) + " occurs twice in enum " + p.text(name)))
 		}
-		seen.add(vn.text)
-		v := ast.EnumVariant{pos: posOf(vn), name: vn.text}
+		seen.add(p.text(vn))
+		v := ast.EnumVariant{pos: posOf(vn), name: p.text(vn)}
 		if p.kind() == lexer.LPAREN {
 			v.params = p.params()?
 			if v.params.len() == 0 {
-				return Err(at(v.pos, "a variant without fields is written without (): " + vn.text))
+				return Err(at(v.pos, "a variant without fields is written without (): " + p.text(vn)))
 			}
 		}
 		first := d.variants.len() == 0
 		for _, prm := range v.params {
-			field := "_" + vn.text + "_" + prm.name
+			field := "_" + p.text(vn) + "_" + prm.name
 			wrap := !first && prm.typ.name != "Option"
 			t := prm.typ
 			if wrap {
@@ -671,7 +678,7 @@ private func (p Parser) params() Result<[]ast.Param, string> {
 		names := p.identList()?
 		typ := p.typeRef()?
 		for _, n := range names {
-			ps.append(ast.Param{t: types.NO_TYPE, pos: posOf(n), name: n.text, typ: typ})
+			ps.append(ast.Param{t: types.NO_TYPE, pos: posOf(n), name: p.text(n), typ: typ})
 		}
 		if !p.accept(lexer.COMMA) {
 			break
@@ -684,7 +691,7 @@ private func (p Parser) params() Result<[]ast.Param, string> {
 // isMethodName: is the token a name, or a keyword used as the name of a method (func (w W) run())?
 private func (p Parser) isMethodName() bool {
 	t := p.tok()
-	return t.kind == lexer.IDENT || (t.text != "" && lexer.isKeyword(t.text))
+	return t.kind == lexer.IDENT || (p.text(t) != "" && lexer.isKeyword(p.text(t)))
 }
 
 // methodName reads the name of a method: a name, or a keyword (run, select, type, ...), which can be a method name as
@@ -702,7 +709,7 @@ private func (p Parser) interfaceDecl() Result<ast.InterfaceDecl, string> {
 	name := p.expect(lexer.IDENT)?
 	p.next() // interface
 	p.expect(lexer.LBRACE)?
-	d := ast.InterfaceDecl{pos: pos, namePos: posOf(name), name: name.text}
+	d := ast.InterfaceDecl{pos: pos, namePos: posOf(name), name: p.text(name)}
 	for p.kind() != lexer.RBRACE {
 		if p.accept(lexer.SEMI) {
 			continue
@@ -718,7 +725,7 @@ private func (p Parser) interfaceDecl() Result<ast.InterfaceDecl, string> {
 			continue
 		}
 		mn := p.methodName()?
-		m := ast.IfaceMethodDecl{pos: posOf(mn), name: mn.text, params: p.params()?}
+		m := ast.IfaceMethodDecl{pos: posOf(mn), name: p.text(mn), params: p.params()?}
 		k := p.kind()
 		if k != lexer.SEMI && k != lexer.RBRACE {
 			m.result = Some(p.typeRef()?)
@@ -738,7 +745,7 @@ private func (p Parser) structDecl() Result<ast.StructDecl, string> {
 	tps := p.typeParams()?
 	prim := false
 	t := p.tok()
-	if t.kind == lexer.IDENT && t.text == "primitive" { // type P primitive { x, y int }: a value
+	if t.kind == lexer.IDENT && p.text(t) == "primitive" { // type P primitive { x, y int }: a value
 		if tps.has {
 			return Err(p.here("a primitive has no type parameters"))
 		}
@@ -748,7 +755,7 @@ private func (p Parser) structDecl() Result<ast.StructDecl, string> {
 		p.expect(lexer.STRUCT)?
 	}
 	p.expect(lexer.LBRACE)?
-	d := ast.StructDecl{pos: pos, namePos: posOf(name), name: name.text, typeParams: tps.names, constraints: tps.cons,
+	d := ast.StructDecl{pos: pos, namePos: posOf(name), name: p.text(name), typeParams: tps.names, constraints: tps.cons,
 		primitive: prim}
 	for p.kind() != lexer.RBRACE {
 		if p.accept(lexer.SEMI) {
@@ -757,7 +764,7 @@ private func (p Parser) structDecl() Result<ast.StructDecl, string> {
 		names := p.identList()?
 		typ := p.typeRef()?
 		for _, n := range names {
-			d.fields.append(ast.FieldDecl{pos: posOf(n), name: n.text, typ: typ})
+			d.fields.append(ast.FieldDecl{pos: posOf(n), name: p.text(n), typ: typ})
 		}
 		if p.kind() != lexer.RBRACE {
 			p.expect(lexer.SEMI)?
@@ -776,10 +783,10 @@ private func (p Parser) funcDecl() Result<ast.FuncDecl, string> {
 		}
 		rn := p.expect(lexer.IDENT)?
 		if p.kind() == lexer.RPAREN {
-			return Err(p.here("the receiver needs a name and a type: func (p " + rn.text + ") name(...)"))
+			return Err(p.here("the receiver needs a name and a type: func (p " + p.text(rn) + ") name(...)"))
 		}
 		fn.method = true
-		fn.params.append(ast.Param{t: types.NO_TYPE, pos: posOf(rn), name: rn.text, typ: p.typeRef()?})
+		fn.params.append(ast.Param{t: types.NO_TYPE, pos: posOf(rn), name: p.text(rn), typ: p.typeRef()?})
 		p.expect(lexer.RPAREN)?
 	}
 	var name lexer.Token
@@ -788,7 +795,7 @@ private func (p Parser) funcDecl() Result<ast.FuncDecl, string> {
 	} else {
 		name = p.expect(lexer.IDENT)?
 	}
-	fn.name, fn.namePos = name.text, posOf(name)
+	fn.name, fn.namePos = p.text(name), posOf(name)
 	tps := p.typeParams()?
 	fn.typeParams, fn.constraints = tps.names, tps.cons
 	if fn.method && tps.has {
@@ -855,10 +862,10 @@ private func (p Parser) stmt() Result<ast.Stmt, string> {
 		p.next()
 		name := p.expect(lexer.IDENT)?
 		if p.kind() == lexer.COMMA { // var a, b int   /   var a, b = 1, 2
-			names := []ast.Ident{ast.Ident{t: types.NO_TYPE, pos: posOf(name), name: name.text}}
+			names := []ast.Ident{ast.Ident{t: types.NO_TYPE, pos: posOf(name), name: p.text(name)}}
 			for p.accept(lexer.COMMA) {
 				n := p.expect(lexer.IDENT)?
-				names.append(ast.Ident{t: types.NO_TYPE, pos: posOf(n), name: n.text})
+				names.append(ast.Ident{t: types.NO_TYPE, pos: posOf(n), name: p.text(n)})
 			}
 			var typ Option<ast.TypeRef>
 			cap := ast.Expr.Nil
@@ -876,7 +883,7 @@ private func (p Parser) stmt() Result<ast.Stmt, string> {
 			}
 			return p.multiDecl(names, typ, cap, init)
 		}
-		d := ast.VarDecl{pos: posOf(name), name: name.text}
+		d := ast.VarDecl{pos: posOf(name), name: p.text(name)}
 		if p.kind() != lexer.ASSIGN && p.kind() != lexer.SEMI {
 			tr := p.typeRef()?
 			d.typ = Some(tr)
@@ -886,7 +893,7 @@ private func (p Parser) stmt() Result<ast.Stmt, string> {
 			d.init = p.expr()?
 		}
 		if d.typ.isNone() && d.init == ast.Expr.Nil {
-			return Err(at(d.pos, "variable '" + name.text + "' needs a type or an initial value"))
+			return Err(at(d.pos, "variable '" + p.text(name) + "' needs a type or an initial value"))
 		}
 		return Ok(ast.Stmt.VarDecl(d))
 	case lexer.CONST:
@@ -930,7 +937,7 @@ private func (p Parser) stmt() Result<ast.Stmt, string> {
 		case Call(call):
 			return Ok(ast.Stmt.RunStmt(ast.RunStmt{pos: tp, call: call, isWorker: t.kind == lexer.WORKER}))
 		default:
-			return Err(at(x.pos(), t.text + " must be followed by a call: " + t.text + " f(...)"))
+			return Err(at(x.pos(), p.text(t) + " must be followed by a call: " + p.text(t) + " f(...)"))
 		}
 	case lexer.FOR:
 		return p.forStmt()
@@ -968,10 +975,10 @@ private func (p Parser) stmt() Result<ast.Stmt, string> {
 		le := ast.LetElse{pos: d.pos, name: d.name, x: d.init}
 		if p.kind() == lexer.IDENT {
 			n := p.next()
-			le.errName, le.errPos = n.text, posOf(n)
+			le.errName, le.errPos = p.text(n), posOf(n)
 		}
 		if p.kind() != lexer.LBRACE {
-			return Err(p.here("expected '{' after 'else' (x := e else { ... }), got " + describe(p.tok())))
+			return Err(p.here("expected '{' after 'else' (x := e else { ... }), got " + p.describe(p.tok())))
 		}
 		le.els = p.block()?
 		return Ok(ast.Stmt.LetElse(le))
@@ -1006,10 +1013,10 @@ private func (p Parser) letElseTail(form string) Result<LetTail, string> {
 	tail := LetTail{pos: posOf(p.tok())}
 	if p.kind() == lexer.IDENT {
 		n := p.next()
-		tail.name, tail.pos = n.text, posOf(n)
+		tail.name, tail.pos = p.text(n), posOf(n)
 	}
 	if p.kind() != lexer.LBRACE {
-		return Err(p.here("expected '{' after 'else' (" + form + "), got " + describe(p.tok())))
+		return Err(p.here("expected '{' after 'else' (" + form + "), got " + p.describe(p.tok())))
 	}
 	tail.stmts = p.block()?.stmts
 	return Ok(tail)
@@ -1105,7 +1112,7 @@ private func (p Parser) simpleStmt() Result<ast.Stmt, string> {
 		}
 		t := p.tok()
 		if t.kind != lexer.ASSIGN && t.kind != lexer.DEFINE {
-			return Err(p.here("expected = or := after " + strings.itoa(lhs.len()) + " names (a, b = 1, 2), got " + describe(t)))
+			return Err(p.here("expected = or := after " + strings.itoa(lhs.len()) + " names (a, b = 1, 2), got " + p.describe(t)))
 		}
 		p.next()
 		rhs := p.exprList()?
@@ -1113,7 +1120,7 @@ private func (p Parser) simpleStmt() Result<ast.Stmt, string> {
 			return p.destructure(lhs, rhs[0], t.kind == lexer.DEFINE)
 		}
 		if rhs.len() != lhs.len() {
-			return Err(at(posOf(t), strings.itoa(lhs.len()) + " on the left but " + strings.itoa(rhs.len()) + " on the right of " + t.text))
+			return Err(at(posOf(t), strings.itoa(lhs.len()) + " on the left but " + strings.itoa(rhs.len()) + " on the right of " + p.text(t)))
 		}
 		if t.kind == lexer.ASSIGN {
 			return Ok(ast.Stmt.MultiAssign(ast.MultiAssign{pos: xp, lhs: lhs, rhs: rhs}))
@@ -1296,9 +1303,9 @@ private func (p Parser) ifStmt() Result<ast.Stmt, string> {
 	if p.accept(lexer.ELSE) {
 		if isLet && p.kind() == lexer.IDENT { // } else err {
 			e := p.next()
-			errName, errPos = e.text, posOf(e)
+			errName, errPos = p.text(e), posOf(e)
 			if p.kind() != lexer.LBRACE {
-				return Err(p.here("expected '{' after 'else " + errName + "', got " + describe(p.tok())))
+				return Err(p.here("expected '{' after 'else " + errName + "', got " + p.describe(p.tok())))
 			}
 		}
 		switch p.kind() {
@@ -1315,7 +1322,7 @@ private func (p Parser) ifStmt() Result<ast.Stmt, string> {
 		case lexer.LBRACE:
 			n.els = ast.Stmt.Block(p.block()?)
 		default:
-			return Err(p.here("expected 'if' or '{' after 'else', got " + describe(p.tok())))
+			return Err(p.here("expected 'if' or '{' after 'else', got " + p.describe(p.tok())))
 		}
 	}
 	if !isLet {
@@ -1341,10 +1348,10 @@ private func (p Parser) forStmt() Result<ast.Stmt, string> {
 		(p.peekKind(1) == lexer.DEFINE && p.peekKind(2) == lexer.RANGE)) {
 		r := ast.RangeFor{pos: pos}
 		k := p.next()
-		r.key, r.keyPos = k.text, posOf(k)
+		r.key, r.keyPos = p.text(k), posOf(k)
 		if p.accept(lexer.COMMA) {
 			v := p.expect(lexer.IDENT)?
-			r.val, r.valPos = v.text, posOf(v)
+			r.val, r.valPos = p.text(v), posOf(v)
 		}
 		p.expect(lexer.DEFINE)?
 		p.expect(lexer.RANGE)?
@@ -1462,7 +1469,7 @@ private func (p Parser) postfix() Result<ast.Expr, string> {
 			} else {
 				id = p.expect(lexer.IDENT)?
 			}
-			x = ast.Expr.Selector(ast.Selector{t: types.NO_TYPE, pos: dot, x: x, name: id.text, namePos: posOf(id)})
+			x = ast.Expr.Selector(ast.Selector{t: types.NO_TYPE, pos: dot, x: x, name: p.text(id), namePos: posOf(id)})
 		case lexer.LSS:
 			// f<T>(...), module.f<T>(...) and Name<T, ...>{...}: type arguments, if that is what follows (otherwise <)
 			name := ast.Ident{t: types.NO_TYPE}
@@ -1572,7 +1579,7 @@ private func (p Parser) composite(id ast.Ident, module string) Result<ast.Compos
 		} else {
 			v = p.expr()?
 		}
-		c.elems.append(ast.KeyValue{pos: posOf(key), key: key.text, value: v})
+		c.elems.append(ast.KeyValue{pos: posOf(key), key: p.text(key), value: v})
 		if !p.accept(lexer.COMMA) {
 			for p.accept(lexer.SEMI) {
 			}
@@ -1636,28 +1643,28 @@ private func (p Parser) primary() Result<ast.Expr, string> {
 	switch t.kind {
 	case lexer.INT:
 		p.next()
-		if !validUint(t.text) {
-			return Err(at(tp, "invalid or too large number " + t.text))
+		if !validUint(p.text(t)) {
+			return Err(at(tp, "invalid or too large number " + p.text(t)))
 		}
-		v := intValue(t.text)
+		v := intValue(p.text(t))
 		// too large for an int (as strconv.ParseInt of Go): a uint, with the bits of the value
 		unsigned := v < 0
 		return Ok(ast.Expr.IntLit(ast.IntLit{t: types.NO_TYPE, pos: tp, value: v, unsigned: unsigned}))
 	case lexer.FLOAT:
 		p.next()
-		if !validFloat(t.text) {
-			return Err(at(tp, "invalid or too large float " + t.text))
+		if !validFloat(p.text(t)) {
+			return Err(at(tp, "invalid or too large float " + p.text(t)))
 		}
-		v := strings.atof(strings.replace(t.text, "_", "")).or(0.0)
+		v := strings.atof(strings.replace(p.text(t), "_", "")).or(0.0)
 		return Ok(ast.Expr.FloatLit(ast.FloatLit{t: types.NO_TYPE, pos: tp, value: v}))
 	case lexer.STRING:
 		p.next()
-		return Ok(ast.Expr.StringLit(ast.StringLit{t: types.NO_TYPE, pos: tp, value: []byte(t.text), fixed: t.fixed}))
+		return Ok(ast.Expr.StringLit(ast.StringLit{t: types.NO_TYPE, pos: tp, value: []byte(p.text(t)), fixed: t.fixed}))
 	case lexer.CHAR:
 		p.next()
 		c := '\u{FFFD}' // as utf8.DecodeRuneInString of Go for an empty text
-		if t.text.len() > 0 {
-			c = t.text[0]
+		if p.text(t).len() > 0 {
+			c = p.text(t)[0]
 		}
 		return Ok(ast.Expr.CharLit(ast.CharLit{t: types.NO_TYPE, pos: tp, value: c}))
 	case lexer.RUN, lexer.WORKER: // done := worker f(x): a channel or link with the result (see ast.RunExpr)
@@ -1667,7 +1674,7 @@ private func (p Parser) primary() Result<ast.Expr, string> {
 		case Call(call):
 			return Ok(ast.Expr.RunExpr(ast.RunExpr{t: types.NO_TYPE, pos: tp, call: call, isWorker: t.kind == lexer.WORKER}))
 		default:
-			return Err(at(x.pos(), t.text + " must be followed by a call: " + t.text + " f(...)"))
+			return Err(at(x.pos(), p.text(t) + " must be followed by a call: " + p.text(t) + " f(...)"))
 		}
 	case lexer.FUNC: // an anonymous function: func(x int) int { return x * n }
 		p.next()
@@ -1676,7 +1683,7 @@ private func (p Parser) primary() Result<ast.Expr, string> {
 			lit.result = Some(p.typeRef()?)
 		}
 		if p.kind() != lexer.LBRACE {
-			return Err(p.here("expected '{' (the body of the function), got " + describe(p.tok())))
+			return Err(p.here("expected '{' (the body of the function), got " + p.describe(p.tok())))
 		}
 		old := p.exprLev
 		p.exprLev = 0
@@ -1725,7 +1732,7 @@ private func (p Parser) primary() Result<ast.Expr, string> {
 		p.next()
 		return Ok(ast.Expr.BoolLit(ast.BoolLit{t: types.NO_TYPE, pos: tp, value: t.kind == lexer.TRUE}))
 	case lexer.IDENT:
-		if t.text == "map" && p.peekKind(1) == lexer.LSS { // map<K, V>{k: v, ...}
+		if p.text(t) == "map" && p.peekKind(1) == lexer.LSS { // map<K, V>{k: v, ...}
 			typ := p.typeRef()?
 			if p.kind() != lexer.LBRACE {
 				return Err(p.here("a type cannot be used as a value; did you mean a map literal map<K, V>{k: v, ...}?"))
@@ -1738,7 +1745,7 @@ private func (p Parser) primary() Result<ast.Expr, string> {
 			}
 			return Ok(ast.Expr.MapLit(ast.MapLit{t: types.NO_TYPE, pos: tp, target: Some(typ), keys: body.keys, vals: body.vals}))
 		}
-		if t.text == "set" && p.peekKind(1) == lexer.LSS { // set<T>{a, b, ...}
+		if p.text(t) == "set" && p.peekKind(1) == lexer.LSS { // set<T>{a, b, ...}
 			typ := p.typeRef()?
 			if p.kind() != lexer.LBRACE {
 				return Err(p.here("a type cannot be used as a value; did you mean a set literal set<T>{a, b, ...}?"))
@@ -1752,7 +1759,7 @@ private func (p Parser) primary() Result<ast.Expr, string> {
 			return Ok(ast.Expr.SetLit(ast.SetLit{t: types.NO_TYPE, pos: tp, target: Some(typ), elems: body.vals}))
 		}
 		p.next()
-		if t.text == "make" && p.kind() == lexer.LPAREN {
+		if p.text(t) == "make" && p.kind() == lexer.LPAREN {
 			p.next()
 			elem := p.typeRef()?
 			n := ast.Expr.Nil
@@ -1762,12 +1769,12 @@ private func (p Parser) primary() Result<ast.Expr, string> {
 			p.expect(lexer.RPAREN)?
 			return Ok(ast.Expr.Make(ast.Make{t: types.NO_TYPE, pos: tp, elem: elem, length: n}))
 		}
-		return Ok(ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: tp, name: t.text}))
+		return Ok(ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: tp, name: p.text(t)}))
 	}
 	if t.kind == lexer.LBRACE {
 		return Err(p.here("{...} without a type is only allowed as an element of a literal or as the value of a struct field; write the type before it, like []int{1, 2}"))
 	}
-	return Err(p.here("expected an expression, got " + describe(t)))
+	return Err(p.here("expected an expression, got " + p.describe(t)))
 }
 
 // selectStmt: `select { case v := <-c: ... case c <- x: ... default: ... }`.
@@ -1787,7 +1794,7 @@ private func (p Parser) selectStmt() Result<ast.Stmt, string> {
 			p.next()
 			cl.isDefault = true
 		default:
-			return Err(p.here("expected 'case' or 'default', got " + describe(p.tok())))
+			return Err(p.here("expected 'case' or 'default', got " + p.describe(p.tok())))
 		}
 		p.expect(lexer.COLON)?
 		cl.body = nestLetElse(p.clauseBody()?)
@@ -1825,10 +1832,10 @@ const SELECT_CASES = "a case in select is a receive (<-c, v := <-c, v, ok := <-c
 private func (p Parser) selectCase(cl ast.SelectClause) Result<bool, string> {
 	if p.kind() == lexer.IDENT && (p.peekKind(1) == lexer.COMMA || p.peekKind(1) == lexer.DEFINE) {
 		b := p.next()
-		cl.bind, cl.bindPos = b.text, posOf(b)
+		cl.bind, cl.bindPos = p.text(b), posOf(b)
 		if p.accept(lexer.COMMA) {
 			o := p.expect(lexer.IDENT)?
-			cl.ok, cl.okPos = o.text, posOf(o)
+			cl.ok, cl.okPos = p.text(o), posOf(o)
 		}
 		p.expect(lexer.DEFINE)?
 		cl.ch = receive(p.expr()?)?
@@ -1918,7 +1925,7 @@ private func (p Parser) switchStmt() Result<ast.Stmt, string> {
 			p.next()
 			cc.isDefault = true
 		default:
-			return Err(p.here("expected 'case' or 'default', got " + describe(p.tok())))
+			return Err(p.here("expected 'case' or 'default', got " + p.describe(p.tok())))
 		}
 		p.expect(lexer.COLON)?
 		cc.body = nestLetElse(p.clauseBody()?)
@@ -1963,7 +1970,7 @@ private func (p Parser) typeParams() Result<TypeParams, string> {
 	tps.has = true
 	constrained := false
 	for {
-		tps.names.append(p.expect(lexer.IDENT)?.text)
+		tps.names.append(p.text(p.expect(lexer.IDENT)?))
 		var c Option<ast.Constraint>
 		if p.kind() == lexer.COLON {
 			p.next()
