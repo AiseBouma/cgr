@@ -779,6 +779,13 @@ private func (c Checker) useMethods(mods []ast.Module) bool {
 		return false
 	}
 	used := map<string, ast.FuncDecl>{} // a used method and a function that calls it
+	// the structs with pending methods: the other calls need no key
+	structs := set<int>{}
+	for _, fn := range c.inst.pendingOrder {
+		if si := fn.recv {
+			structs.add(si.id)
+		}
+	}
 	var ifaces []types.IfaceInfo
 	var all []ast.Module
 	for _, m := range mods {
@@ -789,11 +796,11 @@ private func (c Checker) useMethods(mods []ast.Module) bool {
 	}
 	for _, m := range all {
 		for _, fn := range m.file.funcs {
-			markUsed(fn, used)
+			markUsed(fn, used, structs)
 		}
 		for _, d := range m.file.consts {
 			if f := d.initFn {
-				markUsed(f, used)
+				markUsed(f, used, structs)
 			}
 		}
 		if sc := c.scopes.get(m.id) {
@@ -827,17 +834,22 @@ private func (c Checker) useMethods(mods []ast.Module) bool {
 	return queued
 }
 
-// markUsed records the methods fn calls (and those of the constants it reads) as used, with fn as their caller.
-private func markUsed(fn ast.FuncDecl, used map<string, ast.FuncDecl>) {
+// markUsed records the methods of structs fn calls (and those of the constants it reads) as used, with fn as their
+// caller.
+private func markUsed(fn ast.FuncDecl, used map<string, ast.FuncDecl>, structs set<int>) {
 	for _, callee := range fn.calls {
-		key := methodKey(callee)
-		if key != "" && !used.has(key) {
-			used[key] = fn
+		if si := callee.recv {
+			if structs.has(si.id) {
+				key := methodKey(callee)
+				if !used.has(key) {
+					used[key] = fn
+				}
+			}
 		}
 	}
 	for _, d := range fn.consts {
 		if f := d.initFn {
-			markUsed(f, used)
+			markUsed(f, used, structs)
 		}
 	}
 }
@@ -845,6 +857,9 @@ private func markUsed(fn ast.FuncDecl, used map<string, ast.FuncDecl>) {
 // methodUsedAt records where a method of an instance of a generic struct that is not checked yet is first called.
 private func (c Checker) methodUsedAt(fnOpt Option<ast.FuncDecl>, pos diag.Pos) {
 	fn := fnOpt else {
+		return
+	}
+	if c.inst.pending.len() == 0 { // (the usual case: no key needed)
 		return
 	}
 	key := methodKey(fn)
