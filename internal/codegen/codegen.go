@@ -1543,6 +1543,12 @@ func (g *gen) assign(s *ast.Assign) {
 			return
 		}
 	}
+	if l, ok := s.LHS.(*ast.Ident); ok && s.Op != lexer.EOF && l.Type().Kind == types.String {
+		if args, ok := g.sliceArgs(s.RHS); ok { // s += t[i..j]: appended from t itself
+			g.flush(false, g.store(l.Var.CName, l.Var.Type, g.newTemp(types.TString, fmt.Sprintf("cgr_str_cats(%s, %s)", l.Var.CName, args), false)))
+			return
+		}
+	}
 	rhs := g.expr(s.RHS)
 	if s.Op != lexer.EOF && s.LHS.Type().Kind == types.String {
 		// s += t / s += c: a new string (in a rooted temporary) that is then assigned
@@ -2235,6 +2241,23 @@ func strParts(e ast.Expr) []ast.Expr {
 	return []ast.Expr{e}
 }
 
+// sliceArgs: for a slice of a string t[i..j], the arguments of cgr_str_cats that append it from t itself, without
+// the string t[i..j] (t, i, j and the line; INT64_MIN: up to the end).
+func (g *gen) sliceArgs(e ast.Expr) (string, bool) {
+	sl, ok := e.(*ast.Slice)
+	if !ok || sl.X.Type().Kind != types.String {
+		return "", false
+	}
+	x, lo, hi := g.expr(sl.X), "0", "INT64_MIN"
+	if sl.Lo != nil {
+		lo = g.expr(sl.Lo)
+	}
+	if sl.Hi != nil {
+		hi = g.expr(sl.Hi)
+	}
+	return fmt.Sprintf("%s, %s, %s, %d", x, lo, hi, g.ln(sl.Pos)), true
+}
+
 // strCat returns x + y for strings (also with a char on one side) as a new string in a rooted temporary.
 func (g *gen) strCat(x string, xt *types.Type, y string, yt *types.Type) string {
 	var code string
@@ -2387,6 +2410,13 @@ func (g *gen) expr(e ast.Expr) string {
 				cs[i] = g.expr(p)
 			}
 			return g.newTemp(types.TString, fmt.Sprintf("cgr_str_catv(%s, %d, (cgr_str *[]){%s})", cs[0], len(cs)-1, strings.Join(cs[1:], ", ")), false)
+		}
+		if e.Op == lexer.ADD && e.X.Type().Kind == types.String {
+			if _, ok := e.Y.(*ast.Slice); ok && e.Y.Type().Kind == types.String { // x + t[i..j]: appended from t itself
+				x := g.expr(e.X)
+				args, _ := g.sliceArgs(e.Y)
+				return g.newTemp(types.TString, fmt.Sprintf("cgr_str_cats(%s, %s)", x, args), false)
+			}
 		}
 		x, y := g.expr(e.X), g.expr(e.Y)
 		switch e.Op {
