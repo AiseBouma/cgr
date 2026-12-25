@@ -566,23 +566,23 @@ private func (g Gen) scan(e ast.Call) string {
 // notice a change in them.
 
 // writeForeignMarks writes the build settings of the extern blocks of the program.
-private func writeForeignMarks(out []string, mods []ast.Module) {
+private func writeForeignMarks(out strings.Builder, mods []ast.Module) {
 	for _, m := range mods {
 		for _, ext := range m.file.externs {
 			if ext.lib != "" {
-				out.append(FFI_MARK + "lib " + quote(ext.lib) + "*/\n")
+				out.add(FFI_MARK + "lib " + quote(ext.lib) + "*/\n")
 			}
 			for _, f := range ext.cflags {
-				out.append(FFI_MARK + "cflag " + quote(f) + "*/\n")
+				out.add(FFI_MARK + "cflag " + quote(f) + "*/\n")
 			}
 			for _, f := range ext.links {
-				out.append(FFI_MARK + "link " + quote(f) + "*/\n")
+				out.add(FFI_MARK + "link " + quote(f) + "*/\n")
 			}
 			for _, s := range ext.sources {
-				out.append(FFI_MARK + "source " + quote(path.join(ext.dir, s)) + "*/\n")
+				out.add(FFI_MARK + "source " + quote(path.join(ext.dir, s)) + "*/\n")
 			}
 			if h := localHash(ext); h != "" {
-				out.append(FFI_MARK + "hash " + quote(h) + "*/\n")
+				out.add(FFI_MARK + "hash " + quote(h) + "*/\n")
 			}
 		}
 	}
@@ -636,7 +636,7 @@ private func (g Gen) handleFree(s types.StructInfo, ext ast.Extern) {
 		panic("codegen: not a handle: " + s.name)
 	}
 	c := structC(s)
-	g.cur.append(includes(ext))
+	g.cur.add(includes(ext))
 	g.line("static void cgr_cfree_" + c + "(cgr_header *h) {")
 	g.line("    " + c + " *o = (" + c + " *)h;")
 	g.line("    if (o->f_p) { " + h.free + "((" + h.cType + ")(intptr_t)o->f_p); o->f_p = 0; }")
@@ -670,8 +670,8 @@ private func (g Gen) foreignFunc(fn ast.FuncDecl) {
 	if cname == "" {
 		cname = fn.name
 	}
-	g.cur.append(includes(ff.ext))
-	g.cur.append(STRICT_ON)
+	g.cur.add(includes(ff.ext))
+	g.cur.add(STRICT_ON)
 	g.line(signature(fn) + " {")
 	g.mark(fn.pos) // (a C compiler error in the wrapper is reported at the declaration)
 	var args, pre, post []string
@@ -711,7 +711,7 @@ private func (g Gen) foreignFunc(fn ast.FuncDecl) {
 		}
 		g.line("}")
 		g.line("")
-		g.cur.append(STRICT_OFF)
+		g.cur.add(STRICT_OFF)
 		return
 	}
 	opt := r.kind == types.OPTION
@@ -757,5 +757,5 @@ private func (g Gen) foreignFunc(fn ast.FuncDecl) {
 	}
 	g.line("}")
 	g.line("")
-	g.cur.append(STRICT_OFF)
+	g.cur.add(STRICT_OFF)
 }

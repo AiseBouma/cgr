@@ -122,7 +122,7 @@ private func (g Gen) function(fn ast.FuncDecl) {
 	// The function is first generated into a buffer: if it puts nothing on the shadow stack, _spF, CGR_POPTO(_spF)
 	// and the gc check at a return are superfluous and are left out (for recursive numeric functions like fib that
 	// makes a measurable difference).
-	var fb []string
+	var fb strings.Builder
 	g.cur = fb
 	g.pushed = false
 	g.ucalls = false
@@ -199,13 +199,13 @@ private func (g Gen) function(fn ast.FuncDecl) {
 		g.runDecl.truncate(nDecl)
 		g.runDefs.truncate(nDefs)
 		g.fwDefs.truncate(nFw)
-		g.out.append("/*@UNSUPPORTED " + fn.cName + ": " + g.unsup + "*/\n")
-		g.out.append(MARK_C + "\n")
+		g.out.add("/*@UNSUPPORTED " + fn.cName + ": " + g.unsup + "*/\n")
+		g.out.add(MARK_C + "\n")
 		g.userFn = false
 		g.inFn = false
 		return
 	}
-	code := fb.join("")
+	code := fb.string()
 	if g.userFn && !g.ucalls { // no call of the standard library: nothing to give back (see cgr_ucall)
 		code = stripUcall(code)
 	}
@@ -219,8 +219,8 @@ private func (g Gen) function(fn ast.FuncDecl) {
 		}
 	}
 	g.inFn = false
-	g.out.append(code)
-	g.out.append(MARK_C + "\n") // what follows is C of its own again
+	g.out.add(code)
+	g.out.add(MARK_C + "\n") // what follows is C of its own again
 }
 
 // unsupported records that the function being generated has a construct the port does not have yet.

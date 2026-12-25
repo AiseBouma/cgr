@@ -48,8 +48,8 @@ type Gen struct {
 	srcFiles  []string         // the source files, by the number in diag.Pos (1 = srcFiles[0])
 	markFiles map<string, int> // the files of the #line markers (see mark)
 	markNames []string
-	out       []string
-	cur       []string            // where line writes to: out, or the buffer of the function being generated
+	out       strings.Builder
+	cur       strings.Builder     // where line writes to: out, or the buffer of the function being generated
 	pushed    bool                // has the current function put anything on the shadow stack?
 	inFn      bool                // generating a function: its string literals get slots in it (see strLit)
 	lits      map<string, string> // the slots of the string literals of the current function, by their text
@@ -273,7 +273,7 @@ func tidName(t types.Type) string {
 func generate(u types.Universe, mods []ast.Module, files []string, stdPaths []string, runtimeC string) string {
 	g := Gen{u: u, srcFiles: files}
 	g.cur = g.out
-	g.out.append(SEC_FLAGS + "\n") // (the sections are for Split)
+	g.out.add(SEC_FLAGS + "\n") // (the sections are for Split)
 	writeForeignMarks(g.out, mods)
 	for _, m := range mods { // TLS and gzip: parts of the runtime with a library of their own (see Libs)
 		for _, fn := range m.file.funcs {
@@ -282,33 +282,33 @@ func generate(u types.Universe, mods []ast.Module, files []string, stdPaths []st
 			}
 			if (m.name == "net" && (fn.name == "sysTLSClient" || fn.name == "sysTLSServer")) || (m.name == "crypto" &&
 				strings.hasPrefix(fn.name, "sys")) {
-				g.out.append(OPENSSL_MARK)
+				g.out.add(OPENSSL_MARK)
 				break
 			}
 			if (m.name == "gzip" && (fn.name == "sysCompress" || fn.name == "sysDecompress")) || (m.name == "zip" &&
 				(fn.name == "sysDeflate" || fn.name == "sysInflate")) {
-				g.out.append(ZLIB_MARK)
+				g.out.add(ZLIB_MARK)
 				break
 			}
 			if m.name == "webview" && strings.hasPrefix(fn.name, "sys") { // (the C side of webview)
-				g.out.append(WEBVIEW_MARK)
+				g.out.add(WEBVIEW_MARK)
 				break
 			}
 			if m.name == "sqlite" && strings.hasPrefix(fn.name, "sys") {
-				g.out.append(SQLITE_MARK)
+				g.out.add(SQLITE_MARK)
 				break
 			}
 		}
 	}
 	for _, m := range mods { // files of embed.file / embed.dir: static arrays before the runtime
 		if m.path == "" && m.embeds.len() > 0 {
-			g.out.append(SEC_EMBEDS + "\n")
+			g.out.add(SEC_EMBEDS + "\n")
 			writeEmbeds(g.out, m.embeds)
 		}
 	}
-	g.out.append(SEC_RUNTIME + "\n")
-	g.out.append(runtimeC)
-	g.out.append("\n" + SEC_DECLS + "\n")
+	g.out.add(SEC_RUNTIME + "\n")
+	g.out.add(runtimeC)
+	g.out.add("\n" + SEC_DECLS + "\n")
 	var structs []ast.StructDecl
 	var funcs []ast.FuncDecl
 	var prims []types.StructInfo // primitives: C structs as values, without a type number (see primDefs)
@@ -525,9 +525,9 @@ func generate(u types.Universe, mods []ast.Module, files []string, stdPaths []st
 	}
 	g.line("/*CGR_RUN_DECLS*/")
 	g.line("")
-	g.out.append(SEC_FUNCS + "\n")
+	g.out.add(SEC_FUNCS + "\n")
 	for _, fn := range funcs {
-		g.out.append(FN_MARK + unitOf(fn.module) + "*/\n")
+		g.out.add(FN_MARK + unitOf(fn.module) + "*/\n")
 		if fn.foreign.isSome() {
 			g.cur = g.out
 			g.foreignFunc(fn)
@@ -539,18 +539,18 @@ func generate(u types.Universe, mods []ast.Module, files []string, stdPaths []st
 		for _, s := range m.file.structs {
 			if h := s.handle {
 				if h.free != "" {
-					g.out.append(FN_MARK + unitOf(Some(m)) + "*/\n")
+					g.out.add(FN_MARK + unitOf(Some(m)) + "*/\n")
 					g.cur = g.out
 					g.handleFree(s.info, h.ext)
 				}
 			}
 		}
 	}
-	g.out.append(SEC_TAIL + "\n")
-	g.out.append(g.runDefs.join(""))
-	g.out.append(SEC_FW + "\n")
-	g.out.append(g.fwDefs.join(""))
-	g.out.append(SEC_MAIN + "\n")
+	g.out.add(SEC_TAIL + "\n")
+	g.out.add(g.runDefs.join(""))
+	g.out.add(SEC_FW + "\n")
+	g.out.add(g.fwDefs.join(""))
+	g.out.add(SEC_MAIN + "\n")
 	g.constFuncs(consts)
 	var names []string
 	for _, n := range g.fileNames {
@@ -585,7 +585,7 @@ func generate(u types.Universe, mods []ast.Module, files []string, stdPaths []st
 		}
 		abs.append(strings.replace(f, "*/", "*\\/"))
 	}
-	text := g.out.join("")
+	text := g.out.string()
 	if k := strings.cut(text, "/*CGR_RUN_DECLS*/\n") {
 		text = k[0] + g.runDecl.join("") + k[1]
 	}
@@ -601,10 +601,10 @@ private func initFn(d ast.ConstDecl) ast.FuncDecl {
 
 // writeEmbeds writes the embedded files as string literals (printable ASCII as it is, the rest as three-digit octal
 // escapes, so no escape can swallow the next character), and the tables cgr_embed_data and cgr_embed_len.
-private func writeEmbeds(out []string, blobs [][]byte) {
-	out.append("#define CGR_EMBED 1 /* the program embeds files */\n#ifndef _GNU_SOURCE\n#define _GNU_SOURCE\n#endif\n#include <stdint.h>\n")
+private func writeEmbeds(out strings.Builder, blobs [][]byte) {
+	out.add("#define CGR_EMBED 1 /* the program embeds files */\n#ifndef _GNU_SOURCE\n#define _GNU_SOURCE\n#endif\n#include <stdint.h>\n")
 	for k, b := range blobs {
-		out.append("static const uint8_t cgr_embed_" + itoa(k) + "[" + itoa(b.len() + 1) + "] =\n\"")
+		out.add("static const uint8_t cgr_embed_" + itoa(k) + "[" + itoa(b.len() + 1) + "] =\n\"")
 		var sb []byte
 		col := 0
 		for _, c := range b {
@@ -625,18 +625,18 @@ private func writeEmbeds(out []string, blobs [][]byte) {
 				col += 4
 			}
 		}
-		out.append(string(sb))
-		out.append("\";\n")
+		out.add(string(sb))
+		out.add("\";\n")
 	}
-	out.append("static const uint8_t *const cgr_embed_data[] = {")
+	out.add("static const uint8_t *const cgr_embed_data[] = {")
 	for k := 0; k < blobs.len(); k++ {
-		out.append(" cgr_embed_" + itoa(k) + ",")
+		out.add(" cgr_embed_" + itoa(k) + ",")
 	}
-	out.append(" };\nstatic const int64_t cgr_embed_len[] = {")
+	out.add(" };\nstatic const int64_t cgr_embed_len[] = {")
 	for _, b := range blobs {
-		out.append(" " + itoa(b.len()) + ",")
+		out.add(" " + itoa(b.len()) + ",")
 	}
-	out.append(" };\n")
+	out.add(" };\n")
 }
 
 // ---------- #line ----------
@@ -741,13 +741,15 @@ private func (g Gen) ln(p diag.Pos) int {
 // line writes a line of C at the current indentation (an empty line without it).
 private func (g Gen) line(s string) {
 	if s == "" {
-		g.cur.append("\n")
+		g.cur.addChar('\n')
 		return
 	}
 	for g.pads.len() <= g.ind {
 		g.pads.append(strings.repeat("    ", g.pads.len()))
 	}
-	g.cur.append(g.pads[g.ind] + s + "\n") // (one piece per line: the pieces are joined at the end)
+	g.cur.add(g.pads[g.ind]) // (into the builder: no string per line)
+	g.cur.add(s)
+	g.cur.addChar('\n')
 }
 
 // ---------- structs ----------

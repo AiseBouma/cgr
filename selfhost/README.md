@@ -334,8 +334,11 @@ the same C and helped every cgr program, not only the port:
 - Objects made for nothing in the checker and the parser: `c.try(c.stmt(s))` boxed the result of every statement to
   pass it (now a switch on it), `var t types.Type` made an empty Type that was assigned right after (now the shared
   `types.NO_TYPE`), `hasOperators` made an array of six names per call, and `validUint` checked every integer
-  literal with bigints (now in a uint): 5% fewer instructions for `-check`. Together 8.7 to 4.9 billion instructions
-  for `-S`.
+  literal with bigints (now in a uint): 5% fewer instructions for `-check`.
+- The C is written into a `strings.Builder` (new in the standard library): `Gen.line` adds the indentation, the line
+  and its end to it, and `lineDirectives` copies the lines into one with `addPart`, instead of a string per line and
+  a join at the end (4% fewer instructions for `-S`, 23 MB less memory). Together 8.7 to 4.7 billion instructions for
+  `-S`.
 
 In the port itself, `lineDirectives` and the indentation of the C lines make fewer strings. What is left is spread
 more evenly: the flush and freeing objects (a quarter), allocating them (a tenth), and the program itself.
