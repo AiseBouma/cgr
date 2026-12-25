@@ -37,9 +37,10 @@ type GenQueued struct {
 
 // A PendingMethod is a method of an instance of a generic struct whose body has not been checked yet.
 type PendingMethod struct {
-	q   GenQueued
-	mod ast.Module
-	si  types.StructInfo
+	q    GenQueued
+	mod  ast.Module
+	si   types.StructInfo
+	body Option<ast.Block> // the body of the generic method, cloned when the method is used
 }
 
 // A MethodUse is where such a method is first called (in: the method of a map that the program calls there, if
@@ -286,7 +287,11 @@ private func (c Checker) declareInstStruct(pos diag.Pos, g GenStruct, sd ast.Str
 	g.mod.file.structs.append(sd)
 	c.checkDefaultCycles([]ast.StructDecl{sd})?
 	for _, m := range g.methods {
+		// The body is cloned only when the method is used (see useMethods): most methods of a map are not.
+		body := m.body
+		m.body = None
 		fn := m.clone()
+		m.body = body
 		fn.typeArgs, fn.isInst, fn.module = bindings(m.typeParams, args), true, Some(g.mod)
 		fn.typeParams = []string{}
 		c.aliases = fn.typeArgs // the method may name the parameters differently from the struct
@@ -296,16 +301,25 @@ private func (c Checker) declareInstStruct(pos diag.Pos, g GenStruct, sd ast.Str
 		if g.mod.isMap { // a method of map or set: also while checking a constraint, only when it is used
 			q.probe = None
 		} else if c.inst.probing.isSome() { // checking a constraint: every method (see probeGenerics)
+			fn.body = cloneBody(body)
 			g.mod.file.funcs.append(fn)
 			c.inst.genQueue.append(q)
 			continue
 		}
 		// The body is checked (and the method generated) only when it is used (see useMethods): a method that the type
 		// arguments do not allow (sortedKeys of a map whose keys have no order) is no error until it is called.
-		c.inst.pending[methodKey(fn)] = PendingMethod{q: q, mod: g.mod, si: sd.info}
+		c.inst.pending[methodKey(fn)] = PendingMethod{q: q, mod: g.mod, si: sd.info, body: body}
 		c.inst.pendingOrder.append(fn)
 	}
 	return Ok(true)
+}
+
+// cloneBody gives a copy of the body of a generic method for an instance (the checker fills in the copy).
+private func cloneBody(body Option<ast.Block>) Option<ast.Block> {
+	if b := body {
+		return Some(b.clone())
+	}
+	return None
 }
 
 // ---------- map<K, V>, set<T> and tuples (maps.go, tuples.go) ----------
@@ -823,6 +837,7 @@ private func (c Checker) useMethods(mods []ast.Module) bool {
 		}
 		if need {
 			c.inst.pending.delete(key)
+			fn.body = cloneBody(p.body)
 			p.mod.file.funcs.append(fn)
 			c.inst.genQueue.append(p.q)
 			queued = true
