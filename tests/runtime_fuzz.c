@@ -6,7 +6,7 @@
  *   - every reachable object without support is a root itself;
  *   - a support has a lower level and is still a parent; the hash index is correct.
  * Besides structs (N) the graph contains arrays of references (type number 2): append, overwriting and
- * reading elements. The same object can be in an array several times (duplicate parent entries, also in the hash index).
+ * reading elements. The same object can be in an array several times (duplicate parent entries: a chain in the hash index).
  * Meant to run under AddressSanitizer.
  *   cc -g -fsanitize=address,undefined -fno-strict-aliasing -o fuzz tests/runtime_fuzz.c && ./fuzz [seeds] [steps] */
 #include "../internal/codegen/runtime.h"
@@ -99,20 +99,27 @@ static void check(void) {
         if (h->pend || h->dead || h->queued) { fprintf(stderr, "ERROR: pending/dead/queued object after flush\n"); exit(1); }
         if (h->cparents >= CGR_IDX_MIN) {   /* the hash index must describe exactly the parents array */
             idx_seen++;
+            uint32_t *ix = *cgr_idxp(h), *nx = cgr_idx_next(h), *pv = cgr_idx_prev(h), heads = 0;
             for (uint32_t k = 0; k < h->nparents; k++) {
-                /* every position must be findable from the hash of its value (values can occur twice) */
-                unsigned bits = h->cparents + 1;
-                uint32_t mask = (1u << bits) - 1, *ix = *cgr_idxp(h), t = cgr_hash(h->parents.ptr[k], bits);
-                int found = 0;
-                while (ix[t]) {
-                    if (ix[t] == k + 1) { found = 1; break; }
-                    t = (t + 1) & mask;
+                /* the chain of every position leads to the first position of its value, which the table finds */
+                cgr_pref e = h->parents.ptr[k];
+                if (nx[k] && (nx[k] > h->nparents || pv[nx[k] - 1] != k + 1 || h->parents.ptr[nx[k] - 1] != e)) {
+                    fprintf(stderr, "ERROR: hash index is wrong (next of %u)\n", k); exit(1);
                 }
-                if (!found) { fprintf(stderr, "ERROR: hash index is wrong\n"); exit(1); }
+                if (pv[k] && (pv[k] > h->nparents || nx[pv[k] - 1] != k + 1 || h->parents.ptr[pv[k] - 1] != e)) {
+                    fprintf(stderr, "ERROR: hash index is wrong (previous of %u)\n", k); exit(1);
+                }
+                uint32_t hd = k, steps = 0;
+                while (pv[hd] && steps++ <= h->nparents) hd = pv[hd] - 1;
+                if (pv[k] == 0) heads++;
+                uint32_t t = cgr_idx_find(h, e);
+                if (pv[hd] || t == UINT32_MAX || ix[t] != hd + 1) { fprintf(stderr, "ERROR: hash index is wrong (%u)\n", k); exit(1); }
             }
             uint32_t used = 0;
-            for (uint32_t t = 0; t < (1u << (h->cparents + 1)); t++) if ((*cgr_idxp(h))[t]) used++;
-            if (used != h->nparents) { fprintf(stderr, "ERROR: hash index has %u entries for %u parents\n", used, h->nparents); exit(1); }
+            for (uint32_t t = 0; t < (1u << (h->cparents + 1)); t++) if (ix[t]) used++;
+            if (used != heads) { fprintf(stderr, "ERROR: hash index has %u entries for %u values\n", used, heads); exit(1); }
+            for (uint32_t k = h->nparents; k < (1u << h->cparents); k++)
+                if (nx[k] || pv[k]) { fprintf(stderr, "ERROR: hash index: position %u after the last has a chain\n", k); exit(1); }
         }
         if (!h->sup && !is_direct_root(all[i])) { fprintf(stderr, "ERROR: object without support and without root\n"); exit(1); }
         if (h->sup) {
