@@ -1,0 +1,111 @@
+// A stress test of strings.Builder: several builders get random pieces (strings with characters outside ASCII, parts
+// of them, characters, numbers), hand out their text, are copied, cloned (also inside a struct) and reset, and the
+// strings handed out are added to with + (which may append into the buffer they share with a builder), checked
+// against a model of plain strings after every step; at the end every string handed out must still be what it was.
+// Run by memory_test.cgr with CGR_TRACE=1, which must report that every object was freed at the end:
+//
+//	builder <seed> <steps>
+
+import "os"
+import "random"
+import "strings"
+
+const PIECES = "a,é,€😀,,xyz,\u{10FFFF},0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefg"
+
+type Holder struct {
+	b strings.Builder
+}
+
+type Given struct {
+	s    string
+	want string
+}
+
+func main() {
+	args := os.args()
+	seed := strings.atoi(args[1]).or(1)
+	steps := strings.atoi(args[2]).or(1000)
+	rng := random.new(seed)
+	pieces := strings.split(PIECES, ",")
+	var bs []strings.Builder
+	var model []string
+	for i := 0; i < 4; i++ {
+		bs.append(strings.Builder{})
+		model.append("")
+	}
+	var given []Given
+	for step := 0; step < steps; step++ {
+		i := rng.below(bs.len())
+		b := bs[i]
+		switch rng.below(10) {
+		case 0, 1, 2:
+			p := pieces[rng.below(pieces.len())]
+			b.add(p)
+			model[i] += p
+		case 3:
+			c := []char(sample())[rng.below(5)]
+			b.addChar(c)
+			model[i] += string(c)
+		case 4:
+			n := rng.below(2000001) - 1000000
+			b.addInt(n)
+			model[i] += strings.itoa(n)
+		case 5:
+			given.append(Given{s: b.string(), want: model[i]})
+		case 6: // a string handed out grows with +, perhaps in the buffer of the builder
+			s := b.string()
+			p := pieces[rng.below(pieces.len())]
+			t := s + p
+			given.append(Given{s: t, want: model[i] + p})
+			given.append(Given{s: s, want: model[i]})
+		case 7:
+			switch rng.below(3) {
+			case 0:
+				bs[i] = b.copy()
+			case 1:
+				bs[i] = b.clone()
+			default: // a deep clone of a struct around it copies the fields (and the string inline)
+				bs[i] = Holder{b: b}.clone().b
+			}
+			j := rng.below(bs.len())
+			bs[j] = b.copy()
+			model[j] = model[i]
+		case 8:
+			if rng.below(2) == 0 {
+				p := pieces[rng.below(pieces.len())]
+				from := rng.below(p.len() + 1)
+				to := from + rng.below(p.len() - from + 1)
+				b.addPart(p, from, to)
+				model[i] += p[from..to]
+			} else if rng.below(8) == 0 {
+				b.reset()
+				model[i] = ""
+			}
+		default:
+			if b.len() != model[i].len() {
+				println("step", step, ": len", b.len(), model[i].len())
+				os.exit(1)
+			}
+		}
+		for k, x := range bs {
+			if x.string() != model[k] {
+				println("step", step, ": builder", k, "is", x.string(), "not", model[k])
+				os.exit(1)
+			}
+		}
+		if given.len() > 200 {
+			given = given[100..]
+		}
+	}
+	for _, g := range given {
+		if g.s != g.want {
+			println("a string handed out changed:", g.s, "not", g.want)
+			os.exit(1)
+		}
+	}
+	println("ok")
+}
+
+func sample() string {
+	return "aé€😀\u{10FFFF}"
+}

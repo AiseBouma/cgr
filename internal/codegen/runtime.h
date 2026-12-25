@@ -11355,6 +11355,80 @@ static cgr_str *cgr_utoa_sign(uint64_t u, int neg) {
 static cgr_str *cgr_ext_strings_itoa(int64_t n) { return cgr_utoa_sign(n < 0 ? 0 - (uint64_t)n : (uint64_t)n, n < 0); }
 static cgr_str *cgr_ext_strings_utoa(uint64_t n) { return cgr_utoa_sign(n, 0); }
 
+/* strings.Builder: the builder's text is a string s with a buffer (cgr_strbuf) that only the builder refers to while
+   it owns s (see Builder in strings.cgr), so adding to it changes s in place: the bytes go behind it into the buffer
+   and s grows, without a new string per add. A string handed out (b.string()) is no longer changed: the next add
+   first takes a new string on the same buffer (builderTake), which grows behind the bytes of the old one. */
+static cgr_str *cgr_ext_strings_builderTake(cgr_str *s) {
+    cgr_str *t = (cgr_str *)cgr_alloc(sizeof(cgr_str), CGR_STR_TID);   /* s is rooted by the caller */
+    t->size = s->size;
+    t->nchars = s->nchars;
+    t->ci = t->cb = 0;
+    if (s->buf) {                /* the same bytes in the same buffer: no copy */
+        s->buf->refs++;
+        t->data = s->data;
+        t->buf = s->buf;
+        return t;
+    }
+    int64_t cap = s->size < 32 ? 64 : 2 * s->size;
+    cgr_strbuf *nb = (cgr_strbuf *)malloc(sizeof(cgr_strbuf) + (size_t)cap);
+    if (!nb) cgr_panic("out of memory", 0);
+    nb->refs = 1;
+    nb->cap = cap;
+    nb->used = s->size;
+    memcpy(nb->bytes, s->data, (size_t)s->size);
+    t->data = nb->bytes;
+    t->buf = nb;
+    return t;
+}
+/* The n bytes at p (nch characters) behind the string s of a builder, in place. If s does not end where the used part
+   of its buffer ends (another string was made behind it), its buffer is full, or it has none (a builder that came
+   through a link or a deep clone, which copy the string with its bytes inline), its bytes move to a new buffer with
+   room for as much again first. */
+static void cgr_builder_put(cgr_str *s, const uint8_t *p, int64_t n, int64_t nch) {
+    cgr_strbuf *b = s->buf;
+    if (!b || b->bytes + b->used != s->data + s->size || b->cap - b->used < n) {
+        int64_t size = s->size + n;
+        if ((uint64_t)size > SIZE_MAX / 4) cgr_panic("out of memory", 0);
+        int64_t cap = size < (1 << 24) ? 2 * size : size + size / 4;
+        if (cap < 64) cap = 64;
+        cgr_strbuf *nb = (cgr_strbuf *)malloc(sizeof(cgr_strbuf) + (size_t)cap);
+        if (!nb) cgr_panic("out of memory", 0);
+        nb->refs = 1;
+        nb->cap = cap;
+        nb->used = s->size;
+        memcpy(nb->bytes, s->data, (size_t)s->size);
+        if (b && --b->refs == 0) free(b);
+        b = nb;
+        s->data = nb->bytes;
+        s->buf = nb;
+    }
+    memcpy(b->bytes + b->used, p, (size_t)n);
+    b->used += n;
+    s->size += n;
+    s->nchars += nch;
+}
+static void cgr_ext_strings_builderAdd(cgr_str *s, cgr_str *x) { cgr_builder_put(s, x->data, x->size, x->nchars); }
+static void cgr_ext_strings_builderAddPart(cgr_str *s, cgr_str *x, int64_t from, int64_t to) {
+    if (from < 0 || to > x->nchars || from > to) cgr_panic_lib("index out of range in strings.Builder.addPart");
+    int64_t a = cgr_str_off(x, from), b = cgr_str_off(x, to);
+    cgr_builder_put(s, x->data + a, b - a, to - from);
+}
+static void cgr_ext_strings_builderAddChar(cgr_str *s, int32_t c) {
+    uint8_t e[4];
+    cgr_builder_put(s, e, cgr_utf8_enc(cgr_char_from_int(c), e), 1);
+}
+static void cgr_ext_strings_builderAddInt(cgr_str *s, int64_t n) {
+    uint64_t u = n < 0 ? 0 - (uint64_t)n : (uint64_t)n;
+    uint8_t d[24], *q = d + sizeof d;
+    do {
+        *--q = (uint8_t)('0' + u % 10);
+        u /= 10;
+    } while (u);
+    if (n < 0) *--q = '-';
+    cgr_builder_put(s, q, d + sizeof d - q, d + sizeof d - q);
+}
+
 static int64_t cgr_ext_strings_indexFrom(cgr_str *s, cgr_str *sub, int64_t from) {
     if (from < 0) from = 0;
     if (from > s->nchars) return -1;

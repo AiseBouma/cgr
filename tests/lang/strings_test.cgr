@@ -298,6 +298,85 @@ func testStringOfSlice(t testing.T) {
 	}, "slice [1..14] out of range for an array of length 13")
 }
 
+// strings.Builder: what it gives stays as it was, also after more is added, after + on it (in the shared buffer) and
+// after copy, clone and reset; a builder in a constant gives its text, but adding to it is a panic.
+const FROZEN_BUILDER = strings.Builder{}
+
+func testBuilder(t testing.T) {
+	var b strings.Builder
+	if b.string() != "" || b.len() != 0 {
+		t.error("empty builder")
+	}
+	b.add("héllo")
+	b.addChar(' ')
+	b.addInt(-9223372036854775807 - 1)
+	b.addChar('😀')
+	s1 := b.string()
+	b.add("")
+	s2 := b.string()
+	u := s2 + "u" // in the buffer the builder shares: the next add must not write over it
+	b.add("b")
+	if s1 != "héllo -9223372036854775808😀" || s2 != s1 || u != s1 + "u" || b.string() != s1 + "b" || b.len() != 28 {
+		t.errorf("%q %q %q %q %d", s1, s2, u, b.string(), b.len())
+	}
+	c := b.copy()
+	d := b.clone()
+	c.add("c")
+	d.addInt(0)
+	b.add("!")
+	if b.string() != s1 + "b!" || c.string() != s1 + "bc" || d.string() != s1 + "b0" || s1 != "héllo -9223372036854775808😀" {
+		t.errorf("copies: %q %q %q", b.string(), c.string(), d.string())
+	}
+	if b == c || b.string() != b.copy().string() {
+		t.error("== on builders")
+	}
+	b.reset()
+	b.add("x")
+	if b.string() != "x" || c.string() != s1 + "bc" {
+		t.errorf("reset: %q", b.string())
+	}
+	b.addPart("aé€😀z", 1, 4)
+	b.addPart("abc", 3, 3)
+	b.addPart(b.string(), 0, 2) // a part of its own text
+	if b.string() != "xé€😀xé" || b.len() != 6 {
+		t.errorf("addPart: %q", b.string())
+	}
+	t.panicsWith(func() {
+		b.addPart("abc", 2, 4)
+	}, "index out of range in strings.Builder.addPart")
+	var long strings.Builder
+	var want string
+	for i := 0; i < 20000; i++ {
+		long.addInt(i)
+		want += strings.itoa(i)
+		if i % 1000 == 0 {
+			if long.string() != want {
+				t.fatalf("long text at %d", i)
+			}
+		}
+	}
+	if long.string() != want || long.len() != want.len() {
+		t.error("long text")
+	}
+	res := make(link strings.Builder)
+	worker func(dst link strings.Builder) {
+		var w strings.Builder
+		w.add("from a worker")
+		dst <- w
+	}(res)
+	got := <-res
+	got.add("!")
+	if got.string() != "from a worker!" {
+		t.errorf("from a worker: %q", got.string())
+	}
+	if FROZEN_BUILDER.string() != "" {
+		t.error("a builder in a constant")
+	}
+	t.panicsWith(func() {
+		FROZEN_BUILDER.add("x")
+	}, "")
+}
+
 func testRemoveChars(t testing.T) {
 	cases := [][]string{
 		{"a-b c-d", "- ", "abcd"},

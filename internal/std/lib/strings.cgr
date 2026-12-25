@@ -422,6 +422,104 @@ func replace(s, old, new string) string {
 // Written in C: the characters from .. to-1 of s, copied in one go (a panic if the range is not within s).
 private func slice(s string, from, to int) string
 
+// ---------- building a text ----------
+
+// Builder builds a long text piece by piece, without a new string for every piece as s += x makes (the bytes of s are
+// not copied either way):
+//
+//	var b strings.Builder
+//	for i, name := range names {
+//		b.add(name)
+//		b.addChar('=')
+//		b.addInt(i)
+//		b.addChar('\n')
+//	}
+//	text := b.string()
+//
+// b.string() takes no time, and adding after it does not change the strings it gave. The fields are for the library:
+// use the methods.
+type Builder struct {
+	s   string // the text so far
+	own bool   // s belongs to the builder alone and grows in place (until string, copy or clone hands it out)
+}
+
+// add adds s at the end of the text.
+func (b Builder) add(s string) {
+	if !b.own {
+		b.take()
+	}
+	builderAdd(b.s, s)
+}
+
+// addPart adds the characters from up to (not including) to of s, as add(s[from..to]) but without that string (a
+// panic if the range is not within s).
+func (b Builder) addPart(s string, from, to int) {
+	if !b.own {
+		b.take()
+	}
+	builderAddPart(b.s, s, from, to)
+}
+
+// addChar adds the character c at the end of the text.
+func (b Builder) addChar(c char) {
+	if !b.own {
+		b.take()
+	}
+	builderAddChar(b.s, c)
+}
+
+// addInt adds n in decimal at the end of the text, as add(itoa(n)) but without that string.
+func (b Builder) addInt(n int) {
+	if !b.own {
+		b.take()
+	}
+	builderAddInt(b.s, n)
+}
+
+// len returns the number of characters of the text.
+func (b Builder) len() int {
+	return b.s.len()
+}
+
+// string returns the text so far.
+func (b Builder) string() string {
+	if b.own {
+		b.own = false
+	}
+	return b.s
+}
+
+// reset empties the builder.
+func (b Builder) reset() {
+	b.s = ""
+	b.own = false
+}
+
+// copy returns a builder with the same text, which grows independently.
+func (b Builder) copy() Builder {
+	return Builder{s: b.string()}
+}
+
+// clone is copy: the text of a builder refers to nothing else.
+func (b Builder) clone() Builder {
+	return Builder{s: b.string()}
+}
+
+// take gives the builder a string of its own with the text so far, to grow in place.
+private func (b Builder) take() {
+	b.s = builderTake(b.s)
+	b.own = true
+}
+
+// Written in C (see cgr_ext_strings_builderTake): a new string with the bytes of s, in a buffer it can grow in.
+private func builderTake(s string) string
+
+// Written in C: s grows in place by x (or x[from..to]), a character, or the digits of n (s is the string of a builder that owns it).
+private func builderAdd(s, x string)
+private func builderAddPart(s, x string, from, to int)
+private func builderAddChar(s string, c char)
+private func builderAddInt(s string, n int)
+
 // ---------- numbers as text and back ----------
 
 // itoa returns an int as text: itoa(-42) is "-42".

@@ -57,4 +57,25 @@ n := strings.atoi(input).or(0)
 
 (These were the module `conv` in earlier versions of cgr.)
 
+## Building a long text {#builder}
+
+`s += x` copies only `x`, but it still makes a new string object for every piece. A text of many pieces (a file that
+is written out, a report) is built faster with a `strings.Builder`, which adds the pieces to one string of its own:
+
+```cgr
+var b strings.Builder
+for _, p := range people {
+	b.add(p.name)
+	b.addChar(':')
+	b.addInt(p.age)                    // without a string from itoa
+	b.addChar('\n')
+}
+text := b.string()                     // takes no time
+```
+
+`b.addPart(s, i, j)` adds `s[i..j]` without making that string first. `b.string()` gives the text so far; adding after
+it does not change the strings it gave. `b.len()` is the number of
+characters, `b.reset()` starts again, and `b.copy()` (or `clone`) is a builder with the same text that grows on its
+own. A builder is a reference, like every struct: pass it to the functions that write into it.
+
 {{api:strings}}
