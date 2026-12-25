@@ -167,7 +167,7 @@ first example.
 * An enum is a reference, like a struct: assigning it gives the same value, which never changes (a variant's data can
   only be read). Because of that, all default values of an enum whose first variant holds nothing that can change (no
   fields, or only numbers, bool, char, strings and Options) are one shared object (per worker): `sameObject` is true
-  for two of them. With an array, a map or a struct in the first variant every default is an object of its own.
+  for two of them. If that first variant has no fields, writing it (`Tree.Nil`) gives the same shared object. With an array, a map or a struct in the first variant every default is an object of its own.
 
 
 ## Generic enums

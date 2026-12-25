@@ -920,6 +920,16 @@ func sharedDefault(s *types.StructInfo) bool {
 	return true
 }
 
+// sharedVariant: is this literal the first variant of an enum with a shared default, without fields (E.V, as the
+// checker makes it: only the tag, 0)? Its value is that default.
+func sharedVariant(e *ast.Composite) bool {
+	if !e.Enum || len(e.Elems) != 1 || e.Elems[0].Key != "_tag" || !types.HasDefault(e.Struct.Type) || !sharedDefault(e.Struct) {
+		return false
+	}
+	n, ok := e.Elems[0].Value.(*ast.IntLit)
+	return ok && n.Value == 0
+}
+
 func (g *gen) structDefault(s *ast.StructDecl) {
 	c := structC(s.Info)
 	g.line("static %s *%s_default(void) {", c, c)
@@ -1530,6 +1540,12 @@ func (g *gen) assign(s *ast.Assign) {
 			r := fmt.Sprintf("_r%d", g.nlabel)
 			g.flush(true, fmt.Sprintf("%s%s = %s;", ctype(l.Field.Type), r, rhs), g.fstore(owner, l.Field, r),
 				"cgr_ret_clear();", fmt.Sprintf("if (%s) cgr_drop((cgr_header *)%s);", r, r))
+			return
+		}
+	}
+	if l, ok := s.LHS.(*ast.Ident); ok && s.Op != lexer.EOF && l.Type().Kind == types.String {
+		if args, ok := g.sliceArgs(s.RHS); ok { // s += t[i..j]: appended from t itself
+			g.flush(false, g.store(l.Var.CName, l.Var.Type, g.newTemp(types.TString, fmt.Sprintf("cgr_str_cats(%s, %s)", l.Var.CName, args), false)))
 			return
 		}
 	}
@@ -2225,6 +2241,23 @@ func strParts(e ast.Expr) []ast.Expr {
 	return []ast.Expr{e}
 }
 
+// sliceArgs: for a slice of a string t[i..j], the arguments of cgr_str_cats that append it from t itself, without
+// the string t[i..j] (t, i, j and the line; INT64_MIN: up to the end).
+func (g *gen) sliceArgs(e ast.Expr) (string, bool) {
+	sl, ok := e.(*ast.Slice)
+	if !ok || sl.X.Type().Kind != types.String {
+		return "", false
+	}
+	x, lo, hi := g.expr(sl.X), "0", "INT64_MIN"
+	if sl.Lo != nil {
+		lo = g.expr(sl.Lo)
+	}
+	if sl.Hi != nil {
+		hi = g.expr(sl.Hi)
+	}
+	return fmt.Sprintf("%s, %s, %s, %d", x, lo, hi, g.ln(sl.Pos)), true
+}
+
 // strCat returns x + y for strings (also with a char on one side) as a new string in a rooted temporary.
 func (g *gen) strCat(x string, xt *types.Type, y string, yt *types.Type) string {
 	var code string
@@ -2378,6 +2411,13 @@ func (g *gen) expr(e ast.Expr) string {
 			}
 			return g.newTemp(types.TString, fmt.Sprintf("cgr_str_catv(%s, %d, (cgr_str *[]){%s})", cs[0], len(cs)-1, strings.Join(cs[1:], ", ")), false)
 		}
+		if e.Op == lexer.ADD && e.X.Type().Kind == types.String {
+			if _, ok := e.Y.(*ast.Slice); ok && e.Y.Type().Kind == types.String { // x + t[i..j]: appended from t itself
+				x := g.expr(e.X)
+				args, _ := g.sliceArgs(e.Y)
+				return g.newTemp(types.TString, fmt.Sprintf("cgr_str_cats(%s, %s)", x, args), false)
+			}
+		}
 		x, y := g.expr(e.X), g.expr(e.Y)
 		switch e.Op {
 		case lexer.EQL, lexer.NEQ:
@@ -2481,6 +2521,9 @@ func (g *gen) expr(e ast.Expr) string {
 			return "((" + structC(e.Struct) + "){ " + strings.Join(fs, ", ") + " })"
 		}
 		c := structC(e.Struct)
+		if sharedVariant(e) { // E.V for the first variant, without fields: the shared default value (see sharedDefault)
+			return c + "_kdefault()"
+		}
 		t := g.newTemp(e.Struct.Type, c+"_new()", false)
 		given := map[*types.Field]bool{}
 		for _, kv := range e.Elems {

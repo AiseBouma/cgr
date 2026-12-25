@@ -179,6 +179,23 @@ type Bag enum {
 	Empty
 }
 
+type Tree enum {
+	Nil
+	Pair(a, b Tree)
+	Many(xs []int)
+}
+
+func treeOf(i int) Tree {
+	switch i {
+	case 0:
+		return Tree.Nil
+	case 1:
+		return Tree.Many([]int{1})
+	default:
+	}
+	return Tree.Pair(treeOf(i - 1), Tree.Nil)
+}
+
 type Leaf struct {
 	dir  Dir
 	expr Expr
@@ -227,6 +244,39 @@ func testEnumDefaults(t testing.T) {
 	got := <-res
 	if got.dir != Dir.North || fmt.sprintf("%v", got.expr) != "Num(0)" {
 		t.errorf("default from a worker: %v", got.expr)
+	}
+	// E.V for the first variant, without fields, is that shared default too
+	var dt Tree
+	n1, n2 := treeOf(0), treeOf(0)
+	if !sameObject(n1, n2) || !sameObject(n1, dt) || n1 != Tree.Nil || n1 != dt {
+		t.error("Tree.Nil is not the shared default")
+	}
+	p := treeOf(3)
+	if fmt.sprintf("%v", p) != "Pair(Pair(Many([1]), Nil), Nil)" || p == Tree.Nil {
+		t.errorf("a tree with Tree.Nil in it: %v", p)
+	}
+	switch p {
+	case Pair(l, r):
+		if !sameObject(r, n1) || sameObject(l, n1) {
+			t.error("the parts of a Pair")
+		}
+	default:
+		t.error("not a Pair")
+	}
+	trees := []Tree{}
+	for i := 0; i < 1000; i++ {
+		trees.append(treeOf(i % 3))
+	}
+	trees[0] = Tree.Many([]int{2})
+	if fmt.sprintf("%v %v %v", trees[0], trees[3], trees[2]) != "Many([2]) Nil Pair(Many([1]), Nil)" {
+		t.errorf("trees: %v %v %v", trees[0], trees[3], trees[2])
+	}
+	tres := make(link Tree)
+	worker func(dst link Tree) {
+		dst <- Tree.Nil
+	}(tres)
+	if tg := <-tres; tg != Tree.Nil || fmt.sprintf("%v", tg) != "Nil" {
+		t.errorf("Tree.Nil from a worker: %v", tg)
 	}
 }
 

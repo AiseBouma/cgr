@@ -11313,8 +11313,18 @@ static cgr_str *cgr_str_slice(cgr_str *s, int64_t lo, int64_t hi, int line) {
     int64_t a = cgr_str_off(s, lo), b = cgr_str_off(s, hi);
     return cgr_str_lit((const char *)s->data + a, b - a, hi - lo);
 }
+/* a + t[lo..hi] (hi INT64_MIN: up to the end), appended from t itself: s += t[i..j] and s + t[i..j] make no string
+   t[i..j] in between. */
+static cgr_str *cgr_str_cats(cgr_str *a, cgr_str *t, int64_t lo, int64_t hi, int line) {
+    if (hi == INT64_MIN) hi = t->nchars;
+    if (lo < 0 || hi > t->nchars || lo > hi) cgr_slice_panic(lo, hi, t->nchars, "a string", line);
+    int64_t x = cgr_str_off(t, lo), y = cgr_str_off(t, hi);
+    return cgr_str_append(a, t->data + x, y - x, hi - lo);
+}
+/* strings.substr: as s[from..to] the whole string is itself (trim, cut and the like often find nothing to cut off). */
 static cgr_str *cgr_ext_strings_slice(cgr_str *s, int64_t from, int64_t to) {
     if (from < 0 || to > s->nchars || from > to) cgr_panic_lib("index out of range in strings.substr");
+    if (from == 0 && to == s->nchars) return s;
     int64_t a = cgr_str_off(s, from), b = cgr_str_off(s, to);
     return cgr_str_lit((const char *)s->data + a, b - a, to - from);
 }
