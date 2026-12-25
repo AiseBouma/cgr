@@ -125,7 +125,7 @@ t := s + "!" + '€'            // a new string
 * `s[i]` is the `i`-th character (a `char`). Consecutive indexes are O(1), also for non-ASCII text.
 * `s[i..j]`, `s[i..]`, `s[..j]` are substrings, counted in characters.
 * Strings are immutable: `s[i] = c` is an error. `s += t` gives `s` a new string; building a string with `+=` in a loop
-  is cheap (amortized: only the added part is copied).
+  is cheap (amortized: only the added part is copied); `strings.Builder` avoids even the new string object per piece.
 * `==`, `<` etc. compare by content.
 * `[]byte(s)` and `[]char(s)` give the bytes or characters; `string(b)` and `string(cs)` convert back.
 * The module `strings` has more: `split`, `join`, `contains`, `index`, `replace`, `trim`, `upper`, `lower`, `lines`,
