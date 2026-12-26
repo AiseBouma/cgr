@@ -131,28 +131,29 @@ func (m IfaceMethod) signature() string {
 
 // hasDefault: does this type have a default value? An interface does not (there is no nil), so neither does a struct
 // with an interface field, nor a Result whose Ok type has none.
+// (A struct on the path being looked at has defVisit set: a struct that contains itself has a default value if the
+// rest of it has one. The flags are cleared on the way back, so no set of the structs seen is needed.)
 func hasDefault(t Type) bool {
-	var seen set<int>
-	return hasDefaultIn(t, seen)
-}
-
-private func hasDefaultIn(t Type, seen set<int>) bool {
 	switch t.kind {
 	case INTERFACE, FUNC:
 		return false
 	case RESULT:
-		return hasDefaultIn(t.elem(), seen)
+		return hasDefault(t.elem())
 	case STRUCT:
 		si := t.info()
-		if seen.has(si.id) {
+		if si.defVisit {
 			return true
 		}
-		seen.add(si.id)
+		si.defVisit = true
+		ok := true
 		for _, f := range si.fields {
-			if !hasDefaultIn(f.typ, seen) {
-				return false
+			if !hasDefault(f.typ) {
+				ok = false
+				break
 			}
 		}
+		si.defVisit = false
+		return ok
 	}
 	return true
 }
@@ -197,6 +198,8 @@ type StructInfo struct {
 	handle Option<HandleInfo>
 	// primitive: a value type (type P primitive {...}).
 	primitive bool
+	// defVisit: hasDefault is looking at this struct (on the path from where it started).
+	defVisit bool
 }
 
 // HandleInfo: the C type of the pointer a handle holds and the C function that releases it ("" = none).
