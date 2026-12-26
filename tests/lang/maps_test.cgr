@@ -401,3 +401,26 @@ func testOwnHash(t testing.T) {
 		t.error("hashOf of an array depends on the order")
 	}
 }
+
+// fnvHash is hashOf of a string as cgr code: FNV-1a over the characters, then mixed. hashOf computes it in C, byte by
+// byte for ASCII; the value must be the same, also for the other characters.
+func fnvHash(s string) int {
+	h := -3750763034362895579
+	for _, c := range s {
+		h = (h ^ int(c)) * 1099511628211
+	}
+	h ^= h >> 33
+	h *= -49064778989728563
+	h ^= h >> 33
+	h *= -4265267296055464877
+	h ^= h >> 33
+	return h
+}
+
+func testHashOfString(t testing.T) {
+	for _, s := range []string{"", "a", "hello", "héllo wörld", "€", "😀x", "\u{10FFFF}", "ab\u{FFFD}c", string([]byte{0x61, 0xff, 0x62})} {
+		if hashOf(s) != fnvHash(s) {
+			t.errorf("hashOf(%q) is %d, not %d", s, hashOf(s), fnvHash(s))
+		}
+	}
+}
