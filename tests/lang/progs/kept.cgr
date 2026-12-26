@@ -1,7 +1,7 @@
-// String literals and the shared values of enums are kept until the end of the program or worker, and only the
-// number of fields that point to them is recorded. This program makes many objects that point to them (also from a
-// constant, a cycle, a shared enum value and the objects of workers), changes those fields at random, and keeps some
-// of them until the end. Run by memory_test.cgr with CGR_TRACE=1, which must report that every object was freed:
+// String literals, the shared values of enums and the values of constants are kept until the end of the program or
+// worker, and only the number of fields that point to them is recorded. This program makes many objects that point to
+// them (also from a constant, a cycle, a shared enum value and the objects of workers; a constant whose value is a
+// literal, two constants with the same value), changes those fields at random, and keeps some of them until the end. Run by memory_test.cgr with CGR_TRACE=1, which must report that every object was freed:
 //
 //	kept <seed> <steps>
 
@@ -24,6 +24,12 @@ type Node struct {
 }
 
 const ROOT = Node{name: "root", tag: "constant", all: []string{"a", "b", "", "a"}}
+
+const ALIAS = ROOT // the same object as ROOT
+
+const TAG = "constant" // the literal itself
+
+const NO_NAMES = []string{} // shared by many nodes (and never changed: see main)
 
 func label(i int) string {
 	switch i % 5 {
@@ -56,6 +62,12 @@ func work(n int, done link int) {
 	var keep []Node
 	for i := 0; i < n; i++ {
 		x := Node{name: label(i), tag: "worker", shape: shapeOf(i)}
+		if i % 7 == 0 {
+			x.all, x.tag = NO_NAMES, TAG
+		}
+		if i % 5 == 0 {
+			x.next = Some(ALIAS)
+		}
 		if i % 3 == 0 {
 			keep.append(x)
 		}
@@ -75,13 +87,16 @@ func main() {
 	var nodes []Node
 	for i := 0; i < steps; i++ {
 		k := rng.below(nodes.len() + 1)
-		switch rng.below(6) {
+		switch rng.below(7) {
 		case 0, 1:
 			nodes.append(Node{name: label(rng.below(10)), tag: "", shape: shapeOf(rng.below(8)), all: []string{"", label(i)}})
 		case 2:
 			if k < nodes.len() {
 				nodes[k].name = label(rng.below(10))
 				nodes[k].shape = shapeOf(rng.below(8))
+				if sameObject(nodes[k].all, NO_NAMES) {
+					nodes[k].all = []string{} // (the constant cannot change)
+				}
 				nodes[k].all.append("")
 			}
 		case 3:
@@ -97,6 +112,11 @@ func main() {
 			if k < nodes.len() {
 				nodes[k].tag = ROOT.tag
 				nodes[k].next = Some(ROOT) // (a constant cannot change: only nodes[k] does)
+			}
+		case 6:
+			if k < nodes.len() {
+				nodes[k].all, nodes[k].tag = NO_NAMES, TAG
+				nodes[k].next = Some(ALIAS)
 			}
 		}
 	}

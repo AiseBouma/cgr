@@ -2911,6 +2911,13 @@ empty string (the zero value) has one slot for the whole program. At the end `cg
 with constants. Strings are immutable (the cursor of `s[i]` is only a
 hint), so sharing one is not visible; in the compiler written in cgr it saved a quarter of all objects.
 
+**Counted parents.** A literal, a shared enum value and the value of a constant (its root, if it had no parents when it
+was pinned) are kept until the end whatever points to them, so their parents are only counted instead of listed:
+`cparents` is `CGR_PCOUNT` and the count in `nparents` starts at `CGR_PBASE`, so that the usual path of `cgr_pbind` finds
+no room and the cold path counts. The empty string or an empty array in a field of every node of a tree would otherwise
+collect a parent array of hundreds of thousands of entries with a hash index. At the end such an object lets go at once
+if its count is back at the base, and otherwise when its last parent goes.
+
 **Dissolving.** When an object loses its support, the objects it supported lose theirs; each of them first tries
 another parent with a lower level (`cgr_try_link`) and keeps everything below it if that works. Only the rest is
 detached and examined again in the flush.

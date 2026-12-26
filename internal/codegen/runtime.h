@@ -1840,11 +1840,30 @@ static void cgr_freeze(cgr_header *o) {
     free(st);
 }
 
-/* o becomes the value of a constant: frozen, and alive until cgr_kunpin. */
+/* The values of constants whose parents are counted, as those of a literal (see cgr_kpin); cgr_klits_release lets go
+   of them. */
+static CGR_TLS cgr_header **cgr_kconsts = NULL;
+static CGR_TLS size_t cgr_nkconsts = 0, cgr_capkconsts = 0;
+/* o becomes the value of a constant: frozen, and alive until cgr_kunpin. A value without parents (as it is when it
+   has just been computed) from now on has its parents counted, as a literal (CGR_PCOUNT): a constant such as an
+   empty array that every node of a tree points to would otherwise collect a parent array with a hash index. It then
+   lets go with the literals (cgr_klits_release), and cgr_kunpin passes it by, as it does a literal that is the value
+   of a constant. */
 static void cgr_kpin(void *o) {
     if (!o) return;
-    cgr_freeze((cgr_header *)o);
-    ((cgr_header *)o)->sup = &cgr_kanchor;
+    cgr_header *h = (cgr_header *)o;
+    cgr_freeze(h);
+    h->sup = &cgr_kanchor;
+    if (h->cparents == 0 && h->nparents == 0) {
+        if (cgr_nkconsts == cgr_capkconsts) {
+            cgr_capkconsts = cgr_capkconsts ? cgr_capkconsts * 2 : 64;
+            cgr_kconsts = (cgr_header **)realloc(cgr_kconsts, cgr_capkconsts * sizeof(*cgr_kconsts));
+            if (!cgr_kconsts) cgr_panic("out of memory", 0);
+        }
+        h->cparents = CGR_PCOUNT;
+        h->nparents = CGR_PBASE;
+        cgr_kconsts[cgr_nkconsts++] = h;
+    }
 }
 /* At the end: the constants let go of their values; the next flush frees them. (First all, then the candidates: two
    constants can have the same value.) */
@@ -3237,6 +3256,12 @@ static void cgr_klits_release(void) {
     free(cgr_klits);
     cgr_klits = NULL;
     cgr_capklits = 0;
+    for (size_t i = 0; i < cgr_nkconsts; i++)   /* the values of constants that are counted (see cgr_kpin) */
+        if (cgr_kconsts[i]->nparents == CGR_PBASE) cgr_kept_release(cgr_kconsts[i]);
+    cgr_nkconsts = 0;
+    free(cgr_kconsts);
+    cgr_kconsts = NULL;
+    cgr_capkconsts = 0;
 }
 
 /* Decode one character (as Go does): invalid UTF-8 (also overlong, surrogates, > U+10FFFF) gives U+FFFD and 1 byte. */
