@@ -920,6 +920,31 @@ func sharedDefault(s *types.StructInfo) bool {
 	return true
 }
 
+// otherVariants gives the fields of the variants other than the one of the enum literal e (nil if e is not an enum).
+func otherVariants(e *ast.Composite) map[*types.Field]bool {
+	if !e.Enum || e.Struct.Variants == nil {
+		return nil
+	}
+	tag := -1
+	for _, kv := range e.Elems {
+		if n, ok := kv.Value.(*ast.IntLit); ok && kv.Key == "_tag" {
+			tag = int(n.Value)
+		}
+	}
+	if tag < 0 {
+		return nil
+	}
+	other := map[*types.Field]bool{}
+	for _, v := range e.Struct.Variants {
+		if v.Tag != tag {
+			for _, f := range v.Fields {
+				other[f] = true
+			}
+		}
+	}
+	return other
+}
+
 // sharedVariant: is this literal the first variant of an enum with a shared default, without fields (E.V, as the
 // checker makes it: only the tag, 0)? Its value is that default.
 func sharedVariant(e *ast.Composite) bool {
@@ -2559,9 +2584,11 @@ func (g *gen) expr(e ast.Expr) string {
 			given[kv.Field] = true
 		}
 		// fields that are not given get their default value: numbers 0 (already zeroed), Option None (NULL or
-		// {false}, also already zeroed), and a new object for a struct, []byte or Result
+		// {false}, also already zeroed), and a new object for a struct, []byte or Result. In an enum only the fields of
+		// its own variant: those of the others stay empty (only the first variant's fields are not Options).
+		other := otherVariants(e)
 		for _, f := range e.Struct.Fields {
-			if !given[f] && needsObject(f.Type) {
+			if !given[f] && needsObject(f.Type) && !other[f] {
 				g.ntmp++
 				g.hoist = append(g.hoist, g.attachDefault(t, f.CName, f.HeapIdx, f.Type, fmt.Sprintf("_d%d", g.ntmp)))
 				g.gc = true

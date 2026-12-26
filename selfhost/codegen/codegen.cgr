@@ -979,6 +979,36 @@ private func sharedDefault(s types.StructInfo) bool {
 	return true
 }
 
+// otherVariants gives the C names of the fields of the variants other than the one of the enum literal e (none if e is
+// not an enum).
+private func otherVariants(e ast.Composite, si types.StructInfo) set<string> {
+	var other set<string>
+	if !e.isEnum || si.variants.len() == 0 {
+		return other
+	}
+	tag := -1
+	for _, kv := range e.elems {
+		if kv.key == "_tag" {
+			switch kv.value {
+			case IntLit(n):
+				tag = n.value
+			default:
+			}
+		}
+	}
+	if tag < 0 {
+		return other
+	}
+	for _, v := range si.variants {
+		if v.tag != tag {
+			for _, f := range v.fields {
+				other.add(f.cName)
+			}
+		}
+	}
+	return other
+}
+
 // sharedVariant: is this literal the first variant of an enum with a shared default, without fields (E.V, as the
 // checker makes it: only the tag, 0)? Its value is that default.
 private func sharedVariant(e ast.Composite, si types.StructInfo) bool {

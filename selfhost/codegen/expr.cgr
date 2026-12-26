@@ -646,9 +646,11 @@ private func (g Gen) composite(e ast.Composite) string {
 		given.add(f.cName)
 	}
 	// fields that are not given get their default value: numbers 0 (already zeroed), Option None (NULL or {false},
-	// also already zeroed), and a new object for a struct, []byte or Result
+	// also already zeroed), and a new object for a struct, []byte or Result. In an enum only the fields of its own
+	// variant: those of the others stay empty (only the first variant's fields are not Options).
+	other := otherVariants(e, si)
 	for _, f := range si.fields {
-		if !given.has(f.cName) && needsObject(f.typ) {
+		if !given.has(f.cName) && needsObject(f.typ) && !other.has(f.cName) {
 			g.ntmp++
 			g.hoist.append(g.attachDefault(t, f.cName, f.heapIdx, f.typ, "_d" + itoa(g.ntmp)))
 			g.gc = true
