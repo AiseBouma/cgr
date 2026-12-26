@@ -102,6 +102,43 @@ func testCloneShape(t testing.T) {
 	}
 }
 
+type Named struct {
+	name  string
+	names []string
+	box   Option<Named>
+	out   Option<link int>
+}
+
+// clone shares the strings (they cannot change) and gives a link a new handle of the same channel.
+func testCloneStringsAndLinks(t testing.T) {
+	inner := Named{name: "inner " + strings.itoa(1), names: []string{"a" + strings.itoa(2), "b"}}
+	a := Named{name: strings.repeat("x", 3), names: inner.names, box: Some(inner)}
+	c := a.clone()
+	a.name = "changed"
+	a.names[0] = "z"
+	inner.name = "gone"
+	a = Named{}
+	inner = Named{}
+	b := c.box.or(Named{})
+	if c.name != "xxx" || c.names.len() != 2 || c.names[0] != "a2" || b.name != "inner 1" || !sameObject(b.names, c.names) {
+		t.errorf("clone with strings: %v", c)
+	}
+	// the clone of a string itself
+	s := strings.repeat("ab", 2)
+	if s.clone() != "abab" {
+		t.error("clone of a string")
+	}
+	ch := make(link int)
+	l := Named{out: Some(ch)}
+	lc := l.clone()
+	worker func(dst link int) {
+		dst <- 42
+	}(lc.out.or(ch))
+	if v := <-ch; v != 42 {
+		t.errorf("clone with a link: %d", v)
+	}
+}
+
 type Expr enum {
 	Num(n int)
 	Add(a, b Expr)

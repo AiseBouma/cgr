@@ -3757,11 +3757,88 @@ static void *cgr_map_copy(cgr_header *o, int line) {
     }
     return n;
 }
-/* clone: everything reachable from o, through a message (see cgr_serialize) */
+/* clone: everything reachable from o, copied as cgr_serialize and cgr_deserialize would (breadth first, shared objects
+   and cycles preserved, a link becomes a handle of the same core), but in one pass without a message. A string other
+   than o itself is shared, not copied: it cannot be changed, and sameObject does not take strings, so no program can
+   tell. */
 static void *cgr_clone(void *o) {
-    void *out = NULL;
     if (!o) return NULL;
-    cgr_deserialize(cgr_serialize(&o, sizeof o, true), &out, sizeof out, true);
+    cgr_header *root = (cgr_header *)o;
+    if (root->tid == CGR_STR_TID) {
+        cgr_str *st = (cgr_str *)root;
+        cgr_str *c = cgr_str_alloc(st->size, st->nchars);
+        memcpy(c->data, st->data, (size_t)st->size);
+        return c;
+    }
+    cgr_omap t = {0};
+    cgr_header **objs = NULL;
+    size_t capobjs = 0;
+    cgr_omap_get(&t, root);
+    for (size_t i = 0; i < t.norder; i++) {         /* 1: the copies, in the order in which the objects are found */
+        cgr_header *s = t.order[i];
+        const cgr_type *ty = CGR_TYPE(s);
+        cgr_header *n;
+        if (ty->arr == CGR_ARR_VALS) {
+            cgr_arr *a = (cgr_arr *)s;
+            cgr_arr *b = cgr_arr_new(s->tid, a->len, a->len, 0);
+            memcpy(b->data, a->data, (size_t)a->len * ty->esize);
+            n = &b->h;
+        } else if (ty->arr == CGR_ARR_REFS) {
+            cgr_arr *a = (cgr_arr *)s;
+            n = &cgr_arr_new(s->tid, a->len, a->len, 0)->h;
+            for (int64_t k = 0; k < a->len; k++) {
+                cgr_header *c = ((cgr_header **)a->data)[k];
+                if (c && c->tid != CGR_STR_TID) cgr_omap_get(&t, c);
+            }
+        } else if (ty->arr == CGR_LINK_VALS || ty->arr == CGR_LINK_REFS) {
+            cgr_linkcore *lc = ((cgr_link *)s)->core;
+            atomic_fetch_add(&lc->refs, 1);          /* the new handle is one more holder */
+            cgr_link *l = (cgr_link *)cgr_alloc(sizeof(cgr_link), s->tid);
+            l->core = lc;
+            n = &l->h;
+        } else if (ty->arr == 0) {                    /* struct or Result */
+            n = (cgr_header *)cgr_alloc(ty->size, s->tid);
+            memcpy((char *)n + sizeof(cgr_header), (char *)s + sizeof(cgr_header), ty->size - sizeof(cgr_header));
+            for (uint32_t f = 0; f < ty->nfields; f++) {
+                cgr_header *c = *(cgr_header **)((char *)s + ty->offs[f]);
+                *(void **)((char *)n + ty->offs[f]) = NULL;
+                if (c && c->tid != CGR_STR_TID) cgr_omap_get(&t, c);
+            }
+        } else {
+            cgr_panic("a channel cannot be cloned", 0);
+        }
+        if (i == capobjs) {
+            capobjs = capobjs ? capobjs * 2 : 64;
+            objs = (cgr_header **)realloc(objs, capobjs * sizeof(cgr_header *));
+            if (!objs) cgr_panic("out of memory", 0);
+        }
+        objs[i] = n;
+    }
+    for (size_t i = 0; i < t.norder; i++) {         /* 2: the references, with parent registration */
+        cgr_header *s = t.order[i], *n = objs[i];
+        const cgr_type *ty = CGR_TYPE(s);
+        if (ty->arr == CGR_ARR_REFS) {
+            cgr_arr *a = (cgr_arr *)s, *b = (cgr_arr *)n;
+            for (int64_t k = 0; k < a->len; k++) {
+                cgr_header *c = ((cgr_header **)a->data)[k];
+                if (c && c->tid != CGR_STR_TID) c = objs[cgr_omap_get(&t, c)];
+                ((cgr_header **)b->data)[k] = c;
+                cgr_pbind(c, b, CGR_AIDX);
+            }
+        } else if (ty->arr == 0) {
+            for (uint32_t f = 0; f < ty->nfields; f++) {
+                cgr_header *c = *(cgr_header **)((char *)s + ty->offs[f]);
+                if (c && c->tid != CGR_STR_TID) c = objs[cgr_omap_get(&t, c)];
+                *(cgr_header **)((char *)n + ty->offs[f]) = c;
+                cgr_pbind(c, n, f);
+            }
+        }
+    }
+    for (size_t i = 1; i < t.norder; i++)           /* 3: only the root is rooted; the rest hangs from it */
+        cgr_drop(objs[i]);
+    cgr_header *out = objs[0];
+    free(objs);
+    free(t.keys); free(t.vals); free(t.order);
     return out;
 }
 
