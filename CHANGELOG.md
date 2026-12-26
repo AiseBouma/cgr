@@ -73,6 +73,37 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   so only `sameObject` sees the difference: it is now true for two such defaults. A tree with many leaves left at
   their default (such as the syntax tree of the compiler written in cgr) makes far fewer objects. If the first variant
   has no fields, writing it (`Tree.Nil`) gives that same object too.
+* A map or set with string keys hashes a key in C, byte by byte for ASCII, instead of with a loop over its characters
+  in cgr (the same hash values: `hashOf` does not change). Looking up string keys takes about a fifth fewer
+  instructions.
+* A string literal or a shared enum value in a field of many objects (the empty string in a field of every node of a
+  tree) no longer collects a list of all those fields with a hash index: such a value is kept until the end of the
+  program anyway, so the memory manager only counts them. The compiler written in cgr checks itself with 4% fewer
+  instructions.
+* The same holds for the value of a constant (such as an empty array or a default type that every node of a tree
+  points to): its fields are only counted as well, and it lets go at the end with the literals. The compiler written
+  in cgr checks itself with 3% fewer instructions.
+* `x.clone()` copies the objects directly instead of through a message (the copy that goes to another worker), and
+  shares the strings, which cannot change, instead of copying them. The compiler written in cgr, which clones the
+  body of a generic for each instance, checks itself with about 3% fewer instructions.
+* The memory manager remembers whether an object may be the support of another one, so that attaching a new object
+  under an older one no longer looks through the fields of an object that supports nothing (most do not).
+* The first array of parents an object gets (when a second field points to it) comes from the object pool instead of
+  malloc. Together with the previous change, the compiler written in cgr checks itself with about 2% fewer
+  instructions.
+* A value that goes straight into a variable (`x := f()?`, `x = y.next`, `s += t`) no longer passes through a
+  temporary on the shadow stack: it was pushed, popped and dropped again for nothing. The compiler written in cgr
+  checks itself with 2.5% fewer instructions.
+* Pointing to the value of a literal or a constant, or letting go of it, only counts (the parents of such a value are
+  counted, not kept), now without a call of the slower part of the memory manager: 3% fewer instructions for the
+  compiler written in cgr.
+* A new object that goes into a field of an older one is linked to it right away, instead of when the variable or
+  temporary that held it lets go (which then has nothing left to do): 4% fewer instructions for the compiler written
+  in cgr.
+* `strings.replace` gives `s` itself when `old` does not occur, and otherwise builds the result in one buffer instead
+  of splitting `s` and joining the parts (four times as fast on a long text with many occurrences).
+* `string(b)` and `string(b[i..j])` for bytes copy an ASCII text (or the ASCII start of one) at once, instead of
+  decoding it character by character twice.
 * The memory manager no longer takes apart and rebuilds everything below an object that loses the object holding it
   while an older array or object still holds it (a list of modules, a table of functions): it now checks that the
   older one is not below the object itself and lets it hold the object at once. A compiler written in cgr, which

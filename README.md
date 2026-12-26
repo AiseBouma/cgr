@@ -636,8 +636,8 @@ println(a.plus(a).x)             // 4
 
 * **Copying**: `b := a` is the same struct. `a.copy()` is a shallow copy (a new struct with the same field values; a field
   that is a reference still points to the same object), `a.clone()` a deep one: everything it refers to is copied too,
-  with shared objects and cycles kept as they are (it uses the copier of links: a value that can go to another worker
-  can be cloned; a channel or interface gives a compile error). Both also work on arrays and maps (`copy` gives a map its
+  with shared objects and cycles kept as they are (it copies what a link would copy: a value that can go to another
+  worker can be cloned; a channel or interface gives a compile error; strings, which cannot change, are shared). Both also work on arrays and maps (`copy` gives a map its
   own tables), `clone` also on `Option`, `Result` and enums. A method or field of your own named `copy` or `clone` wins.
 * **A keyword can be a method name**: `func (w Worker) run()`, called as `w.run()`, also `select`, `type`, `range`,
   ... (a method is always written after a dot, so there is no confusion). In an interface too: `run() int`.
@@ -2910,6 +2910,13 @@ different literal), and gets the same fixed support `cgr_kanchor`, so it needs n
 empty string (the zero value) has one slot for the whole program. At the end `cgr_klits_release` lets go of them, as
 with constants. Strings are immutable (the cursor of `s[i]` is only a
 hint), so sharing one is not visible; in the compiler written in cgr it saved a quarter of all objects.
+
+**Counted parents.** A literal, a shared enum value and the value of a constant (its root, if it had no parents when it
+was pinned) are kept until the end whatever points to them, so their parents are only counted instead of listed:
+`cparents` is `CGR_PCOUNT` and the count in `nparents` starts at `CGR_PBASE`, so that the usual path of `cgr_pbind` finds
+no room and the cold path counts. The empty string or an empty array in a field of every node of a tree would otherwise
+collect a parent array of hundreds of thousands of entries with a hash index. At the end such an object lets go at once
+if its count is back at the base, and otherwise when its last parent goes.
 
 **Dissolving.** When an object loses its support, the objects it supported lose theirs; each of them first tries
 another parent with a lower level (`cgr_try_link`) and keeps everything below it if that works. Only the rest is

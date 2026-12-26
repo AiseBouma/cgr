@@ -511,13 +511,24 @@ typedef struct cgr_header {
     uint32_t rmark;             /* == cgr_epoch: this object is a root in the current flush */
     uint32_t nparents;
     uint16_t tid;               /* type number */
-    uint8_t cparents : 5;       /* 0 = inline, otherwise log2 of the capacity of the heap array */
+    uint8_t cparents : 5;       /* 0 = inline, otherwise log2 of the capacity of the heap array; CGR_PCOUNT: counted */
     uint8_t dead : 1, pend : 1, queued : 1;   /* queued: is in the candidate buffer */
-    uint8_t cls : 7;            /* size class in the object pool (0 = allocated separately with malloc) */
+    uint8_t cls : 6;            /* size class in the object pool (0 = allocated separately with malloc) */
+    uint8_t sups : 1;           /* may be the support of another object: 0 means it surely is not (see cgr_adopt) */
     uint8_t frozen : 1;         /* part of the value of a constant: a change is a panic (see cgr_w) */
 } cgr_header;
 
 _Static_assert(sizeof(cgr_header) == 32, "the object header must be 32 bytes");
+
+/* A string literal or a shared enum value (see cgr_kkeep) is kept alive by cgr_kanchor until the end of the thread,
+   whatever points to it: its parents are only counted (nparents), without entries, so that the empty string in a
+   field of every node of a tree does not collect a parent array of millions of entries with a hash index. cparents
+   is then CGR_PCOUNT (a real heap array never gets near 2^31 entries), and the count starts at CGR_PBASE, so that
+   cgr_pbind finds no room and goes to cgr_pbind_grow, which counts (no extra test on the usual path). Only an object
+   without support has its parent entries read; such an object is an ordinary one again, without parents (see
+   cgr_klits_release). */
+#define CGR_PCOUNT 31
+#define CGR_PBASE 0x80000000u
 
 /* An array ([]T, also []byte). The header stays in place when the array grows (parent entries of the
    elements refer to this address); only the elements move. On creation they come directly after the
@@ -825,7 +836,7 @@ static inline cgr_pref *cgr_parr(cgr_header *h) { return h->cparents ? h->parent
 #else
 #define CGR_POOL 1
 #endif
-#define CGR_NCLS 64
+#define CGR_NCLS 63   /* (cls has 6 bits) */
 #define CGR_CHUNK ((size_t)1 << 20)
 
 
@@ -1193,6 +1204,7 @@ static int cgr_try_link(cgr_header *o) {
         cgr_header *p = CGR_PREF_OWNER(pa[k]);
         if (p != o && !p->pend && p->level < o->level) {
             o->sup = p;
+            p->sups = 1;
             return 1;
         }
     }
@@ -1225,6 +1237,7 @@ static int cgr_try_relink(cgr_header *o) {
         uint32_t want = o->level - 1;
         for (q = p; q && q->level > want; q = q->sup) q->level = want--;
         o->sup = p;
+        p->sups = 1;
         return 1;
     }
     return 0;
@@ -1331,11 +1344,32 @@ static void cgr_idx_erase(cgr_header *h, uint32_t i) {
     idx[i] = 0;
 }
 
+/* The first parent array (4 entries, after the pointer to the index) comes from the object pool: hundreds of thousands
+   of objects get a second parent, and malloc and free cost several times what the pool does. A larger one is malloc'd
+   (it can grow with realloc). */
+#define CGR_PBLK_SIZE (sizeof(void *) + 4 * sizeof(cgr_pref))
+static char *cgr_pblk_alloc(void) {
+    size_t cls;
+    return (char *)cgr_raw_alloc(CGR_PBLK_SIZE, &cls);   /* (always the same class, or 0: calloc) */
+}
+static void cgr_pblk_free(char *blk) {
+#if CGR_POOL
+    size_t cls = (CGR_PBLK_SIZE + 15) >> 4;
+    *(void **)blk = cgr_freelist[cls];
+    cgr_freelist[cls] = blk;
+#else
+    free(blk);
+#endif
+}
+
 CGR_COLD void cgr_pbind_grow(cgr_header *h, cgr_pref e) {
     uint32_t n = h->nparents;
+    if (h->cparents == CGR_PCOUNT) {   /* a kept object: only counted */
+        h->nparents = n + 1;
+        return;
+    }
     if (h->cparents == 0) {
-        char *blk = (char *)malloc(sizeof(void *) + 4 * sizeof(cgr_pref));
-        if (!blk) cgr_panic("out of memory", 0);
+        char *blk = cgr_pblk_alloc();
         *(uint32_t **)blk = NULL;
         cgr_pref *a = (cgr_pref *)(blk + sizeof(void *));
         a[0] = h->parents.inl;
@@ -1346,14 +1380,38 @@ CGR_COLD void cgr_pbind_grow(cgr_header *h, cgr_pref e) {
         return;
     }
     char *blk = (char *)h->parents.ptr - sizeof(void *);
-    blk = (char *)realloc(blk, sizeof(void *) + (size_t)n * 2 * sizeof(cgr_pref));
-    if (!blk) cgr_panic("out of memory", 0);
+    if (h->cparents == 2) {            /* from the pool: move to malloc */
+        char *nb = (char *)malloc(sizeof(void *) + (size_t)n * 2 * sizeof(cgr_pref));
+        if (!nb) cgr_panic("out of memory", 0);
+        memcpy(nb, blk, CGR_PBLK_SIZE);
+        cgr_pblk_free(blk);
+        blk = nb;
+    } else {
+        blk = (char *)realloc(blk, sizeof(void *) + (size_t)n * 2 * sizeof(cgr_pref));
+        if (!blk) cgr_panic("out of memory", 0);
+    }
     h->parents.ptr = (cgr_pref *)(blk + sizeof(void *));
     h->cparents++;
     if (h->cparents >= CGR_IDX_MIN) cgr_idx_rebuild(h);
     h->parents.ptr[n] = e;
     h->nparents = n + 1;
     if (h->cparents >= CGR_IDX_MIN) cgr_idx_insert(h, n);
+}
+
+/* Child h, without support, gets its first parent `owner`: link it to owner right away, as cgr_adopt would do when the
+   variable or temporary that still holds h lets go (h then needs no examination at all). That is the usual way a
+   structure is built: a new object goes into a field of an older one. Only the simple case, where adopt raises nothing
+   but h: h supports nothing and is not a large array, and owner is neither pending nor dead; otherwise adopt does it
+   later, as before. */
+#define CGR_ADOPT_MAX 2
+CGR_COLD void cgr_link_first(cgr_header *h, cgr_header *owner) {
+    if (h->pend || h->dead || h->sups || owner == h || owner->pend || owner->dead ||
+        owner->level >= UINT32_MAX - 2 * CGR_ADOPT_MAX) return;
+    const cgr_type *t = CGR_TYPE(h);
+    if (t->arr == CGR_ARR_REFS ? ((cgr_arr *)h)->len > CGR_ADOPT_MAX : t->arr != 0 && t->arr != CGR_ARR_VALS) return;
+    if (h->level <= owner->level) h->level = owner->level + 1;
+    h->sup = owner;
+    owner->sups = 1;
 }
 
 /* The heap field with index fidx of object `owner` is going to point to `child`. */
@@ -1363,17 +1421,42 @@ CGR_HOT void cgr_pbind(void *child, void *owner, uint32_t fidx) {
     cgr_pref e = CGR_PREF(owner, fidx);
     uint32_t n = h->nparents;
     if (h->cparents == 0) {
-        if (n < 1) { h->parents.inl = e; h->nparents = 1; return; }
-    } else if (n < (1u << h->cparents)) {
+        if (n < 1) {
+            h->parents.inl = e;
+            h->nparents = 1;
+            if (!h->sup) cgr_link_first(h, (cgr_header *)owner);
+            return;
+        }
+    } else if (n < (1u << h->cparents)) {   /* (never for a kept object: CGR_PBASE) */
         h->parents.ptr[n] = e;
         h->nparents = n + 1;
         if (h->cparents >= CGR_IDX_MIN) cgr_idx_insert(h, n);
+        return;
+    } else if (h->cparents == CGR_PCOUNT) {   /* a kept object: only counted (here, without the call) */
+        h->nparents = n + 1;
         return;
     }
     cgr_pbind_grow(h, e);
 }
 
+static CGR_TLS bool cgr_klits_gone = false;   /* cgr_klits_release has run: the kept objects may go */
+/* After cgr_klits_release: a kept object without parents becomes an ordinary object (without parents and support)
+   and a candidate, so that the next flush frees it unless a variable still holds it. */
+static void cgr_kept_release(cgr_header *h) {
+    h->cparents = 0;
+    h->nparents = 0;
+    h->sup = NULL;
+    cgr_cand_push(h);
+}
+/* A kept object (parents counted) loses a parent; after cgr_klits_release the last one lets it go. */
+CGR_COLD int cgr_parent_uncount(cgr_header *h) {
+    if (h->nparents == CGR_PBASE) return 0;
+    if (--h->nparents == CGR_PBASE && cgr_klits_gone) cgr_kept_release(h);
+    return 1;
+}
+
 CGR_COLD int cgr_parent_remove_idx(cgr_header *h, cgr_pref e) {
+    if (h->cparents == CGR_PCOUNT) return cgr_parent_uncount(h);
     uint32_t t = cgr_idx_find(h, e);
     if (t == UINT32_MAX) return 0;
     cgr_pref *pa = h->parents.ptr;
@@ -1404,7 +1487,13 @@ CGR_COLD int cgr_parent_remove_idx(cgr_header *h, cgr_pref e) {
 /* Removes the reference of heap field fidx of `owner` from the parents of h; 0 if it was not there. */
 CGR_HOT int cgr_parent_remove(cgr_header *h, void *owner, uint32_t fidx) {
     cgr_pref e = CGR_PREF(owner, fidx);
-    if (h->cparents >= CGR_IDX_MIN) return cgr_parent_remove_idx(h, e);
+    if (h->cparents >= CGR_IDX_MIN) {
+        if (h->cparents == CGR_PCOUNT && h->nparents > CGR_PBASE + 1) {   /* a kept object that keeps a parent */
+            h->nparents--;
+            return 1;
+        }
+        return cgr_parent_remove_idx(h, e);   /* (also a kept object that loses its last parent) */
+    }
     cgr_pref *pa = cgr_parr(h);
     for (int64_t i = (int64_t)h->nparents - 1; i >= 0; i--) {
         if (pa[i] == e) {
@@ -1429,10 +1518,12 @@ CGR_HOT void cgr_punbind(void *child, void *owner, uint32_t fidx) {
     }
 }
 
-static void cgr_free_parents(cgr_header *h) {
+static void cgr_free_parents(cgr_header *h) {   /* (a kept object is freed only after cgr_kept_release) */
     if (h->cparents) {
         free(*cgr_idxp(h));   /* NULL as long as there is no index */
-        free((char *)h->parents.ptr - sizeof(void *));
+        char *blk = (char *)h->parents.ptr - sizeof(void *);
+        if (h->cparents == 2) cgr_pblk_free(blk);
+        else free(blk);
     }
 }
 
@@ -1473,7 +1564,6 @@ CGR_COLD void cgr_free_now(cgr_header *o) {
    the usual case when a structure is built from the top down (a new element under an older array or object): without
    it, every such element would wait in the candidate buffer for a flush. Levels are only raised, so nothing else is
    affected. The work is bounded (CGR_ADOPT_MAX objects, and only small arrays); beyond that o goes to the candidates. */
-#define CGR_ADOPT_MAX 2
 CGR_COLD int cgr_adopt(cgr_header *o) {
     if (o->pend || o->dead) return 0;
     if (cgr_try_link(o)) return 1;
@@ -1493,18 +1583,25 @@ CGR_COLD int cgr_adopt(cgr_header *o) {
         cgr_header *x = node[i];
         const cgr_type *t = CGR_TYPE(x);
         if (t->arr == CGR_ARR_REFS ? ((cgr_arr *)x)->len > CGR_ADOPT_MAX : t->arr != 0 && t->arr != CGR_ARR_VALS) return 0;
+        if (!x->sups) continue;   /* (most objects support nothing: no need to look at their children) */
+        int any = 0;
         CGR_EACH_CHILD(x, c, f,
-            if (c && c->sup == x && c->level <= lev[i]) {
-                if (n == CGR_ADOPT_MAX || c == p) return 0;
-                node[n] = c; lev[n] = lev[i] + 1; n++;
+            if (c && c->sup == x) {
+                any = 1;
+                if (c->level <= lev[i]) {
+                    if (n == CGR_ADOPT_MAX || c == p) return 0;
+                    node[n] = c; lev[n] = lev[i] + 1; n++;
+                }
             }
         );
+        if (!any) x->sups = 0;   /* it supports nothing now: the next adoption need not look either */
     }
     /* pass 2: raise them, and link o */
     for (int i = 0; i < n; i++)
         if (node[i]->level < lev[i]) node[i]->level = lev[i];
     o->level = lev[0];
     o->sup = p;
+    p->sups = 1;
     return 1;
 }
 
@@ -1569,6 +1666,7 @@ static void cgr_certify_children(cgr_header *x) {
         if (c && c->pend) {
             c->level = x->level + 1;   /* c has no support children any more, so it is free to choose */
             c->sup = x;
+            x->sups = 1;
             c->pend = 0;
             cgr_fwd_push(c);
         }
@@ -1595,6 +1693,7 @@ static void cgr_collect(void) {
             if (p != o && !p->pend) {
                 o->level = p->level + 1;
                 o->sup = p;
+                p->sups = 1;
                 o->pend = 0;
                 cgr_fwd_push(o);
                 break;
@@ -1681,6 +1780,8 @@ static void cgr_flush(void) {
     cgr_abytes = 0;
     /* 3. attach again and clean up */
     if (cgr_npend) cgr_collect();
+    /* at the end, what was freed can let go of kept objects (cgr_parent_uncount): clean up those as well */
+    if (cgr_klits_gone && cgr_ncand) cgr_flush();
 }
 
 /* Flush when there are enough candidates (at least as many as the stack is deep, so the scan pays
@@ -1693,6 +1794,7 @@ CGR_HOT int cgr_gc_due(void) {
 #define cgr_gc() do { if (cgr_ncand >= (cgr_batch_min ? cgr_batch_min : 1) && cgr_gc_due()) cgr_flush(); } while (0)
 
 static void cgr_thread_init(void) {
+    cgr_klits_gone = false;
     cgr_cur = &cgr_g0;
     cgr_all = &cgr_g0;
     cgr_ngs = 1;
@@ -1806,19 +1908,39 @@ static void cgr_freeze(cgr_header *o) {
     free(st);
 }
 
-/* o becomes the value of a constant: frozen, and alive until cgr_kunpin. */
+/* The values of constants whose parents are counted, as those of a literal (see cgr_kpin); cgr_klits_release lets go
+   of them. */
+static CGR_TLS cgr_header **cgr_kconsts = NULL;
+static CGR_TLS size_t cgr_nkconsts = 0, cgr_capkconsts = 0;
+/* o becomes the value of a constant: frozen, and alive until cgr_kunpin. A value without parents (as it is when it
+   has just been computed) from now on has its parents counted, as a literal (CGR_PCOUNT): a constant such as an
+   empty array that every node of a tree points to would otherwise collect a parent array with a hash index. It then
+   lets go with the literals (cgr_klits_release), and cgr_kunpin passes it by, as it does a literal that is the value
+   of a constant. */
 static void cgr_kpin(void *o) {
     if (!o) return;
-    cgr_freeze((cgr_header *)o);
-    ((cgr_header *)o)->sup = &cgr_kanchor;
+    cgr_header *h = (cgr_header *)o;
+    cgr_freeze(h);
+    h->sup = &cgr_kanchor;
+    if (h->cparents == 0 && h->nparents == 0) {
+        if (cgr_nkconsts == cgr_capkconsts) {
+            cgr_capkconsts = cgr_capkconsts ? cgr_capkconsts * 2 : 64;
+            cgr_kconsts = (cgr_header **)realloc(cgr_kconsts, cgr_capkconsts * sizeof(*cgr_kconsts));
+            if (!cgr_kconsts) cgr_panic("out of memory", 0);
+        }
+        h->cparents = CGR_PCOUNT;
+        h->nparents = CGR_PBASE;
+        cgr_kconsts[cgr_nkconsts++] = h;
+    }
 }
 /* At the end: the constants let go of their values; the next flush frees them. (First all, then the candidates: two
    constants can have the same value.) */
 static void cgr_kunpin(void *o) {
-    if (o && ((cgr_header *)o)->sup == &cgr_kanchor) ((cgr_header *)o)->sup = NULL;
+    if (o && ((cgr_header *)o)->sup == &cgr_kanchor && ((cgr_header *)o)->cparents != CGR_PCOUNT)
+        ((cgr_header *)o)->sup = NULL;
 }
-static void cgr_kunpinned(void *o) {
-    if (o) cgr_cand_push((cgr_header *)o);
+static void cgr_kunpinned(void *o) {   /* (a kept object, as a literal, goes with cgr_klits_release) */
+    if (o && ((cgr_header *)o)->cparents != CGR_PCOUNT) cgr_cand_push((cgr_header *)o);
 }
 #define CGR_POPTO(target) cgr_popto(target)
 
@@ -3167,6 +3289,10 @@ CGR_COLD void cgr_kkeep(cgr_header **slot, cgr_header *o) {
     }
     cgr_freeze(o);
     o->sup = &cgr_kanchor;
+    if (o->cparents == 0 && o->nparents == 0) {   /* from now on its parents are counted */
+        o->cparents = CGR_PCOUNT;
+        o->nparents = CGR_PBASE;
+    }
     cgr_klits[cgr_nklits++] = slot;
     *slot = o;
 }
@@ -3182,17 +3308,31 @@ static inline cgr_str *cgr_str_k(cgr_str **slot, const char *p, int64_t size, in
 /* the empty string (the zero value of string) */
 static CGR_TLS cgr_str *cgr_kempty = NULL;
 #define CGR_STR_EMPTY() cgr_str_k(&cgr_kempty, "", 0, 0)
+/* At the end of the program or worker the kept objects let go: one that nothing points to any more becomes a
+   candidate; one with parents (counted) keeps its support until the last of them lets go (cgr_parent_uncount), and
+   cgr_flush repeats until the candidates are gone. */
 static void cgr_klits_release(void) {
+    cgr_klits_gone = true;
     for (size_t i = 0; i < cgr_nklits; i++) {
         cgr_header *s = *cgr_klits[i];
+        *cgr_klits[i] = NULL;
+        if (s->cparents == CGR_PCOUNT) {
+            if (s->nparents == CGR_PBASE) cgr_kept_release(s);   /* (otherwise its last parent does that) */
+            continue;
+        }
         if (s->sup == &cgr_kanchor) s->sup = NULL;
         cgr_cand_push(s);
-        *cgr_klits[i] = NULL;
     }
     cgr_nklits = 0;
     free(cgr_klits);
     cgr_klits = NULL;
     cgr_capklits = 0;
+    for (size_t i = 0; i < cgr_nkconsts; i++)   /* the values of constants that are counted (see cgr_kpin) */
+        if (cgr_kconsts[i]->nparents == CGR_PBASE) cgr_kept_release(cgr_kconsts[i]);
+    cgr_nkconsts = 0;
+    free(cgr_kconsts);
+    cgr_kconsts = NULL;
+    cgr_capkconsts = 0;
 }
 
 /* Decode one character (as Go does): invalid UTF-8 (also overlong, surrogates, > U+10FFFF) gives U+FFFD and 1 byte. */
@@ -3417,8 +3557,15 @@ static cgr_str *cgr_str_from_slice(cgr_arr *b, int64_t lo, int64_t hi, int line)
 }
 /* A string from n bytes at p, as string(b). */
 static cgr_str *cgr_str_from_buf(const uint8_t *p, int64_t n) {
-    int64_t size = 0, nchars = 0;
-    for (int64_t i = 0; i < n; ) {
+    int64_t a = 0;   /* the ASCII start (usually all of it) needs no decoding: one byte, one character */
+    while (a < n && p[a] < 0x80) a++;
+    if (a == n) {
+        cgr_str *s = cgr_str_alloc(n, n);
+        if (n) memcpy(s->data, p, (size_t)n);
+        return s;
+    }
+    int64_t size = a, nchars = a;
+    for (int64_t i = a; i < n; ) {
         int l; int32_t c = cgr_utf8_dec(p + i, n - i, &l);
         size += (c == 0xFFFD && l == 1) ? 3 : l;
         nchars++;
@@ -3426,7 +3573,9 @@ static cgr_str *cgr_str_from_buf(const uint8_t *p, int64_t n) {
     }
     cgr_str *s = cgr_str_alloc(size, nchars);
     uint8_t *o = s->data;
-    for (int64_t i = 0; i < n; ) {
+    memcpy(o, p, (size_t)a);
+    o += a;
+    for (int64_t i = a; i < n; ) {
         int l; int32_t c = cgr_utf8_dec(p + i, n - i, &l);
         if (c == 0xFFFD && l == 1) o += cgr_utf8_enc(0xFFFD, o);
         else { memcpy(o, p + i, (size_t)l); o += l; }
@@ -3679,11 +3828,88 @@ static void *cgr_map_copy(cgr_header *o, int line) {
     }
     return n;
 }
-/* clone: everything reachable from o, through a message (see cgr_serialize) */
+/* clone: everything reachable from o, copied as cgr_serialize and cgr_deserialize would (breadth first, shared objects
+   and cycles preserved, a link becomes a handle of the same core), but in one pass without a message. A string other
+   than o itself is shared, not copied: it cannot be changed, and sameObject does not take strings, so no program can
+   tell. */
 static void *cgr_clone(void *o) {
-    void *out = NULL;
     if (!o) return NULL;
-    cgr_deserialize(cgr_serialize(&o, sizeof o, true), &out, sizeof out, true);
+    cgr_header *root = (cgr_header *)o;
+    if (root->tid == CGR_STR_TID) {
+        cgr_str *st = (cgr_str *)root;
+        cgr_str *c = cgr_str_alloc(st->size, st->nchars);
+        memcpy(c->data, st->data, (size_t)st->size);
+        return c;
+    }
+    cgr_omap t = {0};
+    cgr_header **objs = NULL;
+    size_t capobjs = 0;
+    cgr_omap_get(&t, root);
+    for (size_t i = 0; i < t.norder; i++) {         /* 1: the copies, in the order in which the objects are found */
+        cgr_header *s = t.order[i];
+        const cgr_type *ty = CGR_TYPE(s);
+        cgr_header *n;
+        if (ty->arr == CGR_ARR_VALS) {
+            cgr_arr *a = (cgr_arr *)s;
+            cgr_arr *b = cgr_arr_new(s->tid, a->len, a->len, 0);
+            memcpy(b->data, a->data, (size_t)a->len * ty->esize);
+            n = &b->h;
+        } else if (ty->arr == CGR_ARR_REFS) {
+            cgr_arr *a = (cgr_arr *)s;
+            n = &cgr_arr_new(s->tid, a->len, a->len, 0)->h;
+            for (int64_t k = 0; k < a->len; k++) {
+                cgr_header *c = ((cgr_header **)a->data)[k];
+                if (c && c->tid != CGR_STR_TID) cgr_omap_get(&t, c);
+            }
+        } else if (ty->arr == CGR_LINK_VALS || ty->arr == CGR_LINK_REFS) {
+            cgr_linkcore *lc = ((cgr_link *)s)->core;
+            atomic_fetch_add(&lc->refs, 1);          /* the new handle is one more holder */
+            cgr_link *l = (cgr_link *)cgr_alloc(sizeof(cgr_link), s->tid);
+            l->core = lc;
+            n = &l->h;
+        } else if (ty->arr == 0) {                    /* struct or Result */
+            n = (cgr_header *)cgr_alloc(ty->size, s->tid);
+            memcpy((char *)n + sizeof(cgr_header), (char *)s + sizeof(cgr_header), ty->size - sizeof(cgr_header));
+            for (uint32_t f = 0; f < ty->nfields; f++) {
+                cgr_header *c = *(cgr_header **)((char *)s + ty->offs[f]);
+                *(void **)((char *)n + ty->offs[f]) = NULL;
+                if (c && c->tid != CGR_STR_TID) cgr_omap_get(&t, c);
+            }
+        } else {
+            cgr_panic("a channel cannot be cloned", 0);
+        }
+        if (i == capobjs) {
+            capobjs = capobjs ? capobjs * 2 : 64;
+            objs = (cgr_header **)realloc(objs, capobjs * sizeof(cgr_header *));
+            if (!objs) cgr_panic("out of memory", 0);
+        }
+        objs[i] = n;
+    }
+    for (size_t i = 0; i < t.norder; i++) {         /* 2: the references, with parent registration */
+        cgr_header *s = t.order[i], *n = objs[i];
+        const cgr_type *ty = CGR_TYPE(s);
+        if (ty->arr == CGR_ARR_REFS) {
+            cgr_arr *a = (cgr_arr *)s, *b = (cgr_arr *)n;
+            for (int64_t k = 0; k < a->len; k++) {
+                cgr_header *c = ((cgr_header **)a->data)[k];
+                if (c && c->tid != CGR_STR_TID) c = objs[cgr_omap_get(&t, c)];
+                ((cgr_header **)b->data)[k] = c;
+                cgr_pbind(c, b, CGR_AIDX);
+            }
+        } else if (ty->arr == 0) {
+            for (uint32_t f = 0; f < ty->nfields; f++) {
+                cgr_header *c = *(cgr_header **)((char *)s + ty->offs[f]);
+                if (c && c->tid != CGR_STR_TID) c = objs[cgr_omap_get(&t, c)];
+                *(cgr_header **)((char *)n + ty->offs[f]) = c;
+                cgr_pbind(c, n, f);
+            }
+        }
+    }
+    for (size_t i = 1; i < t.norder; i++)           /* 3: only the root is rooted; the rest hangs from it */
+        cgr_drop(objs[i]);
+    cgr_header *out = objs[0];
+    free(objs);
+    free(t.keys); free(t.vals); free(t.order);
     return out;
 }
 
@@ -11497,6 +11723,28 @@ static void cgr_ext_strings_builderAddInt(cgr_str *s, int64_t n) {
     } while (u);
     if (n < 0) *--q = '-';
     cgr_builder_put(s, q, d + sizeof d - q, d + sizeof d - q);
+}
+
+/* hashOf of a string (strHash of std/hashof.cgr, see internal/check/hash.go): FNV-1a over the characters, the value
+   that h := -3750763034362895579 and h = (h ^ int(c)) * 1099511628211 for every character c give in cgr (with
+   wrapping), but byte by byte for ASCII. (A string is valid UTF-8: the other characters decode as range does.) */
+static int64_t cgr_ext_hashof_strHash(cgr_str *s) {
+    uint64_t h = (uint64_t)INT64_C(-3750763034362895579);
+    const uint8_t *p = s->data;
+    int64_t n = s->size;
+    for (int64_t i = 0; i < n; ) {
+        uint8_t b = p[i];
+        if (b < 0x80) {
+            h = (h ^ b) * UINT64_C(1099511628211);
+            i++;
+        } else {
+            int l;
+            int32_t c = cgr_utf8_dec(p + i, n - i, &l);
+            h = (h ^ (uint64_t)(int64_t)c) * UINT64_C(1099511628211);
+            i += l;
+        }
+    }
+    return (int64_t)h;
 }
 
 static int64_t cgr_ext_strings_indexFrom(cgr_str *s, cgr_str *sub, int64_t from) {
