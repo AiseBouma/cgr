@@ -9,6 +9,9 @@ or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatib
 
 Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 
+* A primitive can be used before its declaration in the file: a struct field `Option<P>` or an enum variant with a
+  field `P` gave a program the C compiler rejected (an unknown type), and a primitive with a field of a primitive
+  declared further down was refused. The checker knew that `P` is a primitive only once it got to its declaration.
 * A function of the main program named `same` no longer stops the build with an error of the C compiler: the
   runtime's comparison of function values had the C name that such a function gets.
 * `cgrc fmt` (and Format Document in VS Code) is about 8 times faster on a whole project, and much more on a large

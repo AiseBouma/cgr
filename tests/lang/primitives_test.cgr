@@ -116,3 +116,43 @@ func testClosuresAndJSON(t testing.T) {
 		t.error(e)
 	}
 }
+
+// A struct, an enum and a primitive declared before the primitive they hold.
+type Ruler struct {
+	name string
+	mark Option<Tick>
+	all  []Tick
+}
+
+type Gauge enum {
+	Off(why string)
+	On(at Tick)
+}
+
+type Span primitive {
+	from, to Tick
+}
+
+type Tick primitive {
+	n int
+}
+
+func testDeclaredLater(t testing.T) {
+	r := Ruler{name: "r", mark: Some(Tick{n: 3}), all: {Tick{n: 1}}}
+	if r.mark.or(Tick{}).n != 3 || r.all[0].n != 1 {
+		t.error("a field Option<Tick>")
+	}
+	switch Gauge.On(Tick{n: 4}) {
+	case On(at):
+		if at.n != 4 {
+			t.errorf("the variant holds %d", at.n)
+		}
+	case Off(_):
+		t.error("the wrong variant")
+	}
+	s := Span{from: Tick{n: 1}, to: Tick{n: 5}}
+	s.to.n++
+	if s.to.n - s.from.n != 5 {
+		t.error("a primitive in a primitive")
+	}
+}
