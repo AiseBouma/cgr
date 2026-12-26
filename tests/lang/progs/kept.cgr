@@ -1,0 +1,117 @@
+// String literals and the shared values of enums are kept until the end of the program or worker, and only the
+// number of fields that point to them is recorded. This program makes many objects that point to them (also from a
+// constant, a cycle, a shared enum value and the objects of workers), changes those fields at random, and keeps some
+// of them until the end. Run by memory_test.cgr with CGR_TRACE=1, which must report that every object was freed:
+//
+//	kept <seed> <steps>
+
+import "os"
+import "random"
+import "strings"
+
+type Shape enum {
+	Plain(label string) // the default value is shared: it points to the empty string itself
+	Box(w, h int)
+	Named(name string)
+}
+
+type Node struct {
+	name  string
+	tag   string
+	shape Shape
+	next  Option<Node>
+	all   []string
+}
+
+const ROOT = Node{name: "root", tag: "constant", all: []string{"a", "b", "", "a"}}
+
+func label(i int) string {
+	switch i % 5 {
+	case 0:
+		return "zero"
+	case 1:
+		return ""
+	case 2:
+		return "two"
+	case 3:
+		return strings.itoa(i)
+	}
+	return "four"
+}
+
+func shapeOf(i int) Shape {
+	switch i % 4 {
+	case 0:
+		return Shape.Plain("")
+	case 1:
+		return Shape.Box(i, i)
+	case 2:
+		return Shape.Named(label(i))
+	}
+	return Node{}.shape // the shared default value
+}
+
+// work runs in a worker: its objects point to the literals of that worker, and some still exist when it ends.
+func work(n int, done link int) {
+	var keep []Node
+	for i := 0; i < n; i++ {
+		x := Node{name: label(i), tag: "worker", shape: shapeOf(i)}
+		if i % 3 == 0 {
+			keep.append(x)
+		}
+	}
+	if keep.len() > 1 {
+		keep[0].next = Some(keep[1])
+		keep[1].next = Some(keep[0]) // a cycle that lives until the end
+	}
+	done <- keep.len()
+}
+
+func main() {
+	args := os.args()
+	seed := strings.atoi(args[1]).or(1)
+	steps := strings.atoi(args[2]).or(1000)
+	rng := random.new(seed)
+	var nodes []Node
+	for i := 0; i < steps; i++ {
+		k := rng.below(nodes.len() + 1)
+		switch rng.below(6) {
+		case 0, 1:
+			nodes.append(Node{name: label(rng.below(10)), tag: "", shape: shapeOf(rng.below(8)), all: []string{"", label(i)}})
+		case 2:
+			if k < nodes.len() {
+				nodes[k].name = label(rng.below(10))
+				nodes[k].shape = shapeOf(rng.below(8))
+				nodes[k].all.append("")
+			}
+		case 3:
+			if k < nodes.len() {
+				nodes[k] = nodes[nodes.len() - 1]
+				nodes = nodes[..nodes.len() - 1]
+			}
+		case 4:
+			if k < nodes.len() && nodes.len() > 0 {
+				nodes[k].next = Some(nodes[rng.below(nodes.len())]) // cycles too
+			}
+		case 5:
+			if k < nodes.len() {
+				nodes[k].tag = ROOT.tag
+				nodes[k].next = Some(ROOT) // (a constant cannot change: only nodes[k] does)
+			}
+		}
+	}
+	n := 0
+	for _, x := range nodes {
+		if x.name == "" || x.tag == "constant" {
+			n++
+		}
+	}
+	done := make(link int, 2)
+	worker work(steps, done)
+	worker work(steps / 2, done)
+	total := <-done + <-done
+	if total < 0 || n < 0 {
+		println("wrong")
+	}
+	println("ok")
+}

@@ -87,6 +87,17 @@ func testBuilder(t testing.T) {
 	}
 }
 
+// String literals and shared enum values: their parents are only counted, and they go at the end, also those that
+// objects still point to then (progs/kept.cgr).
+func testKept(t testing.T) {
+	exe := build(t, "progs/kept.cgr").or("")
+	for seed := 1; seed <= 3; seed++ {
+		for _, env := range modes() {
+			runProg(t, exe, "kept", strings.itoa(seed) + " 3000", env)
+		}
+	}
+}
+
 // Too deep a recursion: a panic of the coroutine or worker (progs/overflow.cgr; built without AddressSanitizer).
 func testStackOverflow(t testing.T) {
 	exe := build(t, "progs/overflow.cgr").or("")

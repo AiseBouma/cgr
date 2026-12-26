@@ -511,13 +511,23 @@ typedef struct cgr_header {
     uint32_t rmark;             /* == cgr_epoch: this object is a root in the current flush */
     uint32_t nparents;
     uint16_t tid;               /* type number */
-    uint8_t cparents : 5;       /* 0 = inline, otherwise log2 of the capacity of the heap array */
+    uint8_t cparents : 5;       /* 0 = inline, otherwise log2 of the capacity of the heap array; CGR_PCOUNT: counted */
     uint8_t dead : 1, pend : 1, queued : 1;   /* queued: is in the candidate buffer */
     uint8_t cls : 7;            /* size class in the object pool (0 = allocated separately with malloc) */
     uint8_t frozen : 1;         /* part of the value of a constant: a change is a panic (see cgr_w) */
 } cgr_header;
 
 _Static_assert(sizeof(cgr_header) == 32, "the object header must be 32 bytes");
+
+/* A string literal or a shared enum value (see cgr_kkeep) is kept alive by cgr_kanchor until the end of the thread,
+   whatever points to it: its parents are only counted (nparents), without entries, so that the empty string in a
+   field of every node of a tree does not collect a parent array of millions of entries with a hash index. cparents
+   is then CGR_PCOUNT (a real heap array never gets near 2^31 entries), and the count starts at CGR_PBASE, so that
+   cgr_pbind finds no room and goes to cgr_pbind_grow, which counts (no extra test on the usual path). Only an object
+   without support has its parent entries read; such an object is an ordinary one again, without parents (see
+   cgr_klits_release). */
+#define CGR_PCOUNT 31
+#define CGR_PBASE 0x80000000u
 
 /* An array ([]T, also []byte). The header stays in place when the array grows (parent entries of the
    elements refer to this address); only the elements move. On creation they come directly after the
@@ -1333,6 +1343,10 @@ static void cgr_idx_erase(cgr_header *h, uint32_t i) {
 
 CGR_COLD void cgr_pbind_grow(cgr_header *h, cgr_pref e) {
     uint32_t n = h->nparents;
+    if (h->cparents == CGR_PCOUNT) {   /* a kept object: only counted */
+        h->nparents = n + 1;
+        return;
+    }
     if (h->cparents == 0) {
         char *blk = (char *)malloc(sizeof(void *) + 4 * sizeof(cgr_pref));
         if (!blk) cgr_panic("out of memory", 0);
@@ -1364,7 +1378,7 @@ CGR_HOT void cgr_pbind(void *child, void *owner, uint32_t fidx) {
     uint32_t n = h->nparents;
     if (h->cparents == 0) {
         if (n < 1) { h->parents.inl = e; h->nparents = 1; return; }
-    } else if (n < (1u << h->cparents)) {
+    } else if (n < (1u << h->cparents)) {   /* (never for a kept object: CGR_PBASE) */
         h->parents.ptr[n] = e;
         h->nparents = n + 1;
         if (h->cparents >= CGR_IDX_MIN) cgr_idx_insert(h, n);
@@ -1373,7 +1387,24 @@ CGR_HOT void cgr_pbind(void *child, void *owner, uint32_t fidx) {
     cgr_pbind_grow(h, e);
 }
 
+static CGR_TLS bool cgr_klits_gone = false;   /* cgr_klits_release has run: the kept objects may go */
+/* After cgr_klits_release: a kept object without parents becomes an ordinary object (without parents and support)
+   and a candidate, so that the next flush frees it unless a variable still holds it. */
+static void cgr_kept_release(cgr_header *h) {
+    h->cparents = 0;
+    h->nparents = 0;
+    h->sup = NULL;
+    cgr_cand_push(h);
+}
+/* A kept object (parents counted) loses a parent; after cgr_klits_release the last one lets it go. */
+CGR_COLD int cgr_parent_uncount(cgr_header *h) {
+    if (h->nparents == CGR_PBASE) return 0;
+    if (--h->nparents == CGR_PBASE && cgr_klits_gone) cgr_kept_release(h);
+    return 1;
+}
+
 CGR_COLD int cgr_parent_remove_idx(cgr_header *h, cgr_pref e) {
+    if (h->cparents == CGR_PCOUNT) return cgr_parent_uncount(h);
     uint32_t t = cgr_idx_find(h, e);
     if (t == UINT32_MAX) return 0;
     cgr_pref *pa = h->parents.ptr;
@@ -1404,7 +1435,7 @@ CGR_COLD int cgr_parent_remove_idx(cgr_header *h, cgr_pref e) {
 /* Removes the reference of heap field fidx of `owner` from the parents of h; 0 if it was not there. */
 CGR_HOT int cgr_parent_remove(cgr_header *h, void *owner, uint32_t fidx) {
     cgr_pref e = CGR_PREF(owner, fidx);
-    if (h->cparents >= CGR_IDX_MIN) return cgr_parent_remove_idx(h, e);
+    if (h->cparents >= CGR_IDX_MIN) return cgr_parent_remove_idx(h, e);   /* (also a kept object: CGR_PCOUNT) */
     cgr_pref *pa = cgr_parr(h);
     for (int64_t i = (int64_t)h->nparents - 1; i >= 0; i--) {
         if (pa[i] == e) {
@@ -1429,7 +1460,7 @@ CGR_HOT void cgr_punbind(void *child, void *owner, uint32_t fidx) {
     }
 }
 
-static void cgr_free_parents(cgr_header *h) {
+static void cgr_free_parents(cgr_header *h) {   /* (a kept object is freed only after cgr_kept_release) */
     if (h->cparents) {
         free(*cgr_idxp(h));   /* NULL as long as there is no index */
         free((char *)h->parents.ptr - sizeof(void *));
@@ -1681,6 +1712,8 @@ static void cgr_flush(void) {
     cgr_abytes = 0;
     /* 3. attach again and clean up */
     if (cgr_npend) cgr_collect();
+    /* at the end, what was freed can let go of kept objects (cgr_parent_uncount): clean up those as well */
+    if (cgr_klits_gone && cgr_ncand) cgr_flush();
 }
 
 /* Flush when there are enough candidates (at least as many as the stack is deep, so the scan pays
@@ -1693,6 +1726,7 @@ CGR_HOT int cgr_gc_due(void) {
 #define cgr_gc() do { if (cgr_ncand >= (cgr_batch_min ? cgr_batch_min : 1) && cgr_gc_due()) cgr_flush(); } while (0)
 
 static void cgr_thread_init(void) {
+    cgr_klits_gone = false;
     cgr_cur = &cgr_g0;
     cgr_all = &cgr_g0;
     cgr_ngs = 1;
@@ -1815,10 +1849,11 @@ static void cgr_kpin(void *o) {
 /* At the end: the constants let go of their values; the next flush frees them. (First all, then the candidates: two
    constants can have the same value.) */
 static void cgr_kunpin(void *o) {
-    if (o && ((cgr_header *)o)->sup == &cgr_kanchor) ((cgr_header *)o)->sup = NULL;
+    if (o && ((cgr_header *)o)->sup == &cgr_kanchor && ((cgr_header *)o)->cparents != CGR_PCOUNT)
+        ((cgr_header *)o)->sup = NULL;
 }
-static void cgr_kunpinned(void *o) {
-    if (o) cgr_cand_push((cgr_header *)o);
+static void cgr_kunpinned(void *o) {   /* (a kept object, as a literal, goes with cgr_klits_release) */
+    if (o && ((cgr_header *)o)->cparents != CGR_PCOUNT) cgr_cand_push((cgr_header *)o);
 }
 #define CGR_POPTO(target) cgr_popto(target)
 
@@ -3164,6 +3199,10 @@ CGR_COLD void cgr_kkeep(cgr_header **slot, cgr_header *o) {
     }
     cgr_freeze(o);
     o->sup = &cgr_kanchor;
+    if (o->cparents == 0 && o->nparents == 0) {   /* from now on its parents are counted */
+        o->cparents = CGR_PCOUNT;
+        o->nparents = CGR_PBASE;
+    }
     cgr_klits[cgr_nklits++] = slot;
     *slot = o;
 }
@@ -3179,12 +3218,20 @@ static inline cgr_str *cgr_str_k(cgr_str **slot, const char *p, int64_t size, in
 /* the empty string (the zero value of string) */
 static CGR_TLS cgr_str *cgr_kempty = NULL;
 #define CGR_STR_EMPTY() cgr_str_k(&cgr_kempty, "", 0, 0)
+/* At the end of the program or worker the kept objects let go: one that nothing points to any more becomes a
+   candidate; one with parents (counted) keeps its support until the last of them lets go (cgr_parent_uncount), and
+   cgr_flush repeats until the candidates are gone. */
 static void cgr_klits_release(void) {
+    cgr_klits_gone = true;
     for (size_t i = 0; i < cgr_nklits; i++) {
         cgr_header *s = *cgr_klits[i];
+        *cgr_klits[i] = NULL;
+        if (s->cparents == CGR_PCOUNT) {
+            if (s->nparents == CGR_PBASE) cgr_kept_release(s);   /* (otherwise its last parent does that) */
+            continue;
+        }
         if (s->sup == &cgr_kanchor) s->sup = NULL;
         cgr_cand_push(s);
-        *cgr_klits[i] = NULL;
     }
     cgr_nklits = 0;
     free(cgr_klits);
