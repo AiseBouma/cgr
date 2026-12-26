@@ -3883,6 +3883,43 @@ func testCatch(t testing.T) {
 	}
 }
 
+// A test that ends while a server connection waits for its handler passes under AddressSanitizer: when main returns,
+// the objects of the waiting coroutines are released without closing their sockets, which the leak check reported.
+func TestAsanServerBusyAtEnd(t *testing.T) {
+	if _, err := exec.LookPath("cc"); err != nil || runtime.GOOS == "windows" {
+		t.Skip("no C compiler with AddressSanitizer")
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "busy_test.cgr"), []byte(`import "http"
+import "net"
+import "testing"
+import "time"
+
+type Slow struct{}
+
+func (s Slow) handle(r http.Request) http.Response {
+	time.sleep(300 * time.MILLISECOND)
+	return http.reply(200, "slow")
+}
+
+func testBusy(t testing.T) {
+	l := net.listen("127.0.0.1:0") else err {
+		t.fatal(err)
+		return
+	}
+	run http.serveOn(l, Slow{})
+	if http.send("GET", "http://" + l.addr() + "/", map<string, string>{}, "", 100).isOk() {
+		t.error("no time limit")
+	}
+}
+`), 0o644)
+	var status int
+	out := captureStdout(t, func() { status = testMain([]string{"-asan", dir}) })
+	if status != 0 || strings.Contains(out, "Sanitizer") {
+		t.Errorf("-asan: %d\n%s", status, out)
+	}
+}
+
 // A select over channels and links together, under ThreadSanitizer: a channel case (this worker) and a link case
 // (another worker) can fire at the same moment.
 func TestMixedSelectThreadSanitizer(t *testing.T) {
