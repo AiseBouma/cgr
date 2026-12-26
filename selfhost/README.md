@@ -284,11 +284,15 @@ One program (`examples/basics.cgr` with the whole standard library, about 14,000
 The whole compiler on itself (`cgrc.cgr` with the standard library, `CGR_TIME=1` shows the steps; the best of five runs,
 taken in turns on the same machine):
 
-| | `-check` | `-S` (27 MB of C) | peak memory (`-S`) |
-|-|----------|-------------------|--------------------|
-| `cgrc` (Go) | 0.35 s | 0.8 s | 203 MB |
-| the port, before tuning | 2.6 s | 3.7 s | 520 MB |
-| the port, now | 1.0 s | 1.3 s | 308 MB |
+| | `-check` | `-S` (31 MB of C) | peak memory (`-check`) | peak memory (`-S`) |
+|-|----------|-------------------|------------------------|--------------------|
+| `cgrc` (Go) | 0.33 s | 0.71 s | 75 MB | 215 to 250 MB |
+| the port, before tuning | 2.6 s | 3.7 s | | 520 MB |
+| the port, now | 0.36 s | 0.61 s | 107 MB | 217 MB |
+
+(The first two rows were measured when the C was 27 MB.) The port loads (reads and parses) in 0.13 s where `cgrc`
+takes 0.11 s, and checks in 0.22 s against 0.21 s; it generates the C in 0.17 s against 0.21 s, and writes it in
+0.08 s against 0.13 s.
 
 What the tuning was, measured with callgrind (`valgrind --tool=callgrind`, and the port's C compiled with `-O2 -g` for
 the lines): about two thirds of the time went to the memory manager, the flush most of all. Each of these changes made
@@ -343,6 +347,18 @@ the same C and helped every cgr program, not only the port:
   detached and attached again. Each switch of the checker to another module rebuilt that module's syntax tree, a
   third of the work of the flush. The runtime now checks the holder's chain of supports and links the object at once
   (28% fewer instructions for `-check`, 20% for `-S`). Together 8.7 to 3.8 billion instructions for `-S`.
+- A new object stored in a field of an older one is linked to it at once, instead of when the variable that held it
+  lets go (a change to the runtime, 4% fewer instructions); the basic types of the port are constants, so they are
+  shared and kept instead of made per use.
+- A value of an enum holds only the objects of its own variant, and the fields of the variants share their memory (a
+  C union; changes to the compiler): a syntax tree node is one variant of dozens, so the memory manager visits fewer
+  fields and the tree takes 30% less memory (152 to 107 MB for `-check`, 16% less time).
+- The structs of the port that hold only numbers (`ast.FmtVerb`, `ast.Break`, `ast.Continue`, `pkgs.Lang`,
+  `lsp.Position`) are primitives, values without an object each. That showed a bug in the checker (an `Option<P>`
+  above the declaration of the primitive `P` made C that did not compile), fixed in 0.9.1.
+- The lexer looks up the text of a kind of token in an array instead of a map, and reads names, comments and spaces
+  without a call per byte (3.2% fewer instructions for `-check`). For `-check` of itself the port now runs 1.46
+  billion instructions, from 1.95 before the last four changes.
 
 In the port itself, `lineDirectives` and the indentation of the C lines make fewer strings. What is left is spread
 more evenly: the flush and freeing objects (a quarter), allocating them (a tenth), and the program itself.
@@ -427,7 +443,7 @@ commands `fmt`, `doc`, `bindings` and `app`, with the hints that `cgrc` gives on
 Windows test kit with all three compilers. Ctrl+C in `cgrc app dev` stops the app and the dev server on Windows too,
 with `os.stopSignals()`, new in the standard library; a `cgrc app dev` killed outright (`taskkill /F`) still leaves
 them running there, as Go's does. With `-run` and in `cgrc app dev` the program has the input and output of `cgrc`
-(`os.Command.inherit`, also new), so the port now behaves as `cgrc` in these too. The port is now 2 to 3.5
-times slower than `cgrc` on itself (see "Speed and memory"). The shadow stack turned out not to be the cost it seemed:
+(`os.Command.inherit`, also new), so the port now behaves as `cgrc` in these too. The port is now about as fast as
+`cgrc` on itself: 10% slower for `-check`, 15% faster for `-S` (see "Speed and memory"). The shadow stack turned out not to be the cost it seemed:
 it was the flush that the deep stack sent every object through; and fewer objects helped most (several of the changes
 for that were to the compiler itself, so every cgr program has them). The runtime stays in C.
