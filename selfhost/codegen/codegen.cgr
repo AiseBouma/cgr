@@ -793,8 +793,21 @@ private func (g Gen) structDef(s ast.StructDecl) {
 	c := structC(si)
 	g.line("struct " + c + " {")
 	g.line("    cgr_header h;")
-	for _, f := range si.fields {
-		g.line("    " + ctype(f.typ) + f.cName + ";")
+	if vs := variantLayout(si) { // an enum: the fields of the variants share their memory
+		g.line("    " + ctype(si.fields[0].typ) + si.fields[0].cName + ";")
+		g.line("    union {")
+		for _, v := range vs {
+			g.line("        struct {")
+			for _, f := range v.fields {
+				g.line("            " + ctype(f.typ) + f.cName + ";")
+			}
+			g.line("        };")
+		}
+		g.line("    };")
+	} else {
+		for _, f := range si.fields {
+			g.line("    " + ctype(f.typ) + f.cName + ";")
+		}
 	}
 	g.line("};")
 	var offs []string
@@ -985,6 +998,40 @@ private func sharedDefault(s types.StructInfo) bool {
 		}
 	}
 	return true
+}
+
+// variantLayout gives the variants with fields of an enum whose fields can share their memory in a C union (an
+// anonymous struct per variant), or None: then every field has its own place. They can when the fields are the tag and
+// then the fields of each variant in turn (as variantHeap needs, so that the memory manager visits only those of the
+// variant a value has), and at least two variants have fields. The fields of the other variants are never read: a
+// switch reads only those of the variant it matched, and the derived functions (==, hash, show, JSON) do the same.
+private func variantLayout(si types.StructInfo) Option<[]types.Variant> {
+	nheap := 0
+	for _, f := range si.fields {
+		if f.typ.isHeap() {
+			nheap++
+		}
+	}
+	if variantHeap(si, nheap) == None {
+		return None
+	}
+	var vs []types.Variant
+	i := 1
+	for _, v := range si.variants {
+		for _, f := range v.fields {
+			if i >= si.fields.len() || si.fields[i].cName != f.cName {
+				return None
+			}
+			i++
+		}
+		if v.fields.len() > 0 {
+			vs.append(v)
+		}
+	}
+	if i != si.fields.len() || vs.len() < 2 {
+		return None
+	}
+	return Some(vs)
 }
 
 // variantHeap gives, for an enum, the table vheap of its type (see cgr_type in runtime.h): for every tag the index of the

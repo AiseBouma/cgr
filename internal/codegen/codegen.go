@@ -742,8 +742,21 @@ func (g *gen) structDef(s *ast.StructDecl) {
 	c := structC(s.Info)
 	g.line("struct %s {", c)
 	g.line("    cgr_header h;")
-	for _, f := range s.Info.Fields {
-		g.line("    %s%s;", ctype(f.Type), f.CName)
+	if vs := variantLayout(s.Info); vs != nil { // an enum: the fields of the variants share their memory
+		g.line("    %s%s;", ctype(s.Info.Fields[0].Type), s.Info.Fields[0].CName)
+		g.line("    union {")
+		for _, v := range vs {
+			g.line("        struct {")
+			for _, f := range v.Fields {
+				g.line("            %s%s;", ctype(f.Type), f.CName)
+			}
+			g.line("        };")
+		}
+		g.line("    };")
+	} else {
+		for _, f := range s.Info.Fields {
+			g.line("    %s%s;", ctype(f.Type), f.CName)
+		}
 	}
 	g.line("};")
 	var offs []string
@@ -925,6 +938,40 @@ func sharedDefault(s *types.StructInfo) bool {
 		}
 	}
 	return true
+}
+
+// variantLayout gives the variants with fields of an enum whose fields can share their memory in a C union (an
+// anonymous struct per variant), or nil: then every field has its own place. They can when the fields are the tag and
+// then the fields of each variant in turn (as variantHeap needs, so that the memory manager visits only those of the
+// variant a value has), and at least two variants have fields. The fields of the other variants are never read: a
+// switch reads only those of the variant it matched, and the derived functions (==, hash, show, JSON) do the same.
+func variantLayout(s *types.StructInfo) []*types.Variant {
+	nheap := 0
+	for _, f := range s.Fields {
+		if f.Type.IsHeap() {
+			nheap++
+		}
+	}
+	if variantHeap(s, nheap) == nil {
+		return nil
+	}
+	var vs []*types.Variant
+	i := 1
+	for _, v := range s.Variants {
+		for _, f := range v.Fields {
+			if i >= len(s.Fields) || s.Fields[i] != f {
+				return nil
+			}
+			i++
+		}
+		if len(v.Fields) > 0 {
+			vs = append(vs, v)
+		}
+	}
+	if i != len(s.Fields) || len(vs) < 2 {
+		return nil
+	}
+	return vs
 }
 
 // variantHeap gives, for an enum, the table vheap of its type (see cgr_type in runtime.h): for every tag the index of the

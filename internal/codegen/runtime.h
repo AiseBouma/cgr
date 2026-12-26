@@ -498,7 +498,7 @@ typedef struct cgr_type {
     uint32_t size;    /* structs and Results: the size of the object (for copying to another worker) */
     void (*fin)(struct cgr_header *);   /* a handle of a C library: releases the C pointer (NULL: nothing to do) */
     const uint32_t *vheap;   /* an enum (or NULL): its heap fields of variant t are offs[vheap[t]] up to offs[vheap[t+1]];
-                                the fields of the other variants are always NULL, so only those of its tag are visited */
+                                the variants share their memory, so only the fields of the value's tag are visited */
 } cgr_type;
 /* arr: arrays, channels and links */
 enum { CGR_ARR_VALS = 1, CGR_ARR_REFS = 2, CGR_CHAN_VALS = 3, CGR_CHAN_REFS = 4, CGR_LINK_VALS = 5, CGR_LINK_REFS = 6 };
@@ -605,18 +605,18 @@ static const cgr_type *const *cgr_types = cgr_default_types;   /* the program pu
 #define CGR_AIDX 255
 
 /* The heap fields of the variant an enum value x has (its tag is the first field, right after the header): lo up to hi.
-   Under ASan it also checks that the fields of the other variants are NULL, as the generated code keeps them. */
+   The fields of the variants share their memory (a C union), so the others must not be read. */
 static inline void cgr_variant_fields(cgr_header *x, const cgr_type *t, uint32_t *lo, uint32_t *hi) {
     int64_t tag = *(int64_t *)((char *)x + sizeof(cgr_header));
     *lo = t->vheap[tag];
     *hi = t->vheap[tag + 1];
-#if defined(__SANITIZE_ADDRESS__)
-    for (uint32_t f = 0; f < t->nfields; f++)
-        if ((f < *lo || f >= *hi) && *(void **)((char *)x + t->offs[f]) != NULL) {
-            fprintf(stderr, "cgr: internal error: field %u of variant %lld of %s is set\n", f, (long long)tag, t->name);
-            abort();
-        }
-#endif
+}
+
+/* The heap fields of a struct or Result x that hold its references: all of them, or for an enum those of its variant. */
+static inline void cgr_ref_fields(cgr_header *x, const cgr_type *t, uint32_t *lo, uint32_t *hi) {
+    *lo = 0;
+    *hi = t->nfields;
+    if (t->vheap) cgr_variant_fields(x, t, lo, hi);
 }
 
 /* Loops over the children of object x: the heap fields of a struct or Result (field index = position among the
@@ -638,8 +638,8 @@ static inline void cgr_variant_fields(cgr_header *x, const cgr_type *t, uint32_t
                 __VA_ARGS__                                                                 \
             }                                                                               \
         } else if (!t_->arr) {                                                              \
-            uint32_t lo_ = 0, hi_ = t_->nfields;                                            \
-            if (t_->vheap) cgr_variant_fields((cgr_header *)(x), t_, &lo_, &hi_);           \
+            uint32_t lo_, hi_;                                                              \
+            cgr_ref_fields((cgr_header *)(x), t_, &lo_, &hi_);                              \
             for (uint32_t f_ = lo_; f_ < hi_; f_++) {                                       \
                 cgr_header *cvar = *(cgr_header **)((char *)(x) + t_->offs[f_]);            \
                 uint32_t fvar = f_; (void)fvar;                                             \
@@ -3698,7 +3698,9 @@ static cgr_msg *cgr_serialize(const void *src, size_t esize, bool isref) {
             cgr_msg_put(m, &k, sizeof k);
         } else if (ty->arr == 0) {                    /* struct or Result: the bytes, then the references */
             cgr_msg_put(m, (char *)o + sizeof(cgr_header), ty->size - sizeof(cgr_header));
-            for (uint32_t f = 0; f < ty->nfields; f++)
+            uint32_t lo, hi;
+            cgr_ref_fields(o, ty, &lo, &hi);
+            for (uint32_t f = lo; f < hi; f++)
                 cgr_msg_i64(m, cgr_omap_get(&t, *(cgr_header **)((char *)o + ty->offs[f])));
         } else {
             cgr_panic("a channel cannot go to another worker", 0);
@@ -3755,8 +3757,10 @@ static void cgr_deserialize(cgr_msg *m, void *dst, size_t esize, bool isref) {
         } else {
             cgr_header *o = (cgr_header *)cgr_alloc(ty->size, tid);
             memcpy((char *)o + sizeof(cgr_header), r.p, ty->size - sizeof(cgr_header)); r.p += ty->size - sizeof(cgr_header);
-            for (uint32_t f = 0; f < ty->nfields; f++) *(void **)((char *)o + ty->offs[f]) = NULL;
-            refs[i] = r.p; r.p += (size_t)ty->nfields * sizeof(int64_t);
+            uint32_t lo, hi;
+            cgr_ref_fields(o, ty, &lo, &hi);          /* (the tag of an enum is among the bytes) */
+            for (uint32_t f = lo; f < hi; f++) *(void **)((char *)o + ty->offs[f]) = NULL;
+            refs[i] = r.p; r.p += (size_t)(hi - lo) * sizeof(int64_t);
             objs[i] = o;
         }
     }
@@ -3774,7 +3778,9 @@ static void cgr_deserialize(cgr_msg *m, void *dst, size_t esize, bool isref) {
                 cgr_pbind(c, a, CGR_AIDX);
             }
         } else {
-            for (uint32_t f = 0; f < ty->nfields; f++) {
+            uint32_t lo, hi;
+            cgr_ref_fields(o, ty, &lo, &hi);
+            for (uint32_t f = lo; f < hi; f++) {
                 int64_t j = cgr_rd_i64(&q);
                 cgr_header *c = j < 0 ? NULL : objs[j];
                 *(cgr_header **)((char *)o + ty->offs[f]) = c;
@@ -3797,7 +3803,9 @@ static void *cgr_obj_copy(cgr_header *o, int line) {
     cgr_header *n = (cgr_header *)cgr_alloc(ty->size, o->tid);
     (void)line;
     memcpy((char *)n + sizeof(cgr_header), (char *)o + sizeof(cgr_header), ty->size - sizeof(cgr_header));
-    for (uint32_t f = 0; f < ty->nfields; f++) cgr_pbind(*(cgr_header **)((char *)n + ty->offs[f]), n, f);
+    uint32_t lo, hi;
+    cgr_ref_fields(n, ty, &lo, &hi);
+    for (uint32_t f = lo; f < hi; f++) cgr_pbind(*(cgr_header **)((char *)n + ty->offs[f]), n, f);
     return n;
 }
 /* a map: the struct, and a copy of each of its tables (arrays), so that changing one map leaves the other alone */
@@ -3857,7 +3865,9 @@ static void *cgr_clone(void *o) {
         } else if (ty->arr == 0) {                    /* struct or Result */
             n = (cgr_header *)cgr_alloc(ty->size, s->tid);
             memcpy((char *)n + sizeof(cgr_header), (char *)s + sizeof(cgr_header), ty->size - sizeof(cgr_header));
-            for (uint32_t f = 0; f < ty->nfields; f++) {
+            uint32_t lo, hi;
+            cgr_ref_fields(s, ty, &lo, &hi);
+            for (uint32_t f = lo; f < hi; f++) {
                 cgr_header *c = *(cgr_header **)((char *)s + ty->offs[f]);
                 *(void **)((char *)n + ty->offs[f]) = NULL;
                 if (c && c->tid != CGR_STR_TID) cgr_omap_get(&t, c);
@@ -3884,7 +3894,9 @@ static void *cgr_clone(void *o) {
                 cgr_pbind(c, b, CGR_AIDX);
             }
         } else if (ty->arr == 0) {
-            for (uint32_t f = 0; f < ty->nfields; f++) {
+            uint32_t lo, hi;
+            cgr_ref_fields(s, ty, &lo, &hi);
+            for (uint32_t f = lo; f < hi; f++) {
                 cgr_header *c = *(cgr_header **)((char *)s + ty->offs[f]);
                 if (c && c->tid != CGR_STR_TID) c = objs[cgr_omap_get(&t, c)];
                 *(cgr_header **)((char *)n + ty->offs[f]) = c;

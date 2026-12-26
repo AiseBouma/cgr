@@ -463,8 +463,8 @@ func testTuples(t testing.T) {
 }
 
 // Shape has object fields in its first variant (not Options) and in the later ones: a value holds only the objects of
-// its own variant, and the memory manager visits only those (under AddressSanitizer it checks that the fields of the
-// other variants are empty).
+// its own variant, whose fields share their memory with those of the other variants, and the memory manager visits
+// only those (a default object for a field of another variant would overwrite them).
 type Label struct {
 	name  string
 	names []string
