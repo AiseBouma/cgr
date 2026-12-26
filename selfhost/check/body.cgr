@@ -763,6 +763,10 @@ func noDefaultWhy(t types.Type) string {
 
 // hasOperators: does t have the methods of the operators (add, sub, ..., as bigint.Int)?
 private func (c Checker) hasOperators(t types.Type) bool {
+	// (The shape first, as opMethod does: most operands are numbers or strings, which have none.)
+	if sh := t.shape(); sh != types.SH_STRUCT && sh != types.SH_ENUM && sh != types.SH_PRIMITIVE {
+		return false
+	}
 	// (A chain of ||, not a loop over an array of the names, which would make the array on every call.)
 	return c.opMethod(t, "add", 2).isSome() || c.opMethod(t, "sub", 2).isSome() || c.opMethod(t, "mul", 2).isSome() ||
 		c.opMethod(t, "div", 2).isSome() || c.opMethod(t, "rem", 2).isSome() || c.opMethod(t, "cmp", 2).isSome() ||
