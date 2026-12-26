@@ -757,9 +757,16 @@ func (g *gen) structDef(s *ast.StructDecl) {
 	} else {
 		g.line("static const uint32_t %s_offs[] = { %s };", c, strings.Join(offs, ", "))
 	}
+	vheap := "NULL"
+	if v := variantHeap(s.Info, len(offs)); v != nil { // an enum: the heap fields of each variant
+		g.line("static const uint32_t %s_vheap[] = { %s };", c, strings.Join(v, ", "))
+		vheap = c + "_vheap"
+	}
 	if h := s.Info.Handle; h != nil && h.Free != "" { // a handle: releases its C pointer when it is freed
 		g.line("static void cgr_cfree_%s(cgr_header *h);", c)
-		g.line("static const cgr_type %s_type = { %q, %d, %s_offs, 0, 0, sizeof(%s), cgr_cfree_%s };", c, s.Info.Type.String(), len(offs), c, c, c)
+		g.line("static const cgr_type %s_type = { %q, %d, %s_offs, 0, 0, sizeof(%s), cgr_cfree_%s, %s };", c, s.Info.Type.String(), len(offs), c, c, c, vheap)
+	} else if vheap != "NULL" {
+		g.line("static const cgr_type %s_type = { %q, %d, %s_offs, 0, 0, sizeof(%s), NULL, %s };", c, s.Info.Type.String(), len(offs), c, c, vheap)
 	} else {
 		g.line("static const cgr_type %s_type = { %q, %d, %s_offs, 0, 0, sizeof(%s) };", c, s.Info.Type.String(), len(offs), c, c)
 	}
@@ -918,6 +925,38 @@ func sharedDefault(s *types.StructInfo) bool {
 		}
 	}
 	return true
+}
+
+// variantHeap gives, for an enum, the table vheap of its type (see cgr_type in runtime.h): for every tag the index of the
+// first heap field of that variant in offs, and at the end the number of heap fields, so that the fields of variant t
+// are vheap[t] up to vheap[t+1]. The memory manager then visits only the fields of the variant a value has. nil if s is
+// not an enum, or if its fields are not laid out that way (the tag first, then the fields of each variant in turn),
+// and then every field is visited.
+func variantHeap(s *types.StructInfo, nheap int) []string {
+	if len(s.Variants) == 0 || len(s.Fields) == 0 || s.Fields[0].Name != "_tag" || s.Fields[0].Type.IsHeap() {
+		return nil
+	}
+	v := make([]string, len(s.Variants)+1)
+	next := 0
+	for t, vr := range s.Variants {
+		if vr.Tag != t {
+			return nil
+		}
+		v[t] = strconv.Itoa(next)
+		for _, f := range vr.Fields {
+			if f.Type.IsHeap() {
+				if f.HeapIdx != next {
+					return nil
+				}
+				next++
+			}
+		}
+	}
+	if next != nheap {
+		return nil
+	}
+	v[len(s.Variants)] = strconv.Itoa(next)
+	return v
 }
 
 // otherVariants gives the fields of the variants other than the one of the enum literal e (nil if e is not an enum).

@@ -812,10 +812,18 @@ private func (g Gen) structDef(s ast.StructDecl) {
 	if h := si.handle {
 		freed = h.free != ""
 	}
+	vheap := "NULL"
+	if v := variantHeap(si, offs.len()) { // an enum: the heap fields of each variant
+		g.line("static const uint32_t " + c + "_vheap[] = { " + v.join(", ") + " };")
+		vheap = c + "_vheap"
+	}
 	if freed { // a handle: releases its C pointer when it is freed
 		g.line("static void cgr_cfree_" + c + "(cgr_header *h);")
 		g.line("static const cgr_type " + c + "_type = { " + quote(si.typ.text()) + ", " + itoa(offs.len()) + ", " + c + "_offs, 0, 0, sizeof(" + c +
-			"), cgr_cfree_" + c + " };")
+			"), cgr_cfree_" + c + ", " + vheap + " };")
+	} else if vheap != "NULL" {
+		g.line("static const cgr_type " + c + "_type = { " + quote(si.typ.text()) + ", " + itoa(offs.len()) + ", " + c + "_offs, 0, 0, sizeof(" + c +
+			"), NULL, " + vheap + " };")
 	} else {
 		g.line("static const cgr_type " + c + "_type = { " + quote(si.typ.text()) + ", " + itoa(offs.len()) + ", " + c + "_offs, 0, 0, sizeof(" + c +
 			") };")
@@ -977,6 +985,38 @@ private func sharedDefault(s types.StructInfo) bool {
 		}
 	}
 	return true
+}
+
+// variantHeap gives, for an enum, the table vheap of its type (see cgr_type in runtime.h): for every tag the index of the
+// first heap field of that variant in offs, and at the end the number of heap fields, so that the fields of variant t
+// are vheap[t] up to vheap[t+1]. The memory manager then visits only the fields of the variant a value has. None if si
+// is not an enum, or if its fields are not laid out that way (the tag first, then the fields of each variant in turn),
+// and then every field is visited.
+private func variantHeap(si types.StructInfo, nheap int) Option<[]string> {
+	if si.variants.len() == 0 || si.fields.len() == 0 || si.fields[0].name != "_tag" || si.fields[0].typ.isHeap() {
+		return None
+	}
+	var v []string
+	next := 0
+	for t, vr := range si.variants {
+		if vr.tag != t {
+			return None
+		}
+		v.append(itoa(next))
+		for _, f := range vr.fields {
+			if f.typ.isHeap() {
+				if f.heapIdx != next {
+					return None
+				}
+				next++
+			}
+		}
+	}
+	if next != nheap {
+		return None
+	}
+	v.append(itoa(next))
+	return Some(v)
 }
 
 // otherVariants gives the C names of the fields of the variants other than the one of the enum literal e (none if e is

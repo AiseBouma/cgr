@@ -90,6 +90,10 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 * A value that goes straight into a variable (`x := f()?`, `x = y.next`, `s += t`) no longer passes through a
   temporary on the shadow stack: it was pushed, popped and dropped again for nothing. The compiler written in cgr
   checks itself with 2.5% fewer instructions.
+* A value of an enum holds only the objects of its own variant: a value of a later variant no longer gets default
+  objects for the fields of the first one. The memory manager then visits only the fields of the variant a value has
+  (a node of a syntax tree has one variant of dozens); the compiler written in cgr checks itself with 1.6% fewer
+  instructions.
 * `strings.replace` gives `s` itself when `old` does not occur, and otherwise builds the result in one buffer instead
   of splitting `s` and joining the parts (four times as fast on a long text with many occurrences).
 * `string(b)` and `string(b[i..j])` for bytes copy an ASCII text (or the ASCII start of one) at once, instead of
