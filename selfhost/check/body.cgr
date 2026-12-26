@@ -269,21 +269,25 @@ private func (c Checker) stmtSafe(s ast.Stmt) Result<bool, Fail> {
 	}
 	c.vars.truncate(nvars)
 	c.loops, c.fn, c.hint, c.inConst = loops, fn, None, false
-	poison := func(name string) {
-		if !c.vars[c.vars.len() - 1].has(name) {
-			c.topVars()[name] = ast.Var{t: types.NO_TYPE, name: name, failed: true}
-		}
-	}
 	switch s {
 	case VarDecl(d):
-		poison(d.name)
+		c.poison(d.name)
 	case ConstStmt(d):
 		for _, x := range d.decls {
-			poison(x.name)
+			c.poison(x.name)
 		}
 	default:
 	}
 	return Ok(false)
+}
+
+// poison declares name as a variable whose declaration had an error (see lookup), unless the block has it already. (A
+// method, not a closure in stmtSafe: a closure that uses c would put c in a cell at every statement, since c's fields
+// are assigned there.)
+private func (c Checker) poison(name string) {
+	if !c.vars[c.vars.len() - 1].has(name) {
+		c.topVars()[name] = ast.Var{t: types.NO_TYPE, name: name, failed: true}
+	}
 }
 
 private func (c Checker) stmt(s ast.Stmt) Result<bool, Fail> {
