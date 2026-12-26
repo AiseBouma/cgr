@@ -5,9 +5,12 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
-## 0.9.1 (not released yet)
+## 0.9.1
 
 Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
+
+* The release bundles have the version of the release in their names (`cgr-0.9.1-linux-x86_64.tar.gz`), and the GUI
+  Designer and the VS Code extension have it too (0.9.1).
 
 * A primitive can be used before its declaration in the file: a struct field `Option<P>` or an enum variant with a
   field `P` gave a program the C compiler rejected (an unknown type), and a primitive with a field of a primitive
@@ -97,6 +100,12 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 * A value that goes straight into a variable (`x := f()?`, `x = y.next`, `s += t`) no longer passes through a
   temporary on the shadow stack: it was pushed, popped and dropped again for nothing. The compiler written in cgr
   checks itself with 2.5% fewer instructions.
+* Pointing to the value of a literal or a constant, or letting go of it, only counts (the parents of such a value are
+  counted, not kept), now without a call of the slower part of the memory manager: 3% fewer instructions for the
+  compiler written in cgr.
+* A new object that goes into a field of an older one is linked to it right away, instead of when the variable or
+  temporary that held it lets go (which then has nothing left to do): 4% fewer instructions for the compiler written
+  in cgr.
 * A value of an enum holds only the objects of its own variant: a value of a later variant no longer gets default
   objects for the fields of the first one. The memory manager then visits only the fields of the variant a value has
   (a node of a syntax tree has one variant of dozens); the compiler written in cgr checks itself with 1.6% fewer
@@ -105,20 +114,14 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   value is as large as its largest variant instead of all of them together. The compiler written in cgr, whose syntax
   tree is made of such values, checks itself in 16% less time and with 30% less memory (107 instead of 152 MB). The
   debugger of the VS Code extension shows the fields of such a value as before.
-* Pointing to the value of a literal or a constant, or letting go of it, only counts (the parents of such a value are
-  counted, not kept), now without a call of the slower part of the memory manager: 3% fewer instructions for the
-  compiler written in cgr.
-* A new object that goes into a field of an older one is linked to it right away, instead of when the variable or
-  temporary that held it lets go (which then has nothing left to do): 4% fewer instructions for the compiler written
-  in cgr.
 * `strings.replace` gives `s` itself when `old` does not occur, and otherwise builds the result in one buffer instead
   of splitting `s` and joining the parts (four times as fast on a long text with many occurrences).
 * `string(b)` and `string(b[i..j])` for bytes copy an ASCII text (or the ASCII start of one) at once, instead of
   decoding it character by character twice.
 * The memory manager no longer takes apart and rebuilds everything below an object that loses the object holding it
   while an older array or object still holds it (a list of modules, a table of functions): it now checks that the
-  older one is not below the object itself and lets it hold the object at once. The compiler written in cgr checks
-  itself with 28% fewer instructions.
+  older one is not below the object itself and lets it hold the object at once. A compiler written in cgr, which
+  moves the syntax tree of each module from one holder to another, checks itself with 28% fewer instructions.
 * An array that holds the same object in many elements no longer makes adding and removing elements slow: each time
   the memory manager went through all the other elements with that object. Filling an array with one string literal
   (which is now one object) took time quadratic in its length: 80,000 appends took 20 seconds, now milliseconds.
@@ -145,5 +148,3 @@ The first version with a number.
   after 3 seconds; a panic in a handler of a GUI made with the Designer shows in a red bar in the window.
 * Windows: the runtime works with GCC 16 and its native thread-local storage (thread-local variables were placed
   outside their block, which corrupted memory).
-* A function of the main program named `same` no longer stops the build with an error of the C compiler: the
-  runtime's comparison of function values had the C name that such a function gets.

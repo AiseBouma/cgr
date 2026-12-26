@@ -7,10 +7,10 @@
 #   release/makebundle.sh windows <docs directory> <directory> cgr-<version>-windows-x86_64.zip (in the MSYS2 UCRT64
 #                                                              shell on Windows)
 #
-# The version is that of the language (internal/lang). docs needs Python with markdown, pypdf, pillow and playwright
-# (CHROMIUM may name the Chromium to use), pdftotext, and Node.js with npm; the bundles need Go, a C compiler with
-# what desktop apps need (cgrc app doctor), and Node.js with npm for the designer's frontend. .github/workflows/
-# release.yml runs this for a tag v<version>.
+# The version is that of the language (internal/lang), or that of the tag in a release. docs needs Python with markdown,
+# pypdf, pillow and playwright (CHROMIUM may name the Chromium to use), pdftotext, and Node.js with npm; the bundles
+# need Go, a C compiler with what desktop apps need (cgrc app doctor), and Node.js with npm for the designer's frontend.
+# .github/workflows/release.yml runs this for a tag v<version>.
 set -e
 usage() {
 	echo "usage: release/makebundle.sh docs <directory> | linux|windows <docs directory> <directory>" >&2
@@ -19,6 +19,12 @@ usage() {
 R=$(cd "$(dirname "$0")/.." && pwd)
 V=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' "$R/internal/lang/lang.go")
 [ -n "$V" ] || { echo "makebundle.sh: no version in internal/lang/lang.go" >&2; exit 1; }
+# For a tag v<version> (in release.yml) the bundles have the version of the tag, as the release does: v0.9.1 gives
+# cgr-0.9.1-..., and v0.9.0 gives cgr-0.9-... (a release of the language version itself).
+if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+	V=${GITHUB_REF_NAME#v}
+	V=${V%.0}
+fi
 what=$1
 case "$what" in
 docs) [ $# -eq 2 ] || usage; OUT=$2 ;;
