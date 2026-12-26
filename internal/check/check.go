@@ -314,6 +314,9 @@ func (c *checker) declareNames(f *ast.File) {
 			c.checkFreeName(s.Pos, s.Name)
 			s.Info = types.NewStruct(s.Name)
 			s.Info.Private, s.Info.Pos = s.Private, s.NamePos
+			// Known before any field is resolved: a struct, Option or primitive declared earlier in the file can
+			// have a field of this primitive (Option<P> is then a value with a C type of its own, not a reference).
+			s.Info.Primitive = s.Primitive
 			if !c.isMain() {
 				s.Info.Module, s.Info.Prefix = c.mod.Name, c.mod.CPrefix()
 			}

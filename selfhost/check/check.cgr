@@ -410,6 +410,9 @@ private func (c Checker) declareStructName(s ast.StructDecl) Result<bool, Fail> 
 	c.checkFreeName(s.pos, s.name)?
 	s.info = c.u.newStruct(s.name)
 	s.info.priv, s.info.pos = s.priv, s.namePos
+	// Known before any field is resolved: a struct, Option or primitive declared earlier in the file can have a field
+	// of this primitive (Option<P> is then a value with a C type of its own, not a reference).
+	s.info.primitive = s.primitive
 	if !c.isMain() {
 		s.info.module, s.info.prefix = c.mod.name, c.mod.cPrefix()
 	}
