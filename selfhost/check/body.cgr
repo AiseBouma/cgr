@@ -127,6 +127,9 @@ private func (c Checker) noShadow(pos diag.Pos, name string) Result<bool, Fail> 
 // lookup gives the variable (or local constant) with this name, if there is one.
 private func (c Checker) lookup(name string) Result<Option<ast.Var>, Fail> {
 	for i := c.vars.len() - 1; i >= 0; i-- {
+		if c.vars[i].len() == 0 { // (a block without variables: no hash of the name)
+			continue
+		}
 		if v := c.vars[i].get(name) {
 			if v.failed { // its declaration had an error (see stmtSafe)
 				return Err(Fail{silent: true})
