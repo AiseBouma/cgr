@@ -261,7 +261,7 @@ def describe_result(expr, v, depth, arrow):
 def struct_kind(v):
     name, cname, _ = type_of_tid(tid_of(v))
     st = v.type.strip_typedefs().target().strip_typedefs()
-    fields = [f.name for f in st.fields()]
+    fields = field_names(st)
     if name.startswith("map<"):
         return "map", name, fields
     if name.startswith("set<"):
@@ -275,6 +275,18 @@ def struct_kind(v):
     if "0closure" in (st.tag or ""):
         return "closure", name, fields
     return "struct", name, fields
+
+
+def field_names(st):
+    """The names of the fields of struct type st, also those in an anonymous union or struct (the variants of an
+    enum share their memory that way); v[name] finds those too."""
+    names = []
+    for f in st.fields():
+        if f.name:
+            names.append(f.name)
+        else:
+            names.extend(field_names(f.type.strip_typedefs()))
+    return names
 
 
 def describe_struct(expr, v, depth):

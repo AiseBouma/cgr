@@ -100,6 +100,10 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   objects for the fields of the first one. The memory manager then visits only the fields of the variant a value has
   (a node of a syntax tree has one variant of dozens); the compiler written in cgr checks itself with 1.6% fewer
   instructions.
+* The fields of the variants of an enum share their memory (a C union) when at least two variants have fields: a
+  value is as large as its largest variant instead of all of them together. The compiler written in cgr, whose syntax
+  tree is made of such values, checks itself in 16% less time and with 30% less memory (107 instead of 152 MB). The
+  debugger of the VS Code extension shows the fields of such a value as before.
 * `strings.replace` gives `s` itself when `old` does not occur, and otherwise builds the result in one buffer instead
   of splitting `s` and joining the parts (four times as fast on a long text with many occurrences).
 * `string(b)` and `string(b[i..j])` for bytes copy an ASCII text (or the ASCII start of one) at once, instead of
