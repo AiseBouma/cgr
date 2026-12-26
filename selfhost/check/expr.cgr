@@ -476,6 +476,7 @@ private func (c Checker) selector(e ast.Selector, hint Option<types.Type>) Resul
 			}
 			return c.boundMethod(e, xt, ps, m.ret)
 		}
+		c.badMethod(e.pos, xt.info(), e.name)?
 		return Err(fail(e.pos, xt.text() + " has no field '" + e.name + "'"))
 	}
 	e.field = Some(f)

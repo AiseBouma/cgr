@@ -64,6 +64,7 @@ type Instances struct {
 	pendingOrder []ast.FuncDecl             // methods of instances of generic structs not checked yet, in the order they were made
 	pending      map<string, PendingMethod> // the same, by methodKey
 	usedAt       map<string, MethodUse>     // where such a method is first called, by methodKey
+	badMethods   map<string, Fail>          // methods an instance does not have, by methodKey: their signature is not possible
 	probing      Option<Probe>              // set while the checker makes the instances that check a constraint
 	probeBad     set<string>                // the generics whose check against their constraints failed (Probe.of)
 	genQueue     []GenQueued
@@ -248,8 +249,8 @@ private func (c Checker) genericStruct(pos diag.Pos, mod, name string) Result<Op
 private func (c Checker) instStruct(pos diag.Pos, g GenStruct, args []types.Type) Result<types.Type, Fail> {
 	params := g.decl.typeParams
 	if args.len() != params.len() {
-		return Err(fail(pos, g.decl.name + " has " + strings.itoa(params.len()) + " type parameter(s): " + g.decl.name + "<" +
-			params.join(", ") + ">"))
+		return Err(Fail{pos: pos, msg: g.decl.name + " has " + strings.itoa(params.len()) + " type parameter(s): " + g.decl.name +
+			"<" + params.join(", ") + ">", inst: true})
 	}
 	key := typesKey(args)
 	if si := g.inst.get(key) {
@@ -258,8 +259,8 @@ private func (c Checker) instStruct(pos diag.Pos, g GenStruct, args []types.Type
 	cons := c.constraints(g.cons, params, g.decl.constraints, g.mod)?
 	c.satisfies(pos, g.decl.name, params, cons, args)?
 	if g.inst.len() >= MAX_INSTANCES && !g.mod.isMap {
-		return Err(fail(pos, "more than " + strings.itoa(MAX_INSTANCES) + " instances of " + g.decl.name +
-			": does it use itself with an ever larger type?"))
+		return Err(Fail{pos: pos, msg: "more than " + strings.itoa(MAX_INSTANCES) + " instances of " + g.decl.name +
+			": does it use itself with an ever larger type?", inst: true})
 	}
 	sd := g.decl.clone()
 	sd.typeParams = []string{}
@@ -283,7 +284,9 @@ private func (c Checker) instStruct(pos diag.Pos, g GenStruct, args []types.Type
 }
 
 private func (c Checker) declareInstStruct(pos diag.Pos, g GenStruct, sd ast.StructDecl, args []types.Type) Result<bool, Fail> {
-	c.declareFields(sd)?
+	if e := c.declareFields(sd).err() {
+		return Err(c.instFail(pos, g, sd.info, e))
+	}
 	g.mod.file.structs.append(sd)
 	c.checkDefaultCycles([]ast.StructDecl{sd})?
 	for _, m := range g.methods {
@@ -296,7 +299,19 @@ private func (c Checker) declareInstStruct(pos diag.Pos, g GenStruct, sd ast.Str
 		fn.typeParams = []string{}
 		c.aliases = fn.typeArgs // the method may name the parameters differently from the struct
 		c.declareMethod(fn)?
-		c.declareSignature(fn)?
+		if e := c.declareSignature(fn).err() {
+			if e.silent || e.stop || e.unsup {
+				return Err(e)
+			}
+			// The type arguments do not allow the signature (Option<T> with an Option for T): the instance does not
+			// have this method, as a method whose body they do not allow is no error until it is called. A use of the
+			// method says why (see badMethod).
+			if ms := c.methods.get(sd.info.id) {
+				ms.delete(fn.name)
+			}
+			c.inst.badMethods[methodKey(fn)] = e
+			continue
+		}
 		q := GenQueued{fn: fn, site: pos, probe: c.inst.probing}
 		if g.mod.isMap { // a method of map or set: also while checking a constraint, only when it is used
 			q.probe = None
@@ -310,6 +325,29 @@ private func (c Checker) declareInstStruct(pos diag.Pos, g GenStruct, sd ast.Str
 		// arguments do not allow (sortedKeys of a map whose keys have no order) is no error until it is called.
 		c.inst.pending[methodKey(fn)] = PendingMethod{q: q, mod: g.mod, si: sd.info, body: body}
 		c.inst.pendingOrder.append(fn)
+	}
+	return Ok(true)
+}
+
+// instFail gives error e of the fields of instance si of generic struct g made at pos. It is about the type arguments,
+// so it says for which instance; for a generic struct of the standard library it belongs to the program, at pos, as for
+// the methods of such a struct (see checkInstance). An error that says this already (from an instance made for a
+// field) or that is about making instances goes on as it is: an error says for which instance once.
+private func (c Checker) instFail(pos diag.Pos, g GenStruct, si types.StructInfo, e Fail) Fail {
+	if e.inst || e.silent || e.stop || e.unsup {
+		return e
+	}
+	if g.mod.std {
+		return Fail{pos: pos, msg: e.msg + " (in " + si.typ.text() + ")", inst: true}
+	}
+	return Fail{pos: e.pos, msg: e.msg + " (in " + si.typ.text() + ", used at " + c.posText(pos) + ")", inst: true}
+}
+
+// badMethod fails at pos if si is an instance of a generic struct that does not have method name because the type
+// arguments do not allow its signature (see declareInstStruct).
+private func (c Checker) badMethod(pos diag.Pos, si types.StructInfo, name string) Result<bool, Fail> {
+	if e := c.inst.badMethods.get(strings.itoa(si.id) + "." + name) {
+		return Err(fail(pos, si.typ.text() + " has no method '" + name + "' with these type arguments: " + e.msg))
 	}
 	return Ok(true)
 }

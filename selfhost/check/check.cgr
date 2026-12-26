@@ -35,6 +35,7 @@ type Fail struct {
 	silent bool
 	stop   bool
 	unsup  bool
+	inst   bool // it says for which instance of a generic struct already, or it is about making one (see instFail)
 }
 
 // ModScope: the names of one module (types, functions and the modules it imports).
@@ -813,7 +814,7 @@ private func (c Checker) resolve0(tr ast.TypeRef) Result<types.Type, Fail> {
 		}
 		elem := c.resolve(tr.args[0])?
 		if elem.kind == types.OPTION {
-			return Err(fail(tr.pos, "Option<Option<T>> is not supported"))
+			return Err(fail(tr.pos, "Option<" + elem.text() + "> is not supported (an Option cannot hold an Option)"))
 		}
 		return Ok(c.u.option(elem))
 	case "Result":
