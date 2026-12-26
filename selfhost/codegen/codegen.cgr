@@ -48,6 +48,7 @@ type Gen struct {
 	srcFiles  []string         // the source files, by the number in diag.Pos (1 = srcFiles[0])
 	markFiles map<string, int> // the files of the #line markers (see mark)
 	markNames []string
+	markOf    []int // by the number of a source file: the number of its marker file + 1 (0: not known yet; see mark)
 	out       strings.Builder
 	cur       strings.Builder     // where line writes to: out, or the buffer of the function being generated
 	pushed    bool                // has the current function put anything on the shadow stack?
@@ -658,15 +659,38 @@ private func (g Gen) mark(p diag.Pos) {
 	if p.line <= 0 {
 		return
 	}
-	f := g.fileName(p)
-	i := g.markFiles.get(f) else {
-		n := g.markNames.len()
-		g.markFiles[f] = n
-		g.markNames.append(f)
-		g.line("/*@L" + itoa(n) + ":" + itoa(p.line) + "*/")
-		return
+	i := g.markFile(p)
+	// (Written into the builder piece by piece, as line would write it: this is done for every statement.)
+	g.pad()
+	g.cur.add("/*@L")
+	g.cur.addInt(i)
+	g.cur.addChar(':')
+	g.cur.addInt(p.line)
+	g.cur.add("*/\n")
+}
+
+// markFile gives the number of the file of p among the files of the markers, and adds it if it is new. (markOf
+// remembers it by the number of the source file, without a lookup by name for every marker.)
+private func (g Gen) markFile(p diag.Pos) int {
+	known := p.file >= 0 && p.file < g.markOf.len() && g.markOf[p.file] > 0
+	if known {
+		return g.markOf[p.file] - 1
 	}
-	g.line("/*@L" + itoa(i) + ":" + itoa(p.line) + "*/")
+	f := g.fileName(p)
+	i := g.markNames.len()
+	if j := g.markFiles.get(f) {
+		i = j
+	} else {
+		g.markFiles[f] = i
+		g.markNames.append(f)
+	}
+	if p.file >= 0 && p.file < 1 << 20 {
+		for g.markOf.len() <= p.file {
+			g.markOf.append(0)
+		}
+		g.markOf[p.file] = i + 1
+	}
+	return i
 }
 
 // fileUsed: does file number i belong to a file already?
@@ -744,12 +768,17 @@ private func (g Gen) line(s string) {
 		g.cur.addChar('\n')
 		return
 	}
+	g.pad()
+	g.cur.add(s)
+	g.cur.addChar('\n')
+}
+
+// pad writes the indentation of the current level.
+private func (g Gen) pad() {
 	for g.pads.len() <= g.ind {
 		g.pads.append(strings.repeat("    ", g.pads.len()))
 	}
 	g.cur.add(g.pads[g.ind]) // (into the builder: no string per line)
-	g.cur.add(s)
-	g.cur.addChar('\n')
 }
 
 // ---------- structs ----------
