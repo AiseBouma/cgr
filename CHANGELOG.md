@@ -9,6 +9,9 @@ or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatib
 
 Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 
+* A primitive can be used before its declaration in the file: a struct field `Option<P>` or an enum variant with a
+  field `P` gave a program the C compiler rejected (an unknown type), and a primitive with a field of a primitive
+  declared further down was refused. The checker knew that `P` is a primitive only once it got to its declaration.
 * `cgrc test -asan` no longer reports a leak when a test ends while a server connection still waits for its handler
   (for example after a client gave up on a slow request). When `main` returns, the objects of the coroutines that
   still wait are released without closing their sockets (the system closes them at the exit), and the leak check
