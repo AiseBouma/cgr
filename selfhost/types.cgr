@@ -39,6 +39,9 @@ type Type struct {
 	iface  Option<IfaceInfo>
 	sub    []Type
 	params []Type
+	// mangled: what mangle gave for a type built from others (an array, a function, ...), kept as it is asked for
+	// often ("": not yet).
+	mangled string
 }
 
 // NO_TYPE is the type of a node that has not been checked yet: the parser and the checker give it to the nodes they
@@ -200,6 +203,8 @@ type StructInfo struct {
 	primitive bool
 	// defVisit: hasDefault is looking at this struct (on the path from where it started).
 	defVisit bool
+	// cName: the name of the struct in C, once the code generator has made it (see codegen.structC; "": not yet).
+	cName string
 }
 
 // HandleInfo: the C type of the pointer a handle holds and the C function that releases it ("" = none).
@@ -541,6 +546,18 @@ func (t Type) text() string {
 
 // mangle gives a name usable in C identifiers (unique per type).
 func (t Type) mangle() string {
+	if t.mangled != "" {
+		return t.mangled
+	}
+	switch t.kind {
+	case CHAN, LINK, ARRAY, FUNC, OPTION, RESULT:
+		t.mangled = t.mangle0()
+		return t.mangled
+	}
+	return t.mangle0()
+}
+
+private func (t Type) mangle0() string {
 	switch t.kind {
 	case BOOL:
 		return "bool"

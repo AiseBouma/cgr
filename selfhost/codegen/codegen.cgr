@@ -257,8 +257,13 @@ func resultHeapIdx(t types.Type) (int, int) {
 	return ok, err
 }
 
+// structC gives the name of a struct in C. (It is kept in the struct, as it is asked for at every use of one; name
+// and prefix are fixed once the program is checked.)
 func structC(s types.StructInfo) string {
-	return "cgr_S_" + s.prefix + s.name
+	if s.cName == "" {
+		s.cName = "cgr_S_" + s.prefix + s.name
+	}
+	return s.cName
 }
 
 // tidName is the name of the type number of a struct, array, channel or link type (a #define, see generate).
