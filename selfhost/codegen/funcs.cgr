@@ -430,6 +430,31 @@ private func (g Gen) newTemp(t types.Type, init string, fromCall bool) string {
 	return name
 }
 
+// unrootLast is used when the value v goes straight into a stack variable (the statement stores it and does nothing
+// else with it). If v is the temporary made last, it need not be on the shadow stack: from its creation to the store
+// nothing can free it (the return register or the object it was read from holds it, and only cgr_ret_clear comes in
+// between), and after the store the variable is a root. Without the push there is no pop and no cgr_drop at the end
+// of the statement either.
+private func (g Gen) unrootLast(v string) {
+	n := g.temps.len()
+	if n == 0 || g.temps[n - 1] != v {
+		return
+	}
+	last := g.hoist.len() - 1
+	i := last
+	if i >= 0 && g.hoist[i] == "cgr_ret_clear();" {
+		i--
+	}
+	if i < 0 || g.hoist[i] != "CGR_PUSH(" + v + ", &cgr_vd_temp);" {
+		return
+	}
+	if i < last {
+		g.hoist[i] = g.hoist[last] // (cgr_ret_clear moves up)
+	}
+	g.hoist.truncate(last)
+	g.temps.truncate(n - 1)
+}
+
 // store gives the C code for `v = x` on a stack variable: a plain store; the old value of a heap variable becomes a
 // candidate (CGR_SET).
 private func (g Gen) store(lval string, t types.Type, v string) string {
@@ -571,6 +596,7 @@ private func (g Gen) varDecl(s ast.VarDecl) {
 		} else if !direct && viaCall {
 			g.flushLines([]string{v.cName + " = " + init + ";", "cgr_ret_clear();"})
 		} else if !direct {
+			g.unrootLast(init)
 			g.flushLines([]string{v.cName + " = " + init + ";"}) // the variable is still nil: a plain store
 		}
 	} else if g.hoist.len() == 0 {
@@ -787,7 +813,9 @@ private func (g Gen) assign(s ast.Assign) {
 		case Ident(l):
 			if args := g.sliceArgs(s.rhs) { // s += t[i..j]: appended from t itself
 				v := varOf(l.v)
-				g.flushLines([]string{g.store(v.cName, v.t, g.newTemp(g.u.tString, "cgr_str_cats(" + v.cName + ", " + args + ")", false))})
+				x := g.newTemp(g.u.tString, "cgr_str_cats(" + v.cName + ", " + args + ")", false)
+				g.unrootLast(x)
+				g.flushLines([]string{g.store(v.cName, v.t, x)})
 				return
 			}
 		default:
@@ -799,7 +827,9 @@ private func (g Gen) assign(s ast.Assign) {
 		switch s.lhs {
 		case Ident(l):
 			v := varOf(l.v)
-			g.flushLines([]string{g.store(v.cName, v.t, g.strCat(v.cName, l.t, rhs, s.rhs.typeOf()))})
+			x := g.strCat(v.cName, l.t, rhs, s.rhs.typeOf())
+			g.unrootLast(x)
+			g.flushLines([]string{g.store(v.cName, v.t, x)})
 		case Selector(l):
 			f := fieldOf(l.field)
 			owner, ext := g.lowner(l)
@@ -851,6 +881,7 @@ private func (g Gen) assign(s ast.Assign) {
 	switch s.lhs {
 	case Ident(l):
 		v := varOf(l.v)
+		g.unrootLast(rhs)
 		g.flushLines([]string{g.store(v.cName, v.t, rhs)})
 	case Selector(l):
 		f := fieldOf(l.field)

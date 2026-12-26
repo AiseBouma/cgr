@@ -1221,6 +1221,27 @@ func (g *gen) newTemp(t *types.Type, init string, fromCall bool) string {
 	return name
 }
 
+// unrootLast is used when the value v goes straight into a stack variable (the statement stores it and does nothing
+// else with it). If v is the temporary made last, it need not be on the shadow stack: from its creation to the store
+// nothing can free it (the return register or the object it was read from holds it, and only cgr_ret_clear comes in
+// between), and after the store the variable is a root. Without the push there is no pop and no cgr_drop at the end
+// of the statement either.
+func (g *gen) unrootLast(v string) {
+	n := len(g.temps)
+	if n == 0 || g.temps[n-1] != v {
+		return
+	}
+	i := len(g.hoist) - 1
+	if i >= 0 && g.hoist[i] == "cgr_ret_clear();" {
+		i--
+	}
+	if i < 0 || g.hoist[i] != "CGR_PUSH("+v+", &cgr_vd_temp);" {
+		return
+	}
+	g.hoist = append(g.hoist[:i], g.hoist[i+1:]...)
+	g.temps = g.temps[:n-1]
+}
+
 // store returns the C code for `v = x` on a stack variable: a plain store; the old value of a
 // heap variable becomes a candidate (CGR_SET).
 func (g *gen) store(lval string, t *types.Type, v string) string {
@@ -1293,6 +1314,7 @@ func (g *gen) stmt(s ast.Stmt) {
 			case !direct && viaCall:
 				g.flush(false, v.CName+" = "+init+";", "cgr_ret_clear();")
 			case !direct:
+				g.unrootLast(init)
 				g.flush(false, v.CName+" = "+init+";") // the variable is still nil: a plain store
 			}
 		case len(g.hoist) == 0:
@@ -1545,7 +1567,9 @@ func (g *gen) assign(s *ast.Assign) {
 	}
 	if l, ok := s.LHS.(*ast.Ident); ok && s.Op != lexer.EOF && l.Type().Kind == types.String {
 		if args, ok := g.sliceArgs(s.RHS); ok { // s += t[i..j]: appended from t itself
-			g.flush(false, g.store(l.Var.CName, l.Var.Type, g.newTemp(types.TString, fmt.Sprintf("cgr_str_cats(%s, %s)", l.Var.CName, args), false)))
+			v := g.newTemp(types.TString, fmt.Sprintf("cgr_str_cats(%s, %s)", l.Var.CName, args), false)
+			g.unrootLast(v)
+			g.flush(false, g.store(l.Var.CName, l.Var.Type, v))
 			return
 		}
 	}
@@ -1554,7 +1578,9 @@ func (g *gen) assign(s *ast.Assign) {
 		// s += t / s += c: a new string (in a rooted temporary) that is then assigned
 		switch l := s.LHS.(type) {
 		case *ast.Ident:
-			g.flush(false, g.store(l.Var.CName, l.Var.Type, g.strCat(l.Var.CName, l.Type(), rhs, s.RHS.Type())))
+			v := g.strCat(l.Var.CName, l.Type(), rhs, s.RHS.Type())
+			g.unrootLast(v)
+			g.flush(false, g.store(l.Var.CName, l.Var.Type, v))
 		case *ast.Selector:
 			owner, ext := g.lowner(l)
 			rhs = g.rhsFirst(rhs, s.RHS.Type(), ext)
@@ -1599,6 +1625,7 @@ func (g *gen) assign(s *ast.Assign) {
 	}
 	switch l := s.LHS.(type) {
 	case *ast.Ident:
+		g.unrootLast(rhs)
 		g.flush(false, g.store(l.Var.CName, l.Var.Type, rhs))
 	case *ast.Selector:
 		if l.X.Type().IsPrimitive() { // p.x = v: in the primitive itself (the right side first)

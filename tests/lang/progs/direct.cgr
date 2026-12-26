@@ -1,0 +1,135 @@
+// Values that go straight into a variable without a temporary on the shadow stack: x := f()?, x = y.field (also
+// x = x.next while the old x lets go), s += t and s += t[i..j]. A list of nodes changes at random and is checked
+// against a model after every step. Run by memory_test.cgr with CGR_TRACE=1, which must report that every object was
+// freed at the end:
+//
+//	direct <seed> <steps>
+
+import "os"
+import "random"
+import "strings"
+
+type Node struct {
+	value int
+	name  string
+	next  Option<Node>
+}
+
+type Box struct {
+	node Node
+	tag  string
+}
+
+func mk(v int) Result<Node, string> {
+	if v < 0 {
+		return Err("negative")
+	}
+	return Ok(Node{value: v, name: "n" + strings.itoa(v)})
+}
+
+func box(v int) Result<Box, string> {
+	n := mk(v)?
+	return Ok(Box{node: n, tag: n.name + "!"})
+}
+
+// prepend puts a new node in front of head (x := f()? and x = y.field).
+func prepend(head Option<Node>, v int) Result<Node, string> {
+	b := box(v)?
+	n := b.node
+	n.next = head
+	b = Box{}
+	return Ok(n)
+}
+
+// values walks the list with cur = cur.next.
+func values(head Option<Node>) []int {
+	var out []int
+	var cur Option<Node> = head
+	for n := cur {
+		out.append(n.value)
+		cur = n.next
+	}
+	return out
+}
+
+// names joins the names with s += t and s += t[i..j].
+func names(head Option<Node>) string {
+	s := ""
+	var cur Option<Node> = head
+	for n := cur {
+		s += n.name
+		t := "<" + n.name + ">"
+		s += t[1..t.len() - 1]
+		cur = n.next
+	}
+	return s
+}
+
+func check(head Option<Node>, model []int) {
+	got := values(head)
+	if got.len() != model.len() {
+		println("length", got.len(), model.len())
+		os.exit(1)
+	}
+	want := ""
+	for i, v := range model {
+		if got[i] != v {
+			println("value", i, got[i], v)
+			os.exit(1)
+		}
+		want += "n" + strings.itoa(v) + "n" + strings.itoa(v)
+	}
+	if names(head) != want {
+		println("names", names(head), want)
+		os.exit(1)
+	}
+}
+
+func main() {
+	args := os.args()
+	seed := strings.atoi(args[1]).or(1)
+	steps := strings.atoi(args[2]).or(1000)
+	rng := random.new(seed)
+	var head Option<Node>
+	var model []int
+	for i := 0; i < steps; i++ {
+		switch rng.below(4) {
+		case 0, 1: // a new node in front
+			v := rng.below(1000)
+			n := prepend(head, v).or(Node{})
+			head = Some(n)
+			front := []int{v}
+			for _, x := range model {
+				front.append(x)
+			}
+			model = front
+		case 2: // drop the first node
+			if h := head {
+				head = h.next
+				model = model[1..]
+			}
+		case 3: // drop the list after a random position
+			k := rng.below(model.len() + 1)
+			if k == 0 {
+				head = None
+			} else {
+				var cur Option<Node> = head
+				for j := 1; j < k; j++ {
+					if n := cur {
+						cur = n.next
+					}
+				}
+				if n := cur {
+					n.next = None
+				}
+			}
+			model = model[..k]
+		}
+		check(head, model)
+	}
+	if prepend(head, -1).isOk() {
+		println("an error was expected")
+		os.exit(1)
+	}
+	println("ok")
+}
