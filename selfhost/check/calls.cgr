@@ -110,15 +110,9 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		}
 		return Err(fail(id.pos, "'" + name + "' is a variable, not a function"))
 	}
-	nargs := func(n int) Result<bool, Fail> {
-		if e.args.len() != n {
-			return Err(fail(e.pos, name + " expects " + strings.itoa(n) + " argument(s), got " + strings.itoa(e.args.len())))
-		}
-		return Ok(true)
-	}
 	switch name {
 	case "Some":
-		nargs(1)?
+		nargs(e, name, 1)?
 		e.builtin = "Some"
 		if h := hint {
 			if h.kind == types.OPTION {
@@ -135,7 +129,7 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		}
 		return Ok(c.u.option(at))
 	case "Ok", "Err":
-		nargs(1)?
+		nargs(e, name, 1)?
 		h := hint else {
 			return Err(fail(e.pos, "cannot infer the Result type of " + name + ": use it where the type is known " +
 				"(for example in a return or in `var r Result<int, []byte> = ...`)"))
@@ -152,7 +146,7 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		e.builtin = name
 		return Ok(h)
 	case "panic":
-		nargs(1)?
+		nargs(e, name, 1)?
 		if t := c.value(e.args[0])?; t.kind != types.STRING {
 			return Err(fail(e.args[0].pos(), "panic expects a string (the message), not " + t.text()))
 		}
@@ -160,7 +154,7 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		e.builtin = "panic"
 		return Ok(c.u.tVoid)
 	case "sameObject": // the same object (identity), where == compares the content
-		nargs(2)?
+		nargs(e, name, 2)?
 		lt := c.value(e.args[0])?
 		rt := c.value(e.args[1])?
 		ok := lt.is(rt) && (lt.kind == types.STRUCT || lt.kind == types.ARRAY || lt.kind == types.CHAN || lt.kind == types.FUNC) ||
@@ -179,7 +173,7 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		}
 	case "eqEnter", "eqLeave": // (only in the generated == functions, see equal.go: a pair of objects being compared)
 		if c.mod.std {
-			nargs(2)?
+			nargs(e, name, 2)?
 			c.value(e.args[0])?
 			c.value(e.args[1])?
 			e.builtin = name
@@ -189,12 +183,12 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 			return Ok(c.u.tVoid)
 		}
 	case "yield":
-		nargs(0)?
+		nargs(e, name, 0)?
 		e.builtin = "yield"
 		c.cur().impure = true // other coroutines run meanwhile
 		return Ok(c.u.tVoid)
 	case "string":
-		nargs(1)?
+		nargs(e, name, 1)?
 		t := c.value(e.args[0])?
 		if !(t.kind == types.STRING || t.kind == types.CHAR || t.is(c.u.tBytes) || t.is(c.u.array(c.u.tChar))) {
 			return Err(fail(e.pos, "cannot convert " + t.text() + " to string (possible: a char, []byte or []char)"))
@@ -202,7 +196,7 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		e.builtin = "string"
 		return Ok(c.u.tString)
 	case "char":
-		nargs(1)?
+		nargs(e, name, 1)?
 		if t := c.value(e.args[0])?; !t.isInteger() && t.kind != types.CHAR {
 			return Err(fail(e.pos, "cannot convert " + t.text() + " to char (possible: an int or byte)"))
 		}
@@ -217,7 +211,7 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		e.builtin = name
 		return Ok(c.u.tVoid)
 	case "int", "byte", "uint", "float":
-		nargs(1)?
+		nargs(e, name, 1)?
 		if t := c.value(e.args[0])?; !t.isNumeric() && !(t.kind == types.CHAR && name != "float") {
 			return Err(fail(e.pos, "cannot convert " + t.text() + " to " + name))
 		}
@@ -550,6 +544,23 @@ private func (c Checker) copyCall(e ast.Call, sel ast.Selector, xt types.Type) R
 
 // builtinMethod checks the methods of strings and arrays: s.len(), a.append(x, ...), ... Afterwards it is a builtin
 // call with the receiver as the first argument.
+// nargs: a builtin name expects n arguments (functions, not closures in namedCall and builtinMethod: a closure that
+// uses e would put e in a cell at every call, since e's fields are assigned there).
+private func nargs(e ast.Call, name string, n int) Result<bool, Fail> {
+	if e.args.len() != n {
+		return Err(fail(e.pos, name + " expects " + strings.itoa(n) + " argument(s), got " + strings.itoa(e.args.len())))
+	}
+	return Ok(true)
+}
+
+// noArgs: a builtin method takes no arguments.
+private func noArgs(e ast.Call, name string) Result<bool, Fail> {
+	if e.args.len() != 0 {
+		return Err(fail(e.pos, name + " takes no arguments"))
+	}
+	return Ok(true)
+}
+
 private func (c Checker) builtinMethod(e ast.Call, sel ast.Selector, xt types.Type) Result<types.Type, Fail> {
 	what := "an array"
 	if xt.kind == types.STRING {
@@ -558,19 +569,13 @@ private func (c Checker) builtinMethod(e ast.Call, sel ast.Selector, xt types.Ty
 	if xt.isChanLike() {
 		return c.chanMethod(e, sel, xt)
 	}
-	noArgs := func() Result<bool, Fail> {
-		if e.args.len() != 0 {
-			return Err(fail(e.pos, sel.name + " takes no arguments"))
-		}
-		return Ok(true)
-	}
 	ret := c.u.tInt
 	if sel.name == "len" {
-		noArgs()? // number of characters (string) or elements (array)
+		noArgs(e, sel.name)? // number of characters (string) or elements (array)
 	} else if sel.name == "size" && xt.kind == types.STRING {
-		noArgs()? // number of bytes in UTF-8
+		noArgs(e, sel.name)? // number of bytes in UTF-8
 	} else if sel.name == "size" {
-		noArgs()?
+		noArgs(e, sel.name)?
 		if xt.elem().isHeap() {
 			return Err(fail(sel.pos, "size is not available on " + xt.text() + ": the elements are references, and the size of what they point to is not " +
 				"well defined (objects can be shared); use len()"))
@@ -606,7 +611,7 @@ private func (c Checker) builtinMethod(e ast.Call, sel ast.Selector, xt types.Ty
 		}
 		ret = c.u.tString
 	} else if sel.name == "pop" && xt.kind == types.ARRAY { // removes the last element and gives it; None for an empty array
-		noArgs()?
+		noArgs(e, sel.name)?
 		if xt.elem().kind == types.OPTION {
 			return Err(fail(sel.pos, "pop is not available on " + xt.text() + ": it would return an Option<" + xt.elem().text() +
 				">, and an Option of an Option does not exist; use a[a.len() - 1] and a.truncate(a.len() - 1)"))
@@ -619,7 +624,7 @@ private func (c Checker) builtinMethod(e ast.Call, sel ast.Selector, xt types.Ty
 		c.index(e.args[0])?
 		ret = c.u.tVoid
 	} else if sel.name == "shuffle" && xt.kind == types.ARRAY { // a random order (the generator of the worker)
-		noArgs()?
+		noArgs(e, sel.name)?
 		ret = c.u.tVoid
 	} else if sel.name == "sort" && xt.kind == types.ARRAY {
 		return c.sortCall(e, sel, xt)
