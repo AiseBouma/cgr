@@ -332,17 +332,22 @@ private func (l Loader) reservedNames(ts lexer.Tokens, file string) Result<bool,
 	var seen set<string>
 	toks := ts.list
 	for i, t := range toks {
-		if t.kind != lexer.IDENT || seen.has(ts.text(t)) || i > 0 && toks[i - 1].kind == lexer.DOT || isMethodName(toks, i) {
+		if t.kind != lexer.IDENT {
 			continue
 		}
-		if hint := RESERVED.get(ts.text(t)) {
-			seen.add(ts.text(t))
-			msg := hint
-			if msg == "" {
-				msg = "'" + ts.text(t) + "' is reserved for a later version of cgr and cannot be a name; choose another name"
-			}
-			l.add(file + ":" + strings.itoa(t.line) + ":" + strings.itoa(t.col) + ": " + msg)?
+		// (RESERVED first: one lookup for most names, as seen holds only reserved words.)
+		hint := RESERVED.get(ts.text(t)) else {
+			continue
 		}
+		if seen.has(ts.text(t)) || i > 0 && toks[i - 1].kind == lexer.DOT || isMethodName(toks, i) {
+			continue
+		}
+		seen.add(ts.text(t))
+		msg := hint
+		if msg == "" {
+			msg = "'" + ts.text(t) + "' is reserved for a later version of cgr and cannot be a name; choose another name"
+		}
+		l.add(file + ":" + strings.itoa(t.line) + ":" + strings.itoa(t.col) + ": " + msg)?
 	}
 	return Ok(true)
 }
