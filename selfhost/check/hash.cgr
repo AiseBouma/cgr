@@ -78,6 +78,7 @@ private func mix(x int) int {
 	return x
 }
 `)
+	hasString := false
 	for i, x := range d.list {
 		n := strings.itoa(i)
 		w.raw("\nprivate func h" + n + "(x T" + n + ") int {\n")
@@ -94,8 +95,9 @@ private func mix(x int) int {
 			w.line("return mix(int(x))")
 		case types.SH_BOOL:
 			w.line("if x {\n\t\treturn 1\n\t}\n\treturn 2")
-		case types.SH_STRING: // FNV-1a over the characters
-			w.line("h := -3750763034362895579\n\tfor _, c := range x {\n\t\th = (h ^ int(c)) * 1099511628211\n\t}\n\treturn mix(h)")
+		case types.SH_STRING: // FNV-1a over the characters (in C, see strHash below)
+			w.line("return mix(strHash(x))")
+			hasString = true
 		case types.SH_STRUCT, types.SH_TUPLE, types.SH_PRIMITIVE:
 			w.line("h := 17")
 			for _, f := range x.info().fields {
@@ -132,6 +134,13 @@ private func mix(x int) int {
 			w.line("return 0")
 		}
 		w.raw("}\n")
+	}
+	if hasString {
+		w.raw(`
+// Written in C (cgr_ext_hashof_strHash): FNV-1a over the characters of s, as h := -3750763034362895579 and then
+// h = (h ^ int(c)) * 1099511628211 for every character c, but byte by byte for the ASCII ones.
+private func strHash(s string) int
+`)
 	}
 	m := c.instantiate("hashof", w.text(), d.aliases(), false, noBetween)?
 	fn := c.scopeOf(m).funcs.get("hashValue") else {
