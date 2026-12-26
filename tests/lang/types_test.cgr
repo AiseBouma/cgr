@@ -461,3 +461,72 @@ func testTuples(t testing.T) {
 		t.errorf("swap: %d %d", x, y)
 	}
 }
+
+// Shape has object fields in its first variant (not Options) and in the later ones: a value holds only the objects of
+// its own variant, and the memory manager visits only those (under AddressSanitizer it checks that the fields of the
+// other variants are empty).
+type Label struct {
+	name  string
+	names []string
+}
+
+type Shape enum {
+	Poly(points []int, label Label)
+	Text(s string, tags []string)
+	Group(parts []Shape)
+	Empty
+}
+
+func shapeSize(s Shape) int {
+	switch s {
+	case Poly(points, label):
+		return points.len() + label.names.len()
+	case Text(text, tags):
+		return text.len() + tags.len()
+	case Group(parts):
+		n := 0
+		for _, p := range parts {
+			n += shapeSize(p)
+		}
+		return n
+	case Empty:
+		return 0
+	}
+}
+
+func testEnumVariantFields(t testing.T) {
+	var parts []Shape
+	for i := 0; i < 50; i++ {
+		switch i % 4 {
+		case 0:
+			parts.append(Shape.Poly([]int{i, i}, Label{names: []string{"p"}}))
+		case 1:
+			parts.append(Shape.Text("t" + strings.itoa(i), []string{"a", "b"}))
+		case 2:
+			parts.append(Shape.Group([]Shape{Shape.Empty, Shape.Text("x", []string{})}))
+		default:
+			parts.append(Shape.Empty)
+		}
+	}
+	g := Shape.Group(parts)
+	want := shapeSize(g)
+	c := g.clone()
+	back := json.decode<Shape>(json.encode(g)) else err {
+		t.fatal(err)
+		return
+	}
+	// replace values of one variant by those of another, and drop the old ones
+	for i := 0; i < parts.len(); i++ {
+		parts[i] = parts[(i + 1) % parts.len()]
+	}
+	parts = []Shape{}
+	g = Shape.Empty
+	ch := make(link Shape)
+	worker func(out link Shape, s Shape) {
+		out <- s
+	}(ch, c)
+	got := <-ch
+	if shapeSize(c) != want || shapeSize(back) != want || shapeSize(got) != want || got != back || g != Shape.Empty {
+		t.errorf("enum with fields in several variants: %d %d %d, want %d", shapeSize(c), shapeSize(back), shapeSize(got), want)
+	}
+}

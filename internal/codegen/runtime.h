@@ -497,6 +497,8 @@ typedef struct cgr_type {
     uint8_t arr;      /* 0 = not an array, CGR_ARR_VALS = array of values, CGR_ARR_REFS = array of references */
     uint32_t size;    /* structs and Results: the size of the object (for copying to another worker) */
     void (*fin)(struct cgr_header *);   /* a handle of a C library: releases the C pointer (NULL: nothing to do) */
+    const uint32_t *vheap;   /* an enum (or NULL): its heap fields of variant t are offs[vheap[t]] up to offs[vheap[t+1]];
+                                the fields of the other variants are always NULL, so only those of its tag are visited */
 } cgr_type;
 /* arr: arrays, channels and links */
 enum { CGR_ARR_VALS = 1, CGR_ARR_REFS = 2, CGR_CHAN_VALS = 3, CGR_CHAN_REFS = 4, CGR_LINK_VALS = 5, CGR_LINK_REFS = 6 };
@@ -602,6 +604,21 @@ static const cgr_type *const *cgr_types = cgr_default_types;   /* the program pu
    several times, one per element. */
 #define CGR_AIDX 255
 
+/* The heap fields of the variant an enum value x has (its tag is the first field, right after the header): lo up to hi.
+   Under ASan it also checks that the fields of the other variants are NULL, as the generated code keeps them. */
+static inline void cgr_variant_fields(cgr_header *x, const cgr_type *t, uint32_t *lo, uint32_t *hi) {
+    int64_t tag = *(int64_t *)((char *)x + sizeof(cgr_header));
+    *lo = t->vheap[tag];
+    *hi = t->vheap[tag + 1];
+#if defined(__SANITIZE_ADDRESS__)
+    for (uint32_t f = 0; f < t->nfields; f++)
+        if ((f < *lo || f >= *hi) && *(void **)((char *)x + t->offs[f]) != NULL) {
+            fprintf(stderr, "cgr: internal error: field %u of variant %lld of %s is set\n", f, (long long)tag, t->name);
+            abort();
+        }
+#endif
+}
+
 /* Loops over the children of object x: the heap fields of a struct or Result (field index = position among the
    heap fields), or the elements of an array of references (field index CGR_AIDX). */
 #define CGR_EACH_CHILD(x, cvar, fvar, ...) do {                                             \
@@ -621,7 +638,9 @@ static const cgr_type *const *cgr_types = cgr_default_types;   /* the program pu
                 __VA_ARGS__                                                                 \
             }                                                                               \
         } else if (!t_->arr) {                                                              \
-            for (uint32_t f_ = 0; f_ < t_->nfields; f_++) {                                 \
+            uint32_t lo_ = 0, hi_ = t_->nfields;                                            \
+            if (t_->vheap) cgr_variant_fields((cgr_header *)(x), t_, &lo_, &hi_);           \
+            for (uint32_t f_ = lo_; f_ < hi_; f_++) {                                       \
                 cgr_header *cvar = *(cgr_header **)((char *)(x) + t_->offs[f_]);            \
                 uint32_t fvar = f_; (void)fvar;                                             \
                 __VA_ARGS__                                                                 \
