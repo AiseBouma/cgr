@@ -172,7 +172,7 @@ type Call struct {
 }
 
 // A FmtVerb is a verb of a format of fmt.printf: %-8.2f.
-type FmtVerb struct {
+type FmtVerb primitive {
 	verb        char
 	flags       int
 	width, prec int // -1: not given; FMT_STAR: from the arguments
@@ -730,11 +730,11 @@ type Send struct {
 	ch, value Expr
 }
 
-type Break struct {
+type Break primitive {
 	pos diag.Pos
 }
 
-type Continue struct {
+type Continue primitive {
 	pos diag.Pos
 }
 

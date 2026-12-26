@@ -5,7 +5,7 @@ import "diag"
 import "load"
 
 // Position and Range are as in LSP: lines from 0, columns in UTF-16 code units from 0.
-type Position struct {
+type Position primitive {
 	line      int
 	character int
 }

@@ -14,7 +14,7 @@ import "ast"
 const VERSION = "0.9"
 
 // Lang is a language version: major.minor.
-type Lang struct {
+type Lang primitive {
 	major int
 	minor int
 }
