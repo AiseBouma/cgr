@@ -95,85 +95,14 @@ const (
 	COMMENT
 )
 
-const KIND_NAMES = map<int, string>{
-	EOF:            "end of file",
-	COMMENT:        "comment",
-	IDENT:          "name",
-	INT:            "number",
-	FLOAT:          "float",
-	STRING:         "string",
-	CHAR:           "character",
-	RANGE:          "range",
-	RUN:            "run",
-	SELECT:         "select",
-	WORKER:         "worker",
-	DEFER:          "defer",
-	IMPORT:         "import",
-	PRIVATE:        "private",
-	CONST:          "const",
-	ARROW:          "<-",
-	FUNC:           "func",
-	VAR:            "var",
-	TYPE:           "type",
-	STRUCT:         "struct",
-	RETURN:         "return",
-	SWITCH:         "switch",
-	CASE:           "case",
-	DEFAULT:        "default",
-	ADD:            "+",
-	SUB:            "-",
-	MUL:            "*",
-	QUO:            "/",
-	REM:            "%",
-	ASSIGN:         "=",
-	DEFINE:         ":=",
-	LPAREN:         "(",
-	RPAREN:         ")",
-	LBRACE:         "{",
-	RBRACE:         "}",
-	LBRACK:         "[",
-	RBRACK:         "]",
-	COMMA:          ",",
-	SEMI:           ";",
-	DOT:            ".",
-	DOTDOT:         "..",
-	COLON:          ":",
-	QUEST:          "?",
-	TRUE:           "true",
-	FALSE:          "false",
-	IF:             "if",
-	ELSE:           "else",
-	FOR:            "for",
-	BREAK:          "break",
-	CONTINUE:       "continue",
-	NOT:            "!",
-	EQL:            "==",
-	NEQ:            "!=",
-	LSS:            "<",
-	LEQ:            "<=",
-	GTR:            ">",
-	GEQ:            ">=",
-	LAND:           "&&",
-	LOR:            "||",
-	AND:            "&",
-	OR:             "|",
-	XOR:            "^",
-	SHL:            "<<",
-	SHR:            ">>",
-	AND_NOT:        "&^",
-	AND_ASSIGN:     "&=",
-	OR_ASSIGN:      "|=",
-	XOR_ASSIGN:     "^=",
-	SHL_ASSIGN:     "<<=",
-	SHR_ASSIGN:     ">>=",
-	AND_NOT_ASSIGN: "&^=",
-	INC:            "++",
-	DEC:            "--",
-	ADD_ASSIGN:     "+=",
-	SUB_ASSIGN:     "-=",
-	MUL_ASSIGN:     "*=",
-	QUO_ASSIGN:     "/=",
-	REM_ASSIGN:     "%=",
+// KIND_TEXTS holds the text of each kind of token, as in error messages, in the order of the kinds (kindName).
+const KIND_TEXTS = []string{
+	"end of file", "name", "number", "float", "string", "character", "func", "var", "type", "struct", "return",
+	"switch", "case", "default", "true", "false", "if", "else", "for", "break", "continue", "range", "run",
+	"select", "worker", "defer", "import", "private", "const", "+", "-", "*", "/", "%", "=", ":=", "(", ")",
+	"{", "}", "[", "]", ",", ";", ".", "..", ":", "?", "!", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "&",
+	"|", "^", "<<", ">>", "&^", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "&^=",
+	"<-", "comment",
 }
 
 const KEYWORDS = map<string, int>{
@@ -285,7 +214,10 @@ private func sameText(src []byte, i int, w string) bool {
 
 // kindName gives the text of a kind of token, as in error messages ("" for a kind without one).
 func kindName(k int) string {
-	return KIND_NAMES.get(k).or("")
+	if k >= 0 && k < KIND_TEXTS.len() {
+		return KIND_TEXTS[k]
+	}
+	return ""
 }
 
 // A Token is a token of the source. off and end are its bytes in the source (src[off..end] is the text as written; for
@@ -448,8 +380,9 @@ private func single(c byte) int {
 }
 
 private func (l Lexer) run() {
-	for l.i < l.src.len() {
-		c := l.src[l.i]
+	src := l.src
+	for l.i < src.len() {
+		c := src[l.i]
 		line, col := l.line, l.col
 		l.start = l.i
 		if c == NL {
@@ -458,11 +391,17 @@ private func (l Lexer) run() {
 			}
 			l.advance()
 		} else if c == SPACE || c == TAB || c == CR {
-			l.advance()
+			l.i++
+			l.col++
 		} else if c == SLASH && l.peek(1) == SLASH {
-			for l.i < l.src.len() && l.src[l.i] != NL {
-				l.advance()
+			// (no newline before the end, so the column moves by the number of bytes: as in advance, but without a
+			// call for each byte)
+			j := l.i
+			for j < src.len() && src[j] != NL {
+				j++
 			}
+			l.col += j - l.i
+			l.i = j
 			if l.comments {
 				end := l.i
 				for end > l.start && (l.src[end - 1] == SPACE || l.src[end - 1] == TAB || l.src[end - 1] == CR) {
@@ -473,9 +412,12 @@ private func (l Lexer) run() {
 			}
 		} else if isLetter(c) {
 			start := l.i
-			for l.i < l.src.len() && (isLetter(l.src[l.i]) || isDigit(l.src[l.i])) {
-				l.advance()
+			j := l.i + 1
+			for j < src.len() && (isLetter(src[j]) || isDigit(src[j])) {
+				j++
 			}
+			l.col += j - l.i
+			l.i = j
 			k := keyword(l.src, start, l.i)
 			if k >= 0 && l.last != DOT { // (after a dot a keyword is a name: w.run(), p.select)
 				l.emit(k, kindName(k), line, col) // (the name of a keyword's kind is its text: no string of its own)
@@ -522,7 +464,7 @@ private func (l Lexer) run() {
 				return
 			}
 			l.advance()
-			l.emit(k, KIND_NAMES[k], line, col) // (shared, not a string of one character for each token)
+			l.emit(k, KIND_TEXTS[k], line, col) // (shared, not a string of one character for each token)
 		}
 	}
 	if l.err.isSome() {
