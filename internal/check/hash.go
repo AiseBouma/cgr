@@ -150,6 +150,7 @@ private func mix(x int) int {
 	return x
 }
 `)
+	hasString := false
 	for i, t := range d.list {
 		fmt.Fprintf(&b, "\nprivate func h%d(x T%d) int {\n", i, i)
 		w := func(format string, args ...any) { fmt.Fprintf(&b, "\t"+format+"\n", args...) }
@@ -165,8 +166,9 @@ private func mix(x int) int {
 			w("return mix(int(x))")
 		case types.ShBool:
 			w("if x {\n\t\treturn 1\n\t}\n\treturn 2")
-		case types.ShString: // FNV-1a over the characters
-			w("h := -3750763034362895579\n\tfor _, c := range x {\n\t\th = (h ^ int(c)) * 1099511628211\n\t}\n\treturn mix(h)")
+		case types.ShString: // FNV-1a over the characters (in C, see strHash below)
+			w("return mix(strHash(x))")
+			hasString = true
 		case types.ShStruct, types.ShTuple, types.ShPrimitive:
 			w("h := 17")
 			for _, f := range t.Struct.Fields {
@@ -203,6 +205,13 @@ private func mix(x int) int {
 			w("return 0")
 		}
 		b.WriteString("}\n")
+	}
+	if hasString {
+		b.WriteString(`
+// Written in C (cgr_ext_hashof_strHash): FNV-1a over the characters of s, as h := -3750763034362895579 and then
+// h = (h ^ int(c)) * 1099511628211 for every character c, but byte by byte for the ASCII ones.
+private func strHash(s string) int
+`)
 	}
 	m := c.instantiate("hashof", b.String(), d.aliases(), false, nil)
 	fn := scopeOf(m).funcs["hashValue"]
