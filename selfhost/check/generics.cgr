@@ -747,7 +747,7 @@ private func (c Checker) checkInstance(q GenQueued) Result<bool, Fail> {
 	c.errCtx, c.errAt, c.errIn = errCtx, errAt, errIn
 	c.enter(q.fn.module.or(c.mod))
 	c.aliases = q.fn.typeArgs
-	c.vars, c.fn, c.loops, c.hint, c.inConst = []map<string, ast.Var>{}, None, 0, None, false
+	c.vars, c.fn, c.loops, c.hint, c.inConst = Scopes{}, None, 0, None, false
 	r := c.funcBody(q.fn)
 	nvar := c.nvar
 	c.restoreBody(body)

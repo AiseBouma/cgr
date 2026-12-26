@@ -645,9 +645,14 @@ private func addMember(ms []Member, seen set<string>, m Member) {
 private func (c Checker) scopeMembers() []Member {
 	var seen set<string>
 	var ms []Member
-	for i := c.vars.len() - 1; i >= 0; i-- {
-		for _, name := range c.vars[i].keys() {
-			v := c.vars[i][name]
+	s := c.vars
+	for i := s.nblocks() - 1; i >= 0; i-- {
+		end := s.vars.len()
+		if i + 1 < s.nblocks() {
+			end = s.starts[i + 1]
+		}
+		for k := s.starts[i]; k < end; k++ {
+			name, v := s.names[k], s.vars[k]
 			if v.t.id == 0 {
 				continue
 			}

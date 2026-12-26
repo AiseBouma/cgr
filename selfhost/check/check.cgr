@@ -73,7 +73,7 @@ type Checker struct {
 	// Checking a body (see body.cgr): the blocks of the function (innermost last), the number of variables so far (for
 	// their C names), the function, the number of enclosing loops, the expected type of the expression being checked
 	// (expr takes it), and in a constant (inConst) the value of iota.
-	vars    []map<string, ast.Var>
+	vars    Scopes
 	nvar    int
 	fn      Option<ast.FuncDecl>
 	loops   int
@@ -1089,7 +1089,7 @@ func (c Checker) instantiate(name, src string, aliases map<string, types.Type>, 
 	mod, sc, al, ctx := c.mod, c.sc, c.aliases, c.errCtx
 	body := c.saveBody()
 	c.enter(m)
-	c.vars, c.fn, c.loops, c.hint, c.inConst = []map<string, ast.Var>{}, None, 0, None, false
+	c.vars, c.fn, c.loops, c.hint, c.inConst = Scopes{}, None, 0, None, false
 	r := c.declareInstance(f, between)
 	nvar := c.nvar
 	c.restoreBody(body)

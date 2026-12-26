@@ -17,7 +17,7 @@ private func unsupported(pos diag.Pos, what string) Fail {
 // The state of checking a body, saved and restored around a constant at the top of a module (which is checked in the
 // middle of another body).
 private type BodyState struct {
-	vars    []map<string, ast.Var>
+	vars    Scopes
 	nvar    int
 	fn      Option<ast.FuncDecl>
 	loops   int
@@ -68,36 +68,84 @@ private func (c Checker) traceEnd() {
 
 // ---------- Scopes ----------
 
-// NO_VARS is the scope of a block until it declares a name: most blocks declare none, and an empty map is five
-// objects. It is a constant (frozen); topVars gives the block a map of its own for its first name.
-const NO_VARS = map<string, ast.Var>{}
-
-private func (c Checker) push() {
-	c.vars.append(NO_VARS)
+// Scopes holds the variables (and local constants) of the open blocks of a function: names[k] and vars[k] in the order
+// of declaration, block[k] the block of variable k (blocks are numbered from the outermost, 0), and starts[b] the index
+// in vars where block b starts. The variables of a block are contiguous, since only the innermost block gets new ones.
+// A block declares few names and most declare none, so a search from the end (== on strings compares the lengths
+// first) is cheaper than a map per block, which had to be made, filled, hashed per block on every lookup, and freed.
+private type Scopes struct {
+	names  []string
+	vars   []ast.Var
+	block  []int
+	starts []int
 }
 
-// topVars gives the scope of the current block, to declare a name in.
-private func (c Checker) topVars() map<string, ast.Var> {
-	i := c.vars.len() - 1
-	if c.vars[i].len() == 0 { // (NO_VARS, or a map of its own that is still empty)
-		c.vars[i] = map<string, ast.Var>{}
+// nblocks: the number of open blocks.
+private func (s Scopes) nblocks() int {
+	return s.starts.len()
+}
+
+// open opens a block.
+private func (s Scopes) open() {
+	s.starts.append(s.vars.len())
+}
+
+// keep closes the blocks from block n on, with their variables.
+private func (s Scopes) keep(n int) {
+	if n < s.starts.len() {
+		k := s.starts[n]
+		s.names.truncate(k)
+		s.vars.truncate(k)
+		s.block.truncate(k)
+		s.starts.truncate(n)
 	}
-	return c.vars[i]
+}
+
+// inTop: is name declared in the innermost block?
+private func (s Scopes) inTop(name string) bool {
+	from := s.starts[s.starts.len() - 1]
+	for k := s.names.len() - 1; k >= from; k-- {
+		if s.names[k] == name {
+			return true
+		}
+	}
+	return false
+}
+
+// add declares name in the innermost block.
+private func (s Scopes) add(name string, v ast.Var) {
+	s.names.append(name)
+	s.vars.append(v)
+	s.block.append(s.starts.len() - 1)
+}
+
+// find gives the index of the innermost variable called name among the first n, or -1.
+private func (s Scopes) find(name string, n int) int {
+	for k := n - 1; k >= 0; k-- {
+		if s.names[k] == name {
+			return k
+		}
+	}
+	return -1
+}
+
+private func (c Checker) push() {
+	c.vars.open()
 }
 
 private func (c Checker) pop() {
-	c.vars.truncate(c.vars.len() - 1)
+	c.vars.keep(c.vars.nblocks() - 1)
 }
 
 private func (c Checker) declareVar(pos diag.Pos, name string, t types.Type) Result<ast.Var, Fail> {
-	if c.vars[c.vars.len() - 1].has(name) {
+	if c.vars.inTop(name) {
 		return Err(fail(pos, "'" + name + "' is already declared in this block"))
 	}
 	c.noShadow(pos, name)?
 	// hidden variables (of a range loop) start with #; that cannot be part of a C name
 	v := ast.Var{pos: pos, name: name, t: t, cName: "v_" + strings.replace(name, "#", "_h") + "_" + strings.itoa(c.nvar)}
 	c.nvar++
-	c.topVars()[name] = v
+	c.vars.add(name, v)
 	c.refVar(pos, name, v)
 	return Ok(v)
 }
@@ -109,35 +157,32 @@ private func (c Checker) noShadow(pos diag.Pos, name string) Result<bool, Fail> 
 	if name == "_" || name.len() > 0 && name[0] == '#' {
 		return Ok(true)
 	}
-	for i := c.vars.len() - 2; i >= 0; i-- {
-		if v := c.vars[i].get(name) {
-			where := ""
-			if v.pos.line > 0 {
-				where = " at line " + strings.itoa(v.pos.line)
-				if v.pos.file != pos.file && v.pos.file != 0 {
-					where = " at " + diag.native(c.files[v.pos.file - 1]) + ":" + strings.itoa(v.pos.line)
-				}
-			}
-			return Err(fail(pos, "'" + name + "' is already declared" + where + "; use = to change it, or choose another name"))
+	k := c.vars.find(name, c.vars.starts[c.vars.nblocks() - 1]) // (in the outer blocks)
+	if k < 0 {
+		return Ok(true)
+	}
+	v := c.vars.vars[k]
+	where := ""
+	if v.pos.line > 0 {
+		where = " at line " + strings.itoa(v.pos.line)
+		if v.pos.file != pos.file && v.pos.file != 0 {
+			where = " at " + diag.native(c.files[v.pos.file - 1]) + ":" + strings.itoa(v.pos.line)
 		}
 	}
-	return Ok(true)
+	return Err(fail(pos, "'" + name + "' is already declared" + where + "; use = to change it, or choose another name"))
 }
 
 // lookup gives the variable (or local constant) with this name, if there is one.
 private func (c Checker) lookup(name string) Result<Option<ast.Var>, Fail> {
-	for i := c.vars.len() - 1; i >= 0; i-- {
-		if c.vars[i].len() == 0 { // (a block without variables: no hash of the name)
-			continue
-		}
-		if v := c.vars[i].get(name) {
-			if v.failed { // its declaration had an error (see stmtSafe)
-				return Err(Fail{silent: true})
-			}
-			return Ok(Some(c.capture(v, i)))
-		}
+	k := c.vars.find(name, c.vars.vars.len())
+	if k < 0 {
+		return Ok(None)
 	}
-	return Ok(None)
+	v := c.vars.vars[k]
+	if v.failed { // its declaration had an error (see stmtSafe)
+		return Err(Fail{silent: true})
+	}
+	return Ok(Some(c.capture(v, c.vars.block[k])))
 }
 
 // ---------- Functions and statements ----------
@@ -155,7 +200,7 @@ private func (c Checker) funcBody0(fn ast.FuncDecl) Result<bool, Fail> {
 	nvar := c.nvar
 	c.nvar = 0
 	c.fn = Some(fn)
-	c.vars = []map<string, ast.Var>{}
+	c.vars = Scopes{}
 	c.push()
 	r := c.funcBody1(fn)
 	c.nvar = nvar
@@ -263,14 +308,14 @@ private func (c Checker) block(b ast.Block) Result<bool, Fail> {
 // stmtSafe checks a statement in its own try: after an error the scopes are as before it, and the names it declares
 // exist (marked as failed), so their uses do not give errors of their own.
 private func (c Checker) stmtSafe(s ast.Stmt) Result<bool, Fail> {
-	nvars, loops, fn := c.vars.len(), c.loops, c.fn
+	nblocks, loops, fn := c.vars.nblocks(), c.loops, c.fn
 	switch c.stmt(s) { // (as c.try(c.stmt(s))?, without an object for the result)
 	case Ok(_):
 		return Ok(true)
 	case Err(f):
 		c.tryFail(f)?
 	}
-	c.vars.truncate(nvars)
+	c.vars.keep(nblocks)
 	c.loops, c.fn, c.hint, c.inConst = loops, fn, None, false
 	switch s {
 	case VarDecl(d):
@@ -288,8 +333,8 @@ private func (c Checker) stmtSafe(s ast.Stmt) Result<bool, Fail> {
 // method, not a closure in stmtSafe: a closure that uses c would put c in a cell at every statement, since c's fields
 // are assigned there.)
 private func (c Checker) poison(name string) {
-	if !c.vars[c.vars.len() - 1].has(name) {
-		c.topVars()[name] = ast.Var{t: types.NO_TYPE, name: name, failed: true}
+	if !c.vars.inTop(name) {
+		c.vars.add(name, ast.Var{t: types.NO_TYPE, name: name, failed: true})
 	}
 }
 

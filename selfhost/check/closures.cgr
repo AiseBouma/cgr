@@ -224,7 +224,8 @@ private type Boxer struct {
 	loops  []ast.For // the loops whose body we are in
 }
 
-// NO_BINDINGS: the scope of a block until it binds a name (see NO_VARS).
+// NO_BINDINGS is the scope of a block until it binds a name: most blocks bind none, and an empty map is five objects.
+// It is a constant (frozen); the first binding gives the block a map of its own.
 const NO_BINDINGS = map<string, Binding>{}
 
 private func (b Boxer) push() {
@@ -748,12 +749,12 @@ private func (c Checker) funcLit(e ast.FuncLit) Result<types.Type, Fail> {
 	}
 	ft := c.u.funcType(ps, fn.ret)
 	e.decl = Some(fn)
-	frame := ClosureFrame{base: c.vars.len(), fn: fn}
+	frame := ClosureFrame{base: c.vars.nblocks(), fn: fn}
 	outerFn, loops, hint := c.fn, c.loops, c.hint
 	c.frames.append(frame)
 	c.fn, c.loops, c.hint = Some(fn), 0, None
 	r := c.funcLitBody(fn, e.body)
-	c.vars.truncate(frame.base)
+	c.vars.keep(frame.base)
 	c.frames.truncate(c.frames.len() - 1)
 	c.fn, c.loops, c.hint = outerFn, loops, hint
 	if err := r.err() {
