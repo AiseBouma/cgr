@@ -1473,7 +1473,7 @@ private func (p Parser) postfix() Result<ast.Expr, string> {
 			} else {
 				id = p.expect(lexer.IDENT)?
 			}
-			x = ast.Expr.Selector(ast.Selector{t: types.NO_TYPE, pos: dot, x: x, name: p.text(id), namePos: posOf(id)})
+			x = ast.Expr.Selector(ast.Selector{t: types.NO_TYPE, pos: dot, x: x, name: p.text(id), namePos: posOf(id), typeArgs: ast.NO_TYPE_REFS})
 		case lexer.LSS:
 			// f<T>(...), module.f<T>(...) and Name<T, ...>{...}: type arguments, if that is what follows (otherwise <)
 			name := ast.Ident{t: types.NO_TYPE}
@@ -1774,7 +1774,7 @@ private func (p Parser) primary() Result<ast.Expr, string> {
 			p.expect(lexer.RPAREN)?
 			return Ok(ast.Expr.Make(ast.Make{t: types.NO_TYPE, pos: tp, elem: elem, length: n}))
 		}
-		return Ok(ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: tp, name: p.text(t)}))
+		return Ok(ast.Expr.Ident(ast.Ident{t: types.NO_TYPE, pos: tp, name: p.text(t), typeArgs: ast.NO_TYPE_REFS}))
 	}
 	if t.kind == lexer.LBRACE {
 		return Err(p.here("{...} without a type is only allowed as an element of a literal or as the value of a struct field; write the type before it, like []int{1, 2}"))
@@ -1953,7 +1953,7 @@ private func (p Parser) postfixCall(x ast.Expr) Result<ast.Call, string> {
 	}
 	p.exprLev--
 	p.expect(lexer.RPAREN)?
-	return Ok(ast.Call{t: types.NO_TYPE, pos: lp, fun: x, args: args})
+	return Ok(ast.Call{t: types.NO_TYPE, pos: lp, fun: x, args: args, typeArgs: ast.NO_TYPE_REFS})
 }
 
 // TypeParams are the type parameters of a generic struct or function, with their constraints (cons is empty when

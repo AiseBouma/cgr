@@ -9,6 +9,10 @@
 import "diag"
 import "types"
 
+// NO_TYPE_REFS: the type arguments of a name, selector or call that has none, one frozen array for all of them (the
+// parser's nodes would otherwise each make an empty one; nothing changes them, they are only replaced).
+const NO_TYPE_REFS = []TypeRef{}
+
 // A TypeRef is a type as written in the source: int, []byte, map<string, P>, lib.Point, func(int) bool, (int, string).
 type TypeRef struct {
 	pos  diag.Pos
