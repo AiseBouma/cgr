@@ -11526,6 +11526,28 @@ static void cgr_ext_strings_builderAddInt(cgr_str *s, int64_t n) {
     cgr_builder_put(s, q, d + sizeof d - q, d + sizeof d - q);
 }
 
+/* hashOf of a string (strHash of std/hashof.cgr, see internal/check/hash.go): FNV-1a over the characters, the value
+   that h := -3750763034362895579 and h = (h ^ int(c)) * 1099511628211 for every character c give in cgr (with
+   wrapping), but byte by byte for ASCII. (A string is valid UTF-8: the other characters decode as range does.) */
+static int64_t cgr_ext_hashof_strHash(cgr_str *s) {
+    uint64_t h = (uint64_t)INT64_C(-3750763034362895579);
+    const uint8_t *p = s->data;
+    int64_t n = s->size;
+    for (int64_t i = 0; i < n; ) {
+        uint8_t b = p[i];
+        if (b < 0x80) {
+            h = (h ^ b) * UINT64_C(1099511628211);
+            i++;
+        } else {
+            int l;
+            int32_t c = cgr_utf8_dec(p + i, n - i, &l);
+            h = (h ^ (uint64_t)(int64_t)c) * UINT64_C(1099511628211);
+            i += l;
+        }
+    }
+    return (int64_t)h;
+}
+
 static int64_t cgr_ext_strings_indexFrom(cgr_str *s, cgr_str *sub, int64_t from) {
     if (from < 0) from = 0;
     if (from > s->nchars) return -1;
