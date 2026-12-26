@@ -50,6 +50,10 @@ println(max(3, 7), max("x", "b"), max(1, 2.5))      // 7 x 2.5
   `func (b Box<T>) total() T` with `s = s + x` is fine for `Box<P>` as long as `total` is not called on it; a call
   gives the error, with the call: `operator + cannot be applied to P and P (in Box<P>.total, called at main.cgr:19:11)`.
   Maps and sets use this too: `m.sortedKeys()` and `s.sorted()` need keys with an order only when they are called.
+  The same holds for a signature that the type arguments do not allow: `grid.Grid<T>` has `at(p Point) Option<T>`,
+  so a `grid.Grid<Option<grid.Point>>` (the cell each cell was reached from, in a search) has every method but `at`,
+  and only a call of `at` is an error: `grid.Grid<Option<grid.Point>> has no method 'at' with these type arguments:
+  Option<Option<grid.Point>> is not supported (an Option cannot hold an Option)`.
   (With a constraint whose types are known, every method is still checked for each of those types.)
 * **Instances.** For every combination of type arguments the compiler makes a separate copy (an *instance*) and checks
   it with the types filled in, as C++ templates do. `Stack<int>` is an ordinary type: it can be stored in maps, used in

@@ -419,6 +419,25 @@ func testGrid(t testing.T) {
 	}
 }
 
+// A grid of Option<grid.Point>, where a search keeps the cell each cell was reached from: the method at, whose result
+// would be an Option of an Option, is the only one it does not have (a call is an error at the call, see errors.txt).
+func testGridOfOptions(t testing.T) {
+	var none Option<grid.Point>
+	from := grid.new(3, 2, none)
+	from.set(grid.pt(1, 0), Some(grid.pt(0, 0)))
+	from.setXY(2, 0, Some(grid.pt(1, 0)))
+	path := []grid.Point{grid.pt(2, 0)}
+	for {
+		prev := from.get(path[path.len() - 1]) else {
+			break
+		}
+		path.append(prev)
+	}
+	if path.len() != 3 || path[2] != grid.pt(0, 0) || from.getXY(0, 1).isSome() || from.width() != 3 {
+		t.errorf("path %v", path)
+	}
+}
+
 func testText(t testing.T) {
 	was := text.language()
 	if !text.setLanguage("nl") || text.language() != "nl" {

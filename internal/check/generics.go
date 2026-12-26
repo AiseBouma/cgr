@@ -214,7 +214,7 @@ func (c *checker) genericStruct(pos diag.Pos, mod, name string) *genStruct {
 // methods).
 func (c *checker) instStruct(pos diag.Pos, g *genStruct, args []*types.Type) *types.Type {
 	if len(args) != len(g.decl.TypeParams) {
-		c.fail(pos, "%s has %d type parameter(s): %s<%s>", g.decl.Name, len(g.decl.TypeParams), g.decl.Name, strings.Join(g.decl.TypeParams, ", "))
+		c.failInst(pos, "%s has %d type parameter(s): %s<%s>", g.decl.Name, len(g.decl.TypeParams), g.decl.Name, strings.Join(g.decl.TypeParams, ", "))
 	}
 	key := typesKey(args)
 	if si := g.inst[key]; si != nil {
@@ -222,7 +222,7 @@ func (c *checker) instStruct(pos diag.Pos, g *genStruct, args []*types.Type) *ty
 	}
 	c.satisfies(pos, g.decl.Name, g.decl.TypeParams, c.constraints(&g.cons, g.decl.TypeParams, g.decl.Constraints, g.mod), args)
 	if len(g.inst) >= maxInstances && !g.mod.Map { // (map and set: one instance per type, as many as there are)
-		c.fail(pos, "more than %d instances of %s: does it use itself with an ever larger type?", maxInstances, g.decl.Name)
+		c.failInst(pos, "more than %d instances of %s: does it use itself with an ever larger type?", maxInstances, g.decl.Name)
 	}
 	sd := ast.Clone(g.decl)
 	sd.TypeParams = nil
@@ -236,7 +236,7 @@ func (c *checker) instStruct(pos diag.Pos, g *genStruct, args []*types.Type) *ty
 	g.inst[key] = si // before the fields: a field may use the same instance (Tree<T> with []Tree<T>)
 	aliases := bindings(g.decl.TypeParams, args)
 	c.inModule(g.mod, aliases, func() {
-		c.declareFields(sd)
+		c.instDecl(pos, g, si, func() { c.declareFields(sd) })
 		g.mod.File.Structs = append(g.mod.File.Structs, sd)
 		c.checkDefaultCycles(&ast.File{Name: g.mod.File.Name, Structs: []*ast.StructDecl{sd}})
 		for _, m := range g.methods {
@@ -244,7 +244,20 @@ func (c *checker) instStruct(pos diag.Pos, g *genStruct, args []*types.Type) *ty
 			fn.TypeParams, fn.TypeArgs, fn.Module = nil, bindings(m.TypeParams, args), g.mod
 			c.aliases = fn.TypeArgs // the method may name the parameters differently from the struct
 			c.declareMethod(fn)
-			c.declareSignature(fn)
+			if e := c.catch(func() { c.declareSignature(fn) }); e != nil {
+				// The type arguments do not allow the signature (Option<T> with an Option for T): the instance does
+				// not have this method, as a method whose body they do not allow is no error until it is called. A
+				// use of the method says why (see badMethod).
+				delete(c.methods[si], fn.Name)
+				if c.inst.badMethods == nil {
+					c.inst.badMethods = map[*types.StructInfo]map[string]*diag.Error{}
+				}
+				if c.inst.badMethods[si] == nil {
+					c.inst.badMethods[si] = map[string]*diag.Error{}
+				}
+				c.inst.badMethods[si][fn.Name] = e
+				continue
+			}
 			q := genQueued{fn: fn, site: pos, probe: c.inst.probing}
 			if g.mod.Map { // a method of map or set: also while checking a constraint, only when it is used
 				q.probe = nil
@@ -263,6 +276,64 @@ func (c *checker) instStruct(pos diag.Pos, g *genStruct, args []*types.Type) *ty
 		}
 	})
 	return si.Type
+}
+
+// instDecl runs f, which declares a part of instance si of generic struct g made at pos (its fields). An error there
+// is about the type arguments, so it says for which instance; for a generic struct of the standard library it belongs
+// to the program, at pos, as for the methods of such a struct (see checkInstance).
+// An error that already says this (from an instance made for a field) or that is about making instances goes on as it
+// is: an error says for which instance once.
+func (c *checker) instDecl(pos diag.Pos, g *genStruct, si *types.StructInfo, f func()) {
+	e := c.catch(f)
+	if e == nil {
+		return
+	}
+	if !c.inst.instErrs[e] {
+		if g.mod.Std {
+			e = &diag.Error{Pos: pos, Msg: fmt.Sprintf("%s (in %s)", e.Msg, si.Type)}
+		} else {
+			e = &diag.Error{Pos: e.Pos, Msg: fmt.Sprintf("%s (in %s, used at %s)", e.Msg, si.Type, pos)}
+		}
+		c.markInstErr(e)
+	}
+	panic(e)
+}
+
+// failInst fails with an error about making an instance, which instDecl passes on as it is.
+func (c *checker) failInst(pos diag.Pos, format string, args ...any) {
+	e := diag.Errorf(pos, format, args...)
+	c.markInstErr(e)
+	panic(e)
+}
+
+func (c *checker) markInstErr(e *diag.Error) {
+	if c.inst.instErrs == nil {
+		c.inst.instErrs = map[*diag.Error]bool{}
+	}
+	c.inst.instErrs[e] = true
+}
+
+// catch runs f and gives the error it fails with, or nil (other panics go on).
+func (c *checker) catch(f func()) (err *diag.Error) {
+	defer func() {
+		if r := recover(); r != nil {
+			e, ok := r.(*diag.Error)
+			if !ok {
+				panic(r)
+			}
+			err = e
+		}
+	}()
+	f()
+	return nil
+}
+
+// badMethod fails at pos if si is an instance of a generic struct that does not have method name because the type
+// arguments do not allow its signature (see instStruct).
+func (c *checker) badMethod(pos diag.Pos, si *types.StructInfo, name string) {
+	if e := c.inst.badMethods[si][name]; e != nil {
+		c.fail(pos, "%s has no method '%s' with these type arguments: %s", si.Type, name, e.Msg)
+	}
 }
 
 // instFunc returns the instance of generic function g for the type arguments args.

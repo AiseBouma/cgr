@@ -290,7 +290,7 @@ func TestCompileErrors(t *testing.T) {
 		// Option and Result
 		{"func main() { x := None }", "cannot infer the type of None: use it where the Option type is known (for example `var x Option<int> = None` or `return None`)"},
 		{"func main() { x := Ok(2) }", "cannot infer the Result type of Ok: use it where the type is known (for example in a return or in `var r Result<int, []byte> = ...`)"},
-		{"func main() { var o Option<Option<int>> }", "Option<Option<T>> is not supported"},
+		{"func main() { var o Option<Option<int>> }", "Option<Option<int>> is not supported"},
 		{"func main() { var a Option<func()> = None; if a == None { } }", "Option<func()> cannot be compared with ==: the values in it cannot be compared; use a switch"},
 		{"func main() { var a Option<int>; var b Option<string>; if a == b { } }", "cannot compare Option<int> and Option<string> with =="},
 		{"func main() { r := strings.atoi(\"1\")\nprintln(r.value()) }", "type Result<int, string> has no method 'value' (available: isOk, isErr, ok, err, or)"},
