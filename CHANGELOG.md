@@ -5,9 +5,12 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
-## 0.9.1 (not released yet)
+## 0.9.1
 
 Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
+
+* The release bundles have the version of the release in their names (`cgr-0.9.1-linux-x86_64.tar.gz`), and the GUI
+  Designer and the VS Code extension have it too (0.9.1).
 
 * A primitive can be used before its declaration in the file: a struct field `Option<P>` or an enum variant with a
   field `P` gave a program the C compiler rejected (an unknown type), and a primitive with a field of a primitive
