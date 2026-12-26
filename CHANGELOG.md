@@ -82,6 +82,8 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 * `x.clone()` copies the objects directly instead of through a message (the copy that goes to another worker), and
   shares the strings, which cannot change, instead of copying them. The compiler written in cgr, which clones the
   body of a generic for each instance, checks itself with about 3% fewer instructions.
+* The memory manager remembers whether an object may be the support of another one, so that attaching a new object
+  under an older one no longer looks through the fields of an object that supports nothing (most do not).
 * `strings.replace` gives `s` itself when `old` does not occur, and otherwise builds the result in one buffer instead
   of splitting `s` and joining the parts (four times as fast on a long text with many occurrences).
 * `string(b)` and `string(b[i..j])` for bytes copy an ASCII text (or the ASCII start of one) at once, instead of
