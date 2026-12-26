@@ -9,6 +9,10 @@ or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatib
 
 Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 
+* `cgrc test -asan` no longer reports a leak when a test ends while a server connection still waits for its handler
+  (for example after a client gave up on a slow request). When `main` returns, the objects of the coroutines that
+  still wait are released without closing their sockets (the system closes them at the exit), and the leak check
+  counted each of those sockets. Under AddressSanitizer the runtime now keeps the open sockets on a list.
 * A function of the main program named `same` no longer stops the build with an error of the C compiler: the
   runtime's comparison of function values had the C name that such a function gets.
 * `cgrc fmt` (and Format Document in VS Code) is about 8 times faster on a whole project, and much more on a large
