@@ -742,8 +742,21 @@ func (g *gen) structDef(s *ast.StructDecl) {
 	c := structC(s.Info)
 	g.line("struct %s {", c)
 	g.line("    cgr_header h;")
-	for _, f := range s.Info.Fields {
-		g.line("    %s%s;", ctype(f.Type), f.CName)
+	if vs := variantLayout(s.Info); vs != nil { // an enum: the fields of the variants share their memory
+		g.line("    %s%s;", ctype(s.Info.Fields[0].Type), s.Info.Fields[0].CName)
+		g.line("    union {")
+		for _, v := range vs {
+			g.line("        struct {")
+			for _, f := range v.Fields {
+				g.line("            %s%s;", ctype(f.Type), f.CName)
+			}
+			g.line("        };")
+		}
+		g.line("    };")
+	} else {
+		for _, f := range s.Info.Fields {
+			g.line("    %s%s;", ctype(f.Type), f.CName)
+		}
 	}
 	g.line("};")
 	var offs []string
@@ -757,9 +770,16 @@ func (g *gen) structDef(s *ast.StructDecl) {
 	} else {
 		g.line("static const uint32_t %s_offs[] = { %s };", c, strings.Join(offs, ", "))
 	}
+	vheap := "NULL"
+	if v := variantHeap(s.Info, len(offs)); v != nil { // an enum: the heap fields of each variant
+		g.line("static const uint32_t %s_vheap[] = { %s };", c, strings.Join(v, ", "))
+		vheap = c + "_vheap"
+	}
 	if h := s.Info.Handle; h != nil && h.Free != "" { // a handle: releases its C pointer when it is freed
 		g.line("static void cgr_cfree_%s(cgr_header *h);", c)
-		g.line("static const cgr_type %s_type = { %q, %d, %s_offs, 0, 0, sizeof(%s), cgr_cfree_%s };", c, s.Info.Type.String(), len(offs), c, c, c)
+		g.line("static const cgr_type %s_type = { %q, %d, %s_offs, 0, 0, sizeof(%s), cgr_cfree_%s, %s };", c, s.Info.Type.String(), len(offs), c, c, c, vheap)
+	} else if vheap != "NULL" {
+		g.line("static const cgr_type %s_type = { %q, %d, %s_offs, 0, 0, sizeof(%s), NULL, %s };", c, s.Info.Type.String(), len(offs), c, c, vheap)
 	} else {
 		g.line("static const cgr_type %s_type = { %q, %d, %s_offs, 0, 0, sizeof(%s) };", c, s.Info.Type.String(), len(offs), c, c)
 	}
@@ -918,6 +938,97 @@ func sharedDefault(s *types.StructInfo) bool {
 		}
 	}
 	return true
+}
+
+// variantLayout gives the variants with fields of an enum whose fields can share their memory in a C union (an
+// anonymous struct per variant), or nil: then every field has its own place. They can when the fields are the tag and
+// then the fields of each variant in turn (as variantHeap needs, so that the memory manager visits only those of the
+// variant a value has), and at least two variants have fields. The fields of the other variants are never read: a
+// switch reads only those of the variant it matched, and the derived functions (==, hash, show, JSON) do the same.
+func variantLayout(s *types.StructInfo) []*types.Variant {
+	nheap := 0
+	for _, f := range s.Fields {
+		if f.Type.IsHeap() {
+			nheap++
+		}
+	}
+	if variantHeap(s, nheap) == nil {
+		return nil
+	}
+	var vs []*types.Variant
+	i := 1
+	for _, v := range s.Variants {
+		for _, f := range v.Fields {
+			if i >= len(s.Fields) || s.Fields[i] != f {
+				return nil
+			}
+			i++
+		}
+		if len(v.Fields) > 0 {
+			vs = append(vs, v)
+		}
+	}
+	if i != len(s.Fields) || len(vs) < 2 {
+		return nil
+	}
+	return vs
+}
+
+// variantHeap gives, for an enum, the table vheap of its type (see cgr_type in runtime.h): for every tag the index of the
+// first heap field of that variant in offs, and at the end the number of heap fields, so that the fields of variant t
+// are vheap[t] up to vheap[t+1]. The memory manager then visits only the fields of the variant a value has. nil if s is
+// not an enum, or if its fields are not laid out that way (the tag first, then the fields of each variant in turn),
+// and then every field is visited.
+func variantHeap(s *types.StructInfo, nheap int) []string {
+	if len(s.Variants) == 0 || len(s.Fields) == 0 || s.Fields[0].Name != "_tag" || s.Fields[0].Type.IsHeap() {
+		return nil
+	}
+	v := make([]string, len(s.Variants)+1)
+	next := 0
+	for t, vr := range s.Variants {
+		if vr.Tag != t {
+			return nil
+		}
+		v[t] = strconv.Itoa(next)
+		for _, f := range vr.Fields {
+			if f.Type.IsHeap() {
+				if f.HeapIdx != next {
+					return nil
+				}
+				next++
+			}
+		}
+	}
+	if next != nheap {
+		return nil
+	}
+	v[len(s.Variants)] = strconv.Itoa(next)
+	return v
+}
+
+// otherVariants gives the fields of the variants other than the one of the enum literal e (nil if e is not an enum).
+func otherVariants(e *ast.Composite) map[*types.Field]bool {
+	if !e.Enum || e.Struct.Variants == nil {
+		return nil
+	}
+	tag := -1
+	for _, kv := range e.Elems {
+		if n, ok := kv.Value.(*ast.IntLit); ok && kv.Key == "_tag" {
+			tag = int(n.Value)
+		}
+	}
+	if tag < 0 {
+		return nil
+	}
+	other := map[*types.Field]bool{}
+	for _, v := range e.Struct.Variants {
+		if v.Tag != tag {
+			for _, f := range v.Fields {
+				other[f] = true
+			}
+		}
+	}
+	return other
 }
 
 // sharedVariant: is this literal the first variant of an enum with a shared default, without fields (E.V, as the
@@ -2559,9 +2670,11 @@ func (g *gen) expr(e ast.Expr) string {
 			given[kv.Field] = true
 		}
 		// fields that are not given get their default value: numbers 0 (already zeroed), Option None (NULL or
-		// {false}, also already zeroed), and a new object for a struct, []byte or Result
+		// {false}, also already zeroed), and a new object for a struct, []byte or Result. In an enum only the fields of
+		// its own variant: those of the others stay empty (only the first variant's fields are not Options).
+		other := otherVariants(e)
 		for _, f := range e.Struct.Fields {
-			if !given[f] && needsObject(f.Type) {
+			if !given[f] && needsObject(f.Type) && !other[f] {
 				g.ntmp++
 				g.hoist = append(g.hoist, g.attachDefault(t, f.CName, f.HeapIdx, f.Type, fmt.Sprintf("_d%d", g.ntmp)))
 				g.gc = true
