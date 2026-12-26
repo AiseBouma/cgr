@@ -90,6 +90,9 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 * A value that goes straight into a variable (`x := f()?`, `x = y.next`, `s += t`) no longer passes through a
   temporary on the shadow stack: it was pushed, popped and dropped again for nothing. The compiler written in cgr
   checks itself with 2.5% fewer instructions.
+* Pointing to the value of a literal or a constant, or letting go of it, only counts (the parents of such a value are
+  counted, not kept), now without a call of the slower part of the memory manager: 3% fewer instructions for the
+  compiler written in cgr.
 * `strings.replace` gives `s` itself when `old` does not occur, and otherwise builds the result in one buffer instead
   of splitting `s` and joining the parts (four times as fast on a long text with many occurrences).
 * `string(b)` and `string(b[i..j])` for bytes copy an ASCII text (or the ASCII start of one) at once, instead of
