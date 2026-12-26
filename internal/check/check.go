@@ -684,7 +684,7 @@ func (c *checker) resolve0(tr *ast.TypeRef) *types.Type {
 		}
 		elem := c.resolve(tr.Args[0])
 		if elem.Kind == types.Option {
-			c.fail(tr.Pos, "Option<Option<T>> is not supported")
+			c.fail(tr.Pos, "Option<%s> is not supported (an Option cannot hold an Option)", elem)
 		}
 		return types.NewOption(elem)
 	case "Result":
@@ -1938,6 +1938,7 @@ func (c *checker) expr0(e ast.Expr, hint *types.Type) *types.Type {
 				}
 				return c.boundMethod(e, xt, ps, m.Ret)
 			}
+			c.badMethod(e.Pos, xt.Struct, e.Name)
 			c.fail(e.Pos, "%s has no field '%s'", xt, e.Name)
 		}
 		e.Field = f
@@ -2222,7 +2223,7 @@ func (c *checker) call(e *ast.Call, hint *types.Type) *types.Type {
 			at = types.TInt
 		}
 		if at.Kind == types.Option {
-			c.fail(e.Pos, "Option<Option<T>> is not supported")
+			c.fail(e.Pos, "Option<%s> is not supported (an Option cannot hold an Option)", at)
 		}
 		return types.NewOption(at)
 	case "Ok", "Err":
@@ -2464,6 +2465,7 @@ func (c *checker) methodCall(e *ast.Call, sel *ast.Selector) *types.Type {
 			}
 			c.fail(sel.Pos, "'%s' is a field of %s, not a method", sel.Name, xt)
 		}
+		c.badMethod(sel.Pos, xt.Struct, sel.Name)
 		c.fail(sel.Pos, "%s has no method '%s'", xt, sel.Name)
 	}
 	if fn.Module != nil && fn.Module.Std && fn.Module.Name == "testing" && testingMsg[sel.Name] {
@@ -2502,7 +2504,8 @@ func (c *checker) builtinCopy(xt *types.Type, name string) bool {
 	case types.Interface, types.Chan, types.Link, types.Func:
 		return false
 	case types.Struct:
-		return c.methods[xt.Struct][name] == nil && (xt.IsMapOrSet() || xt.Struct.Field(name) == nil)
+		return c.methods[xt.Struct][name] == nil && c.inst.badMethods[xt.Struct][name] == nil &&
+			(xt.IsMapOrSet() || xt.Struct.Field(name) == nil)
 	}
 	return true
 }
