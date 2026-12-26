@@ -1,7 +1,8 @@
 // The memory manager under stress: progs/memstress.cgr (a graph that changes at random, against a model) and
 // progs/memstress2.cgr (closures, recursive enums, interfaces, channels, coroutines that panic, workers),
-// progs/memstress3.cgr (a few objects held many times by the same arrays: the hash index of the parents) and
-// progs/builder.cgr (strings.Builder, which changes its string in place), each in the modes of the memory manager
+// progs/memstress3.cgr (a few objects held many times by the same arrays: the hash index of the parents),
+// progs/builder.cgr (strings.Builder, which changes its string in place) and progs/direct.cgr (values stored without a
+// temporary), each in the modes of the memory manager
 // (CGR_BATCH=0: candidates at once; CGR_FASTFREE=0: no freeing at once). CGR_TRACE=1 must report that every object
 // was freed. And a stack overflow (progs/overflow.cgr). Needs cgrc on the PATH and a
 // shell (not on Windows); skipped otherwise.
@@ -94,6 +95,17 @@ func testKept(t testing.T) {
 	for seed := 1; seed <= 3; seed++ {
 		for _, env := range modes() {
 			runProg(t, exe, "kept", strings.itoa(seed) + " 3000", env)
+		}
+	}
+}
+
+// Values that go straight into a variable without a temporary on the shadow stack (x := f()?, x = x.next, s += t):
+// progs/direct.cgr.
+func testDirect(t testing.T) {
+	exe := build(t, "progs/direct.cgr").or("")
+	for seed := 1; seed <= 3; seed++ {
+		for _, env := range modes() {
+			runProg(t, exe, "direct", strings.itoa(seed) + " 3000", env)
 		}
 	}
 }
