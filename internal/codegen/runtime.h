@@ -1398,6 +1398,22 @@ CGR_COLD void cgr_pbind_grow(cgr_header *h, cgr_pref e) {
     if (h->cparents >= CGR_IDX_MIN) cgr_idx_insert(h, n);
 }
 
+/* Child h, without support, gets its first parent `owner`: link it to owner right away, as cgr_adopt would do when the
+   variable or temporary that still holds h lets go (h then needs no examination at all). That is the usual way a
+   structure is built: a new object goes into a field of an older one. Only the simple case, where adopt raises nothing
+   but h: h supports nothing and is not a large array, and owner is neither pending nor dead; otherwise adopt does it
+   later, as before. */
+#define CGR_ADOPT_MAX 2
+CGR_COLD void cgr_link_first(cgr_header *h, cgr_header *owner) {
+    if (h->pend || h->dead || h->sups || owner == h || owner->pend || owner->dead ||
+        owner->level >= UINT32_MAX - 2 * CGR_ADOPT_MAX) return;
+    const cgr_type *t = CGR_TYPE(h);
+    if (t->arr == CGR_ARR_REFS ? ((cgr_arr *)h)->len > CGR_ADOPT_MAX : t->arr != 0 && t->arr != CGR_ARR_VALS) return;
+    if (h->level <= owner->level) h->level = owner->level + 1;
+    h->sup = owner;
+    owner->sups = 1;
+}
+
 /* The heap field with index fidx of object `owner` is going to point to `child`. */
 CGR_HOT void cgr_pbind(void *child, void *owner, uint32_t fidx) {
     if (!child) return;
@@ -1405,7 +1421,12 @@ CGR_HOT void cgr_pbind(void *child, void *owner, uint32_t fidx) {
     cgr_pref e = CGR_PREF(owner, fidx);
     uint32_t n = h->nparents;
     if (h->cparents == 0) {
-        if (n < 1) { h->parents.inl = e; h->nparents = 1; return; }
+        if (n < 1) {
+            h->parents.inl = e;
+            h->nparents = 1;
+            if (!h->sup) cgr_link_first(h, (cgr_header *)owner);
+            return;
+        }
     } else if (n < (1u << h->cparents)) {   /* (never for a kept object: CGR_PBASE) */
         h->parents.ptr[n] = e;
         h->nparents = n + 1;
@@ -1543,7 +1564,6 @@ CGR_COLD void cgr_free_now(cgr_header *o) {
    the usual case when a structure is built from the top down (a new element under an older array or object): without
    it, every such element would wait in the candidate buffer for a flush. Levels are only raised, so nothing else is
    affected. The work is bounded (CGR_ADOPT_MAX objects, and only small arrays); beyond that o goes to the candidates. */
-#define CGR_ADOPT_MAX 2
 CGR_COLD int cgr_adopt(cgr_header *o) {
     if (o->pend || o->dead) return 0;
     if (cgr_try_link(o)) return 1;
