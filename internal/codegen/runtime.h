@@ -2154,6 +2154,9 @@ typedef struct cgr_netfd {
     size_t rpos, rlen, rcap;
     void *ssl;                        /* a TLS connection: its SSL (OpenSSL), or NULL */
     void *sslctx;                     /* a TLS listener: the SSL_CTX with its certificate */
+#ifdef CGR_ASAN
+    struct cgr_netfd *aprev, *anext;  /* in cgr_netall (see cgr_netfd_new) */
+#endif
 } cgr_netfd;
 static CGR_TLS cgr_netfd *cgr_netq = NULL;  /* the netfds with a waiting coroutine */
 static CGR_TLS int cgr_nnet = 0;           /* coroutines waiting for the network */
@@ -5488,6 +5491,15 @@ static void cgr_net_nosigpipe(void) {
 #endif
 }   /* a write to a closed connection is an error, not the end */
 
+#ifdef CGR_ASAN
+/* Under AddressSanitizer every netfd is on this list, only for the leak check. A cgr object (net.Conn) holds its
+   netfd as a number, and when main returns, the objects of the coroutines that still wait are released without
+   closing their sockets (the system closes them at the exit): without the list, the check would report each of
+   those netfds as a leak (a server whose handler is still busy at the end of a test). */
+static cgr_netfd *cgr_netall = NULL;
+static pthread_mutex_t cgr_netall_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
 static cgr_netfd *cgr_netfd_new(int fd, int kind) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, cgr_net_nosigpipe);
@@ -5498,6 +5510,13 @@ static cgr_netfd *cgr_netfd_new(int fd, int kind) {
     n->fd = fd;
     n->kind = kind;
     n->epfd = -1;
+#ifdef CGR_ASAN
+    pthread_mutex_lock(&cgr_netall_lock);
+    n->anext = cgr_netall;
+    if (cgr_netall) cgr_netall->aprev = n;
+    cgr_netall = n;
+    pthread_mutex_unlock(&cgr_netall_lock);
+#endif
     return n;
 }
 
@@ -5509,7 +5528,17 @@ static void cgr_net_forget(cgr_netfd *n) {
     n->epfd = -1;
 }
 static void cgr_tls_free(cgr_netfd *n);
-static void cgr_netfd_free(cgr_netfd *n) { cgr_tls_free(n); free(n->rbuf); free(n); }
+static void cgr_netfd_free(cgr_netfd *n) {
+#ifdef CGR_ASAN
+    pthread_mutex_lock(&cgr_netall_lock);
+    if (n->aprev) n->aprev->anext = n->anext; else cgr_netall = n->anext;
+    if (n->anext) n->anext->aprev = n->aprev;
+    pthread_mutex_unlock(&cgr_netall_lock);
+#endif
+    cgr_tls_free(n);
+    free(n->rbuf);
+    free(n);
+}
 static void cgr_net_discard(cgr_netfd *n) { cgr_net_forget(n); close(n->fd); cgr_netfd_free(n); }
 
 /* Wait until n can be read (w = 0) or written (w = 1); the other coroutines run meanwhile. The result is 0, ETIMEDOUT
