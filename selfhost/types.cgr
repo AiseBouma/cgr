@@ -323,19 +323,31 @@ type Universe struct {
 	funcList    []Type
 }
 
+// The basic types are constants, the same in every compilation, with the numbers 1 to 9 (as cgrc numbers them): every
+// checked node points to one, and the parents of a constant are only counted, which is cheaper than keeping them. They
+// never change (only a type made from others keeps its mangled name).
+const (
+	T_BOOL        = Type{id: 1, kind: BOOL}
+	T_INT         = Type{id: 2, kind: INT}
+	T_BYTE        = Type{id: 3, kind: BYTE}
+	T_UINT        = Type{id: 4, kind: UINT}
+	T_FLOAT       = Type{id: 5, kind: FLOAT}
+	T_CHAR        = Type{id: 6, kind: CHAR}
+	T_STRING      = Type{id: 7, kind: STRING}
+	T_VOID        = Type{id: 8, kind: VOID}
+	T_UNTYPED_INT = Type{id: 9, kind: UNTYPED_INT}
+	LAST_BASIC_ID = 9
+)
+
 // newUniverse gives the tables of a new compilation.
 func newUniverse() Universe {
-	u := Universe{}
-	u.tBool, u.tInt, u.tByte, u.tUint = u.basic(BOOL), u.basic(INT), u.basic(BYTE), u.basic(UINT)
-	u.tFloat, u.tChar, u.tString = u.basic(FLOAT), u.basic(CHAR), u.basic(STRING)
-	u.tVoid, u.tUntypedInt = u.basic(VOID), u.basic(UNTYPED_INT)
+	u := Universe{next: LAST_BASIC_ID}
+	u.tBool, u.tInt, u.tByte, u.tUint = T_BOOL, T_INT, T_BYTE, T_UINT
+	u.tFloat, u.tChar, u.tString = T_FLOAT, T_CHAR, T_STRING
+	u.tVoid, u.tUntypedInt = T_VOID, T_UNTYPED_INT
 	u.tBytes = u.made(Type{kind: ARRAY, sub: []Type{u.tByte}})
 	u.arrays[u.tByte.id] = u.tBytes
 	return u
-}
-
-private func (u Universe) basic(kind int) Type {
-	return u.made(Type{kind: kind})
 }
 
 // made gives t its number.
