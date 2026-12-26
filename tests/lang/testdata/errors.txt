@@ -51,7 +51,7 @@ type N struct {
 }
 func main() {}
 === option option
---- main.cgr:2:8: Option<Option<T>> is not supported
+--- main.cgr:2:8: Option<Option<int>> is not supported (an Option cannot hold an Option)
 func main() {
 	var o Option<Option<int>>
 	println(o)
@@ -1011,4 +1011,23 @@ func f() Option<int> {
 
 func main() {
 	println(f())
+}
+=== a method of a grid whose signature its type argument does not allow
+--- main.cgr:6:14: grid.Grid<Option<grid.Point>> has no method 'at' with these type arguments: Option<Option<grid.Point>> is not supported (an Option cannot hold an Option)
+import "grid"
+
+func main() {
+	var none Option<grid.Point>
+	from := grid.new(3, 3, none)
+	println(from.at(grid.pt(0, 0)))
+}
+=== a field of a generic struct that its type argument does not allow
+--- main.cgr:2:4: Option<Option<int>> is not supported (an Option cannot hold an Option) (in Box<Option<int>>, used at main.cgr:6:8)
+type Box<T> struct {
+	v Option<T>
+}
+
+func main() {
+	var b Box<Option<int>>
+	println(b)
 }

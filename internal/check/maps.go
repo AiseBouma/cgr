@@ -32,29 +32,31 @@ type instances struct {
 	tupleEq      map[*types.StructInfo]*ast.FuncDecl // == on a tuple: its function same
 	mods         []*ast.Module
 	nextID       int
-	dispatch     *dispatchState                    // interfaces (see interfaces.go)
-	funcVals     *funcValState                     // function values (see funcvalues.go)
-	sorts        map[sortKey]*ast.FuncDecl         // the function sort per element type and kind of comparison (see sort.go)
-	ops          map[any]*ast.Module               // the modules of Result methods and Option/Result equality, per type (see results.go)
-	codecs       map[*types.Type]*ast.Module       // the JSON conversion per type (see jsoncodec.go)
-	sqlite       map[string]*ast.Module            // the parameters of db.exec and friends per types (see sqlite.go)
-	binders      map[binderKey]*ast.Module         // w.bindAll per struct type and name (see webview.go)
-	mainMod      *ast.Module                       // the main program (it keeps what bindAll binds)
-	shows        map[*types.Type]*ast.Module       // the text form per type, for println and %v (see show.go)
-	hashes       map[*types.Type]*ast.FuncDecl     // hashOf per type (see hash.go)
-	copies       map[*types.Type]*ast.FuncDecl     // keyCopy per type (see hash.go)
-	colls        *ast.Module                       // the module with Map<K, V> and Set<K> (see collections)
-	pending      map[*ast.FuncDecl]pendingMethod   // methods of instances of generic structs not checked yet (see useMethods)
-	pendingOrder []*ast.FuncDecl                   // the same, in the order they were made
-	usedAt       map[*ast.FuncDecl]methodUse       // where such a method is first called (for messages)
-	all          []*ast.Module                     // the modules of the program
-	genQueue     []genQueued                       // instances of generics whose body still has to be checked (see generics.go)
-	unions       map[*types.IfaceInfo]*unionDecl   // constraints `type Number interface { int | float }` (see constraints.go)
-	probing      *probe                            // set while the checker makes the instances that check a constraint
-	probeBad     map[any]bool                      // generics whose check against their constraints failed (one error is enough)
-	captured     map[*ast.Var]diag.Pos             // variables captured by function literals (see closures.go)
-	cells        map[*types.Type]*types.StructInfo // the cells for captured variables, per type
-	inner        map[string]int                    // the functions made inside a function, per function (see innerName)
+	dispatch     *dispatchState                               // interfaces (see interfaces.go)
+	funcVals     *funcValState                                // function values (see funcvalues.go)
+	sorts        map[sortKey]*ast.FuncDecl                    // the function sort per element type and kind of comparison (see sort.go)
+	ops          map[any]*ast.Module                          // the modules of Result methods and Option/Result equality, per type (see results.go)
+	codecs       map[*types.Type]*ast.Module                  // the JSON conversion per type (see jsoncodec.go)
+	sqlite       map[string]*ast.Module                       // the parameters of db.exec and friends per types (see sqlite.go)
+	binders      map[binderKey]*ast.Module                    // w.bindAll per struct type and name (see webview.go)
+	mainMod      *ast.Module                                  // the main program (it keeps what bindAll binds)
+	shows        map[*types.Type]*ast.Module                  // the text form per type, for println and %v (see show.go)
+	hashes       map[*types.Type]*ast.FuncDecl                // hashOf per type (see hash.go)
+	copies       map[*types.Type]*ast.FuncDecl                // keyCopy per type (see hash.go)
+	colls        *ast.Module                                  // the module with Map<K, V> and Set<K> (see collections)
+	pending      map[*ast.FuncDecl]pendingMethod              // methods of instances of generic structs not checked yet (see useMethods)
+	pendingOrder []*ast.FuncDecl                              // the same, in the order they were made
+	usedAt       map[*ast.FuncDecl]methodUse                  // where such a method is first called (for messages)
+	badMethods   map[*types.StructInfo]map[string]*diag.Error // methods an instance does not have: their signature is not possible
+	instErrs     map[*diag.Error]bool                         // errors that say for which instance already (see instDecl)
+	all          []*ast.Module                                // the modules of the program
+	genQueue     []genQueued                                  // instances of generics whose body still has to be checked (see generics.go)
+	unions       map[*types.IfaceInfo]*unionDecl              // constraints `type Number interface { int | float }` (see constraints.go)
+	probing      *probe                                       // set while the checker makes the instances that check a constraint
+	probeBad     map[any]bool                                 // generics whose check against their constraints failed (one error is enough)
+	captured     map[*ast.Var]diag.Pos                        // variables captured by function literals (see closures.go)
+	cells        map[*types.Type]*types.StructInfo            // the cells for captured variables, per type
+	inner        map[string]int                               // the functions made inside a function, per function (see innerName)
 }
 
 // mapType returns map<k, v>: the instance of Map<K, V> of std/templates/collections.cgr.

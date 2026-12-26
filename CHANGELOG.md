@@ -5,6 +5,17 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
+## 0.9.2 (not released yet)
+
+Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
+
+* A generic struct can be used with type arguments that one of its method signatures does not allow, as its method
+  bodies already could: `grid.Grid<Option<grid.Point>>` was refused because of `at(p Point) Option<T>`, with an error
+  at that line of the standard library (`std/grid.cgr:232:30: Option<Option<T>> is not supported`) instead of in the
+  program. Now only a call of `at` is an error, at the call. An error in the fields of an instance says which
+  instance and where it is used (for a struct of the standard library, at that place in the program), and the error
+  for `Option<Option<...>>` names the type.
+
 ## 0.9.1
 
 Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
