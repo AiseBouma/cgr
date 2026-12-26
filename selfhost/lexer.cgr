@@ -476,12 +476,11 @@ private func (l Lexer) run() {
 			for l.i < l.src.len() && (isLetter(l.src[l.i]) || isDigit(l.src[l.i])) {
 				l.advance()
 			}
-			word := string(l.src[start..l.i])
 			k := keyword(l.src, start, l.i)
 			if k >= 0 && l.last != DOT { // (after a dot a keyword is a name: w.run(), p.select)
-				l.emit(k, word, line, col)
+				l.emit(k, kindName(k), line, col) // (the name of a keyword's kind is its text: no string of its own)
 			} else {
-				l.emit(IDENT, word, line, col)
+				l.emit(IDENT, string(l.src[start..l.i]), line, col)
 			}
 		} else if c == PERIOD && l.peek(1) == PERIOD { // a[i..j]
 			l.advance()
