@@ -69,6 +69,10 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   so only `sameObject` sees the difference: it is now true for two such defaults. A tree with many leaves left at
   their default (such as the syntax tree of the compiler written in cgr) makes far fewer objects. If the first variant
   has no fields, writing it (`Tree.Nil`) gives that same object too.
+* A string literal or a shared enum value in a field of many objects (the empty string in a field of every node of a
+  tree) no longer collects a list of all those fields with a hash index: such a value is kept until the end of the
+  program anyway, so the memory manager only counts them. The compiler written in cgr checks itself with 4% fewer
+  instructions.
 * `strings.replace` gives `s` itself when `old` does not occur, and otherwise builds the result in one buffer instead
   of splitting `s` and joining the parts (four times as fast on a long text with many occurrences).
 * `string(b)` and `string(b[i..j])` for bytes copy an ASCII text (or the ASCII start of one) at once, instead of
