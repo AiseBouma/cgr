@@ -84,6 +84,9 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   body of a generic for each instance, checks itself with about 3% fewer instructions.
 * The memory manager remembers whether an object may be the support of another one, so that attaching a new object
   under an older one no longer looks through the fields of an object that supports nothing (most do not).
+* The first array of parents an object gets (when a second field points to it) comes from the object pool instead of
+  malloc. Together with the previous change, the compiler written in cgr checks itself with about 2% fewer
+  instructions.
 * `strings.replace` gives `s` itself when `old` does not occur, and otherwise builds the result in one buffer instead
   of splitting `s` and joining the parts (four times as fast on a long text with many occurrences).
 * `string(b)` and `string(b[i..j])` for bytes copy an ASCII text (or the ASCII start of one) at once, instead of

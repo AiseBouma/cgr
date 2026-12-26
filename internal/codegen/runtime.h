@@ -1344,6 +1344,24 @@ static void cgr_idx_erase(cgr_header *h, uint32_t i) {
     idx[i] = 0;
 }
 
+/* The first parent array (4 entries, after the pointer to the index) comes from the object pool: hundreds of thousands
+   of objects get a second parent, and malloc and free cost several times what the pool does. A larger one is malloc'd
+   (it can grow with realloc). */
+#define CGR_PBLK_SIZE (sizeof(void *) + 4 * sizeof(cgr_pref))
+static char *cgr_pblk_alloc(void) {
+    size_t cls;
+    return (char *)cgr_raw_alloc(CGR_PBLK_SIZE, &cls);   /* (always the same class, or 0: calloc) */
+}
+static void cgr_pblk_free(char *blk) {
+#if CGR_POOL
+    size_t cls = (CGR_PBLK_SIZE + 15) >> 4;
+    *(void **)blk = cgr_freelist[cls];
+    cgr_freelist[cls] = blk;
+#else
+    free(blk);
+#endif
+}
+
 CGR_COLD void cgr_pbind_grow(cgr_header *h, cgr_pref e) {
     uint32_t n = h->nparents;
     if (h->cparents == CGR_PCOUNT) {   /* a kept object: only counted */
@@ -1351,8 +1369,7 @@ CGR_COLD void cgr_pbind_grow(cgr_header *h, cgr_pref e) {
         return;
     }
     if (h->cparents == 0) {
-        char *blk = (char *)malloc(sizeof(void *) + 4 * sizeof(cgr_pref));
-        if (!blk) cgr_panic("out of memory", 0);
+        char *blk = cgr_pblk_alloc();
         *(uint32_t **)blk = NULL;
         cgr_pref *a = (cgr_pref *)(blk + sizeof(void *));
         a[0] = h->parents.inl;
@@ -1363,8 +1380,16 @@ CGR_COLD void cgr_pbind_grow(cgr_header *h, cgr_pref e) {
         return;
     }
     char *blk = (char *)h->parents.ptr - sizeof(void *);
-    blk = (char *)realloc(blk, sizeof(void *) + (size_t)n * 2 * sizeof(cgr_pref));
-    if (!blk) cgr_panic("out of memory", 0);
+    if (h->cparents == 2) {            /* from the pool: move to malloc */
+        char *nb = (char *)malloc(sizeof(void *) + (size_t)n * 2 * sizeof(cgr_pref));
+        if (!nb) cgr_panic("out of memory", 0);
+        memcpy(nb, blk, CGR_PBLK_SIZE);
+        cgr_pblk_free(blk);
+        blk = nb;
+    } else {
+        blk = (char *)realloc(blk, sizeof(void *) + (size_t)n * 2 * sizeof(cgr_pref));
+        if (!blk) cgr_panic("out of memory", 0);
+    }
     h->parents.ptr = (cgr_pref *)(blk + sizeof(void *));
     h->cparents++;
     if (h->cparents >= CGR_IDX_MIN) cgr_idx_rebuild(h);
@@ -1466,7 +1491,9 @@ CGR_HOT void cgr_punbind(void *child, void *owner, uint32_t fidx) {
 static void cgr_free_parents(cgr_header *h) {   /* (a kept object is freed only after cgr_kept_release) */
     if (h->cparents) {
         free(*cgr_idxp(h));   /* NULL as long as there is no index */
-        free((char *)h->parents.ptr - sizeof(void *));
+        char *blk = (char *)h->parents.ptr - sizeof(void *);
+        if (h->cparents == 2) cgr_pblk_free(blk);
+        else free(blk);
     }
 }
 
