@@ -513,7 +513,8 @@ typedef struct cgr_header {
     uint16_t tid;               /* type number */
     uint8_t cparents : 5;       /* 0 = inline, otherwise log2 of the capacity of the heap array; CGR_PCOUNT: counted */
     uint8_t dead : 1, pend : 1, queued : 1;   /* queued: is in the candidate buffer */
-    uint8_t cls : 7;            /* size class in the object pool (0 = allocated separately with malloc) */
+    uint8_t cls : 6;            /* size class in the object pool (0 = allocated separately with malloc) */
+    uint8_t sups : 1;           /* may be the support of another object: 0 means it surely is not (see cgr_adopt) */
     uint8_t frozen : 1;         /* part of the value of a constant: a change is a panic (see cgr_w) */
 } cgr_header;
 
@@ -835,7 +836,7 @@ static inline cgr_pref *cgr_parr(cgr_header *h) { return h->cparents ? h->parent
 #else
 #define CGR_POOL 1
 #endif
-#define CGR_NCLS 64
+#define CGR_NCLS 63   /* (cls has 6 bits) */
 #define CGR_CHUNK ((size_t)1 << 20)
 
 
@@ -1203,6 +1204,7 @@ static int cgr_try_link(cgr_header *o) {
         cgr_header *p = CGR_PREF_OWNER(pa[k]);
         if (p != o && !p->pend && p->level < o->level) {
             o->sup = p;
+            p->sups = 1;
             return 1;
         }
     }
@@ -1235,6 +1237,7 @@ static int cgr_try_relink(cgr_header *o) {
         uint32_t want = o->level - 1;
         for (q = p; q && q->level > want; q = q->sup) q->level = want--;
         o->sup = p;
+        p->sups = 1;
         return 1;
     }
     return 0;
@@ -1524,18 +1527,25 @@ CGR_COLD int cgr_adopt(cgr_header *o) {
         cgr_header *x = node[i];
         const cgr_type *t = CGR_TYPE(x);
         if (t->arr == CGR_ARR_REFS ? ((cgr_arr *)x)->len > CGR_ADOPT_MAX : t->arr != 0 && t->arr != CGR_ARR_VALS) return 0;
+        if (!x->sups) continue;   /* (most objects support nothing: no need to look at their children) */
+        int any = 0;
         CGR_EACH_CHILD(x, c, f,
-            if (c && c->sup == x && c->level <= lev[i]) {
-                if (n == CGR_ADOPT_MAX || c == p) return 0;
-                node[n] = c; lev[n] = lev[i] + 1; n++;
+            if (c && c->sup == x) {
+                any = 1;
+                if (c->level <= lev[i]) {
+                    if (n == CGR_ADOPT_MAX || c == p) return 0;
+                    node[n] = c; lev[n] = lev[i] + 1; n++;
+                }
             }
         );
+        if (!any) x->sups = 0;   /* it supports nothing now: the next adoption need not look either */
     }
     /* pass 2: raise them, and link o */
     for (int i = 0; i < n; i++)
         if (node[i]->level < lev[i]) node[i]->level = lev[i];
     o->level = lev[0];
     o->sup = p;
+    p->sups = 1;
     return 1;
 }
 
@@ -1600,6 +1610,7 @@ static void cgr_certify_children(cgr_header *x) {
         if (c && c->pend) {
             c->level = x->level + 1;   /* c has no support children any more, so it is free to choose */
             c->sup = x;
+            x->sups = 1;
             c->pend = 0;
             cgr_fwd_push(c);
         }
@@ -1626,6 +1637,7 @@ static void cgr_collect(void) {
             if (p != o && !p->pend) {
                 o->level = p->level + 1;
                 o->sup = p;
+                p->sups = 1;
                 o->pend = 0;
                 cgr_fwd_push(o);
                 break;
