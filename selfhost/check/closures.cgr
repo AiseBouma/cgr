@@ -527,7 +527,7 @@ private func (c Checker) boxCaptured(fn ast.FuncDecl) {
 	body := fn.body else {
 		return
 	}
-	if !hasFuncLit(body) {
+	if fn.litFree || !hasFuncLit(body) { // (litFree: the parser saw none)
 		return
 	}
 	b := Boxer{}

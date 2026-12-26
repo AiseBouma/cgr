@@ -43,6 +43,8 @@ private type Parser struct {
 	errs    Errors
 	// ntmp numbers the hidden variables of x, y := e1, e2 (#m1, #m2, ...) and a, b := t (#d1, ...).
 	ntmp int
+	// nlits counts the function literals read (also those of an attempt that is undone): see FuncDecl.litFree.
+	nlits int
 }
 
 // parse reads the tokens of a file (from lexer.lex). On errors it still gives the part it could read, with the errors.
@@ -813,7 +815,9 @@ private func (p Parser) funcDecl() Result<ast.FuncDecl, string> {
 		}
 		return Ok(fn)
 	}
+	nlits := p.nlits
 	fn.body = Some(p.block()?)
+	fn.litFree = p.nlits == nlits
 	p.expect(lexer.SEMI)?
 	return Ok(fn)
 }
@@ -1687,6 +1691,7 @@ private func (p Parser) primary() Result<ast.Expr, string> {
 		}
 		old := p.exprLev
 		p.exprLev = 0
+		p.nlits++
 		lit.body = p.block()?
 		p.exprLev = old
 		return Ok(ast.Expr.FuncLit(lit))

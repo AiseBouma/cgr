@@ -906,6 +906,9 @@ type FuncDecl struct {
 	priv        bool
 	extern      bool // implemented in C; no body
 	foreign     Option<Foreign>
+	// litFree (parser): the body has no function literal, so boxCaptured has nothing to do (false: not known, as for
+	// a function that the checker makes).
+	litFree bool
 	// The fields of the checker: the module of the function, the name of its C function, the struct of a method, the
 	// result type (VOID without one) and whether the function is impure (see internal/ast). An instance of a generic
 	// (isInst) has the types of its type parameters in typeArgs, and shown as its name in messages ("max<int>").
