@@ -1430,6 +1430,9 @@ CGR_HOT void cgr_pbind(void *child, void *owner, uint32_t fidx) {
         h->nparents = n + 1;
         if (h->cparents >= CGR_IDX_MIN) cgr_idx_insert(h, n);
         return;
+    } else if (h->cparents == CGR_PCOUNT) {   /* a kept object: only counted (here, without the call) */
+        h->nparents = n + 1;
+        return;
     }
     cgr_pbind_grow(h, e);
 }
@@ -1482,7 +1485,13 @@ CGR_COLD int cgr_parent_remove_idx(cgr_header *h, cgr_pref e) {
 /* Removes the reference of heap field fidx of `owner` from the parents of h; 0 if it was not there. */
 CGR_HOT int cgr_parent_remove(cgr_header *h, void *owner, uint32_t fidx) {
     cgr_pref e = CGR_PREF(owner, fidx);
-    if (h->cparents >= CGR_IDX_MIN) return cgr_parent_remove_idx(h, e);   /* (also a kept object: CGR_PCOUNT) */
+    if (h->cparents >= CGR_IDX_MIN) {
+        if (h->cparents == CGR_PCOUNT && h->nparents > CGR_PBASE + 1) {   /* a kept object that keeps a parent */
+            h->nparents--;
+            return 1;
+        }
+        return cgr_parent_remove_idx(h, e);   /* (also a kept object that loses its last parent) */
+    }
     cgr_pref *pa = cgr_parr(h);
     for (int64_t i = (int64_t)h->nparents - 1; i >= 0; i--) {
         if (pa[i] == e) {
