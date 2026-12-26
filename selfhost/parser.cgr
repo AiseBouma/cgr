@@ -83,18 +83,12 @@ private func (p Parser) add(err string) Result<bool, string> {
 	return Ok(true)
 }
 
-// recover takes the result of reading one statement or declaration from token start on, where exprLev was lev. On
-// an error it records it and skips to the end of that statement: the next ';' or '}' outside the braces that were
-// opened since start (skipping a '}' only if it was opened since then), or for a declaration (top) the next type,
-// func or const at the start of a line. It gives Ok(false) after an error, and TOO_MANY when there are too many.
-private func (p Parser) recover(r Result<bool, string>, start, lev int, top bool) Result<bool, string> {
-	err := ""
-	switch r {
-	case Ok(_):
-		return Ok(true)
-	case Err(e):
-		err = e
-	}
+// recover takes the error of reading one statement or declaration from token start on, where exprLev was lev: it
+// records it and skips to the end of that statement: the next ';' or '}' outside the braces that were opened since
+// start (skipping a '}' only if it was opened since then), or for a declaration (top) the next type, func or const at
+// the start of a line. It gives Ok(false), and TOO_MANY when there are too many errors. (The callers switch on the
+// result of reading: a Result passed as an argument would be an object for every statement.)
+private func (p Parser) recover(err string, start, lev int, top bool) Result<bool, string> {
 	if err == TOO_MANY {
 		return Err(err)
 	}
@@ -261,7 +255,11 @@ private func (p Parser) file(f ast.File) Result<bool, string> {
 			return Ok(true)
 		}
 		start, lev := p.p, p.exprLev
-		p.recover(p.topDecl(f), start, lev, true)?
+		switch p.topDecl(f) {
+		case Ok(_):
+		case Err(e):
+			p.recover(e, start, lev, true)?
+		}
 	}
 	return Ok(true)
 }
@@ -353,7 +351,11 @@ private func (p Parser) externDecl(f ast.File) Result<bool, string> {
 			return Err(p.here("the extern block has no closing }"))
 		}
 		start, lev := p.p, p.exprLev
-		p.recover(p.externItem(f, ext), start, lev, false)?
+		switch p.externItem(f, ext) {
+		case Ok(_):
+		case Err(e):
+			p.recover(e, start, lev, false)?
+		}
 	}
 	p.expect(lexer.RBRACE)?
 	if p.kind() != lexer.EOF {
@@ -834,7 +836,11 @@ private func (p Parser) block() Result<ast.Block, string> {
 			return Err(p.here("expected '}', got end of file"))
 		}
 		start, lev := p.p, p.exprLev
-		p.recover(p.blockStmt(b), start, lev, false)?
+		switch p.blockStmt(b) {
+		case Ok(_):
+		case Err(e):
+			p.recover(e, start, lev, false)?
+		}
 	}
 	p.expect(lexer.RBRACE)?
 	b.stmts = nestLetElse(b.stmts)
