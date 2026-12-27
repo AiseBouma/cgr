@@ -1,0 +1,34 @@
+// Panics of the runtime: each program of testdata/panics.txt stops with exit code 2 and its message, built with
+// AddressSanitizer, which must report nothing else.
+
+import "harness"
+
+func testRuntimePanics(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	cases := harness.cases("testdata/panics.txt") else e {
+		t.fatal(e)
+		return
+	}
+	dir := t.tempDir()
+	harness.parallel(cases.len(), func(i int) {
+		c := cases[i]
+		file := dir + "/p" + strings.itoa(i) + ".cgr"
+		exe := harness.exe(dir + "/p" + strings.itoa(i))
+		os.writeFile(file, c.src) else e {
+			t.errorf("%s: %s", c.name, e)
+			return
+		}
+		harness.build(cgrc, file, exe, []string{"-asan"}) else e {
+			t.errorf("%s: %s", c.name, e)
+			return
+		}
+		out := harness.runProgram(exe, []string{}, map<string, string>{})
+		if out.code != 2 || !strings.contains(out.stderr, "panic: " + c.want) || strings.contains(out.stderr, "Sanitizer") {
+			t.errorf("%s: expected panic %q with exit code 2, got exit code %d\n%s", c.name, c.want, out.code, out.stderr)
+		}
+	})
+	t.logf("%d programs", cases.len())
+}

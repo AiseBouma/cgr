@@ -1,0 +1,111 @@
+// harness: what the tests of this folder share. The compiler under test (CGRC, or cgrc on the PATH), building a
+// program with it, running a program, and the cases of a data file in the format of tests/lang/testdata/errors.txt.
+
+// Case is one case of a data file: a line "=== name", a line "--- want", then the program.
+type Case struct {
+	name string
+	want string
+	src  string
+}
+
+// cases reads the cases of a data file (lines before the first case are comments).
+func cases(file string) Result<[]Case, string> {
+	text := os.readFile(file)?
+	var all []Case
+	for _, part := range strings.split(text, "=== ")[1..] {
+		lines := strings.split(part, "\n")
+		all.append(Case{name: lines[0], want: strings.trimPrefix(lines[1], "--- "), src: lines[2..].join("\n")})
+	}
+	return Ok(all)
+}
+
+// compiler gives the cgrc to test: $CGRC, or cgrc on the PATH.
+func compiler() Option<string> {
+	if c := os.getenv("CGRC") {
+		if c != "" {
+			return Some(c)
+		}
+	}
+	return os.lookPath("cgrc")
+}
+
+// exe gives the name of a program: with .exe on Windows.
+func exe(path string) string {
+	if os.platform() == "windows" {
+		return path + ".exe"
+	}
+	return path
+}
+
+// build compiles file into the program exe (see exe) with cgrc and the options opts (such as -asan or -cflags). Err:
+// what cgrc said.
+func build(cgrc, file, exe string, opts []string) Result<bool, string> {
+	args := opts.clone()
+	args.append("-o", exe, file)
+	out := os.exec(cgrc, args)?
+	if !out.ok() {
+		return Err(strings.trim(out.stdout + out.stderr))
+	}
+	return Ok(true)
+}
+
+// runProgram runs a program with more environment variables, and gives what it wrote and its exit code (code -1 and the
+// reason in stderr if it could not be started).
+func runProgram(exe string, args []string, env map<string, string>) os.Output {
+	return os.Command{name: exe, args: args, env: env}.output() else e {
+		return os.Output{code: -1, stderr: e}
+	}
+}
+
+// allFreed: a program run with CGR_TRACE=1 reports, per heap (main and every worker), how many objects are still
+// alive at the end; that must be 0 everywhere.
+func allFreed(stderr string) bool {
+	return strings.contains(stderr, "still alive: 0") && !regexp.mustCompile("still alive: [1-9]").matches(stderr)
+}
+
+// parallel calls f(0), ..., f(count - 1), as many at the same time as there are cores: each in a coroutine, which lets
+// the others go on while it waits for a program (cgrc, the C compiler, the program it built), so that those run in
+// parallel. It returns when all calls have returned.
+func parallel(count int, f func(int)) {
+	next := make(chan int, count)
+	for i := 0; i < count; i++ {
+		next <- i
+	}
+	next.close()
+	done := make(chan bool, count)
+	n := cores()
+	if n > count {
+		n = count
+	}
+	for k := 0; k < n; k++ {
+		run calls(next, done, f)
+	}
+	for i := 0; i < count; i++ {
+		<-done
+	}
+}
+
+private func calls(next chan int, done chan bool, f func(int)) {
+	for i := range next {
+		f(i)
+		done <- true
+	}
+}
+
+// cores gives the number of processors, at least 1.
+func cores() int {
+	text := ""
+	if os.platform() == "windows" {
+		text = os.getenv("NUMBER_OF_PROCESSORS").or("4")
+	} else {
+		o := os.exec("nproc", []string{}).ok() else {
+			return 4
+		}
+		text = o.stdout
+	}
+	n := strings.atoi(strings.trim(text)).or(4)
+	if n < 1 {
+		return 1
+	}
+	return n
+}

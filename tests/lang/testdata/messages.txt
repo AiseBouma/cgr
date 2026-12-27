@@ -1,0 +1,1820 @@
+# Programs that must not compile, with a text that the errors must contain (from TestCompileErrors of the Go tests).
+# The format is that of errors.txt: a line with three = and the name, a line with three - and the text, the program.
+=== case 1
+--- the condition of if must be a bool, not int
+func main() { x := 1; if x { } }
+=== constants 1
+--- 'a' is a constant and cannot change
+const a = 1
+func main() { a = 2 }
+=== constants 2
+--- 'a' is a constant and cannot change
+const a = 1
+func main() { a++ }
+=== constants 3
+--- constant 'a' refers to itself (through other constants)
+const a = b
+const b = a + 1
+func main() {}
+=== constants 4
+--- the value of constant 'a' is not known at compile time
+func f() int { return 1 }
+func main() { const a = f() }
+=== constants 5
+--- the value of constant 'a' is not known at compile time (use numbers, strings, chars, true/false, other constants, operators and int()/byte()/float())
+func main() { x := 1
+const a = x }
+=== constants 6
+--- iota only exists in a const declaration: const ( A = iota; B; C )
+func main() { x := iota }
+=== constants 7
+--- constant 256 does not fit in a byte (0..255)
+const b byte = 256
+func main() {}
+=== constants 8
+--- division by constant zero
+const a = 1 / 0
+func main() {}
+=== constants 9
+--- cannot use an integer constant as P
+type P struct { x int }
+const a P = 1
+func main() {}
+=== constants 10
+--- a constant inside a function is an int, byte, float, bool, char or string, not P
+type P struct { x int }
+func main() { const a P = P{} }
+=== constants 11
+--- 'a' is already a constant
+const a = 1
+func a() {}
+func main() {}
+=== constants 12
+--- 'a' is already a type
+type a struct { x int }
+const a = 1
+func main() {}
+=== constants 13
+--- constant 'a' is already declared
+const a = 1
+const a = 2
+func main() {}
+=== constants 14
+--- 'a' is already declared in this block
+func main() { const a = 2
+const a = 3 }
+=== constants 15
+--- 'n' is already declared at line 1; use = to change it, or choose another name
+func main() { n := 0
+for i := 0; i < 3; i++ { n := n + i }
+println(n) }
+=== constants 16
+--- 'x' is already declared at line 1
+func main() { x := 1
+f := func() { var x int
+println(x) }
+f() }
+=== constants 17
+--- 'math' is the name of a module of the standard library; choose another name
+const math = 1
+func main() {}
+=== constants 18
+--- constant 'b' needs a value: const b = ...
+const (
+a = iota
+b int
+)
+func main() {}
+=== constants 19
+--- constant 'a' needs a value: const a = ...
+const a
+func main() {}
+=== constants 20
+--- math.PI is a constant, not a function: write math.PI without ()
+func main() { println(math.PI()) }
+=== constants 21
+--- 'k' is a constant, not a function
+const k = 1
+func main() { k() }
+=== switch on strings 1
+--- string "a" occurs twice in this switch
+func main() { s := "a"
+switch s {
+case "a", "b":
+case "a":
+} }
+=== switch on strings 2
+--- string "x" occurs twice in this switch
+const a = "x"
+func main() { switch "x" {
+case "x", a:
+} }
+=== switch on strings 3
+--- a case value must be a constant (a literal or const)
+func main() { s := "a"
+t := "b"
+switch s {
+case t:
+} }
+=== switch on strings 4
+--- cannot use a value of type char as string
+func main() { s := "a"
+switch s {
+case 'a':
+} }
+=== switch on strings 5
+--- cannot use an integer constant as string
+func main() { s := "a"
+switch s {
+case 1:
+} }
+=== switch on strings 6
+--- switch works on Option, Result, int, uint, byte, char, bool and string, not on float
+func main() { var f float
+switch f {
+} }
+=== switch on strings 7
+--- value 1 occurs twice in this switch
+const K int = 1
+func main() { switch 1 {
+case K, 1:
+} }
+=== maps 1
+--- a map key is an int, uint, byte, char, bool, string, or an array, Option, struct or enum of those, not float
+func main() { var m map<float, int> }
+=== maps 2
+--- map<string, Option<int>> is not possible: m.get(k) returns an Option<V>, and an Option inside an Option does not exist
+func main() { var m map<string, Option<int>> }
+=== maps 3
+--- map has exactly two type arguments: map<K, V>
+func main() { var m map<string> }
+=== maps 4
+--- a map has no fields: use m[k], m.get(k), m.len(), ...
+func main() { var m map<string, int>
+println(m.ks) }
+=== maps 5
+--- map<string, int> has no method 'lookup' (available: len, has, get, set, delete, keys, values, clear)
+func main() { var m map<string, int>
+println(m.lookup("a")) }
+=== maps 6
+--- map<string, int> has no method 'at' (available: len, has, get, set, delete, keys, values, clear)
+func main() { var m map<string, int>
+println(m.at("a", 1)) }
+=== maps 7
+--- cannot use a value of type string as int
+func main() { var m map<string, int>
+m["a"] = "x" }
+=== maps 8
+--- cannot use an integer constant as string
+func main() { var m map<string, int>
+m[1] = 2 }
+=== maps 9
+--- cannot use a value of type char as string
+func main() { var m map<string, int>
+x := m['a'] }
+=== maps 10
+--- you cannot define methods on a map
+func (m map<string, int>) f() {}
+func main() {}
+=== maps 11
+--- operator + cannot be applied to P and constant
+type P struct { x int }
+func main() { var m map<string, P>
+m["a"] += 1 }
+=== maps 12
+--- create a map with var m map<string, int>: it starts empty
+func main() { m := make(map<string, int>) }
+=== maps 13
+--- 'k' is already declared in this block
+func main() { var m map<string, int>
+for k, k := range m {} }
+=== maps 14
+--- cannot compare map<string, int> and map<string, string> with ==
+func main() { var m map<string, int>
+var n map<string, string>
+if m == n {} }
+=== maps 15
+--- 'map' is a reserved name
+type map struct { x int }
+func main() {}
+=== time 1
+--- function time.nowNano is private: it can only be used in module time
+func main() { println(time.nowNano()) }
+=== time 2
+--- cannot use a value of type float as int
+func main() { time.sleep(1.5) }
+=== time 3
+--- cannot use an integer constant as string
+func main() { var t time.Time = time.now()
+x := t.format(1) }
+=== sorting 1
+--- P has no natural order: pass a comparison, a.sort(f) with f a func(a, b P) bool, or give P a method less(other P) bool
+type P struct { x int }
+type Q struct { x int }
+func (q Q) less(r Q) int { return 0 }
+func lt(a, b int) bool { return a < b }
+func main() { a := []P{}
+a.sort() }
+=== sorting 2
+--- Q.less must have the form less(other Q) bool to use a.sort()
+type P struct { x int }
+type Q struct { x int }
+func (q Q) less(r Q) int { return 0 }
+func lt(a, b int) bool { return a < b }
+func main() { a := []Q{}
+a.sort() }
+=== sorting 3
+--- sort expects a comparison func(string, string) bool (is a less than b?), not func(int, int) bool
+type P struct { x int }
+type Q struct { x int }
+func (q Q) less(r Q) int { return 0 }
+func lt(a, b int) bool { return a < b }
+func main() { a := []string{}
+a.sort(lt) }
+=== sorting 4
+--- sort expects a comparison func(int, int) bool and/or a bool (stable), not a number
+type P struct { x int }
+type Q struct { x int }
+func (q Q) less(r Q) int { return 0 }
+func lt(a, b int) bool { return a < b }
+func main() { a := []int{}
+a.sort(1) }
+=== sorting 5
+--- sort expects at most two arguments: a.sort(), a.sort(f), a.sort(stable) or a.sort(f, stable)
+type P struct { x int }
+type Q struct { x int }
+func (q Q) less(r Q) int { return 0 }
+func lt(a, b int) bool { return a < b }
+func main() { a := []int{}
+a.sort(lt, true, true) }
+=== sorting 6
+--- the comparison comes first: a.sort(f, true)
+type P struct { x int }
+type Q struct { x int }
+func (q Q) less(r Q) int { return 0 }
+func lt(a, b int) bool { return a < b }
+func main() { a := []int{}
+a.sort(true, lt) }
+=== sorting 7
+--- bool has no natural order: pass a comparison, a.sort(f) with f a func(a, b bool) bool
+type P struct { x int }
+type Q struct { x int }
+func (q Q) less(r Q) int { return 0 }
+func lt(a, b int) bool { return a < b }
+func main() { a := []bool{}
+a.sort() }
+=== the module conv is gone: its functions are in strings 1
+--- the module conv is no more: itoa, atoi, utoa, atou, ftoa and atof are in strings now (strings.itoa(n), strings.atoi(s))
+func main() { println(conv.itoa(3)) }
+=== sorting a map 1
+--- P has no natural order: pass a comparison, a.sort(f) with f a func(a, b P) bool, or give P a method less(other P) bool (in map<P, int>.sort)
+type P struct { x int }
+func main() { m := map<P, int>{}
+m.sort() }
+=== sorting a map 2
+--- sort of a map takes no argument (the order of the keys) or one: a function less(a, b K) bool
+func main() { m := map<string, int>{}
+m.sort(1, 2) }
+=== sorting a map 3
+--- cannot use a value of type func(int, int) bool as func(string, string) bool
+func main() { m := map<string, int>{}
+m.sort(func(a, b int) bool { return a < b }) }
+=== sorting a map 4
+--- sortByValue of a map takes no argument (the order of the values) or one: a function less(a, b V) bool
+func main() { m := map<string, int>{}
+m.sortByValue(1, 2) }
+=== sorting a map 5
+--- the values of map<string, P> have no natural order: use m.sortByValue(f) with f a func(a, b P) bool, or give P a method less(other P) bool
+type P struct { x int }
+func main() { m := map<string, P>{}
+m.sortByValue() }
+=== sorting a map 6
+--- the values of map<string, bool> have no natural order: use m.sortByValue(f) with f a func(a, b bool) bool
+func main() { m := map<string, bool>{}
+m.sortByValue() }
+=== sorting a map 7
+--- 'C' is a constant and cannot change
+const C = map<string, int>{"a": 1}
+func main() { C.sort() }
+=== sorting a map 8
+--- a string has no method 'sort' (available: len, size)
+type P struct { x int }
+type Q struct { x int }
+func (q Q) less(r Q) int { return 0 }
+func lt(a, b int) bool { return a < b }
+func main() { s := "abc"
+s.sort() }
+=== function values 1
+--- f has no default value (a function value always is a function; there is no nil); give it a value: var f func(int) int = ..., or use Option<func(int) int>
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { var f func(int) int }
+=== function values 2
+--- cannot use a value of type func(string) string as func(int) int
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { var f func(int) int = txt }
+=== function values 3
+--- cannot use a value of type string as int
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { f := double
+f("x") }
+=== function values 4
+--- this func(int) int expects 1 argument(s), got 2
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { f := double
+f(1, 2) }
+=== function values 5
+--- 'x' is a variable, not a function
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { x := 1
+x(2) }
+=== function values 6
+--- int is not a function and cannot be called
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { a := []int{1}
+a[0](2) }
+=== function values 7
+--- P has no field 'mm'
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { p := P{}
+f := p.mm }
+=== function values 8
+--- cannot compare func(int) int and func(int) int with ==
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { f := double
+g := double
+if f == g {} }
+=== function values 9
+--- make([]func(int) int, n) is not possible: func(int) int has no default value; start with []func(int) int{} and use append
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { a := make([]func(int) int, 2) }
+=== function values 10
+--- field 'f' of K must be given a value: func() has no default value
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+type K struct { f func() }
+func main() { k := K{} }
+=== function values 11
+--- function strings.isFloat is private: it can only be used in module strings
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { f := strings.isFloat }
+=== function values 12
+--- chan func() is not possible: <-c on a closed channel gives the default value, and func() has none; use chan Option<func()>
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { c := make(chan func()) }
+=== function values 13
+--- + on a string works with a string or char, not with int and string
+func double(x int) int { return x * 2 }
+func txt(s string) string { return s }
+type P struct { x int }
+func (p P) m() int { return p.x }
+func main() { var f func(int) int = double
+x := f(1) + "a" }
+=== interfaces 1
+--- v has no default value (an interface always points to an object; there is no nil); give it a value: var v V = ..., or use Option<V>
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V }
+=== interfaces 2
+--- B does not implement interface V: method B.f does not have the form f() int
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = B{} }
+=== interfaces 3
+--- C does not implement interface V: C has no method f() int
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = C{} }
+=== interfaces 4
+--- cannot use an integer constant as V
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = 5 }
+=== interfaces 5
+--- an interface has no fields: V only has methods (get the concrete type with a type switch or x.(T))
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = A{}
+println(v.x) }
+=== interfaces 6
+--- interface V has no method 'g'
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = A{}
+v.g() }
+=== interfaces 7
+--- V.f expects 0 argument(s), got 1
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = A{}
+v.f(1) }
+=== interfaces 8
+--- C does not implement V, so a V can never be a C: C has no method f() int
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = A{}
+x := v.(C) }
+=== interfaces 9
+--- x.(type) is only possible in a switch: switch v := x.(type) { case T: ... }
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = A{}
+x := v.(type) }
+=== interfaces 10
+--- x.(T) only works on an interface, not on A
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { a := A{}
+x := a.(A) }
+=== interfaces 11
+--- C does not implement V, so this case can never match: C has no method f() int
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = A{}
+switch x := v.(type) {
+case C:
+} }
+=== interfaces 12
+--- type A occurs twice in this switch
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = A{}
+switch x := v.(type) {
+case A:
+case A:
+} }
+=== interfaces 13
+--- a case in a type switch is followed by a type: case Circle:
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = A{}
+switch x := v.(type) {
+case 1:
+} }
+=== interfaces 14
+--- a type switch works on an interface, not on int
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { x := 1
+switch x.(type) {
+} }
+=== interfaces 15
+--- p has no default value (field 'v' is a V); give it a value: var p P = ..., or use Option<P>
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+type P struct { v V }
+func main() { var p P }
+=== interfaces 16
+--- field 'v' of P must be given a value: V has no default value
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+type P struct { v V }
+func main() { p := P{} }
+=== interfaces 17
+--- make([]V, n) is not possible: V has no default value; start with []V{} and use append
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { a := make([]V, 3) }
+=== interfaces 18
+--- chan V is not possible: <-c on a closed channel gives the default value, and V has none; use chan Option<V>
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { c := make(chan V) }
+=== interfaces 19
+--- link V is not possible: <-l on a closed link gives the default value, and V has none; use link Option<V>
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { l := make(link V) }
+=== interfaces 20
+--- r has no default value (the default value would be Ok(default value of V)); give it a value: var r Result<V, string> = ..., or use Option<Result<V, string>>
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var r Result<V, string> }
+=== interfaces 21
+--- V does not fit in W: V has no method g()
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+type W interface { f() int
+ g() }
+func main() { var v V = A{}
+var w W = v }
+=== interfaces 22
+--- method 'f' occurs twice in interface Q
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+type Q interface { f()
+ f() }
+func main() {}
+=== interfaces 23
+--- cannot compare V and constant with ==
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = A{}
+if v == 3 {} }
+=== interfaces 24
+--- cannot compare V and C with ==
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func main() { var v V = A{}
+var c C
+if v == c {} }
+=== interfaces 25
+--- a method belongs to a struct; V is not a struct
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func (v V) g() {}
+func main() {}
+=== interfaces 26
+--- 'V' is already a type
+type V interface {
+	f() int
+}
+type A struct { x int }
+func (a A) f() int { return a.x }
+type B struct { x int }
+func (b B) f() string { return "b" }
+type C struct { y int }
+func V() {}
+func main() {}
+=== array and map literals 1
+--- key "a" occurs twice in this map literal
+func main() { m := map<string, int>{"a": 1, "b": 2, "a": 3} }
+=== array and map literals 2
+--- key 'a' occurs twice in this map literal
+const k = 'a'
+func main() { m := map<char, int>{k: 1, 'a': 2} }
+=== array and map literals 3
+--- cannot use a value of type string as int
+func main() { a := []int{1, "x"} }
+=== array and map literals 4
+--- {...} without a type is only allowed as an element of a literal or as the value of a struct field; write the type before it, like []int{1, 2}
+func main() { x := {1, 2} }
+=== array and map literals 5
+--- an array literal holds only values: []T{a, b, c}
+func main() { a := []int{1: 2} }
+=== array and map literals 6
+--- in a map literal every value has a key: map<K, V>{k: v, ...}
+func main() { m := map<string, int>{"a": 1, 2} }
+=== array and map literals 7
+--- cannot use a value of type string as int
+func main() { a := [][]int{{1}, {"x"}} }
+=== array and map literals 8
+--- an array literal holds only values: {a, b, c}
+func main() { a := [][]int{{1: 2}} }
+=== array and map literals 9
+--- in a map literal every value has a key: {k: v, ...}
+func main() { a := []map<string, int>{{1}} }
+=== array and map literals 10
+--- in a struct literal every value has a field name: {field: value, ...}
+type P struct { x int }
+func main() { a := []P{{1}} }
+=== array and map literals 11
+--- P has no field 'y'
+type P struct { x int }
+func main() { a := []P{{y: 1}} }
+=== array and map literals 12
+--- {...} cannot be a int
+type P struct { x int }
+func main() { p := P{x: {1}} }
+=== array and map literals 13
+--- {...} cannot be a int
+func main() { a := []int{{1}} }
+=== array and map literals 14
+--- constant 300 does not fit in a byte (0..255)
+func main() { var b []byte = []byte{1, 300} }
+=== array and map literals 15
+--- {...} is not a string: only a struct key can be written as {...}
+func main() { m := map<string, int>{{1}: 2} }
+=== array and map literals 16
+--- a type cannot be used as a value; did you mean a map literal map<K, V>{k: v, ...}?
+func main() { m := map<string, int> }
+=== array and map literals 17
+--- a type cannot be used as a value; did you mean an array literal []T{...} or a conversion like []byte(s)?
+func main() { a := []int
+}
+=== bit operators 1
+--- operator & works on int, uint and byte, not on float and constant
+func main() { x := 1.5 & 2 }
+=== bit operators 2
+--- operator << works on int, uint and byte, not on float and constant
+func main() { x := 1.5
+x <<= 1 }
+=== bit operators 3
+--- operator ^ works on int, uint and byte, not on float
+func main() { x := ^1.5 }
+=== bit operators 4
+--- operator | works on int, uint and byte, not on bool and bool
+func main() { x := true | false }
+=== bit operators 5
+--- negative shift count -1
+func main() { x := 1 << -1 }
+=== bit operators 6
+--- negative shift count -2
+const n = -2
+func main() { x := 3
+x >>= n }
+=== bit operators 7
+--- mismatched types: byte & int
+func main() { var b byte = 1
+var i int = 2
+x := b & i }
+=== bit operators 8
+--- constant 256 does not fit in a byte (0..255)
+func main() { var b byte = 1 << 8 }
+=== bit operators 9
+--- 'break' outside a for loop
+func main() { break }
+=== bit operators 10
+--- function 'f' is missing a return at the end
+func f() int { for { break } }
+func main() {}
+=== bit operators 11
+--- mismatched types: byte < int
+func main() { var a byte; var i int; if a < i { } }
+=== bit operators 12
+--- cannot compare P and constant with ==
+type P struct { x int }
+func main() { p := P{x: 1}; if p == 3 { } }
+=== bit operators 13
+--- the post statement of a for loop cannot be a declaration
+func main() { for i := 0; i < 3; j := 1 { } }
+=== bit operators 14
+--- cannot use an integer constant as bool
+func main() { var b bool = 1 }
+=== bit operators 15
+--- operator + cannot be applied to bool and constant
+func main() { x := true; x++ }
+=== bit operators 16
+--- operator < cannot be applied to bool and constant
+func main() { println(1 < 2 < 3) }
+=== nil no longer exists 1
+--- cgr has no nil: use Option<T> and None for a value that may be absent
+func main() { x := nil }
+=== nil no longer exists 2
+--- cgr has no nil: use Option<T> and None for a value that may be absent
+type P struct { x int }
+func main() { var p P; if p == nil { } }
+=== every variable gets a default value, so a struct cannot contain itself without Option 1
+--- type Node contains itself through field 'next' without an Option: its default value would be infinitely large; make the field an Option<Node>
+type Node struct { next Node }
+func main() {}
+=== every variable gets a default value, so a struct cannot contain itself without Option 2
+--- type A contains itself through field 'a' without an Option: its default value would be infinitely large; make the field an Option<A>
+type A struct { b B }
+type B struct { a A }
+func main() {}
+=== every variable gets a default value, so a struct cannot contain itself without Option 3
+--- type A contains itself through field 'r' without an Option: its default value would be infinitely large; make the field an Option<A>
+type A struct { r Result<A, int> }
+func main() {}
+=== every variable gets a default value, so a struct cannot contain itself without Option 4
+--- E.Add cannot contain E (that default would be infinitely large): put a variant that does not contain it first (here Num), or a placeholder without fields such as Dummy
+type E enum {
+	Add(a, b E)
+	Num(n int)
+}
+func main() {}
+=== every variable gets a default value, so a struct cannot contain itself without Option 5
+--- T.A cannot contain T (that default would be infinitely large): put a placeholder variant without fields first, such as Dummy, or make the field an Option<T>
+type T enum {
+	A(x T)
+	B(y T)
+}
+func main() {}
+=== Option and Result 1
+--- cannot infer the type of None: use it where the Option type is known (for example `var x Option<int> = None` or `return None`)
+func main() { x := None }
+=== Option and Result 2
+--- cannot infer the Result type of Ok: use it where the type is known (for example in a return or in `var r Result<int, []byte> = ...`)
+func main() { x := Ok(2) }
+=== Option and Result 3
+--- Option<Option<int>> is not supported
+func main() { var o Option<Option<int>> }
+=== Option and Result 4
+--- Option<func()> cannot be compared with ==: the values in it cannot be compared; use a switch
+func main() { var a Option<func()> = None; if a == None { } }
+=== Option and Result 5
+--- cannot compare Option<int> and Option<string> with ==
+func main() { var a Option<int>; var b Option<string>; if a == b { } }
+=== Option and Result 6
+--- type Result<int, string> has no method 'value' (available: isOk, isErr, ok, err, or)
+func main() { r := strings.atoi("1")
+println(r.value()) }
+=== Option and Result 7
+--- the else block of return ... else { must leave
+func f() int {
+	return strings.atoi("1") else {
+		println(1)
+	}
+}
+func main() {}
+=== Option and Result 8
+--- x = ... else { needs an Option or a Result, not string
+func main() { x := 1
+x = "s" else { } }
+=== Option and Result 9
+--- \xff is not a character on its own (strings are UTF-8): write \u{ff}
+func main() { s := "\xff" }
+=== Option and Result 10
+--- is not a valid code point
+func main() { s := "\u{d800}" }
+=== Option and Result 11
+--- type Option<int> has no fields: unpack the value with a switch or the ? operator
+func main() { var o Option<int> = Some(1); println(o.x) }
+=== Option and Result 12
+--- cannot use a value of type bool as int
+func main() { var o Option<int> = Some(true) }
+=== switch on Option and Result: complete and without duplicate or wrong patterns 1
+--- the switch is not complete: pattern None is missing (or add a default)
+func main() { var x Option<int> = Some(1); switch x { case Some(v): println(v) } }
+=== switch on Option and Result: complete and without duplicate or wrong patterns 2
+--- pattern Some occurs twice
+func main() { var x Option<int> = Some(1); switch x { case Some(v): println(v)
+case Some(w): println(w)
+case None: } }
+=== switch on Option and Result: complete and without duplicate or wrong patterns 3
+--- invalid pattern for Option<int>: use Some(name) and None
+func main() { var x Option<int> = Some(1); switch x { case Ok(v): println(v)
+case None: } }
+=== switch on Option and Result: complete and without duplicate or wrong patterns 4
+--- with an Option or Result every case has exactly one pattern
+func main() { var x Option<int> = Some(1); switch x { case Some(v), None: println(1) } }
+=== switch on Option and Result: complete and without duplicate or wrong patterns 5
+--- value 1 occurs twice in this switch
+func main() { switch 1 { case 1: println(1)
+case 1: println(2) } }
+=== switch on Option and Result: complete and without duplicate or wrong patterns 6
+--- a case value must be a constant (a literal or const)
+func main() { var x int = 1; switch x { case x: } }
+=== switch on Option and Result: complete and without duplicate or wrong patterns 7
+--- unknown type 'double'
+func main() { var f double; }
+=== float 1
+--- mismatched types: float * int
+func main() { var f float = 1.5; var i int = 2; println(f * i) }
+=== float 2
+--- cannot use a value of type float as int
+func main() { var i int = 1.5 }
+=== float 3
+--- cannot use a value of type float as byte
+func main() { var b byte = 2.0 }
+=== float 4
+--- operator % cannot be applied to float
+func main() { f := 7.5; println(f % 2) }
+=== float 5
+--- operator % cannot be applied to float
+func main() { f := 7.5; f %= 2.0 }
+=== float 6
+--- switch works on Option, Result, int, uint, byte, char, bool and string, not on float
+func main() { f := 1.5; switch f { case 1: } }
+=== float 7
+--- index/length must be an integer, not float
+func main() { b := make([]byte, 4); println(b[1.0]) }
+=== float 8
+--- cannot convert bool to float
+func main() { println(float(true)) }
+=== float 9
+--- invalid or too large float 1e400
+func main() { println(1e400) }
+=== float 10
+--- cannot use a value of type float as int
+func main() { var i int = .9 }
+=== float 11
+--- division by constant zero
+func main() { var x float = 1.5; x = x / 0 }
+=== float 12
+--- 'float' is a reserved name
+func float() {}
+func main() {}
+=== arrays 1
+--- an array has no fixed length: write []T, optionally with an expected size in the declaration (var a []int(100))
+func main() { var a [5]int }
+=== arrays 2
+--- cannot use a value of type float as int
+func main() { var a []int; a.append(1.5) }
+=== arrays 3
+--- type int has no methods
+func main() { x := 5; x.append(1) }
+=== arrays 4
+--- append expects at least one value: a.append(x)
+func main() { var a []int; a.append() }
+=== arrays 5
+--- append on []int expects a int or a []int, not []float
+func main() { var a []int; var b []float; a.append(b) }
+=== arrays 6
+--- append on [][]int expects a []int or a [][]int, not [][][]int
+func main() { var a [][]int; var b [][][]int; a.append(b) }
+=== len, size and append are methods; the old function form gives a hint 1
+--- len is a method of strings and arrays: write x.len(...)
+func main() { var a []int; println(len(a)) }
+=== len, size and append are methods; the old function form gives a hint 2
+--- append is a method of strings and arrays: write x.append(...)
+func main() { var a []int; append(a, 1) }
+=== len, size and append are methods; the old function form gives a hint 3
+--- size is a method of strings and arrays: write x.size(...)
+func main() { println(size("a")) }
+=== len, size and append are methods; the old function form gives a hint 4
+--- 'len' is a method of []int: call it with len()
+func main() { var a []int; n := a.len }
+=== len, size and append are methods; the old function form gives a hint 5
+--- len takes no arguments
+func main() { var a []int; println(a.len(1)) }
+=== len, size and append are methods; the old function form gives a hint 6
+--- a string has no method 'length' (available: len, size)
+func main() { println("ab".length()) }
+=== len, size and append are methods; the old function form gives a hint 7
+--- an array has no method 'push' (available: len, size, append, pop, truncate, sort, shuffle, join, contains, index, count, equals, reverse, sum, min, max, unique, toSet)
+func main() { var a []int; a.push(1) }
+=== len, size and append are methods; the old function form gives a hint 8
+--- size is not available on []P: the elements are references, and the size of what they point to is not well defined (objects can be shared); use len()
+type P struct { x int }
+func main() { var a []P; println(a.size()) }
+=== len, size and append are methods; the old function form gives a hint 9
+--- size is not available on []string: the elements are references, and the size of what they point to is not well defined (objects can be shared); use len()
+func main() { var a []string; println(a.size()) }
+=== len, size and append are methods; the old function form gives a hint 10
+--- an expected size cannot be combined with an initial value: write `var a []int(n)` without `= ...`
+func main() { var a []int(10) = make([]int, 2) }
+=== len, size and append are methods; the old function form gives a hint 11
+--- index/length must be an integer, not float
+func main() { var a []int(1.5) }
+=== len, size and append are methods; the old function form gives a hint 12
+--- index/length must not be negative
+func main() { var a []int(-1) }
+=== len, size and append are methods; the old function form gives a hint 13
+--- index/length must be an integer, not float
+func main() { var a []int; println(a[1.0]) }
+=== len, size and append are methods; the old function form gives a hint 14
+--- make works with an array ([]T), a channel (chan T) or a link (link T), not with int
+func main() { x := make(int, 3) }
+=== len, size and append are methods; the old function form gives a hint 15
+--- type constant has no methods
+func main() { println(5.len()) }
+=== len, size and append are methods; the old function form gives a hint 16
+--- cannot compare []int and []float with ==
+func main() { var a []int; var b []float; if a == b { } }
+=== len, size and append are methods; the old function form gives a hint 17
+--- indexing only works on an array or string, not on int
+func main() { x := 5; println(x[0]) }
+=== len, size and append are methods; the old function form gives a hint 18
+--- cannot use a value of type []int as []byte
+func main() { var a []int; var b []byte = a }
+=== methods 1
+--- a method belongs to a struct; int is not a struct
+func (x int) f() {}
+func main() {}
+=== methods 2
+--- a method belongs to a struct; Option<P> is not a struct
+type P struct { x int }
+func (p Option<P>) f() {}
+func main() {}
+=== methods 3
+--- P already has a field 'x': a method cannot have that name
+type P struct { x int }
+func (p P) x() {}
+func main() {}
+=== methods 4
+--- method P.f is already declared
+type P struct { x int }
+func (p P) f() {}
+func (q P) f() {}
+func main() {}
+=== methods 5
+--- P has no method 'g'
+type P struct { x int }
+func main() { var p P; p.g() }
+=== methods 6
+--- 'x' is a field of P, not a method
+type P struct { x int }
+func main() { var p P; p.x() }
+=== methods 7
+--- cannot use a value of type func() int as func() string
+type P struct { x int }
+func (p P) f() int { return 1 }
+func main() { var p P; var g func() string = p.f }
+=== methods 8
+--- P.f expects 1 argument(s), got 0
+type P struct { x int }
+func (p P) f(a int) {}
+func main() { var p P; p.f() }
+=== methods 9
+--- cannot use a value of type bool as int
+type P struct { x int }
+func (p P) f(a int) {}
+func main() { var p P; p.f(true) }
+=== methods 10
+--- type Option<P> has no method 'f' (available: isSome, isNone, or); unpack the value with a switch or the ? operator
+type P struct { x int }
+func (p P) f() {}
+func main() { var o Option<P>; o.f() }
+=== methods 11
+--- type int has no methods
+func main() { x := 5; x.f() }
+=== methods 12
+--- function 'P.f' is missing a return at the end
+type P struct { x int }
+func (p P) f() int { }
+func main() {}
+=== methods 13
+--- unknown function 'f'
+type P struct { x int }
+func (p P) f() {}
+func main() { f() }
+=== methods 14
+--- a method needs a receiver: func (p P) name(...)
+type P struct { x int }
+func () f() {}
+func main() {}
+=== methods 15
+--- the receiver needs a name and a type: func (p P) name(...)
+type P struct { x int }
+func (P) f() {}
+func main() {}
+=== strings and chars 1
+--- a string is immutable: s[i] = c is not possible; make a new string (for example with +)
+func main() { s := "ab"; s[0] = 'x' }
+=== strings and chars 2
+--- a string is immutable: use s = s + t (or s += c) instead of append
+func main() { s := "ab"; s.append('x') }
+=== strings and chars 3
+--- cannot use a value of type string as []byte
+func main() { var b []byte = "x" }
+=== strings and chars 4
+--- a character literal between '' holds exactly one character; use " " for a string
+func main() { c := 'ab' }
+=== strings and chars 5
+--- empty character literal ''
+func main() { c := '' }
+=== strings and chars 6
+--- operator + cannot be applied to char and constant
+func main() { c := 'a' + 1 }
+=== strings and chars 7
+--- + on a string works with a string or char, not with string and constant
+func main() { s := "a" + 1 }
+=== strings and chars 8
+--- operator - cannot be applied to string and string
+func main() { s := "a" - "b" }
+=== strings and chars 9
+--- type Option<string> has no method 'size' (available: isSome, isNone, or)
+func main() { var o Option<string>; println(o.size()) }
+=== strings and chars 10
+--- cannot convert string to []int (possible: []byte(s) and []char(s) of a string)
+func main() { a := []int("a") }
+=== strings and chars 11
+--- cannot convert constant to string (possible: a char, []byte or []char)
+func main() { s := string(5) }
+=== strings and chars 12
+--- cannot convert float to char (possible: an int or byte)
+func main() { c := char(1.5) }
+=== strings and chars 13
+--- cannot convert char to float
+func main() { f := float('a') }
+=== strings and chars 14
+--- cannot use an integer constant as char
+func main() { var c char = 65 }
+=== strings and chars 15
+--- range works on a string, array, map, channel or link, or on a value with a method next() Option<T> or iter() (an iterator), or a func() Option<T>; not on int
+func main() { for i, c := range 5 { } }
+=== strings and chars 16
+--- 'x' is already declared in this block
+func main() { for x, x := range "a" { } }
+=== strings and chars 17
+--- write for x := range a (the values) or for i, x := range a (position and value)
+func main() { for range "a" { } }
+=== strings and chars 18
+--- character 'a' occurs twice in this switch
+func main() { switch 'a' { case 'a': println(1)
+case 'a': println(2) } }
+=== strings and chars 19
+--- cannot compare string and char with ==
+func main() { s := "a"; if s == 'a' { } }
+=== strings and chars 20
+--- 'string' is a reserved name
+func string() {}
+func main() {}
+=== strings and chars 21
+--- unknown escape sequence \q
+func main() { s := "\q" }
+=== coroutines and channels 1
+--- sending with <- only works on a channel or link, not on int
+func main() { x := 5; x <- 1 }
+=== coroutines and channels 2
+--- receiving with <- only works on a channel or link, not on int
+func main() { x := 5; println(<-x) }
+=== coroutines and channels 3
+--- cannot use a value of type float as int
+func main() { c := make(chan int); c <- 1.5 }
+=== coroutines and channels 4
+--- cannot use a value of type int as string
+func main() { c := make(chan int); var s string = <-c }
+=== coroutines and channels 5
+--- run works with a function or method of the program, not with a builtin
+func main() { run println(1) }
+=== coroutines and channels 6
+--- run must be followed by a call: run f(...)
+func main() { run 5 }
+=== coroutines and channels 7
+--- run must be followed by a call: run f(...)
+func f() {}
+func main() { run f }
+=== coroutines and channels 8
+--- range over a channel gives one value: for v := range c
+func main() { c := make(chan int); for i, v := range c { } }
+=== coroutines and channels 9
+--- a channel has no method 'push' (available: len, close)
+func main() { c := make(chan int); c.push(1) }
+=== coroutines and channels 10
+--- close takes no arguments
+func main() { c := make(chan int); c.close(1) }
+=== coroutines and channels 11
+--- make([]int, n) needs a length
+func main() { var a []int = make([]int) }
+=== coroutines and channels 12
+--- index/length must be an integer, not float
+func main() { c := make(chan int, 1.5) }
+=== coroutines and channels 13
+--- yield expects 0 argument(s), got 1
+func main() { yield(1) }
+=== coroutines and channels 14
+--- cannot compare chan int and chan float with ==
+func main() { c := make(chan int); d := make(chan float); if c == d { } }
+=== coroutines and channels 15
+--- expression is not used
+func main() { c := make(chan int); c }
+=== coroutines and channels 16
+--- 'chan' is a reserved name
+func chan() {}
+func main() {}
+=== select 1
+--- a case in select works with a channel or link, not with int
+func main() { x := 5; select { case <-x: } }
+=== select 2
+--- a case in select works with a channel or link, not with int
+func main() { x := 5; select { case v := <-x: } }
+=== select 3
+--- a case in select works with a channel or link, not with int
+func main() { x := 5; select { case x <- 1: } }
+=== select 4
+--- cannot use a value of type string as int
+func main() { c := make(chan int); select { case c <- "a": } }
+=== select 5
+--- a case in select is a receive (<-c, v := <-c, v, ok := <-c) or a send (c <- v)
+func main() { c := make(chan int); select { case v := 5: } }
+=== select 6
+--- a case in select is a receive (<-c, v := <-c, v, ok := <-c) or a send (c <- v)
+func main() { c := make(chan int); select { case c: } }
+=== select 7
+--- a select can have only one default
+func main() { c := make(chan int); select { default:
+default: } }
+=== select 8
+--- + on a string works with a string or char, not with int and string
+func main() { c := make(chan int); select { case v := <-c: s := v + "x" } }
+=== select 9
+--- operator + cannot be applied to bool and constant
+func main() { c := make(chan int); select { case v, ok := <-c: x := ok + 1 } }
+=== select 10
+--- 'break' outside a for loop
+func main() { c := make(chan int); select { case <-c: break } }
+=== select 11
+--- function 'f' is missing a return at the end
+func f(c chan int) int { select { case v := <-c: return v
+default: } }
+func main() {}
+=== select 12
+--- expected 'name', got 'select'
+func select() {}
+func main() {}
+=== workers and links 1
+--- link chan int is not possible: a value sent over a link is copied to another worker, and chan int belongs to one worker
+func main() { l := make(link chan int) }
+=== workers and links 2
+--- link P is not possible: a value sent over a link is copied to another worker, and field 'c' of P: chan int belongs to one worker
+type P struct { c chan int }
+func main() { l := make(link P) }
+=== workers and links 3
+--- link []P is not possible: a value sent over a link is copied to another worker, and field 'c' of P: chan int belongs to one worker
+type P struct { c []Option<chan int> }
+func main() { l := make(link []P) }
+=== workers and links 4
+--- this argument cannot go to a worker: it is copied, and chan int belongs to one worker; use a link
+func f(c chan int) {}
+func main() { worker f(make(chan int)) }
+=== workers and links 5
+--- this argument cannot go to a worker: it is copied, and field 'c' of P: chan int belongs to one worker; use a link
+type P struct { c chan int }
+func (p P) m() {}
+func main() { var p P; worker p.m() }
+=== workers and links 6
+--- worker works with a function or method of the program, not with a builtin
+func main() { worker println(1) }
+=== workers and links 7
+--- worker must be followed by a call: worker f(...)
+func main() { worker 5 }
+=== workers and links 8
+--- links cannot be compared with == (a link has its own handle in every worker)
+func main() { a := make(link int); b := make(link int); if a == b { } }
+=== workers and links 9
+--- a link has no method 'push' (available: len, close)
+func main() { a := make(link int); a.push(1) }
+=== workers and links 10
+--- cannot use a value of type float as int
+func main() { a := make(link int); a <- 1.5 }
+=== workers and links 11
+--- 'link' is a reserved name
+func link() {}
+func main() {}
+=== workers and links 12
+--- expected 'name', got 'worker'
+func worker() {}
+func main() {}
+=== defer 1
+--- defer must be followed by a call: defer f(...)
+func main() { defer 5 }
+=== defer 2
+--- defer must be followed by a call: defer f(...)
+func f() {}
+func main() { defer f }
+=== defer 3
+--- defer works with a function or method of the program, print/println or x.close(), not with append
+func main() { var a []int; defer a.append(1) }
+=== defer 4
+--- defer works with a function or method of the program, print/println or x.close(), not with len
+func main() { var a []int; defer a.len() }
+=== defer 5
+--- defer works with a function or method of the program, print/println or x.close(), not with yield
+func main() { defer yield() }
+=== defer 6
+--- defer works with a function or method of the program, print/println or x.close(), not with int
+func main() { defer int(5) }
+=== defer 7
+--- cannot use a value of type string as int
+func f(x int) {}
+func main() { defer f("a") }
+=== defer 8
+--- expected 'name', got 'defer'
+func defer() {}
+func main() {}
+=== the ? operator 1
+--- the ? operator on an Option can only be used in a function that returns an Option itself (this one returns int)
+func f() int { x := Some(1)?
+return x }
+func main() {}
+=== the ? operator 2
+--- the ? operator on an Option can only be used in a function that returns an Option itself (this one returns Result<int, int>)
+func f() Result<int, int> { var o Option<int> = None
+x := o?
+return Ok(x) }
+func main() {}
+=== the ? operator 3
+--- the ? operator on Result<int, []byte> can only be used in a function that returns a Result with the same error type []byte (this one returns Result<int, int>)
+func g() Result<int, []byte> { return Ok(1) }
+func f() Result<int, int> { x := g()?
+return Ok(x) }
+func main() {}
+=== the ? operator 4
+--- the ? operator only works on Option and Result, not on constant
+func f() Option<int> { x := 5?
+return Some(x) }
+func main() {}
+=== operators on bigint.Int 1
+--- operator + cannot combine bigint.Int with float (bigint.Int.add takes a bigint.Int; an int works: it becomes of(n))
+func main() { a := bigint.of(1)
+println(a + 1.5) }
+=== operators on bigint.Int 2
+--- operator & is not defined on bigint.Int
+func main() { a := bigint.of(1)
+println(a & 1) }
+=== operators on bigint.Int 3
+--- operator <<= is not defined on bigint.Int
+func main() { a := bigint.of(1)
+a <<= 1 }
+=== operators on bigint.Int 4
+--- operator + cannot combine bigint.Int with string
+func main() { a := bigint.of(1)
+println(a + "x") }
+=== enums 1
+--- enum Shape has no variant 'Square' (variants: Circle, Rect, Empty)
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+func main() { println(Shape.Square) }
+=== enums 2
+--- Shape.Circle has 1 field(s): Shape.Circle(r float), got 2 value(s)
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+func main() { println(Shape.Circle(1.0, 2.0)) }
+=== enums 3
+--- the switch on Shape is not complete: Rect, Empty are missing (or add a default)
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+func main() { s := Shape.Empty
+switch s {
+case Circle(r):
+println(r)
+} }
+=== enums 4
+--- Rect has 2 field(s), so the pattern has 2 name(s)
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+func main() { s := Shape.Empty
+switch s {
+case Rect(w):
+println(w)
+default:
+} }
+=== enums 5
+--- a case with several variants cannot bind names
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+func main() { s := Shape.Empty
+switch s {
+case Circle(r), Empty:
+println(r)
+default:
+} }
+=== enums 6
+--- enum Shape has no fields: unpack the variants with a switch
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+func main() { s := Shape.Empty
+println(s._tag) }
+=== enums 7
+--- Shape is an enum: make a value with Shape.Circle(r float)
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+func main() { println(Shape{}) }
+=== enums 8
+--- variant Empty occurs twice in this switch
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+func main() { s := Shape.Empty
+switch s {
+case Empty, Empty:
+default:
+} }
+=== enums 9
+--- the first variant of an enum is its default value
+type List enum {
+	Cons(head int, tail List)
+	Nil
+}
+func main() {}
+=== enums 10
+--- an enum needs at least one variant
+type E enum {
+}
+func main() {}
+=== enums 11
+--- E is generic: give the type arguments, like E<T>.A (or use it where the type is known)
+type E<T> enum {
+	A
+	B(x T)
+}
+func main() { e := E.A }
+=== enums 12
+--- func() cannot be converted to JSON (field f of E.B)
+type E enum {
+	A
+	B(f func())
+}
+func main() { println(json.encode(E.A)) }
+=== enums 13
+--- the result of this worker cannot come back
+func f() chan int { return make(chan int) }
+func main() { d := worker f() }
+=== enums 14
+--- range works on a string
+type It struct { n int }
+func (i It) next() int { return 1 }
+func main() { it := It{}
+for x := range it { } }
+=== enums 15
+--- the switch on Shape is not complete: Empty is missing
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+func f(s Shape) int { switch s {
+case Circle(_):
+return 1
+case Rect(_, _):
+return 2
+} }
+func main() {}
+=== strings over several lines 1
+--- after an opening """ the text starts on the next line
+func main() { x := """abc
+"""
+println(x) }
+=== strings over several lines 2
+--- 4:1: this line of the string is indented less than its closing """
+func main() {
+	x := """
+		a
+	b
+		"""
+	println(x)
+}
+=== strings over several lines 3
+--- unterminated string: the closing """ is missing
+func main() {
+	x := """
+		a
+}
+=== strings over several lines 4
+--- unknown escape sequence \q
+func main() {
+	x := """
+		a \q
+		"""
+	println(x)
+}
+=== fmt.printf and fmt.sprintf: the format is checked against the arguments 1
+--- fmt.printf: %d needs an integer, not string (for string use %s or %q)
+import "fmt"
+func main() { fmt.printf("%d\n", "x") }
+=== fmt.printf and fmt.sprintf: the format is checked against the arguments 2
+--- fmt.printf: the format has 2 verb(s) but there are 1 argument(s)
+import "fmt"
+func main() { fmt.printf("%d %d\n", 1) }
+=== fmt.printf and fmt.sprintf: the format is checked against the arguments 3
+--- fmt.printf: unknown verb %z
+import "fmt"
+func main() { fmt.printf("%z", 1) }
+=== function literals (closures) 1
+--- the function literal is missing a return at the end
+func main() { f := func(x int) int { if x > 0 { return 1 } } }
+=== function literals (closures) 2
+--- cannot use a value of type string as int
+func main() { f := func(x int) int { return "s" } }
+=== function literals (closures) 3
+--- 'break' outside a for loop
+func main() { for { f := func() { break } } }
+=== function literals (closures) 4
+--- cannot use a value of type string as int
+func main() { f := func(x int) int { return x }
+f("a") }
+=== function literals (closures) 5
+--- cannot use a value of type func(string) int as func(int) int
+func main() { f := func(x int) int { return x }
+g := func(x string) int { return 1 }
+f = g }
+=== function literals (closures) 6
+--- cannot compare func() and func() with ==
+func main() { f := func() {}
+println(f == f) }
+=== function literals (closures) 7
+--- expected '{' (the body of the function)
+func main() { f := func(x int) int
+}
+=== function literals (closures) 8
+--- f has no default value (a function value always is a function; there is no nil)
+func main() { var f func(int) int }
+=== panic 1
+--- panic expects a string (the message), not constant
+func main() { panic(3) }
+=== several assignments in one statement 1
+--- 2 names on the left need a tuple on the right
+func main() { a, b := 1 }
+=== several assignments in one statement 2
+--- this cannot be assigned to
+func main() { a := 1; a, 3 = 1, 2 }
+=== several assignments in one statement 3
+--- 'a' occurs twice on the left
+func main() { a, a := 1, 2 }
+=== several assignments in one statement 4
+--- 2 names but 1 values
+func main() { var a, b int = 1 }
+=== several assignments in one statement 5
+--- cannot use a value of type string as int
+func main() { a := 1; b := "x"; a, b = b, a }
+=== several assignments in one statement 6
+--- the post statement of a for loop cannot be a declaration
+func main() { for i := 0; i < 3; i, j := 1, 2 { } }
+=== several assignments in one statement 7
+--- expected = or := after 2 names (a, b = 1, 2), got '+='
+func main() { a, b := 1, 2; a, b += 1, 2 }
+=== constraints of type parameters 1
+--- max: P does not satisfy the constraint T: Ordered: Ordered allows
+type P struct { x int }
+func max<T: Ordered>(a, b T) T { return a }
+func main() { max(P{}, P{}) }
+=== constraints of type parameters 2
+--- operator % cannot be applied to float (in half<float>: T: Number allows float)
+func half<T: Number>(x T) T { return x % 2 }
+func main() {}
+=== constraints of type parameters 3
+--- operator - cannot be applied to char (in f<char>: T: Ordered allows char)
+func f<T: Ordered>(x T) T { return -x }
+func main() {}
+=== constraints of type parameters 4
+--- (in A<float>.half: T: Number allows float)
+type A<T: Number> struct { v T }
+func (a A<T>) half() T { return a.v % 2 }
+func main() {}
+=== constraints of type parameters 5
+--- f: int does not satisfy the constraint S: Shape: int has no methods, so it does not implement Shape
+type Shape interface { area() float }
+func f<S: Shape>(s S) float { return s.area() }
+func main() { f(3) }
+=== constraints of type parameters 6
+--- f: bool does not satisfy the constraint T: int | string: the allowed types are int, string
+func f<T: int | string>(x T) T { return x }
+func main() { f(true) }
+=== constraints of type parameters 7
+--- S: float does not satisfy the constraint T: Key
+type S<T: Key> struct { m map<T, int> }
+func main() { s := S<float>{} }
+=== constraints of type parameters 8
+--- N is a constraint (it lists types): it can only be used for a type parameter, as in func f<T: N>(x T)
+type N interface { int | float }
+func main() { var x N }
+=== constraints of type parameters 9
+--- Ordered is a constraint: it can only be used for a type parameter
+func main() { var x Ordered }
+=== constraints of type parameters 10
+--- interface N lists types and methods
+type N interface { int | float; f() }
+func main() {}
+=== constraints of type parameters 11
+--- constraint A contains itself
+type A interface { B }
+type B interface { A }
+func f<T: A>(x T) {}
+func main() {}
+=== constraints of type parameters 12
+--- a constraint cannot use a type parameter (T)
+func f<T, U: []T>(x T) {}
+func main() {}
+=== constraints of type parameters 13
+--- f() else { needs a call that gives an Option or a Result, not int
+func f() int { return 1 }
+func main() { f() else { return } }
+=== sscanf / scanf 1
+--- fmt.sscanf: the format has 2 verb(s) but there are 1 variable(s)
+func main() { x := 0; fmt.sscanf("1", "%d %d", x) }
+=== sscanf / scanf 2
+--- fmt.sscanf: %d cannot read into string
+func main() { s := ""; fmt.sscanf("1", "%d", s) }
+=== sscanf / scanf 3
+--- 'k' is a constant and cannot change
+const k = 3
+func main() { fmt.sscanf("1", "%d", k) }
+=== sscanf / scanf 4
+--- fmt.sscanf: flags, widths and precisions (%5d) are not supported when reading
+func main() { x := 0; fmt.sscanf("1", "%5d", x) }
+=== sscanf / scanf 5
+--- the format of fmt.sscanf must be a constant
+func main() { x := 0; f := "%d"; fmt.sscanf("1", f, x) }
+=== sscanf / scanf 6
+--- fmt.sscanf fills variables
+func main() { x := 0; fmt.sscanf("1", "%d", x + 1) }
+=== sscanf / scanf 7
+--- fmt.sscanf cannot fill a map element or a character of a string
+func main() { s := "ab"; fmt.sscanf("x", "%c", s[0]) }
+=== sscanf / scanf 8
+--- fmt.scanf: 
+func main() { x := 0; fmt.scanf("%q", x) }
+=== sscanf / scanf 9
+--- the format of fmt.printf must be a constant (a literal or const)
+import "fmt"
+func main() { f := "%d"
+fmt.printf(f, 1) }
+=== sscanf / scanf 10
+--- the format takes 2 argument(s) (its verbs and *) but there are 1
+import "fmt"
+func main() { fmt.printf("%*d", 1) }
+=== sscanf / scanf 11
+--- a width or precision from the arguments (*) must be an int, not float
+import "fmt"
+func main() { fmt.printf("%*d", 1.5, 2) }
+=== sscanf / scanf 12
+--- argument 1 is not used by the format
+import "fmt"
+func main() { fmt.printf("%[2]d", 1, 2) }
+=== sscanf / scanf 13
+--- the format uses argument 3 but there are 1 argument(s)
+import "fmt"
+func main() { fmt.printf("%[3]d", 1) }
+=== sscanf / scanf 14
+--- an argument index is [n] with n from 1
+import "fmt"
+func main() { fmt.printf("%[0]d", 1) }
+=== sscanf / scanf 15
+--- * and [n] are not supported when reading
+func main() { x := 0; fmt.sscanf("1", "%[1]d", x) }
+=== sscanf / scanf 16
+--- %d cannot format Option<int>; use %v, or unpack it first
+import "fmt"
+func main() { var o Option<int> = None
+fmt.printf("%d", o) }
+=== sscanf / scanf 17
+--- %d cannot format P; use %v (or %+v with the field names)
+import "fmt"
+type P struct { x int }
+func main() { fmt.printf("%d", P{}) }
+=== the methods of arrays from the module slices 1
+--- contains: func() does not satisfy the constraint T: Comparable
+func main() { fs := []func(){}
+println(fs.contains(main)) }
+=== the methods of arrays from the module slices 2
+--- sameObject compares two structs, arrays, maps, sets, channels, functions or interface values of the same type, not string and string
+func main() { println(sameObject("a", "a")) }
+=== the methods of arrays from the module slices 3
+--- sum: bool does not satisfy the constraint T: Number
+func main() { println([]bool{true}.sum()) }
+=== the methods of arrays from the module slices 4
+--- max: P does not satisfy the constraint T: Ordered
+type P struct { x int }
+func main() { println([]P{}.max()) }
+=== the methods of arrays from the module slices 5
+--- cannot use a value of type string as int
+func main() { println([]int{1}.contains("x")) }
+=== the methods of arrays from the module slices 6
+--- index expects 1 argument(s), got 0
+func main() { println([]int{1}.index()) }
+=== the methods of arrays from the module slices 7
+--- 'A' is a constant and cannot change
+const A = []int{1}
+func main() { A.reverse() }
+=== the methods of arrays from the module slices 8
+--- the format ends in the middle of a verb
+import "fmt"
+func main() { fmt.printf("100%") }
+=== the methods of arrays from the module slices 9
+--- expression has no value
+import "fmt"
+func main() { x := fmt.printf("a") }
+=== the methods of arrays from the module slices 10
+--- %f needs a float, not int
+import "fmt"
+func main() { s := fmt.sprintf("%f", 3)
+println(s) }
+=== pop, truncate, ord 1
+--- pop is not available on []Option<int>
+func main() { a := []Option<int>{}
+println(a.pop()) }
+=== pop, truncate, ord 2
+--- truncate expects one argument, the new length
+func main() { a := []int{}
+a.truncate() }
+=== pop, truncate, ord 3
+--- index/length must be an integer, not string
+func main() { a := []int{}
+a.truncate("x") }
+=== pop, truncate, ord 4
+--- a char has no method 'ord' (available: digit, isDigit, isLetter, isSpace, isUpper, isLower, isPunct, upper, lower)
+func main() { c := 'x'
+println(c.ord()) }
+=== pop, truncate, ord 5
+--- 'A' is a constant and cannot change
+const A = []int{1}
+func main() { A.pop() }
+=== grid and bigint 1
+--- cannot use
+import "grid"
+func main() { g := grid.parse("ab")
+g.set(grid.pt(0, 0), 1) }
+=== the short forms for Option and Result 1
+--- if x := ... { needs an Option or a Result, not int; for a condition write if x := ...; condition {
+func main() { if x := 5 { println(x) } }
+=== the short forms for Option and Result 2
+--- for x := ... { needs an Option or a Result, not string
+func main() { for x := "a" { println(x) } }
+=== the short forms for Option and Result 3
+--- x := ... else { needs an Option or a Result, not float
+func main() { x := 1.5 else { return }
+println(x) }
+=== the short forms for Option and Result 4
+--- the else block of x := ... else { must leave: end it with return, break or continue
+func main() { var o Option<int> = None
+x := o else { println(1) }
+println(x) }
+=== the short forms for Option and Result 5
+--- 'else e' names the error of a Result, but this is an Option<int>, which has no error
+func main() { var o Option<int> = None
+if x := o { println(x) } else e { println(e) } }
+=== the short forms for Option and Result 6
+--- expected '{' after 'else e'
+func main() { var o Option<int> = None
+if x := o { println(x) } else e if true { } }
+=== the short forms for Option and Result 7
+--- unknown name 'y'
+func main() { var o Option<int> = None
+x := o else { return }
+println(x)
+println(y) }
+=== the short forms for Option and Result 8
+--- unknown name 'x'
+func main() { var o Option<int> = None
+if x := o { }
+println(x) }

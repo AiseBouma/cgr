@@ -38,3 +38,40 @@ func testCompileErrors(t testing.T) {
 	}
 	t.logf("%d programs", n)
 }
+
+// Each program in testdata/messages.txt must not compile, and the errors must contain its text: the error messages of
+// the checker, the parser and the lexer, case by case (the tests of the compiler in Go had them). Needs cgrc on the
+// PATH. The format is that of errors.txt.
+func testErrorMessages(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	text := os.readFile("testdata/messages.txt") else err {
+		t.fatal(err)
+		return
+	}
+	dir := t.tempDir()
+	file := dir + "/main.cgr"
+	n := 0
+	for _, part := range strings.split(text, "=== ")[1..] {
+		lines := strings.split(part, "\n")
+		name := lines[0]
+		want := strings.trimPrefix(lines[1], "--- ")
+		os.writeFile(file, lines[2..].join("\n")) else err {
+			t.fatal(err)
+			return
+		}
+		out := os.exec(cgrc, []string{"-check", file}) else err {
+			t.errorf("%s: %s", name, err)
+			continue
+		}
+		if out.code == 0 {
+			t.errorf("%s: compiles, expected an error with %q", name, want)
+		} else if !strings.contains(out.stdout + out.stderr, want) {
+			t.errorf("%s: expected an error with %q, got\n%s", name, want, strings.trim(out.stdout + out.stderr))
+		}
+		n++
+	}
+	t.logf("%d programs", n)
+}

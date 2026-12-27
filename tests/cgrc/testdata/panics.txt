@@ -1,0 +1,256 @@
+# Programs that stop with a panic of the runtime: exit code 2 and "panic: " with the text on standard error, also
+# under AddressSanitizer without other reports (from TestRuntimePanics of the Go tests). The format is that of
+# tests/lang/testdata/errors.txt.
+=== panic 1
+--- index out of range (line 4)
+func main() {
+var a []int
+a[2] = 5
+println(a[3])
+}
+=== panic 2
+--- negative shift count (line 3)
+func main() {
+n := 0 - 1
+println(1 << n)
+}
+=== panic 3
+--- all coroutines are waiting: deadlock
+func main() {
+time.sleep(time.MILLISECOND)
+c := make(chan int)
+<-c
+}
+=== panic 4
+--- index out of range (the elements have no default value, so the array only grows at the end) (line 5)
+func f() {}
+func main() {
+var fs []func()
+fs[0] = f
+fs[2] = f
+}
+=== panic 5
+--- index out of range (the elements have no default value, so the array only grows at the end) (line 7)
+type V interface { f() }
+type A struct { x int }
+func (a A) f() {}
+func main() {
+var vs []V
+vs[0] = A{}
+vs[2] = A{}
+}
+=== panic 6
+--- index out of range (line 7)
+type V interface { f() }
+type A struct { x int }
+func (a A) f() {}
+type P struct { v V }
+func main() {
+var ps []P
+ps[0].v = A{}
+}
+=== panic 7
+--- key not found in map (line 4)
+func main() {
+var m map<string, int>
+m["a"] = 1
+println(m["b"])
+}
+=== panic 8
+--- key not found in map (line 3)
+func main() {
+var m map<int, int>
+m[2] += 1
+}
+=== panic 9
+--- negative shift count (line 3)
+func main() {
+x := 0 - 1
+x >>= x
+}
+=== panic 10
+--- index out of range (line 4)
+func main() {
+var a []int
+i := 0 - 1
+a[i] = 5
+}
+=== the right side is read first, before the target extends the array 1
+--- index out of range (line 4)
+type P struct { x int }
+func main() {
+var a []P
+a[3].x = a[3].x + 1
+}
+=== the right side is read first, before the target extends the array 2
+--- index out of range (line 3)
+func main() {
+var a []int
+a[0] = a[0]
+}
+=== automatic growth: up to 256 elements, beyond that at most doubling 1
+--- index too far past the end of the array (automatic growth: up to 256 elements, beyond that at most doubling) (line 3)
+func main() {
+var a []int
+a[256] = 1
+}
+=== automatic growth: up to 256 elements, beyond that at most doubling 2
+--- index too far past the end of the array (automatic growth: up to 256 elements, beyond that at most doubling) (line 5)
+func main() {
+var a []int
+a[255] = 1
+a[511] = 1
+a[1024] = 1
+}
+=== automatic growth: up to 256 elements, beyond that at most doubling 3
+--- index too far past the end of the array (automatic growth: up to 256 elements, beyond that at most doubling) (line 3)
+func main() {
+var a [][]int
+a[1000][0] = 1
+}
+=== automatic growth: up to 256 elements, beyond that at most doubling 4
+--- negative expected size (line 5)
+func main() {
+var a []int(10)
+a.append(1)
+n := 0 - 2
+var b []int(n)
+}
+=== automatic growth: up to 256 elements, beyond that at most doubling 5
+--- division by zero (line 3)
+func main() {
+x := 0
+println(5 / x)
+}
+=== coroutines and channels 1
+--- all coroutines are waiting: deadlock
+func main() {
+c := make(chan int)
+c <- 1
+}
+=== coroutines and channels 2
+--- all coroutines are waiting: deadlock
+func f(c chan int) { <-c }
+func main() {
+c := make(chan int)
+run f(c)
+run f(c)
+c <- 1
+c <- 2
+c <- 3
+}
+=== coroutines and channels 3
+--- send on a closed channel (line 4)
+func main() {
+c := make(chan int, 1)
+c.close()
+c <- 1
+}
+=== coroutines and channels 4
+--- send on a closed channel (line 5)
+func f(c chan int) { c.close() }
+func main() {
+c := make(chan int)
+run f(c)
+c <- 1
+}
+=== coroutines and channels 5
+--- channel is already closed (line 4)
+func main() {
+c := make(chan int)
+c.close()
+c.close()
+}
+=== coroutines and channels 6
+--- negative buffer size for a channel (line 3)
+func main() {
+n := 0 - 1
+c := make(chan int, n)
+}
+=== coroutines and channels 7
+--- all coroutines are waiting: deadlock
+func main() {
+c := make(chan int)
+select {
+case v := <-c:
+println(v)
+}
+}
+=== coroutines and channels 8
+--- all coroutines are waiting: deadlock
+func main() {
+select {}
+}
+=== coroutines and channels 9
+--- all coroutines are waiting: deadlock
+func f(l link int) { <-l }
+func main() {
+l := make(link int)
+worker f(l)
+<-l
+}
+=== coroutines and channels 10
+--- all coroutines are waiting: deadlock
+func f(l link int) {}
+func main() {
+l := make(link int)
+worker f(l)
+<-l
+}
+=== coroutines and channels 11
+--- send on a closed link (line 4)
+func main() {
+l := make(link int, 1)
+l.close()
+l <- 1
+}
+=== coroutines and channels 12
+--- send on a closed link (line 5)
+func f(l link int) { l.close() }
+func main() {
+l := make(link int)
+worker f(l)
+l <- 1
+}
+=== coroutines and channels 13
+--- link is already closed (line 4)
+func main() {
+l := make(link int)
+l.close()
+l.close()
+}
+=== coroutines and channels 14
+--- send on a closed channel (line 4)
+func main() {
+c := make(chan int, 1)
+c.close()
+select {
+case c <- 1:
+}
+}
+=== coroutines and channels 15
+--- send on a closed channel (line 6)
+func f(c chan int) { c.close() }
+func main() {
+c := make(chan int)
+d := make(chan int)
+run f(c)
+select {
+case c <- 1:
+case <-d:
+}
+}
+=== coroutines and channels 16
+--- index out of range (line 4)
+func main() {
+s := "aé😀"
+println(s[2])
+println(s[3])
+}
+=== coroutines and channels 17
+--- index out of range (line 4)
+func main() {
+s := "abc"
+i := 0 - 1
+println(s[i])
+}
