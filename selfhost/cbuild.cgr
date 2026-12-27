@@ -239,8 +239,8 @@ func (b Build) build(opts []string, exe, cpath, csrc string) Result<bool, string
 	dir := pathJoin(b.cacheDir, "builds")
 	hit := pathJoin(dir, key)
 	if os.exists(hit) {
-		os.remove(exe)
-		if os.copy(hit, exe).ok().isSome() {
+		os.remove(exe) // (a copy, not a link: a tool that changes the program in place must not change the cache)
+		if os.copy(hit, exe).ok().isSome() && makeExecutable(exe) {
 			return Ok(true)
 		}
 		return b.cc(args)
@@ -255,6 +255,19 @@ func (b Build) build(opts []string, exe, cpath, csrc string) Result<bool, string
 		}
 	}
 	return Ok(true)
+}
+
+// makeExecutable gives the copy of a program from the cache the right to run, which os.copy does not give it (cgrc
+// makes the copy with mode 0755). The standard library of 0.9.1, which must build the compiler, has no os.chmod: the
+// command chmod does it. Windows has no such right.
+private func makeExecutable(exe string) bool {
+	if os.platform() == "windows" {
+		return true
+	}
+	out := os.Command{name: "chmod", args: []string{"755", exe}}.output() else {
+		return false
+	}
+	return out.ok()
 }
 
 const BUILD_CACHE_SIZE = 12
