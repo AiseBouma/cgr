@@ -108,9 +108,18 @@ private func state(i os.FileInfo) string {
 	return strings.itoa(i.size) + " " + strings.itoa(i.modified.unixNano())
 }
 
-// skipped: a path below root with a part that starts with a dot, or a node_modules or build folder.
+// skipped: a path below root with a part that starts with a dot, or a node_modules or build folder. Only the part
+// below root counts (root itself may be in a hidden folder). The paths below "." have no "./" in front: there the
+// whole path is below root (trimming the root "." from ".hidden/x" took the dot of the hidden folder).
 private func skipped(root, p string) bool {
-	for _, part := range strings.split(strings.trimPrefix(p, root), "/") {
+	rel := p
+	r := strings.trimSuffix(root, "/")
+	if strings.hasPrefix(p, r + "/") {
+		rel = strings.substr(p, r.len() + 1, p.len())
+	} else if p == r {
+		rel = ""
+	}
+	for _, part := range strings.split(rel, "/") {
 		if strings.hasPrefix(part, ".") || part == "node_modules" || part == "build" {
 			return true
 		}
