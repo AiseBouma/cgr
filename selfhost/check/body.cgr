@@ -138,7 +138,7 @@ private func (c Checker) pop() {
 }
 
 private func (c Checker) declareVar(pos diag.Pos, name string, t types.Type) Result<ast.Var, Fail> {
-	if c.vars.inTop(name) {
+	if name != "_" && c.vars.inTop(name) { // (_ may come back: x, _ := a and then y, _ := b, or _, _, z := t)
 		return Err(fail(pos, "'" + name + "' is already declared in this block"))
 	}
 	c.noShadow(pos, name)?

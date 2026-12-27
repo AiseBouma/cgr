@@ -21,6 +21,8 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   in a coroutine of its own; a deadlock now wakes that coroutine to panic instead of ending the program.
 * `watch.paths` with the folder `"."` watched what is in hidden folders (`.git`, `.cache`): the dot of `.hidden/x` was
   taken for the folder `"."` itself. Only the part below the folder counts now, as for other folders.
+* `_` may be used again in a block: `_, _, z := t`, or `x, _ := a` and then `y, _ := b`, gave "'_' is already
+  declared in this block".
 
 ## 0.9.1
 
