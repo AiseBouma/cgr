@@ -23,7 +23,7 @@ MINGW* | MSYS* | CYGWIN*) sys=windows-x86_64 ext=zip exe=.exe ;;
 esac
 out=${1:-$here/cgrc$exe}
 work=${CGR_BOOTSTRAP_DIR:-${TMPDIR:-/tmp}/cgr-bootstrap-$version}
-mkdir -p "$work"
+mkdir -p "$work" "$(dirname "$out")"
 unset CGR_ROOT # the compilers use the files embedded in them
 
 if [ -n "${CGRC0:-}" ]; then
