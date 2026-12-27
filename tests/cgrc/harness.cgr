@@ -38,11 +38,17 @@ func exe(path string) string {
 }
 
 // build compiles file into the program exe (see exe) with cgrc and the options opts (such as -asan or -cflags). Err:
-// what cgrc said.
+// what cgrc said. cgrc writes the C file next to the program; build removes it again (if it was not there before).
+// Two builds of the same file must not run at the same time.
 func build(cgrc, file, exe string, opts []string) Result<bool, string> {
 	args := opts.clone()
 	args.append("-o", exe, file)
+	cfile := strings.trimSuffix(file, ".cgr") + ".c"
+	had := os.exists(cfile)
 	out := os.exec(cgrc, args)?
+	if !had {
+		os.remove(cfile).or(false)
+	}
 	if !out.ok() {
 		return Err(strings.trim(out.stdout + out.stderr))
 	}

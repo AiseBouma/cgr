@@ -72,60 +72,6 @@ func allFreed(stderr string) bool {
 	return strings.Contains(stderr, "still alive: 0") && !regexp.MustCompile(`still alive: [1-9]`).MatchString(stderr)
 }
 
-// Every example must give the expected output, without AddressSanitizer errors and
-// without heap objects still alive at the end.
-func TestExamples(t *testing.T) {
-	files, _ := filepath.Glob("../../examples/*.cgr")
-	if len(files) == 0 {
-		t.Fatal("no examples found")
-	}
-	for _, f := range files {
-		f := f
-		t.Run(filepath.Base(f), func(t *testing.T) {
-			want, err := os.ReadFile(strings.TrimSuffix(f, ".cgr") + ".out")
-			if err != nil {
-				t.Fatal(err)
-			}
-			// 1. with AddressSanitizer (pool off: every error in the memory use is seen)
-			// 2. optimized with the object pool on (like a normal build)
-			variants := [][]string{{"-g", "-fsanitize=address,undefined", "-fno-strict-aliasing"}, {"-O2", "-fno-strict-aliasing"}}
-			// 3. stress modes: CGR_BATCH=0 flushes at every cleanup point; CGR_FASTFREE=0 turns direct freeing off,
-			//    so everything goes through the candidate buffer and flush; both together is the strictest
-			defer func() {
-				for _, env := range [][]string{{"CGR_BATCH=0"}, {"CGR_FASTFREE=0"}, {"CGR_BATCH=0", "CGR_FASTFREE=0"}} {
-					o, e := compileAndRunEnv(t, f, env, "-g", "-fsanitize=address,undefined", "-fno-strict-aliasing")
-					if o != string(want) {
-						t.Errorf("stress mode %v: output differs:\n%s", env, o)
-					}
-					if !allFreed(e) || strings.Contains(e, "ERROR: AddressSanitizer") {
-						t.Errorf("stress mode %v: %s", env, e)
-					}
-				}
-			}()
-			var out, errOut string
-			for _, v := range variants {
-				o, e := compileAndRun(t, f, v...)
-				if out != "" && o != out {
-					t.Errorf("output differs between build variants %v", v)
-				}
-				out, errOut = o, e
-				if !allFreed(e) {
-					t.Errorf("%v: objects stay alive: %s", v, e)
-				}
-			}
-			if out != string(want) {
-				t.Errorf("output differs.\ngot:\n%s\nexpected:\n%s", out, want)
-			}
-			if !allFreed(errOut) {
-				t.Errorf("objects stay alive: %s", errOut)
-			}
-			if strings.Contains(errOut, "ERROR: AddressSanitizer") || strings.Contains(errOut, "runtime error") {
-				t.Errorf("sanitizer report: %s", errOut)
-			}
-		})
-	}
-}
-
 // The runtime records for each child which reference field of which owner points to it, with an 8-bit index:
 // more than 255 reference fields in one struct are therefore rejected.
 func TestTooManyPointerFields(t *testing.T) {

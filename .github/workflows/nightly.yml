@@ -35,6 +35,8 @@ jobs:
           echo "$PWD/bin" >> "$GITHUB_PATH"
       - name: go test ./... (the Go code, until it is removed)
         run: go test -count=1 -timeout 170m ./...
+      - name: cgrc test tests/cgrc (the command and the runtime)
+        run: cgrc test -timeout 60m tests/cgrc
       - name: the GUI Designer
         run: |
           (cd designer/codegen && cgrc test .)
