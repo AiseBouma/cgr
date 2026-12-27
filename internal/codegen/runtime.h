@@ -1751,7 +1751,8 @@ static void cgr_collect(void) {
 /* Diagnostics (CGR_TRACE=3): who holds what? */
 static void cgr_dump_roots(void) {
     static const char *kinds[] = { "local", "parameter", "temporary" };
-    fprintf(stderr, "[cgr] shadow stack (%zu entries):\n", cgr_sp);
+    /* (%lu, not %zu: the C library msvcrt of Windows does not know %zu, and MinGW warns about it) */
+    fprintf(stderr, "[cgr] shadow stack (%lu entries):\n", (unsigned long)cgr_sp);
     for (size_t i = 0; i < cgr_sp; i++) {
         cgr_header *o = *(cgr_header **)cgr_stack[i].slot;
         const cgr_vardesc *d = cgr_stack[i].desc;
