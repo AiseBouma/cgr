@@ -284,3 +284,53 @@ func testExamplesInParts(t testing.T) {
 	}
 	t.logf("%d examples", n)
 }
+
+// In parts the C file of an extern block is a part of its own: compiled again after a change of it, or of a header
+// next to it, and only then (the program of ../tests/cgrc/testdata/foreign, copied).
+func testForeignParts(t testing.T) {
+	b := buildForTest(t) else {
+		return
+	}
+	dir := t.tempDir()
+	for _, f := range []string{"main.cgr", "counter.c", "counter.h"} {
+		os.copy(path.join("../tests/cgrc/testdata/foreign", f), path.join(dir, f)) else e {
+			t.fatal(e)
+		}
+	}
+	want := os.readFile("../tests/cgrc/testdata/foreign/main.out").or("")
+	main := path.join(dir, "main.cgr")
+	opts := []string{"-O0", "-g"}
+	none := map<string, string>{}
+	partsBuild(t, b, main, t.tempDir(), opts, none)
+	_, n1, out1, _ := partsBuild(t, b, main, t.tempDir(), opts, none)
+	if n1 != 0 || out1 != want {
+		t.errorf("unchanged: %d compiled, output\n%s", n1, out1)
+	}
+	c := os.readFile(path.join(dir, "counter.c")).or("")
+	os.writeFile(path.join(dir, "counter.c"), strings.replace(c, "return x / 2;", "return x / 4;")) else e {
+		t.fatal(e)
+	}
+	_, n2, out2, _ := partsBuild(t, b, main, t.tempDir(), opts, none)
+	if n2 == 0 || !strings.contains(out2, " 0.75 ") {
+		t.errorf("after a change of the C file: %d compiled, output\n%s", n2, out2)
+	}
+	h := os.readFile(path.join(dir, "counter.h")).or("")
+	os.writeFile(path.join(dir, "counter.h"), h + "\n") else e {
+		t.fatal(e)
+	}
+	if _, n3, _, _ := partsBuild(t, b, main, t.tempDir(), opts, none); n3 == 0 {
+		t.errorf("a change of the header compiled nothing")
+	}
+}
+
+// examples/clib (the math library and a C file with a handle type) in parts gives its output. (In one C file, with
+// the sanitizers and in the stress modes, it is in testExamples of tests/cgrc.)
+func testForeignExampleInParts(t testing.T) {
+	b := buildForTest(t) else {
+		return
+	}
+	want := os.readFile("../examples/clib/main.out").or("")
+	if _, _, out, _ := partsBuild(t, b, "../examples/clib/main.cgr", t.tempDir(), []string{"-O0", "-g"}, map<string, string>{}); out != want {
+		t.errorf("in parts:\n%s", out)
+	}
+}

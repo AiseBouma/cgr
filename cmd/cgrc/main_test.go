@@ -14,12 +14,6 @@ import (
 	"cgr/internal/codegen"
 )
 
-// compileAndRun compiles a .cgr file through the whole pipeline (with AddressSanitizer)
-// and returns the stdout and stderr of the program.
-func compileAndRun(t *testing.T, path string, flags ...string) (stdout, stderr string) {
-	return compileAndRunEnv(t, path, nil, flags...)
-}
-
 func compileAndRunEnv(t *testing.T, path string, env []string, flags ...string) (stdout, stderr string) {
 	t.Helper()
 	cc, err := exec.LookPath("cc")

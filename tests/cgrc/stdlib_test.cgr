@@ -168,3 +168,30 @@ func testSQLServers(t testing.T) {
 		}
 	}
 }
+
+// Extern blocks (testdata/foreign): a C library (zlib) and a C file next to the program with a handle type; the
+// handles are released when their objects are freed (and not twice after close), with AddressSanitizer and
+// optimized. (Not in the stress modes: the program counts the handles released at once, and with CGR_FASTFREE=0 that
+// waits for the next flush.)
+func testForeign(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	want := os.readFile("testdata/foreign/main.out") else e {
+		t.fatal(e)
+		return
+	}
+	dir := t.tempDir()
+	for _, v := range [](string, []string){("AddressSanitizer", []string{"-asan"}), ("-O2", []string{})} {
+		exe := harness.exe(dir + "/foreign")
+		harness.build(cgrc, "testdata/foreign/main.cgr", exe, v.1) else e {
+			t.errorf("%s: %s", v.0, e)
+			continue
+		}
+		out := harness.runProgram(exe, "", map<string, string>{"CGR_TRACE": "1"})
+		if out.code != 0 || out.stdout != want || !harness.allFreed(out.stderr) || strings.contains(out.stderr, "Sanitizer") {
+			t.errorf("%s: exit code %d, got\n%s\nexpected\n%s\n%s", v.0, out.code, out.stdout, want, out.stderr)
+		}
+	}
+}

@@ -1,11 +1,11 @@
 // The examples: each examples/*.cgr gives the output of its .out file, and the examples of several modules in
 // FOLDERS give that of main.out, run in their folder (tls reads its certificate there); see harness.checkProgram:
-// with AddressSanitizer, optimized, and in the stress modes of the memory manager. (The other folders need more:
-// clib a C library, invoice and notes SQLite or a window, webview a display.)
+// with AddressSanitizer, optimized, and in the stress modes of the memory manager. (clib uses the C math library and a
+// C file of its own. The other folders need more: invoice and notes SQLite or a window, webview a display.)
 
 import "harness"
 
-const FOLDERS = []string{"modules", "i18n", "tls", "folders"}
+const FOLDERS = []string{"modules", "i18n", "tls", "folders", "clib"}
 
 func testExamples(t testing.T) {
 	cgrc := harness.compiler() else {
