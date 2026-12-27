@@ -1,0 +1,1 @@
+const EXTRA = strings.repeat("b", 3)

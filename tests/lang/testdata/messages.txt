@@ -1880,3 +1880,193 @@ println(o.copy()) }
 --- copy takes no arguments
 func main() { a := []int{1}
 println(a.copy(1)) }
+=== generics 1
+--- main.cgr:1:30: operator < cannot be applied to P and P (in max<P>, used at main.cgr:4:26)
+func max<T>(a, b T) T { if a < b { return b }
+return a }
+type P struct { x int }
+func main() { println(max(P{}, P{}).x) }
+=== generics 2
+--- id is generic: as a value it needs a known function type
+func id<T>(a T) T { return a }
+func main() { x := id }
+=== generics 3
+--- cannot infer type parameter T of none from the arguments: write none<...>(...)
+func none<T>() Option<T> { return None }
+func main() { x := none() }
+=== generics 4
+--- f: type parameter T is int and also string
+func f<T>(a, b T) {}
+func main() { f(1, "a") }
+=== generics 5
+--- cannot use a value of type string as bool
+func f<T>(a, b T) {}
+func main() { f(true, "a") }
+=== generics 6
+--- f expects 1 argument(s), got 2
+func f<T>(a T) {}
+func main() { f(1, 2) }
+=== generics 7
+--- S is generic: give the type arguments, like S<T>
+type S<T> struct { x T }
+func main() { var s S }
+=== generics 8
+--- S is generic: give the type arguments, like S<T>{...}
+type S<T> struct { x T }
+func main() { s := S{x: 1} }
+=== generics 9
+--- S has 1 type parameter(s): S<T>
+type S<T> struct { x T }
+func main() { var s S<int, int> }
+=== generics 10
+--- the receiver of a method of S names its type parameters: func (s S<T>) m(...)
+type S<T> struct { x T }
+func (s S) m() {}
+func main() {}
+=== generics 11
+--- a method has no type parameters of its own
+type S<T> struct { x T }
+func (s S<T>) m<U>() {}
+func main() {}
+=== generics 12
+--- more than 100 instances of S
+type S<T> struct { next S<[]T> }
+func main() { var s S<int> }
+=== generics 13
+--- more than 100 instances of f
+func f<T>(x T) int { return f([]T{x}) }
+func main() { f(1) }
+=== generics 14
+--- type S<int> contains itself through field 's' without an Option
+type S<T> struct { s S<T> }
+func main() { var x S<int> }
+=== generics 15
+--- 'S' is already declared
+type S<T> struct { x T }
+type S struct { y int }
+func main() {}
+=== generics 16
+--- 'f' is already declared
+func f<T>(x T) {}
+func f(x int) {}
+func main() {}
+=== generics 17
+--- type parameter T occurs twice
+func f<T, T>(x T) {}
+func main() {}
+=== generics 18
+--- 'int' cannot be the name of a type parameter: it is a type
+func f<int>(x int) {}
+func main() {}
+=== generics 19
+--- f takes no type arguments: it is not generic
+func f(x int) {}
+func main() { f<int>(1) }
+=== generics 20
+--- type int has no fields (in f<int>, used at
+func f<T>(x T) T { return x.foo }
+func main() { f(1) }
+=== generics 21
+--- cannot use a value of type int as string
+type S<T> struct { x T }
+func (s S<T>) get() T { return s.x }
+func main() { s := S<int>{x: 1}
+var y string = s.get() }
+=== generics 22
+--- S<int> has no field 'y'
+type S<T> struct { x T }
+func main() { s := S<int>{y: 1} }
+=== generics 23
+--- S<int> has no method 'm'
+type S<T> struct { x T }
+func main() { s := S<int>{}
+s.m() }
+=== generics 24
+--- cannot use a value of type S<string> as S<int>
+type S<T> struct { x T }
+func main() { var a S<int> = S<string>{} }
+=== constants of every type 1
+--- 2:16: 'A' is a constant and cannot change
+const A = []int{1}
+func main() { A[0] = 2 }
+=== constants of every type 2
+--- 'A' is a constant and cannot change
+const A = []int{1}
+func main() { A.append(2) }
+=== constants of every type 3
+--- 'A' is a constant and cannot change
+const A = []int{1}
+func main() { A.sort() }
+=== constants of every type 4
+--- 'A' is a constant and cannot change
+const A = []int{1}
+func main() { A = []int{} }
+=== constants of every type 5
+--- 'A' is a constant and cannot change
+type P struct { x int }
+const A = P{x: 1}
+func main() { A.x = 2 }
+=== constants of every type 6
+--- 'A' is a constant and cannot change
+type P struct { x int }
+const A = P{x: 1}
+func main() { A.x++ }
+=== constants of every type 7
+--- 'A' is a constant and cannot change
+type P struct { xs []int }
+const A = P{}
+func main() { A.xs[3] = 2 }
+=== constants of every type 8
+--- 'M' is a constant and cannot change
+const M = map<string, int>{"a": 1}
+func main() { M["b"] = 2 }
+=== constants of every type 9
+--- 'M' is a constant and cannot change
+const M = map<string, int>{"a": 1}
+func main() { M["a"] += 2 }
+=== constants of every type 10
+--- 'M' is a constant and cannot change
+const M = map<string, int>{"a": 1}
+func main() { M.set("a", 2) }
+=== constants of every type 11
+--- constant 'A' needs itself to be computed
+const A = f()
+func f() []int { return B }
+const B = g()
+func g() []int { return A }
+func main() { println(A) }
+=== constants of every type 12
+--- constant 'A' needs itself to be computed
+const A = f()
+func f() int { return A + 1 }
+func main() { println(A) }
+=== constants of every type 13
+--- a constant cannot be a chan int
+const C = make(chan int)
+func main() {}
+=== constants of every type 14
+--- a constant cannot be a Result<int, string>: unpack it first
+func f() Result<int, string> { return Ok(1) }
+const R = f()
+func main() {}
+=== constants of every type 15
+--- every worker gets a copy of a constant
+type I interface { m() }
+type P struct { x int }
+func (p P) m() {}
+const X I = P{}
+func main() {}
+=== constants of every type 16
+--- a constant inside a function is an int, byte, float, bool, char or string, not []int
+func main() { const X = []int{1} }
+=== constants of every type 17
+--- expression has no value
+func f() {}
+const X = f()
+func main() {}
+=== constants of every type 18
+--- case
+const A = []int{1}
+func main() { switch 1 {
+case A[0]:
+} }

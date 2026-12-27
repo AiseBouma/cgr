@@ -1,0 +1,12 @@
+import "lib/base"
+const ALL = []string{"red", "green", base.EXTRA}
+const BY_NAME = index(ALL)
+private const HIDDEN = []int{1}
+func index(xs []string) map<string, int> {
+m := map<string, int>{}
+for i, x := range xs {
+m[x] = i
+}
+return m
+}
+func count() int { return HIDDEN.len() + BY_NAME.len() }

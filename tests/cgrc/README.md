@@ -19,6 +19,7 @@ each case waits for its programs in a coroutine of its own).
 |---|---|
 | `panics_test.cgr` | `testdata/panics.txt`: 34 programs that stop with a panic of the runtime (exit code 2, the message), built with AddressSanitizer |
 | `examples_test.cgr` | every `examples/*.cgr` against its `.out`: with AddressSanitizer, at `-O2`, and with `CGR_BATCH=0`, `CGR_FASTFREE=0` and both; nothing may stay alive |
-| `progs_test.cgr` | every `progs/x.cgr` against `progs/x.out`, in the same ways as the examples, with `progs/x.in` as input and `progs/x.env` (lines `NAME=value`) as environment variables when they exist |
+| `progs_test.cgr` | every `progs/x.cgr` (or `progs/x/main.cgr`, a program of several modules) against `progs/x.out`, in the same ways as the examples, with `progs/x.in` as input and `progs/x.env` (lines `NAME=value`) as environment variables when they exist |
+| `modules_test.cgr` | `testdata/modules.txt`: programs of several modules (each file after a line `-- path --`) that must not compile, with a text the errors must contain |
 
 The error messages of the compiler are in `tests/lang` (`testdata/errors.txt` and `testdata/messages.txt`).

@@ -254,3 +254,85 @@ s := "abc"
 i := 0 - 1
 println(s[i])
 }
+=== change of a constant 1
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(p P) { p.x = 5 }
+func main() { f(A) }
+=== change of a constant 2
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func (p P) grow() { p.xs.append(1) }
+func main() { A.grow() }
+=== change of a constant 3
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(m map<string, int>) { m["z"] = 1 }
+func main() { f(A.m) }
+=== change of a constant 4
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(m map<string, int>) { m.delete("a") }
+func main() { f(A.m) }
+=== change of a constant 5
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(m map<string, int>) { m.clear() }
+func main() { f(A.m) }
+=== change of a constant 6
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(a []int) { a.sort() }
+func main() { f(A.xs) }
+=== change of a constant 7
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(a []int) { a.shuffle() }
+func main() { f(A.xs) }
+=== change of a constant 8
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(a []int) { a[0] += 1 }
+func main() { f(A.xs) }
+=== change of a constant 9
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(a []int) { a[5] = 1 }
+func main() { f(A.xs) }
+=== change of a constant 10
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(a []string) { a[0] += "x" }
+func main() { f(A.ss) }
+=== change of a constant 11
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(ps []P) { ps[0].x = 2 }
+func main() { f(A.ps) }
+=== change of a constant 12
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(ps []P) { ps[0].xs.append(2) }
+func main() { f(A.ps) }
+=== change of a constant 13
+--- cannot change the value of a constant
+type P struct { x int; xs []int; m map<string, int>; ss []string; ps []P }
+const A = P{xs: []int{2, 1}, m: map<string, int>{"a": 1}, ss: []string{"s"}, ps: []P{{x: 1}}}
+func f(out link int) { a := A
+a.x = 1
+out <- 1 }
+func main() { l := make(link int)
+worker f(l)
+<-l }

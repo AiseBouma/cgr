@@ -162,14 +162,65 @@ func cores() int {
 	return n
 }
 
-// programs gives the names (without .cgr) of the programs in a folder, sorted.
+// programs gives the names of the programs in a folder, sorted: x for x.cgr, and for a folder x with a main.cgr (a
+// program of several modules).
 func programs(folder string) Result<[]string, string> {
 	var names []string
 	for _, f := range os.listDir(folder)? {
 		if strings.hasSuffix(f, ".cgr") {
 			names.append(strings.trimSuffix(f, ".cgr"))
+		} else if os.exists(folder + "/" + f + "/main.cgr") {
+			names.append(f)
 		}
 	}
 	names.sort()
 	return Ok(names)
+}
+
+// mainFile gives the file to build of the program name in folder (see programs).
+func mainFile(folder, name string) string {
+	if os.isDir(folder + "/" + name) {
+		return folder + "/" + name + "/main.cgr"
+	}
+	return folder + "/" + name + ".cgr"
+}
+
+// writeProject writes the source of a case into the folder dir and gives the file to build. The source is one
+// program (main.cgr), or several files, each after a line "-- path --":
+//
+//	-- main.cgr --
+//	import "lib/a"
+//	...
+//	-- lib/a.cgr --
+//	...
+func writeProject(dir, src string) Result<string, string> {
+	if !strings.hasPrefix(src, "-- ") {
+		os.writeFile(dir + "/main.cgr", src)?
+		return Ok(dir + "/main.cgr")
+	}
+	path := ""
+	var lines []string
+	for _, line := range strings.split(src, "\n") {
+		if strings.hasPrefix(line, "-- ") && strings.hasSuffix(line, " --") && line.len() > 6 {
+			writeFile(dir, path, lines)?
+			path = strings.substr(line, 3, line.len() - 3)
+			lines = []string{}
+		} else {
+			lines.append(line)
+		}
+	}
+	writeFile(dir, path, lines)?
+	return Ok(dir + "/main.cgr")
+}
+
+private func writeFile(dir, path string, lines []string) Result<bool, string> {
+	if path == "" {
+		return Ok(true)
+	}
+	file := dir + "/" + path
+	if i := strings.lastIndex(file, "/"); i > 0 {
+		os.mkdirAll(strings.substr(file, 0, i))?
+	}
+	os.writeFile(file, lines.join("\n"))?
+	return Ok(true)
 }

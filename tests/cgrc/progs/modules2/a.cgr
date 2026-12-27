@@ -1,0 +1,3 @@
+import "b"
+type D struct { b b.B }
+func f() string { return strings.trim(" x ") + strings.itoa(b.g()) }

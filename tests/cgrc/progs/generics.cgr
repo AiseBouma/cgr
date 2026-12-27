@@ -1,0 +1,183 @@
+type Stack<T> struct {
+	items []T
+}
+
+func (s Stack<T>) push(x T) Stack<T> {
+	s.items.append(x)
+	return s
+}
+
+func (s Stack<T>) pop() Option<T> {
+	if s.items.len() == 0 {
+		return None
+	}
+	x := s.items[s.items.len() - 1]
+	rest := []T{}
+	for i := 0; i < s.items.len() - 1; i++ {
+		rest.append(s.items[i])
+	}
+	s.items = rest
+	return Some(x)
+}
+
+func or<T>(o Option<T>, def T) T {
+	switch o {
+	case Some(x):
+		return x
+	case None:
+		return def
+	}
+}
+
+type Pair<A, B> struct {
+	first A
+	second B
+}
+
+func swap<A, B>(p Pair<A, B>) Pair<B, A> {
+	return Pair<B, A>{first: p.second, second: p.first}
+}
+
+type Tree<T> struct {
+	value T
+	kids []Tree<T>
+}
+
+func (t Tree<T>) count() int {
+	n := 1
+	for _, k := range t.kids {
+		n += k.count()
+	}
+	return n
+}
+
+func (t Tree<T>) all(out []T) []T {
+	out.append(t.value)
+	for _, k := range t.kids {
+		out = k.all(out)
+	}
+	return out
+}
+
+type Cell<T> struct {
+	value T
+	next Option<Cell<T>>
+}
+
+func length<T>(c Cell<T>) int {
+	switch c.next {
+	case Some(n):
+		return 1 + length(n)
+	case None:
+		return 1
+	}
+}
+
+func max<T>(a, b T) T {
+	if a < b {
+		return b
+	}
+	return a
+}
+
+func mapAll<T, U>(xs []T, f func(T) U) []U {
+	out := []U{}
+	for _, x := range xs {
+		out.append(f(x))
+	}
+	return out
+}
+
+func sum<T>(xs []T) T {
+	var t T
+	for _, x := range xs {
+		t = t + x
+	}
+	return t
+}
+
+func parse<T>(s string) Result<T, string> {
+	return json.decode<T>(s)
+}
+
+type Shape interface {
+	area() float
+}
+
+type Box<T> struct {
+	value T
+	w float
+}
+
+func (b Box<T>) area() float { return b.w * b.w }
+
+type Named struct {
+	name string
+	age int
+}
+
+func produce<T>(x T, out link T) {
+	out <- x
+	out <- x
+}
+
+func label(x int) string { return "#" + strings.itoa(x) }
+func byName(x, y Box<Named>) bool { return x.value.name < y.value.name }
+
+func main() {
+	s := Stack<int>{}
+	s.push(1).push(2)
+	println(or(s.pop(), 0), or(s.pop(), 0), or(s.pop(), -1))
+	words := Stack<string>{}
+	words.push("a")
+	println(or(words.pop(), "?"), or(words.pop(), "?"))
+	println(max(3, 7), max("x", "b"), max<float>(1, 2), max(1, 2.5), max(2.5, 1))
+	p := Pair<int, string>{first: 1, second: "one"}
+	q := swap(p)
+	println(q.first, q.second, swap(q).first)
+	tr := Tree<string>{value: "root", kids: {{value: "a"}, {value: "b", kids: {{value: "c"}}}}}
+	println(tr.count(), tr.all([]string{}))
+	c := Cell<int>{value: 1, next: Some(Cell<int>{value: 2, next: Some(Cell<int>{value: 3})})}
+	println(length(c))
+	println(mapAll([]int{1, 2, 3}, label), sum([]int{1, 2, 3}), sum([]float{1.5, 2}), sum([]string{"p", "q"}))
+	var shapes []Shape
+	shapes.append(Box<int>{value: 1, w: 2}, Box<string>{value: "x", w: 3})
+	for _, sh := range shapes {
+		switch b := sh.(type) {
+		case Box<int>:
+			println("int box", b.value, b.area())
+		case Box<string>:
+			println("string box", b.value, b.area())
+		}
+	}
+	m := map<string, Stack<Named>>{}
+	m["x"] = Stack<Named>{}
+	m["x"].push(Named{name: "ann", age: 3})
+	println(m["x"].items.len(), m["x"].items[0].name)
+	b := Box<Named>{value: Named{name: "ann", age: 3}, w: 1}
+	println(json.encode(b))
+	switch parse<Box<Named>>("{\"value\":{\"name\":\"bob\",\"age\":5},\"w\":2}") {
+	case Ok(v):
+		println(v.value.name, v.value.age, v.w)
+	case Err(e):
+		println(e)
+	}
+	people := []Box<Named>{{value: {name: "z", age: 1}}, {value: {name: "a", age: 2}}}
+	people.sort(byName)
+	println(people[0].value.name, people[1].value.name)
+	lk := make(link Box<string>)
+	worker produce(Box<string>{value: "w", w: 4}, lk)
+	x := <-lk
+	y := <-lk
+	println(x.value, y.w)
+	big := Stack<Pair<string, []int>>{}
+	for i := 0; i < 1000; i++ {
+		big.push(Pair<string, []int>{first: strings.itoa(i), second: []int{i, i * 2}})
+	}
+	n := 0
+	for i := 0; i < 1000; i++ {
+		top := or(big.pop(), Pair<string, []int>{})
+		n += top.second[1]
+	}
+	println(n)
+}

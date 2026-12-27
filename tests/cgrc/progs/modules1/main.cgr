@@ -1,0 +1,8 @@
+import "a"
+import x "a"
+import "b"
+type P struct { y int }
+func main() { var p a.P
+var q b.P
+var r P
+println(a.f(), x.f(), p.x, q.z, r.y, p.m()) }

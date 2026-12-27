@@ -62,7 +62,7 @@ func testErrorMessages(t testing.T) {
 			t.fatal(err)
 			return
 		}
-		out := os.exec(cgrc, []string{"-check", file}) else err {
+		out := os.Command{name: cgrc, args: []string{"-check", "main.cgr"}, dir: dir}.output() else err {
 			t.errorf("%s: %s", name, err)
 			continue
 		}
