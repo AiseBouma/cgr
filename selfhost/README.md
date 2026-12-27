@@ -219,7 +219,7 @@ standard library included, can use what the checkout has: stage 2 compiles it.
   249 error programs. The keys of its caches are those of `cgrc`, which also shows that the C files it writes are the
   same. And the bootstrap: `scgrc` built by `cgrc` compiles `cgrc.cgr` (in parts) into a second `scgrc`, which writes
   exactly the same C for itself, the C that `cgrc` writes too; the third one built that way compiles and runs programs.
-- **Packages and tests**: `compare-pkgs.sh` runs the scenario of `TestPackages` and more with both compilers, with git
+- **Packages and tests**: `compare-pkgs.sh` runs the scenario of `testPackages` (tests/cgrc) and more with both compilers, with git
   repositories on disk standing in for `example.com` and fixed commit dates (so both get the same commits): `cgrc get`
   of a tag, a commit (also by a short hash), a branch, `-u` and `@none`, minimal version selection between two
   packages, a build into an empty cache, a moved tag, a replace by a directory, the files of a package that import each

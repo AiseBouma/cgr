@@ -1123,9 +1123,9 @@ replace github.com/ann/geom => ../geom  // work on both at once (or => another g
   A build (`cgrc`, `cgrc test`, `cgrc app`) fetches what is missing, as `cgr.sum` describes it: a tag that now points
   to another commit, or files with another hash, are an error (`cgrc get path@version` accepts the new state). The
   language server never fetches; it says `run cgrc get`.
-* `TestPackages` makes git repositories on disk that stand in for `https://example.com/...` (with `insteadOf`) and goes
-  through `cgrc get`, a commit without a tag, `-u`, version selection between two packages, a fresh cache, a moved
-  tag, a replace and the errors.
+* `testPackages` (in `tests/cgrc`) makes git repositories on disk that stand in for `https://example.com/...` (with
+  `insteadOf`) and goes through `cgrc get`, a commit without a tag, `-u`, version selection between two packages, a
+  fresh cache, a moved tag, a replace and the errors.
 
 ### Time (the module time)
 
