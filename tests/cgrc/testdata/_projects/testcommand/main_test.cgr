@@ -1,0 +1,27 @@
+func testDouble(t testing.T) {
+	if double(3) != 6 {
+		t.error("double(3) is wrong")
+	}
+}
+
+func testFails(t testing.T) {
+	got := double(2)
+	t.logf("computing %d", got)
+	if got != 5 {
+		t.errorf("double(2) = %d, want %d", got, 5)
+	}
+}
+
+func testFatal(t testing.T) {
+	t.fatal("stop here")
+	t.log("never")
+}
+
+func testPanics(t testing.T) {
+	a := []int{1}
+	println(a[3])
+}
+
+func testSkipped(t testing.T) {
+	t.skip("not today")
+}

@@ -527,3 +527,28 @@ private type Secret interface { x() }
 -- lib/zoo.cgr --
 type Lion struct { weight int }
 func (l Lion) sound() string { return "roar" }
+=== translation table: a line without =
+--- a line of a translation table is "source" = "translation"
+-- main.cgr --
+func main() {}
+-- translations/nl.txt --
+"a" "b"
+=== translation table: a string translated twice
+--- nl.txt:2:1: "a" is already translated on line 1
+-- main.cgr --
+func main() {}
+-- translations/nl.txt --
+"a" = "b"
+"a" = "c"
+=== translation table: the name is not a language code
+--- the name of a translation table is a language code
+-- main.cgr --
+func main() {}
+-- translations/NL.txt --
+"a" = "b"
+=== translation table: an unterminated string
+--- unterminated string
+-- main.cgr --
+func main() {}
+-- translations/nl.txt --
+"a = "b"

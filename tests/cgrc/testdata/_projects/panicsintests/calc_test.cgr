@@ -1,0 +1,36 @@
+func divideByZero() {
+	println(divide(1, 0))
+}
+
+func outOfRange() {
+	println(at([]int{1, 2}, 5))
+}
+
+func fine() {
+	println("no panic here")
+}
+
+func testPanics(t testing.T) {
+	t.panics(divideByZero)
+	t.panicsWith(outOfRange, "index out of range")
+}
+
+func testWrongText(t testing.T) {
+	t.panicsWith(outOfRange, "division")
+}
+
+func testNoPanic(t testing.T) {
+	t.panics(fine)
+}
+
+func testCatch(t testing.T) {
+	if msg := testing.catch(divideByZero) {
+		t.logf("caught: %s", msg)
+	} else {
+		t.error("expected a panic")
+	}
+	if testing.catch(fine).isSome() {
+		t.error("fine panicked")
+	}
+	println("still here")
+}

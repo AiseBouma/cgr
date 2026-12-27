@@ -20,68 +20,6 @@ import (
 	"time"
 )
 
-// os.tempDir, makeTempDir, copy and removeAll; t.tempDir in cgrc test (a folder per call, removed afterwards).
-func TestTempDirs(t *testing.T) {
-	src := `func main() {
-	tmp := os.tempDir()
-	println(tmp != "", !strings.hasSuffix(tmp, "/"), !strings.contains(tmp, "\\"))
-	d := os.makeTempDir("cgrx-") else e {
-		panic(e)
-	}
-	println(strings.hasPrefix(path.base(d), "cgrx-"), os.isDir(d))
-	os.mkdirAll(d + "/a/b/c") else e {
-		panic(e)
-	}
-	os.writeFile(d + "/a/b/c/f.txt", "deep") else e {
-		panic(e)
-	}
-	os.writeFile(d + "/a/g.txt", "top") else e {
-		panic(e)
-	}
-	os.copy(d + "/a/g.txt", d + "/h.txt") else e {
-		panic(e)
-	}
-	println(os.readFile(d + "/h.txt"))
-	println(os.copy(d + "/nope", d + "/x").isErr())
-	os.removeAll(d) else e {
-		panic(e)
-	}
-	println(os.exists(d), os.removeAll(d))
-}
-`
-	if got, want := runProgram(t, src, ""), "true true true\ntrue true\nOk(top)\ntrue\nfalse Ok(true)\n"; got != want {
-		t.Errorf("got:\n%s\nwant:\n%s", got, want)
-	}
-
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "a_test.cgr"), []byte(`func testDirs(t testing.T) {
-	a := t.tempDir()
-	b := t.tempDir()
-	if a == b || !os.isDir(a) || !os.isDir(b) {
-		t.errorf("%s %s", a, b)
-	}
-	os.writeFile(a + "/x.txt", "x") else e {
-		t.fatal(e)
-	}
-	os.writeFile("`+filepath.ToSlash(dir)+`/seen.txt", a) else e {
-		t.fatal(e)
-	}
-}
-`), 0o644)
-	var status int
-	out := captureStdout(t, func() { status = testMain([]string{dir}) })
-	if status != 0 || !strings.Contains(out, "ok ") {
-		t.Fatalf("status %d:\n%s", status, out)
-	}
-	seen, _ := os.ReadFile(filepath.Join(dir, "seen.txt"))
-	if len(seen) == 0 {
-		t.Fatal("the test wrote no folder name")
-	}
-	if _, err := os.Stat(string(seen)); !os.IsNotExist(err) {
-		t.Errorf("the folder of t.tempDir is still there: %s (%v)", seen, err)
-	}
-}
-
 func TestFlag(t *testing.T) {
 	src := `func defs() []flag.Flag {
 	return []flag.Flag{

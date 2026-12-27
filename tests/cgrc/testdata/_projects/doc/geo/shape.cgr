@@ -1,0 +1,15 @@
+// shape: shapes.
+
+// Circle is round.
+type Circle struct {
+	r float
+}
+
+// area of the circle.
+func (c Circle) area() float {
+	return 3.14 * c.r * c.r
+}
+
+private func helper() {}
+
+const PI = 3.14 // about

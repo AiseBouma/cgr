@@ -247,3 +247,51 @@ func machine() string {
 	}
 	return strings.trim(out.stdout)
 }
+
+// copyTree copies the folder src with everything in it to dst (which it makes).
+func copyTree(src, dst string) Result<bool, string> {
+	os.mkdirAll(dst)?
+	for _, n := range os.listDir(src)? {
+		if os.isDir(src + "/" + n) {
+			copyTree(src + "/" + n, dst + "/" + n)?
+		} else {
+			os.copy(src + "/" + n, dst + "/" + n)?
+		}
+	}
+	return Ok(true)
+}
+
+// project copies the project testdata/_projects/name into a new temporary folder of t and gives that folder.
+func project(t testing.T, name string) Result<string, string> {
+	dir := t.tempDir() + "/" + name
+	copyTree("testdata/_projects/" + name, dir)?
+	return Ok(dir)
+}
+
+// cgrcIn runs cgrc with the arguments in the folder dir ("": the current one); code -1 and the reason in stderr if it
+// could not be started.
+func cgrcIn(cgrc, dir string, args []string) os.Output {
+	return os.Command{name: cgrc, args: args, dir: dir}.output() else e {
+		return os.Output{code: -1, stderr: e}
+	}
+}
+
+// expect checks that a command (what) ended with the exit code and that its output (standard output and error) has
+// each of wants and none of nots.
+func expect(t testing.T, what string, out os.Output, code int, wants, nots []string) {
+	all := out.stdout + out.stderr
+	if out.code != code {
+		t.errorf("%s: exit code %d, expected %d:\n%s", what, out.code, code, all)
+		return
+	}
+	for _, w := range wants {
+		if !strings.contains(all, w) {
+			t.errorf("%s: %q is missing in:\n%s", what, w, all)
+		}
+	}
+	for _, n := range nots {
+		if strings.contains(all, n) {
+			t.errorf("%s: %q should not be in:\n%s", what, n, all)
+		}
+	}
+}

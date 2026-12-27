@@ -1,0 +1,9 @@
+func add(a, b int) int { return a + b }
+
+func testAdd(t testing.T) {
+	if add(1, 2) != 3 {
+		t.error("bad")
+	}
+}
+
+func testBad(x int) {}
