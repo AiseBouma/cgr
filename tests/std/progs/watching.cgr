@@ -1,0 +1,31 @@
+// Watches "." (the folder it runs in, which should be empty): the events of a.txt and b.txt, and none for
+// .hidden/x, in a hidden folder. Run by testWatchDot in system_test.cgr.
+func main() {
+	os.writeFile("./a.txt", "1") else e {
+		panic(e)
+	}
+	w := watch.paths([]string{"."}, 20)
+	time.sleep(80 * time.MILLISECOND)
+	os.writeFile("./b.txt", "new") else e {
+		panic(e)
+	}
+	println(w.next())
+	time.sleep(30 * time.MILLISECOND)
+	os.writeFile("./a.txt", "changed, longer") else e {
+		panic(e)
+	}
+	println(w.next())
+	os.remove("./b.txt") else e {
+		panic(e)
+	}
+	println(w.next())
+	os.mkdirAll("./.hidden") else e {
+		panic(e)
+	}
+	os.writeFile("./.hidden/x", "x") else e {
+		panic(e)
+	}
+	time.sleep(100 * time.MILLISECOND)
+	w.stop()
+	println(w.next())
+}
