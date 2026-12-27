@@ -1,0 +1,5 @@
+# The release of cgr whose cgrc builds the compiler written in cgr (see bootstrap.sh), and the SHA-256 of its bundles.
+# The compiler may only use what this release understands: the language, the standard library and cgrc of that version.
+version 0.9.1
+linux-x86_64 a47bdc9239ecca4b577ecd78901705e67ae12e6769a604cef4ca2e7fcc448df0
+windows-x86_64 f94c9b27126981ae0508a6c1770569bc726d25bef5902f6cd59c8d44dfa8d7fa
