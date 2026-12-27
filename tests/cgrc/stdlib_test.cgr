@@ -115,3 +115,56 @@ func testNetPoll(t testing.T) {
 		t.errorf("exit code %d, got\n%s\nexpected\n%s\n%s", out.code, out.stdout, want, out.stderr)
 	}
 }
+
+// The module sql with real database servers, when the environment variable CGR_TEST_POSTGRES or CGR_TEST_MARIADB
+// gives the address of one (as postgres://user:password@host/db and mysql://...): testdata/sqlservers.cgr, with the
+// address as its argument, and examples/sql. Skipped without them.
+func testSQLServers(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	var addresses [](string, string)
+	for _, v := range []string{"CGR_TEST_POSTGRES", "CGR_TEST_MARIADB"} {
+		if a := os.getenv(v) {
+			if a != "" {
+				addresses.append((v, a))
+			}
+		}
+	}
+	if addresses.len() == 0 {
+		t.skip("CGR_TEST_POSTGRES and CGR_TEST_MARIADB are not set")
+		return
+	}
+	want := os.readFile("testdata/sqlservers.out") else e {
+		t.fatal(e)
+		return
+	}
+	dir := t.tempDir()
+	prog := harness.exe(dir + "/sqlservers")
+	example := harness.exe(dir + "/sqlexample")
+	harness.build(cgrc, "testdata/sqlservers.cgr", prog, []string{"-asan"}) else e {
+		t.fatal(e)
+		return
+	}
+	harness.build(cgrc, "../../examples/sql/main.cgr", example, []string{}) else e {
+		t.fatal(e)
+		return
+	}
+	for _, a := range addresses {
+		out := os.Command{name: prog, args: []string{a.1}}.output() else e {
+			t.errorf("%s: %s", a.0, e)
+			continue
+		}
+		if out.code != 0 || out.stdout != want {
+			t.errorf("%s: exit code %d, got\n%s\nexpected\n%s\n%s", a.0, out.code, out.stdout, want, out.stderr)
+		}
+		ex := os.Command{name: example, args: []string{a.1}}.output() else e {
+			t.errorf("%s: %s", a.0, e)
+			continue
+		}
+		if ex.code != 0 || !strings.contains(ex.stdout + ex.stderr, "loans: 1\nbooks now: 4\n") {
+			t.errorf("%s, examples/sql: exit code %d\n%s%s", a.0, ex.code, ex.stdout, ex.stderr)
+		}
+	}
+}

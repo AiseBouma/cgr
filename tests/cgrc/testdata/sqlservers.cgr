@@ -1,54 +1,4 @@
-package main
-
-import (
-	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"testing"
-)
-
-// The values of db.exec and friends of the module sql are checked by the compiler, as those of sqlite.
-func TestSQLErrors(t *testing.T) {
-	dir := t.TempDir()
-	open := "func main() {\n\tdb := sql.open(\"postgres://localhost/x\") else {\n\t\treturn\n\t}\n\t"
-	cases := []struct{ src, want string }{
-		{"type P struct { x int }\n" + open + "db.exec(\"INSERT INTO t VALUES (?)\", P{x: 1})\n}\n",
-			"db.exec: a value of type P cannot be stored in the database (int, float, string, bool, []byte, time.Time, an Option of those, or a sql.Value)"},
-		{open + "db.query(\"SELECT ?\", []int{1})\n}\n", "db.query: a value of type []int cannot be stored in the database"},
-		{open + "db.insert()\n}\n", "insert needs the SQL"},
-		{open + "var s sqlite.Value = sqlite.Value.Null\n\tdb.exec(\"SELECT ?\", s)\n}\n", "a value of type sqlite.Value cannot be stored"},
-	}
-	for i, c := range cases {
-		f := filepath.Join(dir, fmt.Sprintf("p%d.cgr", i))
-		os.WriteFile(f, []byte(c.src), 0o644)
-		_, err := compileFile(f)
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%q: expected an error with %q, got %v", c.src, c.want, err)
-		}
-	}
-}
-
-// Against real servers, when the environment names them (with a user that may create tables in the database):
-//
-//	CGR_TEST_POSTGRES=postgres://cgr:secret@127.0.0.1/cgrtest CGR_TEST_MARIADB=mariadb://cgr:secret@127.0.0.1/cgrtest go test -run SQLServers
-func TestSQLServers(t *testing.T) {
-	for _, env := range []string{"CGR_TEST_POSTGRES", "CGR_TEST_MARIADB"} {
-		addr := os.Getenv(env)
-		t.Run(env, func(t *testing.T) {
-			if addr == "" {
-				t.Skip(env + " is not set")
-			}
-			src := strings.ReplaceAll(sqlServerProgram, "ADDRESS", addr)
-			if got := runProgram(t, src, ""); got != sqlServerOutput {
-				t.Errorf("got:\n%s\nexpected:\n%s", got, sqlServerOutput)
-			}
-		})
-	}
-}
-
-const sqlServerProgram = `type Book struct {
+type Book struct {
 	id       int
 	title    string
 	year     int
@@ -67,7 +17,7 @@ func main() {
 }
 
 func library() Result<bool, string> {
-	db := sql.open("ADDRESS")?
+	db := sql.open(os.args()[1])?
 	defer db.close()
 	pg := db.driver() == "postgres"
 	db.script("DROP TABLE IF EXISTS cgr_loan; DROP TABLE IF EXISTS cgr_book")?
@@ -106,32 +56,4 @@ func library() Result<bool, string> {
 	println(db.query("SELECT * FROM cgr_nope").isErr(), db.exec("UPDATE cgr_book SET year = ? WHERE id = ?", 1).isErr(), db.ping())
 	db.script("DROP TABLE cgr_loan; DROP TABLE cgr_book")?
 	return Ok(true)
-}
-`
-
-const sqlServerOutput = `ids 1 2
-changed 1
-1 The C Programming Language 1978 39.95 true 1795343415123456000 false 000102ff
-2 Grüße aus 'Köln' 2015 12.5 false 1795343415123456000 true 
-1 The C Programming Language 39.95 true 2026-11-22 10:30:15 +00:00 Some(K&R) 4 [c classic]
-2 Grüße aus 'Köln' 12.5 false 2026-11-22 10:30:15 +00:00 None 0 []
-0
-true
-transaction failed: true loans: 0
-true true Ok(true)
-`
-
-// examples/sql compiles, and runs against the servers of TestSQLServers when they are named.
-func TestSQLExample(t *testing.T) {
-	exe := buildFile(t, "../../examples/sql/main.cgr", "-O2", "-fno-strict-aliasing")
-	for _, env := range []string{"CGR_TEST_POSTGRES", "CGR_TEST_MARIADB"} {
-		address := os.Getenv(env)
-		if address == "" {
-			continue
-		}
-		out, err := exec.Command(exe, address).CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "loans: 1\nbooks now: 4\n") {
-			t.Errorf("%s: %v\n%s", env, err, out)
-		}
-	}
 }

@@ -1,0 +1,41 @@
+type Item struct {
+	id    int
+	name  string
+	price float
+	data  []byte
+	ok    bool
+	extra Option<int>
+}
+
+func main() {
+	step() else err {
+		println("error:", err)
+	}
+}
+
+func step() Result<bool, string> {
+	db := sqlite.open("items.db")?
+	db.script("CREATE TABLE item (id INTEGER PRIMARY KEY, name TEXT, price REAL, data BLOB, ok BOOLEAN, extra INTEGER)")?
+	var e Option<int> = Some(7)
+	var b byte = 200
+	db.insert("INSERT INTO item (name, price, data, ok, extra) VALUES (?, ?, ?, ?, ?)", "pen", 1.5, []byte{0, 1, b}, true, e)?
+	db.insert("INSERT INTO item (name, price, data, ok, extra) VALUES (?, ?, ?, ?, ?)", 'x', 2, []byte{}, false, None)?
+	db.close()
+	ro := sqlite.openReadOnly("items.db")?
+	println(ro.exec("DELETE FROM item"))
+	w := sqlite.open("items.db")?
+	w.exec("UPDATE item SET price = price * ? WHERE name = ?", 2, "pen")?
+	for _, r := range ro.query("SELECT * FROM item ORDER BY id")? {
+		println(r, r.getFloat("price"), r.getBytes("data"), r.getString("price"), r.isNull("extra"), r.has("nope"))
+	}
+	println(sqlite.scan<Item>(ro.query("SELECT * FROM item ORDER BY id")?)?)
+	switch ro.queryRow("SELECT * FROM item WHERE id = ?", 1)? {
+	case Some(r):
+		println(sqlite.scanRow<Item>(r))
+	case None:
+	}
+	println(sqlite.openReadOnly("missing.db"))
+	ro.close()
+	w.close()
+	return Ok(true)
+}

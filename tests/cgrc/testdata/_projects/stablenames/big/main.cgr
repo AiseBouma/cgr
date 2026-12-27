@@ -1,0 +1,19 @@
+import "aaa/first"
+import "lib/geo"
+
+type Box struct {
+	items []string
+	seen  set<int>
+}
+
+func main() {
+	b := Box{items: {"q"}}
+	b.seen.add(3)
+	println(b == Box{items: {"q"}, seen: {3}}, first.hello(first.Q{name: "x"}))
+	run func() {
+		println(strings.repeat("z", 2))
+	}()
+	println(strings.upper("x"), strings.split("a,b", ","), geo.area(geo.P{x: 2, y: 3}))
+	m := map<string, int>{"a": 1}
+	println(m, json.encode(m), []int{3, 1}.sort(), time.now().year() > 2000)
+}

@@ -1,0 +1,7 @@
+type Q struct {
+	name string
+}
+
+func hello(q Q) string {
+	return "hi " + q.name
+}

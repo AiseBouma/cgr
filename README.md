@@ -48,7 +48,7 @@ for the standard library, `u_lib_calc__` for `lib/calc.cgr`, `i_map_<hash>__` fo
 from its types; `ast.Module.Tag`), variables, temporaries and labels are numbered within their function, function
 literals and starters are named after the function they are in, type numbers are used through names
 (`#define CGR_TID_...`), and locations in messages use fixed numbers for the files of the standard library and a hash
-of the path for the program's own files. `TestStableCNames` checks it.
+of the path for the program's own files. `testStableCNames` in `tests/cgrc` checks it.
 
 **In parts** (`cgrc app dev`, `cgrc -parts`). `codegen.Split` takes the C file apart: the runtime (its functions and
 variables get external linkage; the other parts get a header made from it: types, macros, inline functions,
@@ -2298,8 +2298,8 @@ db.transaction(func() Result<bool, string> { ... })?                      // COM
   (a connection may be used from any worker, one call at a time), a busy timeout of 5 seconds for writes from
   several connections. A call blocks its worker while SQLite works: give long queries a worker of their own.
 * `examples/database.cgr` is a small library (schema, parameters of every kind, structs, a transaction that a foreign
-  key rolls back, errors, an attempt at SQL injection); `TestSQLiteFile` checks a database file with two connections
-  and a read-only one, and `TestSQLiteErrors` the compile errors for values. It also runs under Wine for Windows.
+  key rolls back, errors, an attempt at SQL injection); `tests/cgrc/progs/sqliteFile` checks a database file with two
+  connections and a read-only one, and `tests/lang/testdata/messages.txt` the compile errors for values. It also runs under Wine for Windows.
 
 ### PostgreSQL and MariaDB (the module sql)
 
@@ -2331,8 +2331,9 @@ notes := sql.scan<Note>(db.query("SELECT * FROM note")?)?
   no LISTEN/NOTIFY or COPY; a query reads all its rows. A failed statement inside `transaction` that `f` ignores makes
   the transaction an `Err` on PostgreSQL (the server has aborted it). MySQL statements that cannot be prepared run as
   text when they have no values.
-* `examples/sql` runs on both (`cgrc -run main.cgr mariadb://user:pw@localhost/test`). `TestSQLErrors` and
-  `TestSQLOffline` need no server; `TestSQLServers` and `TestSQLExample` run against the servers named in
+* `examples/sql` runs on both (`cgrc -run main.cgr mariadb://user:pw@localhost/test`). Its compile errors
+  (`tests/lang/testdata/messages.txt`) and `tests/cgrc/progs/sqlOffline` need no server; `testSQLServers` in
+  `tests/cgrc` runs `tests/cgrc/testdata/sqlservers.cgr` and the example against the servers named in
   `CGR_TEST_POSTGRES` and `CGR_TEST_MARIADB` (e.g. `postgres://cgr:secret@127.0.0.1/cgrtest`), tested with PostgreSQL 16
   and MariaDB 10.11. The Windows test kit runs `windows/sqltest.cgr` when those variables are set.
 * **Extensive tests, on request**: `tests/sql` (see its README) is a `cgrc test` suite of about 40 tests against real

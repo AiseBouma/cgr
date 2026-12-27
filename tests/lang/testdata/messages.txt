@@ -2481,3 +2481,79 @@ println(o.isSome(1)) }
 --- shuffle takes no arguments
 func main() { a := []int{1}
 a.shuffle(1) }
+=== sql 1
+--- db.exec: a value of type P cannot be stored in the database (int, float, string, bool, []byte, time.Time, an Option of those, or a sql.Value)
+type P struct { x int }
+func main() {
+	db := sql.open("postgres://localhost/x") else {
+		return
+	}
+	db.exec("INSERT INTO t VALUES (?)", P{x: 1})
+}
+=== sql 2
+--- db.query: a value of type []int cannot be stored in the database
+func main() {
+	db := sql.open("postgres://localhost/x") else {
+		return
+	}
+	db.query("SELECT ?", []int{1})
+}
+=== sql 3
+--- insert needs the SQL
+func main() {
+	db := sql.open("postgres://localhost/x") else {
+		return
+	}
+	db.insert()
+}
+=== sql 4
+--- a value of type sqlite.Value cannot be stored
+func main() {
+	db := sql.open("postgres://localhost/x") else {
+		return
+	}
+	var s sqlite.Value = sqlite.Value.Null
+	db.exec("SELECT ?", s)
+}
+=== sqlite 1
+--- db.exec: a value of type P cannot be stored in SQLite (int, float, string, bool, []byte, time.Time, an Option of those, or a sqlite.Value)
+type P struct { x int }
+func main() {
+	db := sqlite.open(":memory:") else {
+		return
+	}
+	db.exec("INSERT INTO t VALUES (?)", P{x: 1})
+}
+=== sqlite 2
+--- db.query: a value of type []int cannot be stored in SQLite
+func main() {
+	db := sqlite.open(":memory:") else {
+		return
+	}
+	db.query("SELECT ?", []int{1})
+}
+=== sqlite 3
+--- Option<[]int> cannot be stored
+func main() {
+	db := sqlite.open(":memory:") else {
+		return
+	}
+	var o Option<[]int> = None
+	db.exec("SELECT ?", o)
+}
+=== sqlite 4
+--- insert needs the SQL
+func main() {
+	db := sqlite.open(":memory:") else {
+		return
+	}
+	db.insert()
+}
+=== sqlite 5
+--- cannot use
+func main() {
+	db := sqlite.open(":memory:") else {
+		return
+	}
+	db.exec(5)
+}
