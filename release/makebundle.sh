@@ -7,9 +7,11 @@
 #   release/makebundle.sh windows <docs directory> <directory> cgr-<version>-windows-x86_64.zip (in the MSYS2 UCRT64
 #                                                              shell on Windows)
 #
-# The version is that of the language (internal/lang), or that of the tag in a release. docs needs Python with markdown,
-# pypdf, pillow and playwright (CHROMIUM may name the Chromium to use), pdftotext, and Node.js with npm; the bundles
-# need Go, a C compiler with what desktop apps need (cgrc app doctor), and Node.js with npm for the designer's frontend.
+# The version is that of the language (internal/lang), or that of the tag in a release. cgrc is the compiler in cgr,
+# built without Go from the previous release by selfhost/bootstrap.sh (which downloads it; CGRC=<path of a cgrc> uses
+# that compiler instead, for a bundle built by hand). docs needs Python with markdown, pypdf, pillow and playwright
+# (CHROMIUM may name the Chromium to use), pdftotext, and Node.js with npm; the bundles need a C compiler with what
+# desktop apps need (cgrc app doctor), and Node.js with npm for the designer's frontend.
 # .github/workflows/release.yml runs this for a tag v<version>.
 set -e
 usage() {
@@ -37,9 +39,16 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 cd "$R"
 
-# cgrc for this machine, on the PATH for the steps below (the manual's API reference, the designer)
+# cgrc for this machine, on the PATH for the steps below (the manual's API reference, the designer), and the cgrc of
+# the bundle: the compiler in cgr (on Windows, as every program built with MinGW-w64, without DLLs of MSYS2)
+exe=
+[ "$what" = windows ] && exe=.exe
 mkdir -p "$TMP/bin"
-go build -o "$TMP/bin/cgrc$([ "$what" = windows ] && echo .exe)" ./cmd/cgrc
+if [ -n "${CGRC:-}" ]; then
+	cp "$CGRC" "$TMP/bin/cgrc$exe"
+else
+	CGR_BOOTSTRAP_DIR=${CGR_BOOTSTRAP_DIR:-$TMP/bootstrap} sh selfhost/bootstrap.sh "$TMP/bin/cgrc$exe"
+fi
 PATH="$TMP/bin:$PATH"
 export PATH
 
@@ -61,13 +70,13 @@ cp "$DOCS"/*.pdf "$DOCS"/*.vsix LICENSE "$D/"
 mkdir -p "$TMP/designer"
 tar cf - --exclude=node_modules --exclude=dist --exclude=build designer | tar xf - -C "$TMP"
 if [ "$what" = linux ]; then
-	CGO_ENABLED=0 go build -trimpath -o "$D/cgrc" ./cmd/cgrc
+	cp "$TMP/bin/cgrc" "$D/cgrc"
 	cgrc app build "$TMP/designer"
 	cp "$TMP/designer/build/cgr-gui-designer" "$TMP/designer/build/cgr-gui-designer.png" "$D/"
 	(cd "$TMP" && tar czf "$OUT/$B.tar.gz" "$B")
 	echo "the bundle is $OUT/$B.tar.gz"
 else
-	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$D/cgrc.exe" ./cmd/cgrc
+	cp "$TMP/bin/cgrc.exe" "$D/cgrc.exe"
 	cgrc app build "$TMP/designer"
 	cp "$TMP/designer/build/cgr-gui-designer.exe" "$D/"
 	rm -f "$OUT/$B.zip"

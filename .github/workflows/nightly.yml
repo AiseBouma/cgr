@@ -1,7 +1,9 @@
 # Every night (and on request: Actions > nightly > Run workflow): the complete test suites, which take too long for
-# every push. Linux: go test ./... (every example, the webview on a virtual display, the GUI Designer, packages,
-# Windows programs built with MinGW), the Designer's own tests and the VS Code extension (grammar and debugger).
-# Windows: as ci.yml, and also the Designer's tests and the debugger of the VS Code extension with gdb.
+# every push. cgrc is the compiler in cgr, built without Go from the previous release (selfhost/bootstrap.sh), as in
+# ci.yml. Linux: go test ./... (the tests of the Go code, until it is removed: every example, the webview on a virtual
+# display, the GUI Designer, packages, Windows programs built with MinGW), the Designer's own tests and the VS Code
+# extension (grammar and debugger) with cgrc. Windows: as ci.yml, and also the Designer's tests and the debugger of the
+# VS Code extension with gdb.
 name: nightly
 
 on:
@@ -27,11 +29,11 @@ jobs:
           sudo apt-get install -y gcc gdb pkg-config libssl-dev zlib1g-dev libwebkit2gtk-4.1-dev \
             xvfb xdotool dbus dbus-x11 gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 tzdata
           npm install -g typescript
-      - name: build cgrc
+      - name: build cgrc from the previous release (selfhost/bootstrap.sh)
         run: |
-          go build -o bin/cgrc ./cmd/cgrc
+          CGR_BOOTSTRAP_DIR="$RUNNER_TEMP/bootstrap" sh selfhost/bootstrap.sh "$PWD/bin/cgrc"
           echo "$PWD/bin" >> "$GITHUB_PATH"
-      - name: go test ./... (everything)
+      - name: go test ./... (the Go code, until it is removed)
         run: go test -count=1 -timeout 170m ./...
       - name: the GUI Designer
         run: |
@@ -61,9 +63,6 @@ jobs:
       CC: ${{ matrix.cc }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -74,13 +73,16 @@ jobs:
           update: true
           pacboy: >-
             toolchain:p gdb:p openssl:p zlib:p
+          install: unzip
       - name: versions
         run: |
-          go version
           "$CC" --version | head -1
           gdb --version | head -1
-      - name: go test (the compiler)
-        run: go test -count=1 ./internal/...
+      - name: build cgrc from the previous release (selfhost/bootstrap.sh)
+        run: |
+          T="$(cygpath -u "$RUNNER_TEMP")"
+          CGR_BOOTSTRAP_DIR="$T/bootstrap" sh selfhost/bootstrap.sh "$T/bin/cgrc.exe"
+          echo "CGRC=$T/bin/cgrc.exe" >> "$GITHUB_ENV"
       - name: build the test kit
         run: |
           KIT="$(cygpath -u "$RUNNER_TEMP")/kit"
