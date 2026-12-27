@@ -19,6 +19,9 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   and macOS: the function's panic is `all coroutines are waiting: deadlock`, and the test goes on. Before, the deadlock
   stopped the whole test program (`testDeadlock` in `tests/lang` failed on Windows). Without `fork` the function runs
   in a coroutine of its own; a deadlock now wakes that coroutine to panic instead of ending the program.
+* `watch.paths` with the folder `"."` (or another folder given as a relative path that starts with a dot) left in
+  what is in hidden folders (`.git`, `.cache`): the dot of `.hidden/x` was taken for the folder `"."` itself. Only the
+  part below the folder counts now, as for other folders.
 
 ## 0.9.1
 

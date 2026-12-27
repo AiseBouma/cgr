@@ -71,6 +71,7 @@ type Program struct {
 	want  string              // the output it must give
 	vars  map<string, string> // more environment variables
 	dir   string              // the folder to run it in ("": the current one)
+	fresh bool                // run it each time in a new empty folder (instead of dir)
 }
 
 // checkProgram builds the program p with AddressSanitizer and optimized (-O2, with the object pool, as a normal build)
@@ -81,8 +82,11 @@ type Program struct {
 func checkProgram(t testing.T, cgrc, dir string, p Program) {
 	name := p.name
 	file := p.file
-	asan := exe(dir + "/" + name + "-asan")
-	opt := exe(dir + "/" + name + "-O2")
+	// (each in a folder of its own, under the name of the program, which it may show: Usage of name)
+	os.mkdirAll(dir + "/asan").or(false)
+	os.mkdirAll(dir + "/O2").or(false)
+	asan := exe(dir + "/asan/" + name)
+	opt := exe(dir + "/O2/" + name)
 	build(cgrc, file, asan, []string{"-asan"}) else e {
 		t.errorf("%s: %s", name, e)
 		return
@@ -99,7 +103,14 @@ func checkProgram(t testing.T, cgrc, dir string, p Program) {
 		env["LANG"] = "C"
 		env["LC_ALL"] = ""
 		env["LC_MESSAGES"] = ""
-		out := os.Command{name: exe, input: p.input, env: env, dir: p.dir}.output() else e {
+		runDir := p.dir
+		if p.fresh {
+			runDir = os.makeTempDir("cgrtest-run") else e {
+				t.errorf("%s (%s): %s", name, what, e)
+				return
+			}
+		}
+		out := os.Command{name: exe, input: p.input, env: env, dir: runDir}.output() else e {
 			t.errorf("%s (%s): %s", name, what, e)
 			return
 		}
@@ -115,6 +126,9 @@ func checkProgram(t testing.T, cgrc, dir string, p Program) {
 		}
 		if strings.contains(out.stderr, "ERROR: AddressSanitizer") || strings.contains(out.stderr, "runtime error") {
 			t.errorf("%s (%s): a report of the sanitizers:\n%s", name, what, out.stderr)
+		}
+		if p.fresh {
+			os.removeAll(runDir).or(false)
 		}
 	}
 	check("AddressSanitizer", asan, map<string, string>{})

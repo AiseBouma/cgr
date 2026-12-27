@@ -1,7 +1,8 @@
 // Programs of the language and the standard library with their output: each progs/x.cgr (or progs/x/main.cgr, a
-// program of several modules) gives progs/x.out, with
-// progs/x.in (if there is one) as its input and the environment variables of progs/x.env (lines NAME=value); see harness.checkProgram (with AddressSanitizer, optimized, and in the
-// stress modes of the memory manager). Most came from the tests of the compiler in Go; the name says from which.
+// program of several modules) gives progs/x.out, with progs/x.in (if there is one) as its input and the environment
+// variables of progs/x.env (lines NAME=value). See harness.checkProgram: with AddressSanitizer, optimized, and in the
+// stress modes of the memory manager, each run in a new empty folder (files a program writes go there). Most came from
+// the tests of the compiler in Go; the name says from which.
 
 import "harness"
 
@@ -33,7 +34,8 @@ func testPrograms(t testing.T) {
 				}
 			}
 		}
-		harness.checkProgram(t, cgrc, dir, harness.Program{name: names[i], file: harness.mainFile("progs", names[i]), input: input, want: want, vars: vars})
+		harness.checkProgram(t, cgrc, dir, harness.Program{name: names[i], file: harness.mainFile("progs", names[i]), input: input, want: want, vars: vars,
+			fresh: true})
 	})
 	t.logf("%d programs", names.len())
 }
