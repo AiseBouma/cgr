@@ -2070,3 +2070,111 @@ const A = []int{1}
 func main() { switch 1 {
 case A[0]:
 } }
+=== puzzle helpers 1
+--- mismatched types: uint + int
+func main() { var u uint = 1
+var i int = 2
+println(u + i) }
+=== puzzle helpers 2
+--- constant -1 does not fit in a uint
+func main() { var u uint = -1 }
+=== puzzle helpers 3
+--- cannot use a value of type uint as int
+func main() { var i int = 18446744073709551615 }
+=== puzzle helpers 4
+--- invalid or too large number
+func main() { x := 18446744073709551616 }
+=== puzzle helpers 5
+--- mismatched types: uint + float
+func main() { var u uint = 1
+x := u + 1.5 }
+=== puzzle helpers 6
+--- P cannot be a map key: an element of []float is a float
+type P struct { xs []float }
+func main() { var m map<P, int> }
+=== puzzle helpers 7
+--- P cannot be a map key: field 'f' is a float
+type P struct { f float }
+func main() { var m map<P, int> }
+=== puzzle helpers 8
+--- the keys of a JSON object are text
+type P struct { x int }
+func main() { println(json.encode(map<P, int>{})) }
+=== puzzle helpers 9
+--- cannot use a value of type string as int
+func main() { o := Some(1)
+println(o.or("x")) }
+=== puzzle helpers 10
+--- or expects one argument
+func main() { o := Some(1)
+println(o.or()) }
+=== puzzle helpers 11
+--- cannot use a value of type string as int
+func f(a, b int) bool { return a < b }
+func main() { h := heap.of(f)
+h.push("x") }
+=== tuples 1
+--- 2 names on the left need a tuple on the right (as a function that returns (int, string)), not int
+func main() {
+	a, b := 5
+	println(a, b)
+}
+=== tuples 2
+--- the tuple (int, int, int) has 3 elements, but there are 2 names on the left
+func main() {
+	a, b := (1, 2, 3)
+	println(a, b)
+}
+=== tuples 3
+--- a tuple cannot change: make a new one, as t = (x, t.1)
+func main() {
+	t := (1, 2)
+	t.0 = 5
+}
+=== tuples 4
+--- a tuple cannot change
+func main() {
+	t := (1, 2)
+	t.0 += 5
+}
+=== tuples 5
+--- the tuple (int, int) has 2 elements: t.0 to t.1
+func main() {
+	t := (1, 2)
+	println(t.2)
+}
+=== tuples 6
+--- a tuple has no fields or methods: its elements are t.0 to t.1
+func main() {
+	t := (1, 2)
+	println(t.e0)
+}
+=== tuples 7
+--- int has no element 0: only a tuple has elements (t.0, t.1, ...)
+func main() {
+	x := 5
+	println(x.0)
+}
+=== tuples 8
+--- a tuple has at least two elements: (int, string)
+func main() {
+	var t (int)
+	println(t)
+}
+=== tuples 9
+--- (int, func()) cannot be compared with ==: an element cannot be compared
+func main() {
+	println((1, func() {}) == (1, func() {}))
+}
+=== tuples 10
+--- cannot use an integer constant as (int, string)
+func f() (int, string) {
+	return 1
+}
+func main() {}
+=== tuples 11
+--- cannot use an integer constant as string
+func f() (int, string) {
+	return 1, 2
+}
+func main() {}

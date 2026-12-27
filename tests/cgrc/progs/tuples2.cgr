@@ -1,0 +1,46 @@
+func f() (int, string) {
+	return 1, "a"
+}
+
+type W struct {
+	n int
+}
+
+func (w W) run() int {
+	return w.n
+}
+
+func (w W) select(x int) int {
+	return x
+}
+
+func (w W) type() string {
+	return "w"
+}
+
+type Runner interface {
+	run() int
+}
+
+func main() {
+	w := W{n: 3}
+	var r Runner = w
+	g := w.run
+	println(w.run(), w.select(4), w.type(), r.run(), g())
+	t := f()
+	fmt.printf("%v %d %s\n", t, t.0, t.1)
+	println(json.encode(t), json.encode([]( int, string){t}))
+	t2 := json.decode<(int, string)>("[2, \"b\"]") else e {
+		println(e)
+		return
+	}
+	println(t2)
+	println(json.decode<(int, string)>("[2]"))
+	ch := make(chan (int, bool), 1)
+	ch <- (5, true)
+	println(<-ch)
+	var res Result<(int, int), string> = Ok((1, 2))
+	if v := res.ok() {
+		println(v.0 + v.1)
+	}
+}

@@ -1,0 +1,727 @@
+func main() {
+	switch work() {
+	case Ok(_):
+	case Err(e):
+		println(e)
+	}
+}
+
+func work() Result<bool, string> {
+	switch hash.fromHex("") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("")?), hash.hex(base64.decodeURL("")?), hash.hex(base64.decode("")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("c0") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("wA==")?), hash.hex(base64.decodeURL("wA")?), hash.hex(base64.decode("wA")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("0913") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("CRM=")?), hash.hex(base64.decodeURL("CRM")?), hash.hex(base64.decode("CRM")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("e02a63") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("4Cpj")?), hash.hex(base64.decodeURL("4Cpj")?), hash.hex(base64.decode("4Cpj")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("e4cf532d") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("5M9TLQ==")?), hash.hex(base64.decodeURL("5M9TLQ")?), hash.hex(base64.decode("5M9TLQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("9b2ce282fa") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("myzigvo=")?), hash.hex(base64.decodeURL("myzigvo")?), hash.hex(base64.decode("myzigvo")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("d85af699815c") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("2Fr2mYFc")?), hash.hex(base64.decodeURL("2Fr2mYFc")?), hash.hex(base64.decode("2Fr2mYFc")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("18c595ea804462") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("GMWV6oBEYg==")?), hash.hex(base64.decodeURL("GMWV6oBEYg")?), hash.hex(base64.decode("GMWV6oBEYg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("a794f75123135cc7") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("p5T3USMTXMc=")?), hash.hex(base64.decodeURL("p5T3USMTXMc")?), hash.hex(base64.decode("p5T3USMTXMc")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("28c43daa5aa248d5a1") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("KMQ9qlqiSNWh")?), hash.hex(base64.decodeURL("KMQ9qlqiSNWh")?), hash.hex(base64.decode("KMQ9qlqiSNWh")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("7dde4906843049a995cb") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("fd5JBoQwSamVyw==")?), hash.hex(base64.decodeURL("fd5JBoQwSamVyw")?), hash.hex(base64.decode("fd5JBoQwSamVyw")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("d0b80d23694897467e10e4") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("0LgNI2lIl0Z+EOQ=")?), hash.hex(base64.decodeURL("0LgNI2lIl0Z-EOQ")?), hash.hex(base64.decode("0LgNI2lIl0Z+EOQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("3cb2ef4662aceef9304835d7") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("PLLvRmKs7vkwSDXX")?), hash.hex(base64.decodeURL("PLLvRmKs7vkwSDXX")?), hash.hex(base64.decode("PLLvRmKs7vkwSDXX")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("44e43af04165e3d13cd1f7b9ad") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("ROQ68EFl49E80fe5rQ==")?), hash.hex(base64.decodeURL("ROQ68EFl49E80fe5rQ")?), hash.hex(base64.decode("ROQ68EFl49E80fe5rQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("ead9e072bca6ae92fbb52cc2f48f") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("6tngcrymrpL7tSzC9I8=")?), hash.hex(base64.decodeURL("6tngcrymrpL7tSzC9I8")?), hash.hex(base64.decode("6tngcrymrpL7tSzC9I8")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("89ae44e020c506fa047bf7e8bf5a51") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("ia5E4CDFBvoEe/fov1pR")?), hash.hex(base64.decodeURL("ia5E4CDFBvoEe_fov1pR")?), hash.hex(base64.decode("ia5E4CDFBvoEe/fov1pR")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("a3054dbba8bef4c40fe97c737b7c8f72") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("owVNu6i+9MQP6Xxze3yPcg==")?), hash.hex(base64.decodeURL("owVNu6i-9MQP6Xxze3yPcg")?), hash.hex(base64.decode("owVNu6i+9MQP6Xxze3yPcg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("adda57c4a29edf179f02f3d0bfd3eafd8e") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("rdpXxKKe3xefAvPQv9Pq/Y4=")?), hash.hex(base64.decodeURL("rdpXxKKe3xefAvPQv9Pq_Y4")?), hash.hex(base64.decode("rdpXxKKe3xefAvPQv9Pq/Y4")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("7733b84037ea87984e250ae0406a71b3b026") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("dzO4QDfqh5hOJQrgQGpxs7Am")?), hash.hex(base64.decodeURL("dzO4QDfqh5hOJQrgQGpxs7Am")?), hash.hex(base64.decode("dzO4QDfqh5hOJQrgQGpxs7Am")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("79e34b30c8bc5f731e1598e7bf36ebef7d2464") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("eeNLMMi8X3MeFZjnvzbr730kZA==")?), hash.hex(base64.decodeURL("eeNLMMi8X3MeFZjnvzbr730kZA")?), hash.hex(base64.decode("eeNLMMi8X3MeFZjnvzbr730kZA")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("642faaf1cb2e558fd472e7708cd38223d4c74430") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("ZC+q8csuVY/UcudwjNOCI9THRDA=")?), hash.hex(base64.decodeURL("ZC-q8csuVY_UcudwjNOCI9THRDA")?), hash.hex(base64.decode("ZC+q8csuVY/UcudwjNOCI9THRDA")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("8f5cd5f94df3386f0a1aa10e0e10a489bbc035913c") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("j1zV+U3zOG8KGqEODhCkibvANZE8")?), hash.hex(base64.decodeURL("j1zV-U3zOG8KGqEODhCkibvANZE8")?), hash.hex(base64.decode("j1zV+U3zOG8KGqEODhCkibvANZE8")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("00555aa37edbd7f36450d1e00d86263a54be0a939d21") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("AFVao37b1/NkUNHgDYYmOlS+CpOdIQ==")?), hash.hex(base64.decodeURL("AFVao37b1_NkUNHgDYYmOlS-CpOdIQ")?), hash.hex(base64.decode("AFVao37b1/NkUNHgDYYmOlS+CpOdIQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("358a92392cc934b8eb0059df8c414ef896cf79cfbf93d6") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("NYqSOSzJNLjrAFnfjEFO+JbPec+/k9Y=")?), hash.hex(base64.decodeURL("NYqSOSzJNLjrAFnfjEFO-JbPec-_k9Y")?), hash.hex(base64.decode("NYqSOSzJNLjrAFnfjEFO+JbPec+/k9Y")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("4f411139219e2a2b0c5c925669ede98221155416dd569cc3") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("T0EROSGeKisMXJJWae3pgiEVVBbdVpzD")?), hash.hex(base64.decodeURL("T0EROSGeKisMXJJWae3pgiEVVBbdVpzD")?), hash.hex(base64.decode("T0EROSGeKisMXJJWae3pgiEVVBbdVpzD")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("949408461b88d66725571f4f2afa3043ee14a921dcfe2ad0a9") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("lJQIRhuI1mclVx9PKvowQ+4UqSHc/irQqQ==")?), hash.hex(base64.decodeURL("lJQIRhuI1mclVx9PKvowQ-4UqSHc_irQqQ")?), hash.hex(base64.decode("lJQIRhuI1mclVx9PKvowQ+4UqSHc/irQqQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("2907ae3be01ace9ec325b39d01fab68b965a0c468b00103c0097") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("KQeuO+Aazp7DJbOdAfq2i5ZaDEaLABA8AJc=")?), hash.hex(base64.decodeURL("KQeuO-Aazp7DJbOdAfq2i5ZaDEaLABA8AJc")?), hash.hex(base64.decode("KQeuO+Aazp7DJbOdAfq2i5ZaDEaLABA8AJc")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("76d77c07ece275d35250054407dd1ed550d00db344213ed8a807bd") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("dtd8B+ziddNSUAVEB90e1VDQDbNEIT7YqAe9")?), hash.hex(base64.decodeURL("dtd8B-ziddNSUAVEB90e1VDQDbNEIT7YqAe9")?), hash.hex(base64.decode("dtd8B+ziddNSUAVEB90e1VDQDbNEIT7YqAe9")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("91d98a20c3d3d8a8a156ee492fe4112c17908eac59b847b737946a76") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("kdmKIMPT2KihVu5JL+QRLBeQjqxZuEe3N5Rqdg==")?), hash.hex(base64.decodeURL("kdmKIMPT2KihVu5JL-QRLBeQjqxZuEe3N5Rqdg")?), hash.hex(base64.decode("kdmKIMPT2KihVu5JL+QRLBeQjqxZuEe3N5Rqdg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("a98e59a4c92edd30940d944a773f6a8a370d6e930f845d07196346f06f") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("qY5ZpMku3TCUDZRKdz9qijcNbpMPhF0HGWNG8G8=")?), hash.hex(base64.decodeURL("qY5ZpMku3TCUDZRKdz9qijcNbpMPhF0HGWNG8G8")?), hash.hex(base64.decode("qY5ZpMku3TCUDZRKdz9qijcNbpMPhF0HGWNG8G8")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("e2eb723e10d57884d38deca9428e762ba195adb6f4509343ed6074bc87d0") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("4utyPhDVeITTjeypQo52K6GVrbb0UJND7WB0vIfQ")?), hash.hex(base64.decodeURL("4utyPhDVeITTjeypQo52K6GVrbb0UJND7WB0vIfQ")?), hash.hex(base64.decode("4utyPhDVeITTjeypQo52K6GVrbb0UJND7WB0vIfQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("e09d6606284c2025a968653cd0e5088c03fd53c1c8905d6767509425697f70") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("4J1mBihMICWpaGU80OUIjAP9U8HIkF1nZ1CUJWl/cA==")?), hash.hex(base64.decodeURL("4J1mBihMICWpaGU80OUIjAP9U8HIkF1nZ1CUJWl_cA")?), hash.hex(base64.decode("4J1mBihMICWpaGU80OUIjAP9U8HIkF1nZ1CUJWl/cA")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("b5526fb1dfbf9a8e07e0ddc3efa6f0964bb4a28d51148280771ee9dd33b8a28d") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("tVJvsd+/mo4H4N3D76bwlku0oo1RFIKAdx7p3TO4oo0=")?), hash.hex(base64.decodeURL("tVJvsd-_mo4H4N3D76bwlku0oo1RFIKAdx7p3TO4oo0")?), hash.hex(base64.decode("tVJvsd+/mo4H4N3D76bwlku0oo1RFIKAdx7p3TO4oo0")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("ffa067f7c499a47e912fa40e908f04d45c202a78ee5381fbf1bddf707838436ecc") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("/6Bn98SZpH6RL6QOkI8E1FwgKnjuU4H78b3fcHg4Q27M")?), hash.hex(base64.decodeURL("_6Bn98SZpH6RL6QOkI8E1FwgKnjuU4H78b3fcHg4Q27M")?), hash.hex(base64.decode("/6Bn98SZpH6RL6QOkI8E1FwgKnjuU4H78b3fcHg4Q27M")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("57971ab96cc9df64c96b0559ca1c525998b2e3a108d5b44cf9dc9df13baac458d071") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("V5cauWzJ32TJawVZyhxSWZiy46EI1bRM+dyd8TuqxFjQcQ==")?), hash.hex(base64.decodeURL("V5cauWzJ32TJawVZyhxSWZiy46EI1bRM-dyd8TuqxFjQcQ")?), hash.hex(base64.decode("V5cauWzJ32TJawVZyhxSWZiy46EI1bRM+dyd8TuqxFjQcQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("21b544d6ee73693fd05f119eda1bf8fd994929feb41548fc3885afb4d9cc5d36befe69") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("IbVE1u5zaT/QXxGe2hv4/ZlJKf60FUj8OIWvtNnMXTa+/mk=")?), hash.hex(base64.decodeURL("IbVE1u5zaT_QXxGe2hv4_ZlJKf60FUj8OIWvtNnMXTa-_mk")?), hash.hex(base64.decode("IbVE1u5zaT/QXxGe2hv4/ZlJKf60FUj8OIWvtNnMXTa+/mk")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("3df93d960cf1134589f3ad76c04d0d8a67aa6ac82a90e114cdcb86104a74b95ec51bf764") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("Pfk9lgzxE0WJ8612wE0NimeqasgqkOEUzcuGEEp0uV7FG/dk")?), hash.hex(base64.decodeURL("Pfk9lgzxE0WJ8612wE0NimeqasgqkOEUzcuGEEp0uV7FG_dk")?), hash.hex(base64.decode("Pfk9lgzxE0WJ8612wE0NimeqasgqkOEUzcuGEEp0uV7FG/dk")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("bf010284c2ce82fdfe937d8b9122ac5d56b0dae124c650ac7b0e7f5933c83518fb7989db10") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("vwEChMLOgv3+k32LkSKsXVaw2uEkxlCsew5/WTPINRj7eYnbEA==")?), hash.hex(base64.decodeURL("vwEChMLOgv3-k32LkSKsXVaw2uEkxlCsew5_WTPINRj7eYnbEA")?), hash.hex(base64.decode("vwEChMLOgv3+k32LkSKsXVaw2uEkxlCsew5/WTPINRj7eYnbEA")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("62e9a9d75714767014a2fe0b342e4e1ede352a8b8588abe736a9b1a1d53a5abb01e9267acc90") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("Yump11cUdnAUov4LNC5OHt41KouFiKvnNqmxodU6WrsB6SZ6zJA=")?), hash.hex(base64.decodeURL("Yump11cUdnAUov4LNC5OHt41KouFiKvnNqmxodU6WrsB6SZ6zJA")?), hash.hex(base64.decode("Yump11cUdnAUov4LNC5OHt41KouFiKvnNqmxodU6WrsB6SZ6zJA")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("4ca7ab1f6bba967e6df224b37c2154b19904ad3ef8bf8e31a431707f10a3470441c6fabcf9c98e") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("TKerH2u6ln5t8iSzfCFUsZkErT74v44xpDFwfxCjRwRBxvq8+cmO")?), hash.hex(base64.decodeURL("TKerH2u6ln5t8iSzfCFUsZkErT74v44xpDFwfxCjRwRBxvq8-cmO")?), hash.hex(base64.decode("TKerH2u6ln5t8iSzfCFUsZkErT74v44xpDFwfxCjRwRBxvq8+cmO")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("a6be8f2d36c563eab74bb6ea2a2f93a86221fe293c3a9e25441d57f321d2825a2e1a8efc765e128e") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("pr6PLTbFY+q3S7bqKi+TqGIh/ik8Op4lRB1X8yHSglouGo78dl4Sjg==")?), hash.hex(base64.decodeURL("pr6PLTbFY-q3S7bqKi-TqGIh_ik8Op4lRB1X8yHSglouGo78dl4Sjg")?), hash.hex(base64.decode("pr6PLTbFY+q3S7bqKi+TqGIh/ik8Op4lRB1X8yHSglouGo78dl4Sjg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("57c93a230b958a054a66cc344632373b340e496d5546f8dcdb31db0ea95605597b03e9d4e9a22eface") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("V8k6IwuVigVKZsw0RjI3OzQOSW1VRvjc2zHbDqlWBVl7A+nU6aIu+s4=")?), hash.hex(base64.decodeURL("V8k6IwuVigVKZsw0RjI3OzQOSW1VRvjc2zHbDqlWBVl7A-nU6aIu-s4")?), hash.hex(base64.decode("V8k6IwuVigVKZsw0RjI3OzQOSW1VRvjc2zHbDqlWBVl7A+nU6aIu+s4")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("c37837f180dad6181d99abc9cba639b6b91854f5e9465540d9a7f1dea96fbb1b8cfc16987735184ed92f") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("w3g38YDa1hgdmavJy6Y5trkYVPXpRlVA2afx3qlvuxuM/BaYdzUYTtkv")?), hash.hex(base64.decodeURL("w3g38YDa1hgdmavJy6Y5trkYVPXpRlVA2afx3qlvuxuM_BaYdzUYTtkv")?), hash.hex(base64.decode("w3g38YDa1hgdmavJy6Y5trkYVPXpRlVA2afx3qlvuxuM/BaYdzUYTtkv")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("9eb0000bd979dcb825507a8548b1d748d70103a76c6708a9d9566ccb9ef51a8175557d5e64d9396b472549") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("nrAAC9l53LglUHqFSLHXSNcBA6dsZwip2VZsy571GoF1VX1eZNk5a0clSQ==")?), hash.hex(base64.decodeURL("nrAAC9l53LglUHqFSLHXSNcBA6dsZwip2VZsy571GoF1VX1eZNk5a0clSQ")?), hash.hex(base64.decode("nrAAC9l53LglUHqFSLHXSNcBA6dsZwip2VZsy571GoF1VX1eZNk5a0clSQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("3848b5974b4ab06ed4277f8bb151484e107d50a0a07f961f817a715b8175a61ee4814acae7dc442bc5a9bb19") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("OEi1l0tKsG7UJ3+LsVFIThB9UKCgf5YfgXpxW4F1ph7kgUrK59xEK8Wpuxk=")?), hash.hex(base64.decodeURL("OEi1l0tKsG7UJ3-LsVFIThB9UKCgf5YfgXpxW4F1ph7kgUrK59xEK8Wpuxk")?), hash.hex(base64.decode("OEi1l0tKsG7UJ3+LsVFIThB9UKCgf5YfgXpxW4F1ph7kgUrK59xEK8Wpuxk")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("22bce92d1f957dccfd18d71fbac2b8754b7e2715988bcd5c22a4730e0393308b725d46189142771a8aaf8573b1") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("IrzpLR+Vfcz9GNcfusK4dUt+JxWYi81cIqRzDgOTMItyXUYYkUJ3GoqvhXOx")?), hash.hex(base64.decodeURL("IrzpLR-Vfcz9GNcfusK4dUt-JxWYi81cIqRzDgOTMItyXUYYkUJ3GoqvhXOx")?), hash.hex(base64.decode("IrzpLR+Vfcz9GNcfusK4dUt+JxWYi81cIqRzDgOTMItyXUYYkUJ3GoqvhXOx")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("beab1767acc7de3ad4e290f8349bfad58858a107ff3f802b5a1a1a671b3b775b612ecd11ed1fd7060e301fd29677") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("vqsXZ6zH3jrU4pD4NJv61YhYoQf/P4ArWhoaZxs7d1thLs0R7R/XBg4wH9KWdw==")?), hash.hex(base64.decodeURL("vqsXZ6zH3jrU4pD4NJv61YhYoQf_P4ArWhoaZxs7d1thLs0R7R_XBg4wH9KWdw")?), hash.hex(base64.decode("vqsXZ6zH3jrU4pD4NJv61YhYoQf/P4ArWhoaZxs7d1thLs0R7R/XBg4wH9KWdw")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("899b5c91a0f6475b92a2dca37deccc60fd62eb73067215349696a4fdf708551983980de360234be33b3194703d2e87") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("iZtckaD2R1uSotyjfezMYP1i63MGchU0lpak/fcIVRmDmA3jYCNL4zsxlHA9Loc=")?), hash.hex(base64.decodeURL("iZtckaD2R1uSotyjfezMYP1i63MGchU0lpak_fcIVRmDmA3jYCNL4zsxlHA9Loc")?), hash.hex(base64.decode("iZtckaD2R1uSotyjfezMYP1i63MGchU0lpak/fcIVRmDmA3jYCNL4zsxlHA9Loc")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("e72ef9964969658f002fafe0cbc28028a4c9942433212d890a6702786c0bd82aebd28d7a43cdecc94b2421ac18c7faab") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("5y75lklpZY8AL6/gy8KAKKTJlCQzIS2JCmcCeGwL2Crr0o16Q83syUskIawYx/qr")?), hash.hex(base64.decodeURL("5y75lklpZY8AL6_gy8KAKKTJlCQzIS2JCmcCeGwL2Crr0o16Q83syUskIawYx_qr")?), hash.hex(base64.decode("5y75lklpZY8AL6/gy8KAKKTJlCQzIS2JCmcCeGwL2Crr0o16Q83syUskIawYx/qr")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("49dc982147daad2ec11b75c34d4fdf53ab5fab298e81b92a39b875b7f8d576aea3c6d60badf43aa7d33a879f463e54af56") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("SdyYIUfarS7BG3XDTU/fU6tfqymOgbkqObh1t/jVdq6jxtYLrfQ6p9M6h59GPlSvVg==")?), hash.hex(base64.decodeURL("SdyYIUfarS7BG3XDTU_fU6tfqymOgbkqObh1t_jVdq6jxtYLrfQ6p9M6h59GPlSvVg")?), hash.hex(base64.decode("SdyYIUfarS7BG3XDTU/fU6tfqymOgbkqObh1t/jVdq6jxtYLrfQ6p9M6h59GPlSvVg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("7573cc82fb9b0aae0c1954b6c585e9acd95a943c006686e067373dde5232a5d4cf044a9fb21d97e826e3ca8fcccb592b2b62") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("dXPMgvubCq4MGVS2xYXprNlalDwAZobgZzc93lIypdTPBEqfsh2X6Cbjyo/My1krK2I=")?), hash.hex(base64.decodeURL("dXPMgvubCq4MGVS2xYXprNlalDwAZobgZzc93lIypdTPBEqfsh2X6Cbjyo_My1krK2I")?), hash.hex(base64.decode("dXPMgvubCq4MGVS2xYXprNlalDwAZobgZzc93lIypdTPBEqfsh2X6Cbjyo/My1krK2I")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("c77e2eb9910ef2e17a085c09ccbb4a1bec89f221db8867e70cc4ab36d4412cc9f5a6f3cc72bdf25e709fca00ca63809f8f5c15") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("x34uuZEO8uF6CFwJzLtKG+yJ8iHbiGfnDMSrNtRBLMn1pvPMcr3yXnCfygDKY4Cfj1wV")?), hash.hex(base64.decodeURL("x34uuZEO8uF6CFwJzLtKG-yJ8iHbiGfnDMSrNtRBLMn1pvPMcr3yXnCfygDKY4Cfj1wV")?), hash.hex(base64.decode("x34uuZEO8uF6CFwJzLtKG+yJ8iHbiGfnDMSrNtRBLMn1pvPMcr3yXnCfygDKY4Cfj1wV")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("e2d08c9310392b8e2f301956c683c13f05f9091b2fd41ca9e79364f8647a9fb293ca2e24a1ef27dc682471549e99bea83c953649") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("4tCMkxA5K44vMBlWxoPBPwX5CRsv1Byp55Nk+GR6n7KTyi4koe8n3GgkcVSemb6oPJU2SQ==")?), hash.hex(base64.decodeURL("4tCMkxA5K44vMBlWxoPBPwX5CRsv1Byp55Nk-GR6n7KTyi4koe8n3GgkcVSemb6oPJU2SQ")?), hash.hex(base64.decode("4tCMkxA5K44vMBlWxoPBPwX5CRsv1Byp55Nk+GR6n7KTyi4koe8n3GgkcVSemb6oPJU2SQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("4cace0a4c78cd50fc76c487a0444a2d02bcf4aae8dcd136d0919b0a13afcacbaac5d94aaf27ea092e32eaa03c6321bf186be553a60") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("TKzgpMeM1Q/HbEh6BESi0CvPSq6NzRNtCRmwoTr8rLqsXZSq8n6gkuMuqgPGMhvxhr5VOmA=")?), hash.hex(base64.decodeURL("TKzgpMeM1Q_HbEh6BESi0CvPSq6NzRNtCRmwoTr8rLqsXZSq8n6gkuMuqgPGMhvxhr5VOmA")?), hash.hex(base64.decode("TKzgpMeM1Q/HbEh6BESi0CvPSq6NzRNtCRmwoTr8rLqsXZSq8n6gkuMuqgPGMhvxhr5VOmA")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("746ef819d2b47f3aea894f990d57365ec355919ef2e149a690a73dfac24ed2c9d1809d9aa99f6d98302adf39a239ad9ee7122f951f63") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("dG74GdK0fzrqiU+ZDVc2XsNVkZ7y4UmmkKc9+sJO0snRgJ2aqZ9tmDAq3zmiOa2e5xIvlR9j")?), hash.hex(base64.decodeURL("dG74GdK0fzrqiU-ZDVc2XsNVkZ7y4UmmkKc9-sJO0snRgJ2aqZ9tmDAq3zmiOa2e5xIvlR9j")?), hash.hex(base64.decode("dG74GdK0fzrqiU+ZDVc2XsNVkZ7y4UmmkKc9+sJO0snRgJ2aqZ9tmDAq3zmiOa2e5xIvlR9j")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("8b45efb5b20ddc210e288327fe1d3186f19009bd2a32e78631f530edd61a9d49e4916e446749023bf1e4d37fb8e444701f52c16e0d14e6") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("i0XvtbIN3CEOKIMn/h0xhvGQCb0qMueGMfUw7dYanUnkkW5EZ0kCO/Hk03+45ERwH1LBbg0U5g==")?), hash.hex(base64.decodeURL("i0XvtbIN3CEOKIMn_h0xhvGQCb0qMueGMfUw7dYanUnkkW5EZ0kCO_Hk03-45ERwH1LBbg0U5g")?), hash.hex(base64.decode("i0XvtbIN3CEOKIMn/h0xhvGQCb0qMueGMfUw7dYanUnkkW5EZ0kCO/Hk03+45ERwH1LBbg0U5g")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("46615101da41d86dcb1176e406899e6d97a3047f39333efa7849e3357059dbee4c83c679b234e26e298d86f6c86db58e2d4647831f1b2043") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("RmFRAdpB2G3LEXbkBomebZejBH85Mz76eEnjNXBZ2+5Mg8Z5sjTibimNhvbIbbWOLUZHgx8bIEM=")?), hash.hex(base64.decodeURL("RmFRAdpB2G3LEXbkBomebZejBH85Mz76eEnjNXBZ2-5Mg8Z5sjTibimNhvbIbbWOLUZHgx8bIEM")?), hash.hex(base64.decode("RmFRAdpB2G3LEXbkBomebZejBH85Mz76eEnjNXBZ2+5Mg8Z5sjTibimNhvbIbbWOLUZHgx8bIEM")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("a6a12207d4905b1b9d460b50dd90b0a28d0e577e196a6b6a9c2378c1c167fa856dc32294780612f79ecc0f205a7a1e211cc70b9d24a132a6bc") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("pqEiB9SQWxudRgtQ3ZCwoo0OV34ZamtqnCN4wcFn+oVtwyKUeAYS957MDyBaeh4hHMcLnSShMqa8")?), hash.hex(base64.decodeURL("pqEiB9SQWxudRgtQ3ZCwoo0OV34ZamtqnCN4wcFn-oVtwyKUeAYS957MDyBaeh4hHMcLnSShMqa8")?), hash.hex(base64.decode("pqEiB9SQWxudRgtQ3ZCwoo0OV34ZamtqnCN4wcFn+oVtwyKUeAYS957MDyBaeh4hHMcLnSShMqa8")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("67c943f39a126ba37dbfdbb4f2c4b10cb4a337c0071d9959ba83e18604108b664b3742a088cca68b9bae1d57d7c9fe99fbd46fcbc4510096d65d") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("Z8lD85oSa6N9v9u08sSxDLSjN8AHHZlZuoPhhgQQi2ZLN0KgiMymi5uuHVfXyf6Z+9Rvy8RRAJbWXQ==")?), hash.hex(base64.decodeURL("Z8lD85oSa6N9v9u08sSxDLSjN8AHHZlZuoPhhgQQi2ZLN0KgiMymi5uuHVfXyf6Z-9Rvy8RRAJbWXQ")?), hash.hex(base64.decode("Z8lD85oSa6N9v9u08sSxDLSjN8AHHZlZuoPhhgQQi2ZLN0KgiMymi5uuHVfXyf6Z+9Rvy8RRAJbWXQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("0709f3af72d5a48c13d759b6f8388384797775df5cd020c7acf93b8af374fd2cba4594d3a98c3e38d7e1839ebf3fc60ba68f3f1bf813438d9305d3") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("Bwnzr3LVpIwT11m2+DiDhHl3dd9c0CDHrPk7ivN0/Sy6RZTTqYw+ONfhg56/P8YLpo8/G/gTQ42TBdM=")?), hash.hex(base64.decodeURL("Bwnzr3LVpIwT11m2-DiDhHl3dd9c0CDHrPk7ivN0_Sy6RZTTqYw-ONfhg56_P8YLpo8_G_gTQ42TBdM")?), hash.hex(base64.decode("Bwnzr3LVpIwT11m2+DiDhHl3dd9c0CDHrPk7ivN0/Sy6RZTTqYw+ONfhg56/P8YLpo8/G/gTQ42TBdM")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("042b06ca88ec673663121fee11a57d8ec9b9d5fae47402a6744aed8dde16929616ca08029d54864bf8aa9d09c3e8d9e39cdd206b6091bb33140fe9e8") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("BCsGyojsZzZjEh/uEaV9jsm51frkdAKmdErtjd4WkpYWyggCnVSGS/iqnQnD6NnjnN0ga2CRuzMUD+no")?), hash.hex(base64.decodeURL("BCsGyojsZzZjEh_uEaV9jsm51frkdAKmdErtjd4WkpYWyggCnVSGS_iqnQnD6NnjnN0ga2CRuzMUD-no")?), hash.hex(base64.decode("BCsGyojsZzZjEh/uEaV9jsm51frkdAKmdErtjd4WkpYWyggCnVSGS/iqnQnD6NnjnN0ga2CRuzMUD+no")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("6d6c36bf13d7e14aa4ec5a04b95a4ed969cfc578f6bccb1b9e84e12a5b8daa048cb4d1f898764ebf21a9e0e13a8870ccdc672ebb0692f8c5e3b2eb3126") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("bWw2vxPX4Uqk7FoEuVpO2WnPxXj2vMsbnoThKluNqgSMtNH4mHZOvyGp4OE6iHDM3GcuuwaS+MXjsusxJg==")?), hash.hex(base64.decodeURL("bWw2vxPX4Uqk7FoEuVpO2WnPxXj2vMsbnoThKluNqgSMtNH4mHZOvyGp4OE6iHDM3GcuuwaS-MXjsusxJg")?), hash.hex(base64.decode("bWw2vxPX4Uqk7FoEuVpO2WnPxXj2vMsbnoThKluNqgSMtNH4mHZOvyGp4OE6iHDM3GcuuwaS+MXjsusxJg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("c6316373fa50b42e22717635642bb37eaf3820041ebdfd1e37940218c736a26b050caf2fc4c03952acf965292ad896b6f7fc19793230ea6e68deae3db6b3") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("xjFjc/pQtC4icXY1ZCuzfq84IAQevf0eN5QCGMc2omsFDK8vxMA5Uqz5ZSkq2Ja29/wZeTIw6m5o3q49trM=")?), hash.hex(base64.decodeURL("xjFjc_pQtC4icXY1ZCuzfq84IAQevf0eN5QCGMc2omsFDK8vxMA5Uqz5ZSkq2Ja29_wZeTIw6m5o3q49trM")?), hash.hex(base64.decode("xjFjc/pQtC4icXY1ZCuzfq84IAQevf0eN5QCGMc2omsFDK8vxMA5Uqz5ZSkq2Ja29/wZeTIw6m5o3q49trM")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("3419cdd809e12fbce95de78d43c5660f187f2d28329e98e6f35df78a67cf1d5fa07b6c96cc49be26a302170a469278ea6d411be7c0dfa36a6e2c393764abd3") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("NBnN2AnhL7zpXeeNQ8VmDxh/LSgynpjm8133imfPHV+ge2yWzEm+JqMCFwpGknjqbUEb58Dfo2puLDk3ZKvT")?), hash.hex(base64.decodeURL("NBnN2AnhL7zpXeeNQ8VmDxh_LSgynpjm8133imfPHV-ge2yWzEm-JqMCFwpGknjqbUEb58Dfo2puLDk3ZKvT")?), hash.hex(base64.decode("NBnN2AnhL7zpXeeNQ8VmDxh/LSgynpjm8133imfPHV+ge2yWzEm+JqMCFwpGknjqbUEb58Dfo2puLDk3ZKvT")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("24f113669d2586d367a85db5c1b6b81fe3b31225b43fd8f6f801ce1e6570d80eca7ef0ca90de0e9b3553a1a2a4daca5f6890d844a4a3aa401af767d099a1b82a") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("JPETZp0lhtNnqF21wba4H+OzEiW0P9j2+AHOHmVw2A7KfvDKkN4OmzVToaKk2spfaJDYRKSjqkAa92fQmaG4Kg==")?), hash.hex(base64.decodeURL("JPETZp0lhtNnqF21wba4H-OzEiW0P9j2-AHOHmVw2A7KfvDKkN4OmzVToaKk2spfaJDYRKSjqkAa92fQmaG4Kg")?), hash.hex(base64.decode("JPETZp0lhtNnqF21wba4H+OzEiW0P9j2+AHOHmVw2A7KfvDKkN4OmzVToaKk2spfaJDYRKSjqkAa92fQmaG4Kg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("8fdf39ea399904d890f8adc9c399ae283879a2b15de8c73c06353c7dd8aa1399bd5d2d99b0f7ef8e493ac5d9ca4aef16c1653c9f988a451e32008fab94b7bcacd8") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("j9856jmZBNiQ+K3Jw5muKDh5orFd6Mc8BjU8fdiqE5m9XS2ZsPfvjkk6xdnKSu8WwWU8n5iKRR4yAI+rlLe8rNg=")?), hash.hex(base64.decodeURL("j9856jmZBNiQ-K3Jw5muKDh5orFd6Mc8BjU8fdiqE5m9XS2ZsPfvjkk6xdnKSu8WwWU8n5iKRR4yAI-rlLe8rNg")?), hash.hex(base64.decode("j9856jmZBNiQ+K3Jw5muKDh5orFd6Mc8BjU8fdiqE5m9XS2ZsPfvjkk6xdnKSu8WwWU8n5iKRR4yAI+rlLe8rNg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("0cb8ab20c67fc53486150116370488ac38cfa49a04e2eb458a7e6d194d7828306deb7efcb11004def136a709e06e7c858827575ab1b367599665e1c87042eaf9daab") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("DLirIMZ/xTSGFQEWNwSIrDjPpJoE4utFin5tGU14KDBt6378sRAE3vE2pwngbnyFiCdXWrGzZ1mWZeHIcELq+dqr")?), hash.hex(base64.decodeURL("DLirIMZ_xTSGFQEWNwSIrDjPpJoE4utFin5tGU14KDBt6378sRAE3vE2pwngbnyFiCdXWrGzZ1mWZeHIcELq-dqr")?), hash.hex(base64.decode("DLirIMZ/xTSGFQEWNwSIrDjPpJoE4utFin5tGU14KDBt6378sRAE3vE2pwngbnyFiCdXWrGzZ1mWZeHIcELq+dqr")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("77e9bc63c513df11d7f5e85f6c306a7c1ac22a6d670c0edd7edc9d870ffe52c9630f0962982c1b9a0d7efc04ad5c215b58d2d067a1e9c406bd6484b1f6a6b493dae02a") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("d+m8Y8UT3xHX9ehfbDBqfBrCKm1nDA7dftydhw/+UsljDwlimCwbmg1+/AStXCFbWNLQZ6HpxAa9ZISx9qa0k9rgKg==")?), hash.hex(base64.decodeURL("d-m8Y8UT3xHX9ehfbDBqfBrCKm1nDA7dftydhw_-UsljDwlimCwbmg1-_AStXCFbWNLQZ6HpxAa9ZISx9qa0k9rgKg")?), hash.hex(base64.decode("d+m8Y8UT3xHX9ehfbDBqfBrCKm1nDA7dftydhw/+UsljDwlimCwbmg1+/AStXCFbWNLQZ6HpxAa9ZISx9qa0k9rgKg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("20f440b27c310dd4e07467e94949987574fac80769f06f71f6a8259b612bc0ba851384ff126bb59555ba7fa3e5aa235ff56b426b70dcd67c875fc9d72df38ec367ed7f7e") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("IPRAsnwxDdTgdGfpSUmYdXT6yAdp8G9x9qglm2ErwLqFE4T/Emu1lVW6f6PlqiNf9WtCa3Dc1nyHX8nXLfOOw2ftf34=")?), hash.hex(base64.decodeURL("IPRAsnwxDdTgdGfpSUmYdXT6yAdp8G9x9qglm2ErwLqFE4T_Emu1lVW6f6PlqiNf9WtCa3Dc1nyHX8nXLfOOw2ftf34")?), hash.hex(base64.decode("IPRAsnwxDdTgdGfpSUmYdXT6yAdp8G9x9qglm2ErwLqFE4T/Emu1lVW6f6PlqiNf9WtCa3Dc1nyHX8nXLfOOw2ftf34")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("0c51d3e9c39727adf6a9e6c15ce88b6309e5673d9fa034c181c5bc038e3968a1be1404445aec9f159e46cdf76b6fff200e3f081a685e6775b1496f0d0ae95b276ca787900d") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("DFHT6cOXJ632qebBXOiLYwnlZz2foDTBgcW8A445aKG+FAREWuyfFZ5Gzfdrb/8gDj8IGmheZ3WxSW8NCulbJ2ynh5AN")?), hash.hex(base64.decodeURL("DFHT6cOXJ632qebBXOiLYwnlZz2foDTBgcW8A445aKG-FAREWuyfFZ5Gzfdrb_8gDj8IGmheZ3WxSW8NCulbJ2ynh5AN")?), hash.hex(base64.decode("DFHT6cOXJ632qebBXOiLYwnlZz2foDTBgcW8A445aKG+FAREWuyfFZ5Gzfdrb/8gDj8IGmheZ3WxSW8NCulbJ2ynh5AN")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("ab28f29bbc9232d2a62ee29a1a631402f47b499cc465deb3fe9e1e5a2500dd43d6b3e07cabf9708d624f8b28d36b1584b8dee4ce797846d17074ef52e4dc37844d5ccd9ae389") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("qyjym7ySMtKmLuKaGmMUAvR7SZzEZd6z/p4eWiUA3UPWs+B8q/lwjWJPiyjTaxWEuN7kznl4RtFwdO9S5Nw3hE1czZrjiQ==")?), hash.hex(base64.decodeURL("qyjym7ySMtKmLuKaGmMUAvR7SZzEZd6z_p4eWiUA3UPWs-B8q_lwjWJPiyjTaxWEuN7kznl4RtFwdO9S5Nw3hE1czZrjiQ")?), hash.hex(base64.decode("qyjym7ySMtKmLuKaGmMUAvR7SZzEZd6z/p4eWiUA3UPWs+B8q/lwjWJPiyjTaxWEuN7kznl4RtFwdO9S5Nw3hE1czZrjiQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("1d92b5463d4dd10b0523b317cb4b931fe38e09f51ac034576f64fc2c26aeb0113e688609098b58735f18d3d9b5b5a2ac6ffa0d2612fc450d6a45b7a580d30c71fe897c5b46f8ca") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("HZK1Rj1N0QsFI7MXy0uTH+OOCfUawDRXb2T8LCausBE+aIYJCYtYc18Y09m1taKsb/oNJhL8RQ1qRbelgNMMcf6JfFtG+Mo=")?), hash.hex(base64.decodeURL("HZK1Rj1N0QsFI7MXy0uTH-OOCfUawDRXb2T8LCausBE-aIYJCYtYc18Y09m1taKsb_oNJhL8RQ1qRbelgNMMcf6JfFtG-Mo")?), hash.hex(base64.decode("HZK1Rj1N0QsFI7MXy0uTH+OOCfUawDRXb2T8LCausBE+aIYJCYtYc18Y09m1taKsb/oNJhL8RQ1qRbelgNMMcf6JfFtG+Mo")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("85d90df260cfc85c91287aa6c7f583eb440cbd7556ef95330d19ae3fc1501aec4f601dff30b1ed619f8de99218e82343a7a090179dec3e2ebe7d6c624e171db916f510b2fa74fa4e") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("hdkN8mDPyFyRKHqmx/WD60QMvXVW75UzDRmuP8FQGuxPYB3/MLHtYZ+N6ZIY6CNDp6CQF53sPi6+fWxiThcduRb1ELL6dPpO")?), hash.hex(base64.decodeURL("hdkN8mDPyFyRKHqmx_WD60QMvXVW75UzDRmuP8FQGuxPYB3_MLHtYZ-N6ZIY6CNDp6CQF53sPi6-fWxiThcduRb1ELL6dPpO")?), hash.hex(base64.decode("hdkN8mDPyFyRKHqmx/WD60QMvXVW75UzDRmuP8FQGuxPYB3/MLHtYZ+N6ZIY6CNDp6CQF53sPi6+fWxiThcduRb1ELL6dPpO")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("527a21fbfc6cd331e5823764705cd96a905bc985bf3dd74ef8467f45096ea6bb29361b4992bb1f147f1fc41151469a1600ef95868784efd1a4112ac9118091ea1ec2a4d2a3bedd4846") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("Unoh+/xs0zHlgjdkcFzZapBbyYW/PddO+EZ/RQluprspNhtJkrsfFH8fxBFRRpoWAO+VhoeE79GkESrJEYCR6h7CpNKjvt1IRg==")?), hash.hex(base64.decodeURL("Unoh-_xs0zHlgjdkcFzZapBbyYW_PddO-EZ_RQluprspNhtJkrsfFH8fxBFRRpoWAO-VhoeE79GkESrJEYCR6h7CpNKjvt1IRg")?), hash.hex(base64.decode("Unoh+/xs0zHlgjdkcFzZapBbyYW/PddO+EZ/RQluprspNhtJkrsfFH8fxBFRRpoWAO+VhoeE79GkESrJEYCR6h7CpNKjvt1IRg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("ab12b5c38ab307c7eeb4d1e1890958a00e6670877ad7aacecbc292e8047e96591d735fb8900005040060a0065897a4514aee99fe145312a14a759f015e3587075296964d02b2c6132ebb") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("qxK1w4qzB8futNHhiQlYoA5mcId616rOy8KS6AR+llkdc1+4kAAFBABgoAZYl6RRSu6Z/hRTEqFKdZ8BXjWHB1KWlk0CssYTLrs=")?), hash.hex(base64.decodeURL("qxK1w4qzB8futNHhiQlYoA5mcId616rOy8KS6AR-llkdc1-4kAAFBABgoAZYl6RRSu6Z_hRTEqFKdZ8BXjWHB1KWlk0CssYTLrs")?), hash.hex(base64.decode("qxK1w4qzB8futNHhiQlYoA5mcId616rOy8KS6AR+llkdc1+4kAAFBABgoAZYl6RRSu6Z/hRTEqFKdZ8BXjWHB1KWlk0CssYTLrs")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("74264941258b9706bf01c08006cc8aad3006611dc917a82bcf9c0770216563fab638af16f9183f3b36009a2723ce6e083aa4cf643740504048901f79647c572e52a8a64b6b4aaa87d3fbc4") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("dCZJQSWLlwa/AcCABsyKrTAGYR3JF6grz5wHcCFlY/q2OK8W+Rg/OzYAmicjzm4IOqTPZDdAUEBIkB95ZHxXLlKopktrSqqH0/vE")?), hash.hex(base64.decodeURL("dCZJQSWLlwa_AcCABsyKrTAGYR3JF6grz5wHcCFlY_q2OK8W-Rg_OzYAmicjzm4IOqTPZDdAUEBIkB95ZHxXLlKopktrSqqH0_vE")?), hash.hex(base64.decode("dCZJQSWLlwa/AcCABsyKrTAGYR3JF6grz5wHcCFlY/q2OK8W+Rg/OzYAmicjzm4IOqTPZDdAUEBIkB95ZHxXLlKopktrSqqH0/vE")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("22b51dde2b0cd05af99cbd98c3242b07bee6028fd1c013b24fa8e81e4166f30bf45ad97df534f4ac235030f8bac7e0f160a9b9aabde0c743265fe2a53b7b313036a264157d45afcf7e323466") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("IrUd3isM0Fr5nL2YwyQrB77mAo/RwBOyT6joHkFm8wv0Wtl99TT0rCNQMPi6x+DxYKm5qr3gx0MmX+KlO3sxMDaiZBV9Ra/PfjI0Zg==")?), hash.hex(base64.decodeURL("IrUd3isM0Fr5nL2YwyQrB77mAo_RwBOyT6joHkFm8wv0Wtl99TT0rCNQMPi6x-DxYKm5qr3gx0MmX-KlO3sxMDaiZBV9Ra_PfjI0Zg")?), hash.hex(base64.decode("IrUd3isM0Fr5nL2YwyQrB77mAo/RwBOyT6joHkFm8wv0Wtl99TT0rCNQMPi6x+DxYKm5qr3gx0MmX+KlO3sxMDaiZBV9Ra/PfjI0Zg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("d0e7b972459912f737ecebb8a0a2886bd409ee223be87a8651b090c7ce7720a5014582e3978f25a059193efe6d11daab6f82ad3e3429acd511f609800ad01ccc998b416670ce4297326d44318b") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("0Oe5ckWZEvc37Ou4oKKIa9QJ7iI76HqGUbCQx853IKUBRYLjl48loFkZPv5tEdqrb4KtPjQprNUR9gmACtAczJmLQWZwzkKXMm1EMYs=")?), hash.hex(base64.decodeURL("0Oe5ckWZEvc37Ou4oKKIa9QJ7iI76HqGUbCQx853IKUBRYLjl48loFkZPv5tEdqrb4KtPjQprNUR9gmACtAczJmLQWZwzkKXMm1EMYs")?), hash.hex(base64.decode("0Oe5ckWZEvc37Ou4oKKIa9QJ7iI76HqGUbCQx853IKUBRYLjl48loFkZPv5tEdqrb4KtPjQprNUR9gmACtAczJmLQWZwzkKXMm1EMYs")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("b38d355143609449624e5f51276e44b6722d71370d30d8dac559fb3059a30a31f4d524967ab41008a55308cb3cb580a4c9f694b3e976125bcd55de55e78fed7d1b95a5ce24b1e95130dea99feccb") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("s401UUNglEliTl9RJ25EtnItcTcNMNjaxVn7MFmjCjH01SSWerQQCKVTCMs8tYCkyfaUs+l2ElvNVd5V54/tfRuVpc4kselRMN6pn+zL")?), hash.hex(base64.decodeURL("s401UUNglEliTl9RJ25EtnItcTcNMNjaxVn7MFmjCjH01SSWerQQCKVTCMs8tYCkyfaUs-l2ElvNVd5V54_tfRuVpc4kselRMN6pn-zL")?), hash.hex(base64.decode("s401UUNglEliTl9RJ25EtnItcTcNMNjaxVn7MFmjCjH01SSWerQQCKVTCMs8tYCkyfaUs+l2ElvNVd5V54/tfRuVpc4kselRMN6pn+zL")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("15ca3717a6446586232b4bd0076389777e31653ff818a7a3ee79e2b83cd95463a1c4b09cbb2bec135c045aa702751b63e747c9416b061a975708b3f2186e40aa754894ab520070016bc05b90e52bc2") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("Fco3F6ZEZYYjK0vQB2OJd34xZT/4GKej7nniuDzZVGOhxLCcuyvsE1wEWqcCdRtj50fJQWsGGpdXCLPyGG5AqnVIlKtSAHABa8BbkOUrwg==")?), hash.hex(base64.decodeURL("Fco3F6ZEZYYjK0vQB2OJd34xZT_4GKej7nniuDzZVGOhxLCcuyvsE1wEWqcCdRtj50fJQWsGGpdXCLPyGG5AqnVIlKtSAHABa8BbkOUrwg")?), hash.hex(base64.decode("Fco3F6ZEZYYjK0vQB2OJd34xZT/4GKej7nniuDzZVGOhxLCcuyvsE1wEWqcCdRtj50fJQWsGGpdXCLPyGG5AqnVIlKtSAHABa8BbkOUrwg")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("aaa6af81b8634188e1f89a2b6e07f13704bdc3dc0b1f5a60f7037fb333d26d3c0190eb9127d6689017f5a974e06c99954257236df1d6be663ad378c76803d3b6a06295b60fdadfe80185529c593d72d7") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("qqavgbhjQYjh+JorbgfxNwS9w9wLH1pg9wN/szPSbTwBkOuRJ9ZokBf1qXTgbJmVQlcjbfHWvmY603jHaAPTtqBilbYP2t/oAYVSnFk9ctc=")?), hash.hex(base64.decodeURL("qqavgbhjQYjh-JorbgfxNwS9w9wLH1pg9wN_szPSbTwBkOuRJ9ZokBf1qXTgbJmVQlcjbfHWvmY603jHaAPTtqBilbYP2t_oAYVSnFk9ctc")?), hash.hex(base64.decode("qqavgbhjQYjh+JorbgfxNwS9w9wLH1pg9wN/szPSbTwBkOuRJ9ZokBf1qXTgbJmVQlcjbfHWvmY603jHaAPTtqBilbYP2t/oAYVSnFk9ctc")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("d0412edb343b5a8894660cdc575bb58a9dadf58bd68f516c7190c66c7443f8b7cb0ad839384118a3b359b06a6f94b685cfef5ea84b229aed88b1cdca591f8f72b8ab04678190a04790d44c4a673d2c3750") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("0EEu2zQ7WoiUZgzcV1u1ip2t9YvWj1FscZDGbHRD+LfLCtg5OEEYo7NZsGpvlLaFz+9eqEsimu2Isc3KWR+PcrirBGeBkKBHkNRMSmc9LDdQ")?), hash.hex(base64.decodeURL("0EEu2zQ7WoiUZgzcV1u1ip2t9YvWj1FscZDGbHRD-LfLCtg5OEEYo7NZsGpvlLaFz-9eqEsimu2Isc3KWR-PcrirBGeBkKBHkNRMSmc9LDdQ")?), hash.hex(base64.decode("0EEu2zQ7WoiUZgzcV1u1ip2t9YvWj1FscZDGbHRD+LfLCtg5OEEYo7NZsGpvlLaFz+9eqEsimu2Isc3KWR+PcrirBGeBkKBHkNRMSmc9LDdQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("7bff79eed6c1726355c69e62e6d77317e2f8de8c425c8c268b0a980b4fec6cec0a42eed90aaaa0fb268d28f6e6e1356b7a07940585522c43bd00aaa95044ae9ce517a16b341abd8f983f56e4594de2eb5991") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("e/957tbBcmNVxp5i5tdzF+L43oxCXIwmiwqYC0/sbOwKQu7ZCqqg+yaNKPbm4TVregeUBYVSLEO9AKqpUESunOUXoWs0Gr2PmD9W5FlN4utZkQ==")?), hash.hex(base64.decodeURL("e_957tbBcmNVxp5i5tdzF-L43oxCXIwmiwqYC0_sbOwKQu7ZCqqg-yaNKPbm4TVregeUBYVSLEO9AKqpUESunOUXoWs0Gr2PmD9W5FlN4utZkQ")?), hash.hex(base64.decode("e/957tbBcmNVxp5i5tdzF+L43oxCXIwmiwqYC0/sbOwKQu7ZCqqg+yaNKPbm4TVregeUBYVSLEO9AKqpUESunOUXoWs0Gr2PmD9W5FlN4utZkQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("ba2c6e46db289d3b9286f2a9cbae941c1d354d2596e7ce8de971bee9c7c6dd634e190ef9b92f495102c1e6949af55f948e48926acd2ea7a0ee0ca36335d2a2388554b4dfc3f6dc13efc050c5d20b36ccf605af") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("uixuRtsonTuShvKpy66UHB01TSWW586N6XG+6cfG3WNOGQ75uS9JUQLB5pSa9V+UjkiSas0up6DuDKNjNdKiOIVUtN/D9twT78BQxdILNsz2Ba8=")?), hash.hex(base64.decodeURL("uixuRtsonTuShvKpy66UHB01TSWW586N6XG-6cfG3WNOGQ75uS9JUQLB5pSa9V-UjkiSas0up6DuDKNjNdKiOIVUtN_D9twT78BQxdILNsz2Ba8")?), hash.hex(base64.decode("uixuRtsonTuShvKpy66UHB01TSWW586N6XG+6cfG3WNOGQ75uS9JUQLB5pSa9V+UjkiSas0up6DuDKNjNdKiOIVUtN/D9twT78BQxdILNsz2Ba8")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("afe5f3b60acf54d9daced732067033cc03e386221ea512acf4f79cca9a54fdb6e432e8329c3223bb4d96fe4b68d8c75562293cc7050060ab20fa3b8801cfe16f6878cf8a11bd00799b270cc3c1a64924b18c3f04") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("r+XztgrPVNnaztcyBnAzzAPjhiIepRKs9PecyppU/bbkMugynDIju02W/kto2MdVYik8xwUAYKsg+juIAc/hb2h4z4oRvQB5mycMw8GmSSSxjD8E")?), hash.hex(base64.decodeURL("r-XztgrPVNnaztcyBnAzzAPjhiIepRKs9PecyppU_bbkMugynDIju02W_kto2MdVYik8xwUAYKsg-juIAc_hb2h4z4oRvQB5mycMw8GmSSSxjD8E")?), hash.hex(base64.decode("r+XztgrPVNnaztcyBnAzzAPjhiIepRKs9PecyppU/bbkMugynDIju02W/kto2MdVYik8xwUAYKsg+juIAc/hb2h4z4oRvQB5mycMw8GmSSSxjD8E")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("04237cc87bb7a3d8db1a52af762966339ad565b3096fd279466f87a63852b2ff52ce1c419808261dce155189a576558fe5bdd349184549fabcf782ed5e66ef0e197c3971b69f8ef5f3c13d8a673155c1b70817bbb5") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("BCN8yHu3o9jbGlKvdilmM5rVZbMJb9J5Rm+HpjhSsv9SzhxBmAgmHc4VUYmldlWP5b3TSRhFSfq894LtXmbvDhl8OXG2n47188E9imcxVcG3CBe7tQ==")?), hash.hex(base64.decodeURL("BCN8yHu3o9jbGlKvdilmM5rVZbMJb9J5Rm-HpjhSsv9SzhxBmAgmHc4VUYmldlWP5b3TSRhFSfq894LtXmbvDhl8OXG2n47188E9imcxVcG3CBe7tQ")?), hash.hex(base64.decode("BCN8yHu3o9jbGlKvdilmM5rVZbMJb9J5Rm+HpjhSsv9SzhxBmAgmHc4VUYmldlWP5b3TSRhFSfq894LtXmbvDhl8OXG2n47188E9imcxVcG3CBe7tQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("5aebb6050d0267a3e93e656c14a45a547a854ec03e421f971fd575fc3c6d18092dd06d2b9973b68d6d6f44a06df155a49cd87075f750e4e64daa2a9838bbf0335f427c3f44f82069710be8782e0da5ad2993c5914242") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("Wuu2BQ0CZ6PpPmVsFKRaVHqFTsA+Qh+XH9V1/DxtGAkt0G0rmXO2jW1vRKBt8VWknNhwdfdQ5OZNqiqYOLvwM19CfD9E+CBpcQvoeC4Npa0pk8WRQkI=")?), hash.hex(base64.decodeURL("Wuu2BQ0CZ6PpPmVsFKRaVHqFTsA-Qh-XH9V1_DxtGAkt0G0rmXO2jW1vRKBt8VWknNhwdfdQ5OZNqiqYOLvwM19CfD9E-CBpcQvoeC4Npa0pk8WRQkI")?), hash.hex(base64.decode("Wuu2BQ0CZ6PpPmVsFKRaVHqFTsA+Qh+XH9V1/DxtGAkt0G0rmXO2jW1vRKBt8VWknNhwdfdQ5OZNqiqYOLvwM19CfD9E+CBpcQvoeC4Npa0pk8WRQkI")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("4d4d971c6ede26bf2dab489961817e094a940575d8289f23cd53736a83b62ade0b4ebb36536ecda7033e1919eb4addbaf074b27f71e3fa91035c764cf559e5d19c927f35b235ecd0aa5cba3e6eda59b521d4287bd25b2b") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("TU2XHG7eJr8tq0iZYYF+CUqUBXXYKJ8jzVNzaoO2Kt4LTrs2U27NpwM+GRnrSt268HSyf3Hj+pEDXHZM9Vnl0ZySfzWyNezQqly6Pm7aWbUh1Ch70lsr")?), hash.hex(base64.decodeURL("TU2XHG7eJr8tq0iZYYF-CUqUBXXYKJ8jzVNzaoO2Kt4LTrs2U27NpwM-GRnrSt268HSyf3Hj-pEDXHZM9Vnl0ZySfzWyNezQqly6Pm7aWbUh1Ch70lsr")?), hash.hex(base64.decode("TU2XHG7eJr8tq0iZYYF+CUqUBXXYKJ8jzVNzaoO2Kt4LTrs2U27NpwM+GRnrSt268HSyf3Hj+pEDXHZM9Vnl0ZySfzWyNezQqly6Pm7aWbUh1Ch70lsr")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("86f0f23640d019027ed653f8ceacb210fe2ade41d29a36ad6e67b10cc8355ae65540baac34a53030b4a3f5c9c21b65a10f2d776cd3f2ca8a1b69b5bb37117d01295b36e58cfeb2545eac898da12cc86e5f40d8f02af2306f") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("hvDyNkDQGQJ+1lP4zqyyEP4q3kHSmjatbmexDMg1WuZVQLqsNKUwMLSj9cnCG2WhDy13bNPyyoobabW7NxF9ASlbNuWM/rJUXqyJjaEsyG5fQNjwKvIwbw==")?), hash.hex(base64.decodeURL("hvDyNkDQGQJ-1lP4zqyyEP4q3kHSmjatbmexDMg1WuZVQLqsNKUwMLSj9cnCG2WhDy13bNPyyoobabW7NxF9ASlbNuWM_rJUXqyJjaEsyG5fQNjwKvIwbw")?), hash.hex(base64.decode("hvDyNkDQGQJ+1lP4zqyyEP4q3kHSmjatbmexDMg1WuZVQLqsNKUwMLSj9cnCG2WhDy13bNPyyoobabW7NxF9ASlbNuWM/rJUXqyJjaEsyG5fQNjwKvIwbw")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("8568e4277d276dc0433810b29cb1578a38a3429127dc004705c8fec19db176697207185c86114605a1bfdc3986f4c7edbf2e212e0969f188e1161a019955944dd52ff2e5159c1c6999a4518e6f10a28f071a26db5bfac9149f") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("hWjkJ30nbcBDOBCynLFXijijQpEn3ABHBcj+wZ2xdmlyBxhchhFGBaG/3DmG9Mftvy4hLglp8YjhFhoBmVWUTdUv8uUVnBxpmaRRjm8Qoo8HGibbW/rJFJ8=")?), hash.hex(base64.decodeURL("hWjkJ30nbcBDOBCynLFXijijQpEn3ABHBcj-wZ2xdmlyBxhchhFGBaG_3DmG9Mftvy4hLglp8YjhFhoBmVWUTdUv8uUVnBxpmaRRjm8Qoo8HGibbW_rJFJ8")?), hash.hex(base64.decode("hWjkJ30nbcBDOBCynLFXijijQpEn3ABHBcj+wZ2xdmlyBxhchhFGBaG/3DmG9Mftvy4hLglp8YjhFhoBmVWUTdUv8uUVnBxpmaRRjm8Qoo8HGibbW/rJFJ8")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("b8cffcbe10b76228c5932b6eb17b93bde120a21bbced81988fd0bed4053f408bc97054ae562d2cc2fdc4ad0f5d47fb7ee78aee0fc4140856d543798c54d6630847b0ef96a64da8177684686dbd36da65b9994d37aef905c0ed7d") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("uM/8vhC3YijFkytusXuTveEgohu87YGYj9C+1AU/QIvJcFSuVi0swv3ErQ9dR/t+54ruD8QUCFbVQ3mMVNZjCEew75amTagXdoRobb022mW5mU03rvkFwO19")?), hash.hex(base64.decodeURL("uM_8vhC3YijFkytusXuTveEgohu87YGYj9C-1AU_QIvJcFSuVi0swv3ErQ9dR_t-54ruD8QUCFbVQ3mMVNZjCEew75amTagXdoRobb022mW5mU03rvkFwO19")?), hash.hex(base64.decode("uM/8vhC3YijFkytusXuTveEgohu87YGYj9C+1AU/QIvJcFSuVi0swv3ErQ9dR/t+54ruD8QUCFbVQ3mMVNZjCEew75amTagXdoRobb022mW5mU03rvkFwO19")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("e01306610f24634485f151ab56c4772b532c859fe5307097397f79bf0234ba1c7bc20e40f749c2b313d7bd6df511e5e77b87394e492e47906f876d1402cf5c224508a102f84bab32311192d27b895f413fb81956247c6e32fb1415") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("4BMGYQ8kY0SF8VGrVsR3K1MshZ/lMHCXOX95vwI0uhx7wg5A90nCsxPXvW31EeXne4c5TkkuR5Bvh20UAs9cIkUIoQL4S6syMRGS0nuJX0E/uBlWJHxuMvsUFQ==")?), hash.hex(base64.decodeURL("4BMGYQ8kY0SF8VGrVsR3K1MshZ_lMHCXOX95vwI0uhx7wg5A90nCsxPXvW31EeXne4c5TkkuR5Bvh20UAs9cIkUIoQL4S6syMRGS0nuJX0E_uBlWJHxuMvsUFQ")?), hash.hex(base64.decode("4BMGYQ8kY0SF8VGrVsR3K1MshZ/lMHCXOX95vwI0uhx7wg5A90nCsxPXvW31EeXne4c5TkkuR5Bvh20UAs9cIkUIoQL4S6syMRGS0nuJX0E/uBlWJHxuMvsUFQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("466c4891a371c561bf62fa12f95f1ac852a77a8d376583bc68e98eff7b428c58b21f9de07f80b8f114f3f297ba36afacedc1186efc669bb74c830055caae05edfca1a39250644d607e6e16a61a218651a08043b90051f9f365ac9f46") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("RmxIkaNxxWG/YvoS+V8ayFKneo03ZYO8aOmO/3tCjFiyH53gf4C48RTz8pe6Nq+s7cEYbvxmm7dMgwBVyq4F7fyho5JQZE1gfm4WphohhlGggEO5AFH582Wsn0Y=")?), hash.hex(base64.decodeURL("RmxIkaNxxWG_YvoS-V8ayFKneo03ZYO8aOmO_3tCjFiyH53gf4C48RTz8pe6Nq-s7cEYbvxmm7dMgwBVyq4F7fyho5JQZE1gfm4WphohhlGggEO5AFH582Wsn0Y")?), hash.hex(base64.decode("RmxIkaNxxWG/YvoS+V8ayFKneo03ZYO8aOmO/3tCjFiyH53gf4C48RTz8pe6Nq+s7cEYbvxmm7dMgwBVyq4F7fyho5JQZE1gfm4WphohhlGggEO5AFH582Wsn0Y")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("352c13a5d818cab6fda54b19b74c19fc697e5fa4cafd401505cbf1c64c2b83b0f5adf3c12dacbff92fbdd35aa1b8d842826dd6d6acd497b5786bb392d410fedbd4ee054373f7d9692b6113eaaeae2124f778e776b074687622aadccbd8") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("NSwTpdgYyrb9pUsZt0wZ/Gl+X6TK/UAVBcvxxkwrg7D1rfPBLay/+S+901qhuNhCgm3W1qzUl7V4a7OS1BD+29TuBUNz99lpK2ET6q6uIST3eOd2sHRodiKq3MvY")?), hash.hex(base64.decodeURL("NSwTpdgYyrb9pUsZt0wZ_Gl-X6TK_UAVBcvxxkwrg7D1rfPBLay_-S-901qhuNhCgm3W1qzUl7V4a7OS1BD-29TuBUNz99lpK2ET6q6uIST3eOd2sHRodiKq3MvY")?), hash.hex(base64.decode("NSwTpdgYyrb9pUsZt0wZ/Gl+X6TK/UAVBcvxxkwrg7D1rfPBLay/+S+901qhuNhCgm3W1qzUl7V4a7OS1BD+29TuBUNz99lpK2ET6q6uIST3eOd2sHRodiKq3MvY")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("b8d02c77d2a9de62f5b94cec036200bf34fc26ec3be539e67ced5189313bdc483ebd63ea0153e4e144ed6e4a5f8c73e57de847485dee6a10855c7d1ef0c8c14363dd3c373ee55f94789e4f9dfa84e3b6993dc8da7948183d005b5f76a939") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("uNAsd9Kp3mL1uUzsA2IAvzT8Juw75TnmfO1RiTE73Eg+vWPqAVPk4UTtbkpfjHPlfehHSF3uahCFXH0e8MjBQ2PdPDc+5V+UeJ5PnfqE47aZPcjaeUgYPQBbX3apOQ==")?), hash.hex(base64.decodeURL("uNAsd9Kp3mL1uUzsA2IAvzT8Juw75TnmfO1RiTE73Eg-vWPqAVPk4UTtbkpfjHPlfehHSF3uahCFXH0e8MjBQ2PdPDc-5V-UeJ5PnfqE47aZPcjaeUgYPQBbX3apOQ")?), hash.hex(base64.decode("uNAsd9Kp3mL1uUzsA2IAvzT8Juw75TnmfO1RiTE73Eg+vWPqAVPk4UTtbkpfjHPlfehHSF3uahCFXH0e8MjBQ2PdPDc+5V+UeJ5PnfqE47aZPcjaeUgYPQBbX3apOQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("313990f3ae006fdf6ce64ce9af3704f5d845e88a984d4954e604ee263465fba4d8f6e2fd3e34bb43278e68c1a17e194103d0e8ee88ae6c660eed5154bca35f503e5741201d0e8dca633c3cfd42105083b0888146ccf878a2f4f266c3eedcde") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("MTmQ864Ab99s5kzprzcE9dhF6IqYTUlU5gTuJjRl+6TY9uL9PjS7QyeOaMGhfhlBA9Do7oiubGYO7VFUvKNfUD5XQSAdDo3KYzw8/UIQUIOwiIFGzPh4ovTyZsPu3N4=")?), hash.hex(base64.decodeURL("MTmQ864Ab99s5kzprzcE9dhF6IqYTUlU5gTuJjRl-6TY9uL9PjS7QyeOaMGhfhlBA9Do7oiubGYO7VFUvKNfUD5XQSAdDo3KYzw8_UIQUIOwiIFGzPh4ovTyZsPu3N4")?), hash.hex(base64.decode("MTmQ864Ab99s5kzprzcE9dhF6IqYTUlU5gTuJjRl+6TY9uL9PjS7QyeOaMGhfhlBA9Do7oiubGYO7VFUvKNfUD5XQSAdDo3KYzw8/UIQUIOwiIFGzPh4ovTyZsPu3N4")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("8c014929896d5ab28f82ba5306c57299695bf499ed62d576f93718faa5211de290355da52166c9a8f6686726ae874777112e4e8ab2efd398db83157a32d60fba32111531e8f0904a4eb0527022b1dc17e98fc270ad010c124848bc3b94ca16af") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("jAFJKYltWrKPgrpTBsVymWlb9JntYtV2+TcY+qUhHeKQNV2lIWbJqPZoZyauh0d3ES5OirLv05jbgxV6MtYPujIRFTHo8JBKTrBScCKx3Bfpj8JwrQEMEkhIvDuUyhav")?), hash.hex(base64.decodeURL("jAFJKYltWrKPgrpTBsVymWlb9JntYtV2-TcY-qUhHeKQNV2lIWbJqPZoZyauh0d3ES5OirLv05jbgxV6MtYPujIRFTHo8JBKTrBScCKx3Bfpj8JwrQEMEkhIvDuUyhav")?), hash.hex(base64.decode("jAFJKYltWrKPgrpTBsVymWlb9JntYtV2+TcY+qUhHeKQNV2lIWbJqPZoZyauh0d3ES5OirLv05jbgxV6MtYPujIRFTHo8JBKTrBScCKx3Bfpj8JwrQEMEkhIvDuUyhav")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("e6f0481b79cbc99222e75c188adf29396ba31a17d6f39d6665f8b68210a7e76459169d0f6b94abab020e7df72b43debc556e5c5b958c43588f400203ca00de84cf3ba281a47706e6a2b326cbc1c902352dcc9e90e465b10f902eb6eb080e124335") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("5vBIG3nLyZIi51wYit8pOWujGhfW851mZfi2ghCn52RZFp0Pa5SrqwIOffcrQ968VW5cW5WMQ1iPQAIDygDehM87ooGkdwbmorMmy8HJAjUtzJ6Q5GWxD5AutusIDhJDNQ==")?), hash.hex(base64.decodeURL("5vBIG3nLyZIi51wYit8pOWujGhfW851mZfi2ghCn52RZFp0Pa5SrqwIOffcrQ968VW5cW5WMQ1iPQAIDygDehM87ooGkdwbmorMmy8HJAjUtzJ6Q5GWxD5AutusIDhJDNQ")?), hash.hex(base64.decode("5vBIG3nLyZIi51wYit8pOWujGhfW851mZfi2ghCn52RZFp0Pa5SrqwIOffcrQ968VW5cW5WMQ1iPQAIDygDehM87ooGkdwbmorMmy8HJAjUtzJ6Q5GWxD5AutusIDhJDNQ")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("524b286e777aec5a6e69c06b7d2052db70bba676f7dccd94bd876a86955ab830e1d78c2cd1f5f7df507b03f6e38875a8150d1069330024602c0151c5764d91228b284eab94454d828f3a17f91e4d8484cb2b1104c12364379e698418ed30c2a7140c") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("Uksobnd67FpuacBrfSBS23C7pnb33M2UvYdqhpVauDDh14ws0fX331B7A/bjiHWoFQ0QaTMAJGAsAVHFdk2RIosoTquURU2CjzoX+R5NhITLKxEEwSNkN55phBjtMMKnFAw=")?), hash.hex(base64.decodeURL("Uksobnd67FpuacBrfSBS23C7pnb33M2UvYdqhpVauDDh14ws0fX331B7A_bjiHWoFQ0QaTMAJGAsAVHFdk2RIosoTquURU2CjzoX-R5NhITLKxEEwSNkN55phBjtMMKnFAw")?), hash.hex(base64.decode("Uksobnd67FpuacBrfSBS23C7pnb33M2UvYdqhpVauDDh14ws0fX331B7A/bjiHWoFQ0QaTMAJGAsAVHFdk2RIosoTquURU2CjzoX+R5NhITLKxEEwSNkN55phBjtMMKnFAw")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("c73b341b8cfd56e078209bd98e7ce3bf1cde86f436bc64ed5b5e58837bf7aba7e69c83c73632e29f6c231e80712a7598475c7ba00e32f7de8c0beccb094d82174d3753c72263cb5f4df3ceb2ff6662d0832112ef549e2b72d509b0b2d6d2660cd19e1f") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("xzs0G4z9VuB4IJvZjnzjvxzehvQ2vGTtW15Yg3v3q6fmnIPHNjLin2wjHoBxKnWYR1x7oA4y996MC+zLCU2CF003U8ciY8tfTfPOsv9mYtCDIRLvVJ4rctUJsLLW0mYM0Z4f")?), hash.hex(base64.decodeURL("xzs0G4z9VuB4IJvZjnzjvxzehvQ2vGTtW15Yg3v3q6fmnIPHNjLin2wjHoBxKnWYR1x7oA4y996MC-zLCU2CF003U8ciY8tfTfPOsv9mYtCDIRLvVJ4rctUJsLLW0mYM0Z4f")?), hash.hex(base64.decode("xzs0G4z9VuB4IJvZjnzjvxzehvQ2vGTtW15Yg3v3q6fmnIPHNjLin2wjHoBxKnWYR1x7oA4y996MC+zLCU2CF003U8ciY8tfTfPOsv9mYtCDIRLvVJ4rctUJsLLW0mYM0Z4f")?))
+	case Err(e):
+		println(e)
+	}
+	switch hash.fromHex("56c572f14e2b5fdfb2259546c801c9e13795f090f7e063de92772426cd367b097f6cea3a575876303972c1e9a2d13cc3d27848dec7f15b14237c2b705dff864a4bd55ef9f25b84dd95299c81a9664ad2aaa3893a1f0bed2c6719d172f8d413693b958144") {
+	case Ok(b):
+		println(base64.encode(b), base64.encodeURL(b))
+		println(hash.hex(base64.decode("VsVy8U4rX9+yJZVGyAHJ4TeV8JD34GPeknckJs02ewl/bOo6V1h2MDlywemi0TzD0nhI3sfxWxQjfCtwXf+GSkvVXvnyW4TdlSmcgalmStKqo4k6HwvtLGcZ0XL41BNpO5WBRA==")?), hash.hex(base64.decodeURL("VsVy8U4rX9-yJZVGyAHJ4TeV8JD34GPeknckJs02ewl_bOo6V1h2MDlywemi0TzD0nhI3sfxWxQjfCtwXf-GSkvVXvnyW4TdlSmcgalmStKqo4k6HwvtLGcZ0XL41BNpO5WBRA")?), hash.hex(base64.decode("VsVy8U4rX9+yJZVGyAHJ4TeV8JD34GPeknckJs02ewl/bOo6V1h2MDlywemi0TzD0nhI3sfxWxQjfCtwXf+GSkvVXvnyW4TdlSmcgalmStKqo4k6HwvtLGcZ0XL41BNpO5WBRA")?))
+	case Err(e):
+		println(e)
+	}
+	println(base64.encodeText("héllo"), base64.decodeText("aMOpbGxv")?, base64.decodeText("aMOp\nbGxv\r\n")?)
+	for s := range []string{"a", "ab=c", "ab!c", "abc==", "ab===", "a-b_", "YQ"} {
+		switch base64.decode(s) {
+		case Ok(b):
+			println(s, "ok", b.len())
+		case Err(e):
+			println(s, e)
+		}
+	}
+	return Ok(true)
+}
