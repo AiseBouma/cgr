@@ -59,3 +59,29 @@ func testPanicReleasesFrames(t testing.T) {
 	buildExamples(t, []string{"panics"}, Build{name: "AddressSanitizer, stack use after return", opts: []string{"-asan"},
 		vars: map<string, string>{"ASAN_OPTIONS": "detect_stack_use_after_return=1"}})
 }
+
+// testing.catch without fork, as on Windows (CGR_NO_FORK): the function runs in a coroutine of its own, and a deadlock
+// in it is its panic, while the test goes on (testdata/catchdeadlock.cgr; the Windows test kit runs it too). With
+// AddressSanitizer and UndefinedBehaviorSanitizer, at -O0 and -O2, and nothing alive at the end.
+func testCatchDeadlockNoFork(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	want := os.readFile("testdata/catchdeadlock.out") else e {
+		t.fatal(e)
+		return
+	}
+	dir := t.tempDir()
+	for _, opt := range []string{"-O0", "-O2"} {
+		exe := harness.exe(dir + "/catchdeadlock" + opt)
+		harness.build(cgrc, "testdata/catchdeadlock.cgr", exe, []string{"-asan", "-cflags", opt + " -DCGR_NO_FORK"}) else e {
+			t.errorf("%s: %s", opt, e)
+			continue
+		}
+		out := harness.runProgram(exe, "", map<string, string>{"CGR_TRACE": "1"})
+		if out.stdout != want || !harness.allFreed(out.stderr) || strings.contains(out.stderr, "Sanitizer") {
+			t.errorf("%s: exit code %d, got\n%s\nexpected\n%s\n%s", opt, out.code, out.stdout, want, out.stderr)
+		}
+	}
+}

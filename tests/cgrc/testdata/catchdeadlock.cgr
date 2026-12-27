@@ -1,0 +1,66 @@
+// testing.catch without fork (as on Windows; built with -DCGR_NO_FORK): a deadlock in the function is its panic, and
+// the program goes on.
+
+func show(what string, r Option<string>) {
+	switch r {
+	case Some(msg):
+		println(what + ": " + msg)
+	case None:
+		println(what + ": no panic")
+	}
+}
+
+func main() {
+	show("channel", testing.catch(func() {
+		c := make(chan int)
+		<-c
+	}))
+	show("send", testing.catch(func() {
+		c := make(chan string)
+		c <- "x"
+	}))
+	show("select", testing.catch(func() {
+		a := make(chan int)
+		b := make(chan int)
+		select {
+		case <-a:
+		case b <- 1:
+		}
+	}))
+	show("coroutines", testing.catch(func() {
+		c := make(chan int)
+		d := make(chan int)
+		run func() {
+			<-d
+		}()
+		<-c
+	}))
+	show("worker", testing.catch(func() {
+		l := make(link int)
+		worker func(x link int) {
+			<-x
+		}(l)
+		<-l
+	}))
+	show("nested", testing.catch(func() {
+		show("inner", testing.catch(func() {
+			c := make(chan int)
+			<-c
+		}))
+		c := make(chan int)
+		<-c
+	}))
+	show("no deadlock", testing.catch(func() {
+		c := make(chan int, 1)
+		c <- 1
+		<-c
+	}))
+	// A channel the deadlocked function waited on is still usable: its waiter is gone.
+	c := make(chan int, 1)
+	show("shared", testing.catch(func() {
+		c <- 1
+		c <- 2
+	}))
+	println(<-c)
+	println("done")
+}

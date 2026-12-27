@@ -1,0 +1,11 @@
+channel: all coroutines are waiting: deadlock
+send: all coroutines are waiting: deadlock
+select: all coroutines are waiting: deadlock
+coroutines: all coroutines are waiting: deadlock
+worker: all coroutines are waiting: deadlock
+inner: all coroutines are waiting: deadlock
+nested: all coroutines are waiting: deadlock
+no deadlock: no panic
+shared: all coroutines are waiting: deadlock
+1
+done

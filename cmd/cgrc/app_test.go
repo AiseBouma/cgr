@@ -406,8 +406,8 @@ func TestDesigner(t *testing.T) {
 	run.Env = append(os.Environ(), "DISPLAY="+display, "WAYLAND_DISPLAY=", "CGR_E2E_BUILD=1", "TMPDIR="+t.TempDir(),
 		"NO_AT_BRIDGE=1")
 	out, err = run.CombinedOutput()
-	// Messages of libraries (libEGL, and GTK's dbind should NO_AT_BRIDGE not be honoured) are not the program's output.
-	got := regexp.MustCompile(`(?m)^(libEGL|.*dbind-WARNING).*\n`).ReplaceAllString(string(out), "")
+	// Messages of libraries (libEGL, Mesa, and GTK's dbind should NO_AT_BRIDGE not be honoured) are not the output.
+	got := regexp.MustCompile(`(?m)^(libEGL|MESA-EGL|.*dbind-WARNING).*\n`).ReplaceAllString(string(out), "")
 	want := "designer: true\nproject shown: true\nitems: 10\nsaved: true\nhandlers.cgr: 5\nbuild: true\nprogram: true\n"
 	if err != nil || got != want {
 		t.Errorf("e2e: %v\n%s", err, out)
