@@ -27,6 +27,7 @@ the design; this file is about how to work on it.
 
 ```sh
 go build -o /tmp/cgrc ./cmd/cgrc            # the compiler; put it in PATH for the cgr tests
+selfhost/bootstrap.sh /tmp/cgrc             # or the compiler in cgr, from the previous release, without Go (as CI)
 gofmt -l cmd internal                       # must print nothing
 go vet ./...
 go test ./internal/...                      # quick: the compiler itself
@@ -59,7 +60,10 @@ cgrc fmt -l <files>                         # cgr formatting
 
 ## CI
 
-`ci.yml`: Linux quick tests, and on Windows the test kit with three compilers (MSYS2 ucrt64/gcc, mingw64/gcc,
-clang64/clang). `nightly.yml`: everything. When a Windows job fails, the job log and the `results-*` artifact
+`ci.yml`: `cgrc` is the compiler in cgr, built without Go from the previous release by `selfhost/bootstrap.sh`
+(the release and its checksums are in `selfhost/bootstrap.txt`); Linux quick tests (and, until the Go code is removed,
+gofmt, vet, `go test ./internal/...` and the same C from both compilers), and on Windows the bootstrap and the test
+kit with three compilers (MSYS2 ucrt64/gcc, mingw64/gcc, clang64/clang). The compiler in `selfhost/` may only use what
+that release understands. `nightly.yml`: everything. When a Windows job fails, the job log and the `results-*` artifact
 (`results.txt` of the kit) say which example or test failed and how; fix it, test what can be tested on Linux, push,
 and check the next run.

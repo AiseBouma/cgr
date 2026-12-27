@@ -4,6 +4,9 @@
 #
 #   windows/makekit.sh <kit directory>          the kit in that directory (made empty first)
 #
+# CGRC=<path of cgrc.exe> puts that compiler in the kit (the CI builds it with selfhost/bootstrap.sh on Windows);
+# without it the kit gets cgrc.exe built from cmd/cgrc with Go.
+#
 # run-tests.cmd (or run-tests.ps1) in the kit then runs everything on Windows.
 set -e
 if [ -z "$1" ]; then
@@ -16,7 +19,11 @@ rm -rf "$K"
 mkdir -p "$K"
 K=$(cd "$K" && pwd)
 cd "$R"
-GOOS=windows GOARCH=amd64 go build -o "$K/cgrc.exe" ./cmd/cgrc
+if [ -n "${CGRC:-}" ]; then
+	cp "$CGRC" "$K/cgrc.exe"
+else
+	GOOS=windows GOARCH=amd64 go build -o "$K/cgrc.exe" ./cmd/cgrc
+fi
 cp windows/run-tests.cmd windows/run-tests.ps1 windows/README-windows.md windows/wintest.cgr windows/sqltest.cgr windows/sqltest.out "$K/"
 cp -r windows/testrunner "$K/"
 mkdir -p "$K/tests/lang" "$K/tests/std" "$K/sqltests" "$K/webviewtest"

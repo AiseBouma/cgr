@@ -167,8 +167,10 @@ selfhost/bootstrap.sh [output]       # default: selfhost/cgrc; CGRC0=<cgrc> inst
 3. Stage 1 and stage 2 must write the same C for `cgrc.cgr`: a compiler that compiles itself right reaches this
    fixed point at stage 2. (Stage 3, built by stage 2, is the same program, byte for byte.)
 
-With `-incremental` it takes 2.5 minutes on 4 cores. The job `bootstrap` of the workflow `selfhost` runs it on Linux and
-Windows and the tests of the language and the standard library with the result.
+With `-incremental` it takes 2.5 minutes on 4 cores. CI (`ci.yml`) builds its `cgrc` this way on every push: on Linux
+for the tests of the language and the standard library, and on Windows with each of the three compilers for the test
+kit (`windows/makekit.sh` with `CGRC=`). Go is still used there for its own code (gofmt, vet, its unit tests) and to
+check that the compiler in cgr writes the same C for itself as the compiler in Go, until the Go code is removed.
 
 **The rule this brings:** the compiler (`selfhost/`) may only use what the release in `bootstrap.txt` understands. A
 new feature of the language, a new function of the standard library or a fix in the compiler can be used in the
@@ -265,7 +267,7 @@ standard library included, can use what the checkout has: stage 2 compiles it.
   session, up to "stopped" after SIGTERM). The hints that depend on MSYS2 on
   Windows are tested in `cbuild_test.cgr` (`cgrc test cbuild_test.cgr`) with MSYS2 installations in a temporary
   folder. Porting them showed that the port named the compiler as given where `cgrc` names its full path.
-- **On Windows** (`.github/workflows/selfhost.yml`, on every change in `selfhost/`): with the three compilers of the
+- **On Windows** (the workflow `selfhost`, before CI built the port with `bootstrap.sh`): with the three compilers of the
   Windows CI (MSYS2 ucrt64 and mingw64 with gcc, clang64 with clang), the `cgrc.exe` of the test kit compiles
   `cgrc.cgr` into `scgrc.exe` (1.5 minutes with clang, 4.5 and 7 with gcc), which compiles `cgrc.cgr` in 3 to 4
   seconds into the same C as `cgrc.exe` (619,094 lines, apart from `#line`); then the whole Windows test kit runs with
