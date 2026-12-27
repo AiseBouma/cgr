@@ -701,6 +701,22 @@ func TestRuntimePanics(t *testing.T) {
 	}
 }
 
+// testing.catch without fork, as on Windows (-DCGR_NO_FORK): a deadlock in the function is its panic, also with
+// coroutines, a select, a worker and a catch inside a catch; the program goes on, the channel the function waited on
+// is still usable, and nothing stays alive. Before, the deadlock stopped the whole program.
+func TestCatchDeadlockNoFork(t *testing.T) {
+	want, err := os.ReadFile("testdata/catchdeadlock.out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, opt := range []string{"-O0", "-O2"} {
+		out, se := compileAndRun(t, "testdata/catchdeadlock.cgr", "-g", opt, "-fsanitize=address,undefined", "-fno-strict-aliasing", "-DCGR_NO_FORK")
+		if out != string(want) || !allFreed(se) || strings.Contains(se, "Sanitizer") {
+			t.Errorf("%s: got\n%s\nwant\n%s\n%s", opt, out, want, se)
+		}
+	}
+}
+
 // Workers run truly in parallel: ThreadSanitizer must not find data races in the runtime (links, queues, waking
 // across threads, copying messages). Without coroutines, because TSan cannot follow swapcontext.
 // The jump of a panic that clang uses on Windows (cgr_w_setjmp and cgr_w_longjmp in the runtime, for the Win64

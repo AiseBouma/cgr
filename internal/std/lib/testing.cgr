@@ -153,7 +153,7 @@ func (t T) panicsWith(f func(), text string, at string) {
 // catch runs f and gives the message of its panic ("index out of range (line 12)"), or None if f returns normally.
 // f runs in a copy of the process (fork): what it changes is not visible afterwards, what it prints is. Use it in
 // tests; f should not start workers. On Windows (no fork) f runs in a coroutine of its own instead: a panic stops only
-// that coroutine, and what f changes stays changed.
+// that coroutine, and what f changes stays changed; a deadlock in f is such a panic too.
 func catch(f func()) Option<string> {
 	if !sysCanFork() { // Windows: f runs in a coroutine of its own, whose panic stops only that coroutine
 		done := make(chan bool, 1)

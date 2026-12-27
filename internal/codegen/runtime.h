@@ -1153,6 +1153,8 @@ typedef struct cgr_g {
     bool panicking;                   /* its deferred calls are running because of a panic */
     bool rescuing;                    /* that panic is of a stack overflow: it runs on a rescue stack */
     bool catching;                    /* testing.catch without fork: its panic is stored, not printed */
+    bool deadlocked;                  /* such a coroutine was woken because all coroutines wait (see cgr_deadlock_catch) */
+    struct cgr_g *catch_next;         /* the list cgr_catchers */
     bool reporting;                   /* started by done := run/worker f(...): its panic goes to done, not to stderr */
 } cgr_g;
 static CGR_TLS cgr_g cgr_g0;              /* the first coroutine of this thread (main, or the function of a worker) */
@@ -2312,6 +2314,56 @@ static void cgr_net_shutdown(void) {
     cgr_pollfd = cgr_wakerd = -1;
 }
 
+/* testing.catch without fork (Windows): the coroutines that run a function for catch, the last one first (under
+   cgr_wlock). With fork a deadlock in that function stops the copy of the process, and catch gives its message; without
+   fork it would stop the whole program, whichever worker sees it. So a deadlock first wakes the last of these
+   coroutines that waits: it leaves its queues and panics (cgr_deadlock_stop), which stops only it, and the program goes
+   on. Its message is that of the deadlock. */
+static void cgr_waiter_unqueue(cgr_waiter *w);
+struct cgr_msg;
+static void cgr_msg_discard(struct cgr_msg *m);
+static cgr_g *cgr_catchers = NULL;
+static void cgr_catcher_add(cgr_g *g) {
+    pthread_mutex_lock(&cgr_wlock);
+    g->catch_next = cgr_catchers;
+    cgr_catchers = g;
+    pthread_mutex_unlock(&cgr_wlock);
+}
+static void cgr_catcher_del(cgr_g *g) {
+    pthread_mutex_lock(&cgr_wlock);
+    for (cgr_g **p = &cgr_catchers; *p; p = &(*p)->catch_next)
+        if (*p == g) { *p = g->catch_next; break; }
+    g->catch_next = NULL;
+    pthread_mutex_unlock(&cgr_wlock);
+}
+static bool cgr_deadlock_catch(void) {   /* cgr_wlock held */
+    for (cgr_g *g = cgr_catchers; g; g = g->catch_next)
+        if (g->state == CGR_G_WAIT && !g->deadlocked) {
+            g->deadlocked = true;
+            cgr_wake_g(g);
+            return true;
+        }
+    return false;
+}
+static void cgr_deadlock_stop(void) __attribute__((noreturn));
+static void cgr_deadlock_stop(void) {
+    cgr_g *g = cgr_cur;
+    g->deadlocked = false;
+    for (int i = 0; i < g->nwaiting; i++)
+        if (!g->waiting[i].lc) cgr_waiter_unqueue(&g->waiting[i]);
+    pthread_mutex_lock(&cgr_wlock);
+    for (int i = 0; i < g->nwaiting; i++) {
+        cgr_waiter *w = &g->waiting[i];
+        if (!w->lc) continue;
+        cgr_waiter_unqueue(w);
+        if (w->send && w->msg) { cgr_msg_discard((struct cgr_msg *)w->msg); w->msg = NULL; }
+    }
+    pthread_mutex_unlock(&cgr_wlock);
+    g->waiting = NULL;
+    g->nwaiting = 0;
+    cgr_panic("all coroutines are waiting: deadlock", -1);
+}
+
 static void cgr_deadlock(void) __attribute__((noreturn));
 static void cgr_deadlock(void) {
     fflush(stdout);
@@ -2361,7 +2413,10 @@ static cgr_g *cgr_pick(void) {
             continue;
         }
         if (!cgr_self->idle) { cgr_self->idle = true; cgr_nidle++; }
-        if (cgr_nidle == cgr_nworkers) cgr_deadlock();
+        if (cgr_nidle == cgr_nworkers) {
+            if (cgr_deadlock_catch()) continue;   /* (it may be one of this worker's) */
+            cgr_deadlock();
+        }
         pthread_cond_wait(&cgr_self->cond, &cgr_wlock);
     }
     if (cgr_self->idle) { cgr_self->idle = false; cgr_nidle--; }
@@ -2431,6 +2486,7 @@ static void cgr_park(void) {
     cgr_g *n = cgr_pick();
     if (n != cgr_cur) cgr_switch(n);
     cgr_cur->state = CGR_G_RUN;
+    if (cgr_cur->deadlocked) cgr_deadlock_stop();
     cgr_cur->waiting = NULL;
     cgr_cur->nwaiting = 0;
 }
@@ -2486,6 +2542,7 @@ static void cgr_g_entry(void) {
     if (CGR_SETJMP(jb) == 0) g->fn(g->arg);
     g = cgr_cur;               /* (after a panic: the same coroutine, but g was not volatile) */
     g->panic_jmp = NULL;
+    if (g->catching) cgr_catcher_del(g);
     cgr_popto(0);              /* the arguments (and whatever else is there) are no longer roots */
     free(g->arg);
     g->arg = NULL;
@@ -2863,6 +2920,7 @@ static void cgr_chan_send(cgr_chan *c, void *src, int line) {
     if (cgr_chan_try_send(c, src, line)) return;
     cgr_waiter w = { .g = cgr_cur, .val = src, .ch = c, .send = true };
     cgr_wq_add(&c->sq_h, &c->sq_t, &w);
+    cgr_cur->waiting = &w; cgr_cur->nwaiting = 1;
     cgr_park();
     if (!w.ok) cgr_panic("send on a closed channel", line);
 }
@@ -2874,6 +2932,7 @@ static bool cgr_chan_recv(cgr_chan *c, void *dst, int line) {
     if (r >= 0) return r;
     cgr_waiter w = { .g = cgr_cur, .val = dst, .ch = c };
     cgr_wq_add(&c->rq_h, &c->rq_t, &w);
+    cgr_cur->waiting = &w; cgr_cur->nwaiting = 1;
     cgr_park();
     return w.ok;
 }
@@ -2935,6 +2994,7 @@ static int cgr_select(cgr_selcase *cs, int n, bool dflt, int line) {
         if (cs[i].send) cgr_wq_add(&cs[i].c->sq_h, &cs[i].c->sq_t, &w[i]);
         else cgr_wq_add(&cs[i].c->rq_h, &cs[i].c->rq_t, &w[i]);
     }
+    cgr_cur->waiting = w; cgr_cur->nwaiting = n;
     cgr_park();
     int i = sel.fired;
     if (cs[i].send && !w[i].ok) cgr_panic("send on a closed channel", line);
@@ -4268,7 +4328,7 @@ static void *cgr_worker_thread(void *p) {
     cgr_heap_release();
     pthread_mutex_lock(&cgr_wlock);
     cgr_nworkers--;
-    if (cgr_nworkers > 0 && cgr_nidle == cgr_nworkers) cgr_deadlock();
+    if (cgr_nworkers > 0 && cgr_nidle == cgr_nworkers && !cgr_deadlock_catch()) cgr_deadlock();
     /* whoever still wanted to wake this worker did so through a waiter; those are gone */
     pthread_mutex_unlock(&cgr_wlock);
     pthread_cond_destroy(&w->cond);
@@ -11524,15 +11584,21 @@ static int64_t cgr_ext_hash_crc32Bytes(cgr_arr *b) {
 }
 
 /* Without fork (Windows) catch runs f in a coroutine of its own that is marked as catching: its panic only stops
-   that coroutine, and the message is stored for sysCaught instead of printed. */
+   that coroutine, and the message is stored for sysCaught instead of printed; a deadlock is such a panic too (see
+   cgr_catchers). CGR_NO_FORK chooses this elsewhere too, to test it. */
 static bool cgr_ext_testing_sysCanFork(void) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(CGR_NO_FORK)
     return false;
 #else
     return true;
 #endif
 }
-static void cgr_ext_testing_sysCatchHere(void) { cgr_cur->catching = true; free(cgr_catch_msg); cgr_catch_msg = NULL; }
+static void cgr_ext_testing_sysCatchHere(void) {
+    cgr_cur->catching = true;
+    free(cgr_catch_msg);
+    cgr_catch_msg = NULL;
+    cgr_catcher_add(cgr_cur);
+}
 static cgr_str *cgr_ext_testing_sysCaught(void) {
     cgr_str *s = cgr_os_cstr(cgr_catch_msg ? cgr_catch_msg : "");
     free(cgr_catch_msg);
