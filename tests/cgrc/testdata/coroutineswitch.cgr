@@ -1,0 +1,55 @@
+// work computes the same with and without switches in between: every level of the recursion keeps ints and floats
+// (in registers, with -O2) across a yield.
+func work(n int, x float, switching bool) float {
+	if n == 0 {
+		return x
+	}
+	a := n * 7 + 3
+	b := x * 1.5 + float(n)
+	if switching {
+		yield()
+	}
+	c := work(n - 1, b / 3.0, switching)
+	if switching {
+		yield()
+	}
+	return c + float(a) * b - x
+}
+
+func runner(id int, out chan float) {
+	out <- work(200 + id, float(id) + 0.25, true)
+}
+
+func pong(in chan int, out chan int) {
+	for v := range in {
+		out <- v + 1
+	}
+}
+
+func main() {
+	out := make(chan float, 100)
+	for id := 0; id < 100; id++ {
+		run runner(id, out)
+	}
+	sum := 0.0
+	for id := 0; id < 100; id++ {
+		sum += <-out
+	}
+	want := 0.0
+	for id := 0; id < 100; id++ {
+		want += work(200 + id, float(id) + 0.25, false)
+	}
+	println("same:", sum == want)
+	// a round trip: two switches and two channel operations
+	a := make(chan int)
+	b := make(chan int)
+	run pong(a, b)
+	n := 200000
+	begin := time.now()
+	for i := 0; i < n; i++ {
+		a <- i
+		<-b
+	}
+	println("fast:", time.since(begin) / n < 200)
+	a.close()
+}

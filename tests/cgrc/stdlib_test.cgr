@@ -1,0 +1,91 @@
+// Modules of the standard library that need more than a program with its output.
+
+import "harness"
+
+// The module os (testdata/ostest.cgr): files, folders, lines, standard input and output, arguments, environment
+// variables, errors (also translated: text.setLanguage) and the exit code (7). Run with the folder data and "second"
+// as arguments, with AddressSanitizer, in the stress modes and optimized.
+func testOS(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	data := dir + "/data"
+	for _, v := range [](string, []string, map<string, string>){
+		("AddressSanitizer", []string{"-asan"}, map<string, string>{}),
+		("CGR_BATCH=0", []string{"-asan"}, map<string, string>{"CGR_BATCH": "0"}),
+		("CGR_FASTFREE=0", []string{"-asan"}, map<string, string>{"CGR_FASTFREE": "0"}),
+		("-O2", []string{}, map<string, string>{}),
+	} {
+		exe := harness.exe(dir + "/ostest")
+		harness.build(cgrc, "testdata/ostest.cgr", exe, v.1) else e {
+			t.errorf("%s: %s", v.0, e)
+			continue
+		}
+		os.removeAll(data).or(false)
+		os.mkdirAll(data) else e {
+			t.fatal(e)
+			return
+		}
+		env := v.2
+		env["LANG"] = "C"
+		env["LC_ALL"] = ""
+		env["LC_MESSAGES"] = ""
+		env["CGR_OS_TEST"] = "yes"
+		out := os.Command{name: exe, args: []string{data, "second"}, input: "Ann\nrest of\ninput\n", env: env}.output() else e {
+			t.errorf("%s: %s", v.0, e)
+			continue
+		}
+		want := "15 6\n" +
+			"[one][two][][three][four] lines: 5 None\n" +
+			"f.txt 21 false true true\n" +
+			"5 255 169 4\n" +
+			"[a f.txt g.bin] 0 true false\n" +
+			"false true\n" +
+			"to stdout\nSHOUTING\n" +
+			"3 second Some(yes) None\n" +
+			"name? hello Ann\n" +
+			"14\n" +
+			"ok\n" +
+			"error: cannot remove \"" + data + "/a\": the directory is not empty\n" +
+			"error: cannot create directory \"" + data + "/a\": it already exists\n" +
+			"error: cannot remove \"" + data + "/missing\": the file or directory does not exist\n" +
+			"error: the file is not open\n" +
+			"kan \"" + data + "/a\" niet lezen: het is een map\n" +
+			"geen informatie over \"" + data + "/nope\": het bestand of de map bestaat niet\n"
+		if out.code != 7 || out.stdout != want || strings.contains(out.stderr, "Sanitizer") {
+			t.errorf("%s: exit code %d (expected 7), got\n%s\nexpected\n%s\n%s", v.0, out.code, out.stdout, want, out.stderr)
+		}
+	}
+}
+
+// The module zip (testdata/zipfiles.cgr): it reads testdata/go.zip, made by Go's archive/zip (deflated, stored, and an
+// empty file; the last two have the DOS date 0, day 0 of month 0 of 1980, which is 30 November 1979 as in Go), and
+// writes cgr.zip, which unzip -t (if there is one) must find in order, CRC-32 included.
+func testZip(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	os.copy("testdata/go.zip", dir + "/go.zip") else e {
+		t.fatal(e)
+		return
+	}
+	want := os.readFile("testdata/zipfiles.out") else e {
+		t.fatal(e)
+		return
+	}
+	harness.checkProgram(t, cgrc, t.tempDir(), harness.Program{name: "zip", file: "testdata/zipfiles.cgr", want: want, dir: dir,
+		vars: map<string, string>{"TZ": "UTC"}})
+	unzip := os.lookPath("unzip") else {
+		t.logf("no unzip: cgr.zip is not checked by another program")
+		return
+	}
+	out := os.Command{name: unzip, args: []string{"-t", "cgr.zip"}, dir: dir}.output() else e {
+		t.fatal(e)
+		return
+	}
+	harness.expect(t, "unzip -t cgr.zip", out, 0, []string{"testing: a/b.txt", "testing: tiny", "No errors detected"}, []string{})
+}

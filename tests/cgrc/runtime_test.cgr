@@ -85,3 +85,35 @@ func testCatchDeadlockNoFork(t testing.T) {
 		}
 	}
 }
+
+// The switch between coroutines (testdata/coroutineswitch.cgr): the same result with and without coroutines, and
+// fast, optimized with the switch of the runtime; with swapcontext (CGR_UCONTEXT) and with the sanitizers only the
+// result counts.
+func testCoroutineSwitch(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	for _, v := range [](string, []string, bool){
+		("-O2", []string{}, true),
+		("-O2 CGR_UCONTEXT", []string{"-cflags", "-DCGR_UCONTEXT"}, false),
+		("AddressSanitizer", []string{"-asan"}, false),
+	} {
+		exe := harness.exe(dir + "/sw")
+		harness.build(cgrc, "testdata/coroutineswitch.cgr", exe, v.1) else e {
+			t.errorf("%s: %s", v.0, e)
+			continue
+		}
+		out := harness.runProgram(exe, "", map<string, string>{})
+		got := out.stdout
+		want := "same: true\nfast: true\n"
+		if !v.2 {
+			want = "same: true\n"
+			got = strings.split(got, "\n")[0] + "\n"
+		}
+		if out.code != 0 || got != want {
+			t.errorf("%s: exit code %d, got %q, expected %q\n%s", v.0, out.code, out.stdout, want, out.stderr)
+		}
+	}
+}

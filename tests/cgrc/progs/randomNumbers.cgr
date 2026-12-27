@@ -1,0 +1,85 @@
+
+type P struct { n int; name string }
+
+func main() {
+	for seed := range []int{0, 42, -1} {
+		r := random.new(seed)
+		for i := 0; i < 5; i++ {
+			print(r.next(), " ")
+		}
+		println()
+	}
+	// the generator of the worker (C) and an Rng (cgr) give the same numbers
+	random.seed(7)
+	r := random.new(7)
+	same := true
+	for i := 0; i < 10000; i++ {
+		if random.below(1000) != r.below(1000) || random.between(-5, 5) != r.between(-5, 5) || random.fraction() != r.fraction() {
+			same = false
+		}
+	}
+	println("same:", same)
+	// below: every value about equally often (chi-square with 9 degrees of freedom; 99.9%: below 27.9)
+	counts := make([]int, 10)
+	n := 200000
+	for i := 0; i < n; i++ {
+		counts[random.below(10)]++
+	}
+	chi := 0.0
+	for c := range counts {
+		d := float(c) - float(n) / 10.0
+		chi += d * d / (float(n) / 10.0)
+	}
+	println("chi ok:", chi < 27.9)
+	// between: the bounds are reached, never passed; the whole range of int works
+	lo := 100
+	hi := 0
+	for i := 0; i < 10000; i++ {
+		v := random.between(1, 6)
+		lo = math.min(lo, v)
+		hi = math.max(hi, v)
+	}
+	println(lo, hi, random.between(3, 3), random.between(math.MIN_INT, math.MAX_INT) == random.between(math.MIN_INT, math.MAX_INT))
+	// fraction in [0, 1), the mean of normal
+	fmin := 1.0
+	fmax := 0.0
+	sum := 0.0
+	for i := 0; i < 100000; i++ {
+		f := random.fraction()
+		if f < fmin { fmin = f }
+		if f > fmax { fmax = f }
+		sum += random.normal(3.0, 2.0)
+	}
+	println(fmin >= 0.0, fmax < 1.0, fmin < 0.001, fmax > 0.999, math.abs(int(sum / 100000.0 * 100.0) - 300) < 3)
+	// perm is a permutation
+	p := random.perm(1000)
+	seen := make([]bool, 1000)
+	for v := range p {
+		seen[v] = true
+	}
+	all := true
+	for b := range seen {
+		all = all && b
+	}
+	println("perm:", all, p.len(), random.perm(0).len(), r.perm(5).len())
+	// shuffle keeps the elements, also references; and it changes the order
+	var ps []P
+	for i := 0; i < 50; i++ {
+		ps.append(P{n: i, name: "p" + strings.itoa(i)})
+	}
+	ps.append(ps[0])
+	ps.shuffle()
+	total := 0
+	moved := 0
+	for i, q := range ps {
+		total += q.n
+		if q.n != i { moved++ }
+	}
+	words := []string{"a", "b", "c"}
+	words.shuffle()
+	words.sort()
+	var empty []int
+	empty.shuffle()
+	println("shuffle:", total, moved > 25, words)
+	println("secure:", random.secureBytes(32).len(), string(random.secureBytes(16)) != string(random.secureBytes(16)), random.secureBelow(10) < 10)
+}

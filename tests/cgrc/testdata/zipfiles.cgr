@@ -1,0 +1,17 @@
+func main() {
+	b := os.readBytes("go.zip") else {
+		panic("readBytes")
+	}
+	files := zip.read(b) else {
+		panic("read")
+	}
+	for _, f := range files {
+		println(f.name, f.data.len(), f.modified.year())
+	}
+	println(string(files[0].data[..13]), files[0].modified.month(), files[0].modified.second())
+	out := zip.write([]zip.File{zip.File{name: "a/b.txt", data: []byte(strings.repeat("ab", 3000))}, zip.File{name: "tiny", data: []byte("t")}})
+	os.writeBytes("cgr.zip", out) else {
+		panic("write")
+	}
+	println(zip.read(out[..out.len() - 30]), zip.readLimit(out, 10))
+}

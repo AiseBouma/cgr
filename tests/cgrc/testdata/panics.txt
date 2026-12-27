@@ -426,3 +426,18 @@ println(calc.div(1, 0))
 func div(a, b int) int {
 	return a / b
 }
+=== random: a panic in the library 1
+--- random.below(n) needs n >= 1 (called at line 2)
+func main() {
+	println(random.below(0))
+}
+=== random: a panic in the library 2
+--- random.between(lo, hi) needs lo <= hi (called at line 2)
+func main() {
+	println(random.between(2, 1))
+}
+=== random: a panic in the library 3
+--- Rng.below(n) needs n >= 1 (called at line 2)
+func main() {
+	println(random.new(1).below(-3))
+}

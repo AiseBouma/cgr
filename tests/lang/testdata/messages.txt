@@ -2477,3 +2477,7 @@ println(o.map(2)) }
 --- isSome takes no arguments
 func main() { o := Some(1)
 println(o.isSome(1)) }
+=== random: shuffle
+--- shuffle takes no arguments
+func main() { a := []int{1}
+a.shuffle(1) }
