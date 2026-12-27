@@ -1,0 +1,26 @@
+func bytes(s string) []byte {
+	return hash.fromHex(s).or([]byte{})
+}
+
+func main() {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	sealed := crypto.sealWith(key, []byte("from cgr"), []byte("ad")) else e {
+		panic(e)
+	}
+	// (the nonce is random: what Go sealed is opened below, and this is opened here; 12 + 8 + 16 bytes)
+	println(string(crypto.openWith(key, sealed, []byte("ad")).or([]byte("ERR"))), sealed.len())
+	println(string(crypto.openWith(key, bytes("7477656c766520627974657327cb6d1cffdf917402e8eda4c6673564848687e0c83754"), []byte("ad")).or([]byte("ERR"))))
+	println(crypto.openWith(key, bytes("7477656c766520627974657327cb6d1cffdf917402e8eda4c6673564848687e0c83754"), []byte("ae")).isErr())
+	k := crypto.keyFromSeed(bytes("00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9")) else e {
+		panic(e)
+	}
+	println(hash.hex(k.public))
+	println(hash.hex(crypto.sign(k.secret, []byte("signed by cgr")).or([]byte{})))
+	println(crypto.verify(k.public, []byte("signed by go"), bytes("78445f13782ac155cab0fc8ea0e2870bb3f9df4c8f823d8dff0f0a51f94ce768d0f13e4c59885adcbcf2b4a3608c84599f2b246d639d894117f24f877c90bd04")),
+		crypto.verify(k.public, []byte("signed by Go"), bytes("78445f13782ac155cab0fc8ea0e2870bb3f9df4c8f823d8dff0f0a51f94ce768d0f13e4c59885adcbcf2b4a3608c84599f2b246d639d894117f24f877c90bd04")))
+	println(crypto.checkPassword("password", "$scrypt$10$8$16$TmFDbA$_bq-HJ00cgB4VucZDQHp_nxq18vII3gw53N2Y0s3MWIurzDZLiKjiG_xCSedmDDaxyevuUqD7m2DYMvfoswGQA"), crypto.checkPassword("passwore", "$scrypt$10$8$16$TmFDbA$_bq-HJ00cgB4VucZDQHp_nxq18vII3gw53N2Y0s3MWIurzDZLiKjiG_xCSedmDDaxyevuUqD7m2DYMvfoswGQA"))
+	h := crypto.hashPassword("pw").or("")
+	println(crypto.checkPassword("pw", h), crypto.checkPassword("pw ", h), crypto.equal([]byte("ab"), []byte("ab")),
+		crypto.equal([]byte("ab"), []byte("abc")))
+	println(crypto.open(crypto.newKey(), sealed).isErr(), crypto.open(key, []byte("short")), crypto.sign([]byte("k"), []byte{}))
+}

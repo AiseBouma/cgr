@@ -1,0 +1,6 @@
+info false
+Ok(true) Err(logging: the level is debug, info, warn, error or off, not "loud")
+true INFO  started on port 8080
+true WARN  disk almost full
+true DEBUG now visible
+true ERROR failed

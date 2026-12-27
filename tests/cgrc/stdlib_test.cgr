@@ -89,3 +89,29 @@ func testZip(t testing.T) {
 	}
 	harness.expect(t, "unzip -t cgr.zip", out, 0, []string{"testing: a/b.txt", "testing: tiny", "No errors detected"}, []string{})
 }
+
+// The module net with poll() instead of epoll (-DCGR_NET_POLL, as on systems without epoll): progs/network, with
+// AddressSanitizer, gives the same output, and everything is freed.
+func testNetPoll(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	want := os.readFile("progs/network.out") else e {
+		t.fatal(e)
+		return
+	}
+	dir := t.tempDir()
+	exe := harness.exe(dir + "/network")
+	harness.build(cgrc, "progs/network.cgr", exe, []string{"-asan", "-cflags", "-DCGR_NET_POLL"}) else e {
+		t.fatal(e)
+		return
+	}
+	out := os.Command{name: exe, env: map<string, string>{"CGR_TRACE": "1"}, dir: dir}.output() else e {
+		t.fatal(e)
+		return
+	}
+	if out.code != 0 || out.stdout != want || !harness.allFreed(out.stderr) {
+		t.errorf("exit code %d, got\n%s\nexpected\n%s\n%s", out.code, out.stdout, want, out.stderr)
+	}
+}

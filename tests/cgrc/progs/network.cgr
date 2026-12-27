@@ -1,0 +1,394 @@
+func has(r Result<bool, string>, what string) string {
+	switch r {
+	case Ok(_):
+		return "ok"
+	case Err(e):
+		if strings.contains(e, what) {
+			return what
+		}
+		return e
+	}
+}
+
+func errOf<T>(r Result<T, string>, what string) string {
+	switch r {
+	case Ok(_):
+		return "no error"
+	case Err(e):
+		if strings.contains(e, what) {
+			return what
+		}
+		return e
+	}
+}
+
+func echo(c net.Conn) {
+	defer c.close()
+	for {
+		switch c.readLine() {
+		case Some(line):
+			c.writeLine(strings.upper(line))
+		case None:
+			return
+		}
+	}
+}
+
+func acceptor(l net.Listener, n int, workers bool) {
+	for i := 0; i < n; i++ {
+		switch l.accept() {
+		case Ok(c):
+			if workers {
+				worker echo(c)
+			} else {
+				run echo(c)
+			}
+		case Err(e):
+			println(e)
+			return
+		}
+	}
+}
+
+func client(addr string, id int, done chan string) {
+	switch net.dial(addr) {
+	case Ok(c):
+		total := 0
+		for i := 0; i < 40; i++ {
+			c.writeLine("msg" + strings.itoa(i) + strings.repeat("x", id * 100))
+			switch c.readLine() {
+			case Some(s):
+				total += s.len()
+			case None:
+			}
+		}
+		c.close()
+		done <- "client " + strings.itoa(id) + " " + strings.itoa(total)
+	case Err(e):
+		done <- e
+	}
+}
+
+func echoTest(workers bool) {
+	switch net.listen("127.0.0.1:0") {
+	case Ok(l):
+		run acceptor(l, 6, workers)
+		done := make(chan string)
+		for i := 0; i < 6; i++ {
+			run client(l.addr(), i, done)
+		}
+		var res []string
+		for i := 0; i < 6; i++ {
+			res.append(<-done)
+		}
+		res.sort()
+		println(res)
+		l.close()
+	case Err(e):
+		println(e)
+	}
+}
+
+func reader(c net.Conn, done chan string) {
+	done <- errOf(c.read(10), "has been closed")
+}
+
+func sharedServer(port int, out link string) {
+	switch net.listenShared("127.0.0.1:" + strings.itoa(port)) {
+	case Ok(l):
+		out <- "listening"
+		l.setTimeout(300)
+		for {
+			switch l.accept() {
+			case Ok(c):
+				c.readLine()
+				c.writeLine("ok")
+				c.close()
+			case Err(_):
+				l.close()
+				out <- "done"
+				return
+			}
+		}
+	case Err(e):
+		out <- e
+	}
+}
+
+// a raw HTTP server that answers in chunks, with a body that arrives in pieces
+func chunked(l net.Listener) {
+	switch l.accept() {
+	case Ok(c):
+		for {
+			switch c.readLine() {
+			case Some(s):
+				if s == "" {
+					c.write("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-Test: a\r\nX-Test: b\r\n\r\n")
+					c.write("5\r\nhello\r\n")
+					yield()
+					c.write("1;ext=1\r\n \r\nA\r\n" + strings.repeat("w", 10) + "\r\n0\r\nTrailer: x\r\n\r\n")
+					c.close()
+					return
+				}
+			case None:
+				return
+			}
+		}
+	case Err(e):
+		println(e)
+	}
+}
+
+type Counter struct {
+	n int
+}
+
+func (s Counter) handle(r http.Request) http.Response {
+	s.n++
+	if r.path == "/echo" {
+		name := "?"
+		switch r.param("name") {
+		case Some(v):
+			name = v
+		case None:
+		}
+		return http.reply(200, r.method + " " + name + " " + strings.itoa(r.body.size()))
+	}
+	if r.path == "/json" {
+		return http.replyType(200, "application/json", json.encode(r.headers["x-list"]))
+	}
+	return http.reply(404, "no " + r.path)
+}
+
+func serveHTTP(l net.Listener, c Counter, out chan string) {
+	switch http.serveOn(l, c) {
+	case Ok(_):
+		out <- "stopped after " + strings.itoa(c.n)
+	case Err(e):
+		out <- e
+	}
+}
+
+func show(r Result<http.Response, string>) {
+	switch r {
+	case Ok(resp):
+		x := ""
+		switch resp.header("X-TEST") {
+		case Some(v):
+			x = v
+		case None:
+		}
+		println(resp.status, resp.body, x)
+	case Err(e):
+		println("error:", e)
+	}
+}
+
+func hello(r http.Request) http.Response { return http.reply(200, "hi " + r.path) }
+
+func keepAlive(addr string) {
+	switch net.dial(addr) {
+	case Ok(c):
+		// two requests over one connection, the second with a body of a few KB
+		body := strings.repeat("b", 5000)
+		c.write("GET /x HTTP/1.1\r\nHost: h\r\n\r\nPOST /y HTTP/1.1\r\nHost: h\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n" + body)
+		switch c.readAll() {
+		case Ok(s):
+			println(strings.split(s, "\r\n").len(), strings.contains(s, "hi /x"), strings.contains(s, "hi /y"), strings.contains(s, "Connection: close"))
+		case Err(e):
+			println(e)
+		}
+		c.close()
+	case Err(e):
+		println(e)
+	}
+}
+
+func isNone(o Option<string>) bool {
+	switch o {
+	case Some(_):
+		return false
+	case None:
+		return true
+	}
+}
+
+func freeAgain(port int) string {
+	switch net.listen("127.0.0.1:" + strings.itoa(port)) {
+	case Ok(l):
+		l.close()
+		return "ok"
+	case Err(e):
+		return e
+	}
+}
+
+func main() {
+	echoTest(false)
+	echoTest(true)
+
+	// time limits, and close while another coroutine waits
+	switch net.listen("127.0.0.1:0") {
+	case Ok(l):
+		l.setTimeout(20)
+		println(errOf(l.accept(), "time limit"))
+		switch net.dial(l.addr()) {
+		case Ok(a):
+			switch l.accept() {
+			case Ok(b):
+				println(a.remoteAddr() == b.localAddr(), b.remoteAddr() == a.localAddr())
+				a.setTimeout(20)
+				println(errOf(a.read(10), "time limit"))
+				a.setTimeout(0)
+				done := make(chan string)
+				run reader(a, done)
+				yield()
+				a.close()
+				println(<-done, errOf(a.read(1), "not open"), has(a.close(), "not open"))
+				b.writeLine("after close")
+				switch b.readLine() {
+				case Some(s):
+					println("?", s)
+				case None:
+					println("end", isNone(b.error()))
+				}
+				b.close()
+			case Err(e):
+				println(e)
+			}
+		case Err(e):
+			println(e)
+		}
+		l.close()
+	case Err(e):
+		println(e)
+	}
+	println(errOf(net.dial("127.0.0.1:1"), "refused"), errOf(net.dial("no port"), "host:port"),
+		errOf(net.dial("[::1"), "host:port"), errOf(net.dial("nonexistent.invalid:80"), "unknown host"))
+
+	// UDP
+	switch net.udp("127.0.0.1:0") {
+	case Ok(u):
+		switch net.udp("127.0.0.1:0") {
+		case Ok(v):
+			v.sendTo([]byte("ping"), u.addr())
+			switch u.receive() {
+			case Ok(p):
+				println(string(p.data), p.from == v.addr())
+				u.sendTo([]byte("pong"), p.from)
+				switch v.receive() {
+				case Ok(q):
+					println(string(q.data))
+				case Err(e):
+					println(e)
+				}
+			case Err(e):
+				println(e)
+			}
+			v.setTimeout(20)
+			println(errOf(v.receive(), "time limit"))
+			v.close()
+		case Err(e):
+			println(e)
+		}
+		u.close()
+	case Err(e):
+		println(e)
+	}
+
+	// two workers that listen on one port
+	port := 0
+	switch net.listen("127.0.0.1:0") {
+	case Ok(t):
+		port = t.port()
+		t.close()
+	case Err(e):
+		println(e)
+	}
+	out := make(link string)
+	worker sharedServer(port, out)
+	worker sharedServer(port, out)
+	println(<-out, <-out)
+	answers := 0
+	for i := 0; i < 20; i++ {
+		switch net.dial("127.0.0.1:" + strings.itoa(port)) {
+		case Ok(c):
+			c.writeLine("hi")
+			switch c.readLine() {
+			case Some(s):
+				if s == "ok" {
+					answers++
+				}
+			case None:
+			}
+			c.close()
+		case Err(e):
+			println(e)
+		}
+	}
+	println(answers, <-out, <-out)
+	println(freeAgain(port))
+
+	// names and addresses
+	switch net.lookup("localhost") {
+	case Ok(ips):
+		println(ips.len() > 0)
+	case Err(e):
+		println(e)
+	}
+	switch net.splitHostPort("[::1]:8080") {
+	case Ok(hp):
+		println(hp.host, hp.port, net.joinHostPort(hp.host, hp.port), net.joinHostPort("a.b", 1))
+	case Err(e):
+		println(e)
+	}
+
+	// HTTP
+	switch net.listen("127.0.0.1:0") {
+	case Ok(l):
+		c := Counter{}
+		stopped := make(chan string)
+		run serveHTTP(l, c, stopped)
+		base := "http://" + l.addr()
+		show(http.get(base + "/echo?name=" + http.escape("Ann & Bé")))
+		show(http.post(base + "/echo", "application/x-www-form-urlencoded", "a=1&name=form+user%21"))
+		show(http.send("PUT", base + "/echo", map<string, string>{"X-List": "1"}, strings.repeat("é", 3000), 5000))
+		show(http.send("GET", base + "/json", map<string, string>{"x-list": "a", "X-List": "b"}, "", 0))
+		show(http.get(base + "/nothing"))
+		show(http.send("HEAD", base + "/echo", map<string, string>{}, "", 0))
+		l.close()
+		println(<-stopped)
+	case Err(e):
+		println(e)
+	}
+	switch net.listen("127.0.0.1:0") {
+	case Ok(l):
+		run chunked(l)
+		show(http.get("http://" + l.addr() + "/c"))
+		l.close()
+	case Err(e):
+		println(e)
+	}
+	switch net.listen("127.0.0.1:0") {
+	case Ok(l):
+		stopped := make(chan string)
+		run serveHTTP2(l, stopped)
+		keepAlive(l.addr())
+		l.close()
+		println(<-stopped)
+	case Err(e):
+		println(e)
+	}
+	println(errOf(http.get("https://127.0.0.1:1/"), "refused"), errOf(http.get("ftp://x"), "invalid URL"),
+		errOf(http.get("http:///x"), "invalid URL"), errOf(http.get("http://127.0.0.1:1/"), "refused"))
+	println(http.escape("a b/c?d=é~"), http.unescape("a+b%2Fc%3fd%3D%C3%A9~%zz"), http.statusText(404))
+}
+
+func serveHTTP2(l net.Listener, out chan string) {
+	switch http.serveOn(l, http.handlerOf(hello)) {
+	case Ok(_):
+		out <- "stopped"
+	case Err(e):
+		out <- e
+	}
+}

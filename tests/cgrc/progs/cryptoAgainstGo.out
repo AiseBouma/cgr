@@ -1,0 +1,9 @@
+from cgr 36
+from go
+true
+4d0ec3a0d03fefff93a9bcce2a24b406d46f44aeff1f7787daedb13caafa402c
+578a0be87ef9426085b558da165e52328fedab26ec53843b90717aa029c605b34b85e89b028271604409da72a3352a56a0257f30a802e8d41b8028ff6e05f80f
+true false
+true false
+true false true false
+true Err(crypto.open: too short to be sealed data) Err(crypto.sign: the key must be 32 bytes, not 1)

@@ -1,0 +1,20 @@
+func main() {
+	os.remove("app.log")
+	logging.toFile("app.log") else e {
+		panic(e)
+	}
+	println(logging.level(), logging.enabled("debug"))
+	logging.debug("hidden")
+	logging.info("started on port " + strings.itoa(8080))
+	logging.warn("disk almost full")
+	println(logging.setLevel("debug"), logging.setLevel("loud"))
+	logging.debug("now visible")
+	logging.setLevel("error")
+	logging.warn("hidden too")
+	logging.error("failed")
+	logging.toStderr()
+	for _, line := range strings.split(strings.trimRight(os.readFile("app.log").or("")), "\n") {
+		ok := regexp.mustCompile("^\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d\\.\\d{3} ").matches(line)
+		println(ok, line[24..])
+	}
+}

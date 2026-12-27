@@ -1,0 +1,42 @@
+8080 world false 0.5 false []
+9000 Ann true 0.5 true [rest -x]
+8080 world false 2.25 false [-port]
+ERR invalid value "abc" for -port: not a whole number
+Usage of flags:
+  -port int
+    	the port to listen on (default 8080)
+  -name string
+    	who to greet (default "world")
+  -v	verbose output
+  -ratio float
+    	a fraction (default 0.5)
+
+ERR flag provided but not defined: -nope
+Usage of flags:
+  -port int
+    	the port to listen on (default 8080)
+  -name string
+    	who to greet (default "world")
+  -v	verbose output
+  -ratio float
+    	a fraction (default 0.5)
+
+ERR flag needs an argument: -name
+Usage of flags:
+  -port int
+    	the port to listen on (default 8080)
+  -name string
+    	who to greet (default "world")
+  -v	verbose output
+  -ratio float
+    	a fraction (default 0.5)
+
+ERR Usage of flags:
+  -port int
+    	the port to listen on (default 8080)
+  -name string
+    	who to greet (default "world")
+  -v	verbose output
+  -ratio float
+    	a fraction (default 0.5)
+

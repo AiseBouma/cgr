@@ -1,0 +1,27 @@
+func defs() []flag.Flag {
+	return []flag.Flag{
+		flag.integer("port", 8080, "the port to listen on"),
+		flag.str("name", "world", "who to greet"),
+		flag.boolean("v", false, "verbose output"),
+		flag.number("ratio", 0.5, "a fraction"),
+	}
+}
+
+func parseArgs(args []string) {
+	switch flag.parse(args, defs()) {
+	case Ok(f):
+		println(f.integer("port"), f.str("name"), f.boolean("v"), f.number("ratio"), f.isSet("port"), f.args())
+	case Err(e):
+		println("ERR " + e)
+	}
+}
+
+func main() {
+	parseArgs([]string{})
+	parseArgs([]string{"-port", "9000", "--name=Ann", "-v", "rest", "-x"})
+	parseArgs([]string{"-v=false", "-ratio", "2.25", "--", "-port"})
+	parseArgs([]string{"-port", "abc"})
+	parseArgs([]string{"-nope"})
+	parseArgs([]string{"-name"})
+	parseArgs([]string{"-h"})
+}
