@@ -1,0 +1,22 @@
+import "http"
+import "net"
+import "testing"
+import "time"
+
+type Slow struct {}
+
+func (s Slow) handle(r http.Request) http.Response {
+	time.sleep(300 * time.MILLISECOND)
+	return http.reply(200, "slow")
+}
+
+func testBusy(t testing.T) {
+	l := net.listen("127.0.0.1:0") else err {
+		t.fatal(err)
+		return
+	}
+	run http.serveOn(l, Slow{})
+	if http.send("GET", "http://" + l.addr() + "/", map<string, string>{}, "", 100).isOk() {
+		t.error("no time limit")
+	}
+}

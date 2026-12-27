@@ -117,3 +117,64 @@ func testCoroutineSwitch(t testing.T) {
 		}
 	}
 }
+
+// threadSanitizer builds file with ThreadSanitizer and runs it five times: no report, and the output passes ok.
+// Skipped when the C compiler has no ThreadSanitizer.
+private func threadSanitizer(t testing.T, file string, ok func(string) bool) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	exe := harness.exe(t.tempDir() + "/tsan")
+	harness.build(cgrc, file, exe, []string{"-cflags", "-g -O1 -fsanitize=thread"}) else e {
+		t.skip("ThreadSanitizer not available: " + e)
+		return
+	}
+	for i := 0; i < 5; i++ {
+		out := harness.runProgram(exe, "", map<string, string>{})
+		if out.code != 0 || strings.contains(out.stderr, "ThreadSanitizer") {
+			t.fatalf("run %d: exit code %d\n%s", i, out.code, out.stderr)
+			return
+		}
+		if !ok(out.stdout) {
+			t.fatalf("run %d: unexpected output\n%s", i, out.stdout)
+			return
+		}
+	}
+}
+
+// Workers (threads with their own heaps) under ThreadSanitizer (../workers_tsan.cgr: workers without coroutines,
+// whose switches ThreadSanitizer cannot follow); its first line is one of examples/workers.out.
+func testWorkersThreadSanitizer(t testing.T) {
+	want := os.readFile("../../examples/workers.out").or("")
+	threadSanitizer(t, "../workers_tsan.cgr", func(out string) bool {
+		return strings.contains(want, strings.trim(strings.split(out, "\n")[0]))
+	})
+}
+
+// A select over channels of coroutines and of workers (examples/mixedselect) under ThreadSanitizer.
+func testMixedSelectThreadSanitizer(t testing.T) {
+	want := os.readFile("../../examples/mixedselect.out").or("")
+	threadSanitizer(t, "../../examples/mixedselect.cgr", func(out string) bool {
+		return out == want
+	})
+}
+
+// A server still busy with a request when the test ends (testdata/_projects/busyserver, cgrc test -asan): no report
+// of AddressSanitizer about the coroutine that is left. Not on Windows.
+func testAsanServerBusyAtEnd(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	if os.platform() == "windows" {
+		t.skip("no AddressSanitizer")
+		return
+	}
+	dir := harness.project(t, "busyserver") else e {
+		t.fatal(e)
+		return
+	}
+	out := harness.cgrcIn(cgrc, dir, []string{"test", "-asan", "."})
+	harness.expect(t, "cgrc test -asan", out, 0, []string{"ok"}, []string{"Sanitizer"})
+}
