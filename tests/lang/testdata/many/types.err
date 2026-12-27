@@ -1,0 +1,8 @@
+types.cgr:6:9: + on a string works with a string or char, not with int and string
+types.cgr:14:3: P has no field 'y'
+types.cgr:16:8: cannot compare int and string with ==
+types.cgr:20:7: cannot use a value of type bool as int
+types.cgr:25:9: cannot use an integer constant as string
+types.cgr:29:3: f expects 1 argument(s), got 2
+types.cgr:32:8: unknown name 'nothing'
+types.cgr:35:14: a string has no method 'foo' (available: len, size)

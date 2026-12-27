@@ -1031,3 +1031,384 @@ func main() {
 	var b Box<Option<int>>
 	println(b)
 }
+=== terminating 1
+--- OK
+func f(b bool) int { if b { return 1 } else { return 2 } }
+func main() { println(f(true)) }
+=== terminating 2
+--- OK
+func f() int { for { return 1 } }
+func main() { println(f()) }
+=== terminating: a complete switch (patterns, default, or bool with both values) is terminating 1
+--- OK
+func f(o Option<int>) int { switch o { case Some(v): return v
+case None: return 0 } }
+func main() { println(f(None)) }
+=== terminating: a complete switch (patterns, default, or bool with both values) is terminating 2
+--- OK
+func f(n int) int { switch n { case 1: return 1
+default: return 2 } }
+func main() { println(f(1)) }
+=== terminating: a complete switch (patterns, default, or bool with both values) is terminating 3
+--- OK
+func f(b bool) int { switch b { case true: return 1
+case false: return 0 } }
+func main() { println(f(true)) }
+=== terminating: a function that ends with a select in which every branch returns, or with an empty select 1
+--- OK
+func f(c chan int) int { select { case v := <-c: return v
+default: return 0 } }
+func main() { println(f(make(chan int))) }
+=== terminating: a function that ends with a select in which every branch returns, or with an empty select 2
+--- OK
+func f() int { select {} }
+func main() {}
+=== terminating: arrays: a struct may contain itself through an array (the default value is an empty array) 1
+--- OK
+type T struct { kids []T }
+func main() { var t T; t.kids.append(t); println(t.kids.len()) }
+=== terminating: arrays: a struct may contain itself through an array (the default value is an empty array) 2
+--- OK
+func f() []int { var a []int(2)
+a.append(1)
+return a }
+func main() { println(f()) }
+=== terminating: arrays: a struct may contain itself through an array (the default value is an empty array) 3
+--- OK
+func main() { var a [][]Option<int>; a.append(make([]Option<int>, 2)); println(a[0].len(), a[0].size()) }
+=== terminating: len, size and append are no longer reserved names 1
+--- OK
+func len(x int) int { return x }
+func size() int { return 1 }
+func append(a []int) {}
+func main() { var len int = 3; println(len, size(), "é".len(), "é".size()) }
+=== terminating: len, size and append are no longer reserved names 2
+--- OK
+type P struct { len int
+size []int }
+func (p P) append() int { return p.len }
+func main() { var p P; p.size.append(1); println(p.append(), p.size.len()) }
+=== terminating: Option and Result in structs, nested and as an argument 1
+--- OK
+type N struct { next Option<N>
+r Result<Option<int>, []byte> }
+func main() { var n N; println(1) }
+=== terminating: Option and Result in structs, nested and as an argument 2
+--- OK
+func f() Result<Option<int>, []byte> { return Ok(Some(1)) }
+func main() { switch f() { case Ok(o): switch o { case Some(v): println(v)
+case None: }
+case Err(e): println(e) } }
+=== terminating: a complete switch on an enum is a return on every path 1
+--- OK
+type Shape enum {
+	Circle(r float)
+	Rect(w, h float)
+	Empty
+}
+func f(s Shape) int { switch s {
+case Circle(_):
+return 1
+case Rect(_, _):
+return 2
+case Empty:
+return 3
+} }
+func main() { println(f(Shape.Empty)) }
+=== terminating: x := e else { ... }: what follows counts, the else block leaves anyway 1
+--- OK
+func f(o Option<int>) int { x := o else { return 0 }
+return x }
+func main() { println(f(None)) }
+=== terminating: x := e else { ... }: what follows counts, the else block leaves anyway 2
+--- OK
+func f(o Option<int>) int { if x := o { return x } else { return 0 } }
+func main() { println(f(None)) }
+=== terminating: x := e else { ... }: what follows counts, the else block leaves anyway 3
+--- OK
+func f(o Option<int>) int { for { x := o else { continue }
+return x } }
+func main() { println(f(Some(1))) }
+=== terminating: x := e else { ... }: what follows counts, the else block leaves anyway 4
+--- OK
+func f(o Result<int, string>) int { x := o else e { if e == "" { return 0 } else { return 1 } }
+return x }
+func main() { println(f(Ok(1))) }
+=== >> after nested type arguments, and the shift operators
+--- OK
+func main() {
+var o Option<[]Option<int>>
+var p Option<[]Option<int>> = None
+x := 256 >> 4
+x >>= 1
+x <<= 2
+println(x)
+switch o {
+case None:
+default:
+}
+switch p {
+case None:
+default:
+}
+}
+=== 255 reference fields in a struct
+--- OK
+type Node struct {
+	faaa Option<Node>
+	fbaa Option<Node>
+	fcaa Option<Node>
+	fdaa Option<Node>
+	feaa Option<Node>
+	ffaa Option<Node>
+	fgaa Option<Node>
+	fhaa Option<Node>
+	fiaa Option<Node>
+	fjaa Option<Node>
+	fkaa Option<Node>
+	flaa Option<Node>
+	fmaa Option<Node>
+	fnaa Option<Node>
+	foaa Option<Node>
+	fpaa Option<Node>
+	fqaa Option<Node>
+	fraa Option<Node>
+	fsaa Option<Node>
+	ftaa Option<Node>
+	fuaa Option<Node>
+	fvaa Option<Node>
+	fwaa Option<Node>
+	fxaa Option<Node>
+	fyaa Option<Node>
+	fzaa Option<Node>
+	faba Option<Node>
+	fbba Option<Node>
+	fcba Option<Node>
+	fdba Option<Node>
+	feba Option<Node>
+	ffba Option<Node>
+	fgba Option<Node>
+	fhba Option<Node>
+	fiba Option<Node>
+	fjba Option<Node>
+	fkba Option<Node>
+	flba Option<Node>
+	fmba Option<Node>
+	fnba Option<Node>
+	foba Option<Node>
+	fpba Option<Node>
+	fqba Option<Node>
+	frba Option<Node>
+	fsba Option<Node>
+	ftba Option<Node>
+	fuba Option<Node>
+	fvba Option<Node>
+	fwba Option<Node>
+	fxba Option<Node>
+	fyba Option<Node>
+	fzba Option<Node>
+	faca Option<Node>
+	fbca Option<Node>
+	fcca Option<Node>
+	fdca Option<Node>
+	feca Option<Node>
+	ffca Option<Node>
+	fgca Option<Node>
+	fhca Option<Node>
+	fica Option<Node>
+	fjca Option<Node>
+	fkca Option<Node>
+	flca Option<Node>
+	fmca Option<Node>
+	fnca Option<Node>
+	foca Option<Node>
+	fpca Option<Node>
+	fqca Option<Node>
+	frca Option<Node>
+	fsca Option<Node>
+	ftca Option<Node>
+	fuca Option<Node>
+	fvca Option<Node>
+	fwca Option<Node>
+	fxca Option<Node>
+	fyca Option<Node>
+	fzca Option<Node>
+	fada Option<Node>
+	fbda Option<Node>
+	fcda Option<Node>
+	fdda Option<Node>
+	feda Option<Node>
+	ffda Option<Node>
+	fgda Option<Node>
+	fhda Option<Node>
+	fida Option<Node>
+	fjda Option<Node>
+	fkda Option<Node>
+	flda Option<Node>
+	fmda Option<Node>
+	fnda Option<Node>
+	foda Option<Node>
+	fpda Option<Node>
+	fqda Option<Node>
+	frda Option<Node>
+	fsda Option<Node>
+	ftda Option<Node>
+	fuda Option<Node>
+	fvda Option<Node>
+	fwda Option<Node>
+	fxda Option<Node>
+	fyda Option<Node>
+	fzda Option<Node>
+	faea Option<Node>
+	fbea Option<Node>
+	fcea Option<Node>
+	fdea Option<Node>
+	feea Option<Node>
+	ffea Option<Node>
+	fgea Option<Node>
+	fhea Option<Node>
+	fiea Option<Node>
+	fjea Option<Node>
+	fkea Option<Node>
+	flea Option<Node>
+	fmea Option<Node>
+	fnea Option<Node>
+	foea Option<Node>
+	fpea Option<Node>
+	fqea Option<Node>
+	frea Option<Node>
+	fsea Option<Node>
+	ftea Option<Node>
+	fuea Option<Node>
+	fvea Option<Node>
+	fwea Option<Node>
+	fxea Option<Node>
+	fyea Option<Node>
+	fzea Option<Node>
+	fafa Option<Node>
+	fbfa Option<Node>
+	fcfa Option<Node>
+	fdfa Option<Node>
+	fefa Option<Node>
+	fffa Option<Node>
+	fgfa Option<Node>
+	fhfa Option<Node>
+	fifa Option<Node>
+	fjfa Option<Node>
+	fkfa Option<Node>
+	flfa Option<Node>
+	fmfa Option<Node>
+	fnfa Option<Node>
+	fofa Option<Node>
+	fpfa Option<Node>
+	fqfa Option<Node>
+	frfa Option<Node>
+	fsfa Option<Node>
+	ftfa Option<Node>
+	fufa Option<Node>
+	fvfa Option<Node>
+	fwfa Option<Node>
+	fxfa Option<Node>
+	fyfa Option<Node>
+	fzfa Option<Node>
+	faga Option<Node>
+	fbga Option<Node>
+	fcga Option<Node>
+	fdga Option<Node>
+	fega Option<Node>
+	ffga Option<Node>
+	fgga Option<Node>
+	fhga Option<Node>
+	figa Option<Node>
+	fjga Option<Node>
+	fkga Option<Node>
+	flga Option<Node>
+	fmga Option<Node>
+	fnga Option<Node>
+	foga Option<Node>
+	fpga Option<Node>
+	fqga Option<Node>
+	frga Option<Node>
+	fsga Option<Node>
+	ftga Option<Node>
+	fuga Option<Node>
+	fvga Option<Node>
+	fwga Option<Node>
+	fxga Option<Node>
+	fyga Option<Node>
+	fzga Option<Node>
+	faha Option<Node>
+	fbha Option<Node>
+	fcha Option<Node>
+	fdha Option<Node>
+	feha Option<Node>
+	ffha Option<Node>
+	fgha Option<Node>
+	fhha Option<Node>
+	fiha Option<Node>
+	fjha Option<Node>
+	fkha Option<Node>
+	flha Option<Node>
+	fmha Option<Node>
+	fnha Option<Node>
+	foha Option<Node>
+	fpha Option<Node>
+	fqha Option<Node>
+	frha Option<Node>
+	fsha Option<Node>
+	ftha Option<Node>
+	fuha Option<Node>
+	fvha Option<Node>
+	fwha Option<Node>
+	fxha Option<Node>
+	fyha Option<Node>
+	fzha Option<Node>
+	faia Option<Node>
+	fbia Option<Node>
+	fcia Option<Node>
+	fdia Option<Node>
+	feia Option<Node>
+	ffia Option<Node>
+	fgia Option<Node>
+	fhia Option<Node>
+	fiia Option<Node>
+	fjia Option<Node>
+	fkia Option<Node>
+	flia Option<Node>
+	fmia Option<Node>
+	fnia Option<Node>
+	foia Option<Node>
+	fpia Option<Node>
+	fqia Option<Node>
+	fria Option<Node>
+	fsia Option<Node>
+	ftia Option<Node>
+	fuia Option<Node>
+	fvia Option<Node>
+	fwia Option<Node>
+	fxia Option<Node>
+	fyia Option<Node>
+	fzia Option<Node>
+	faja Option<Node>
+	fbja Option<Node>
+	fcja Option<Node>
+	fdja Option<Node>
+	feja Option<Node>
+	ffja Option<Node>
+	fgja Option<Node>
+	fhja Option<Node>
+	fija Option<Node>
+	fjja Option<Node>
+	fkja Option<Node>
+	flja Option<Node>
+	fmja Option<Node>
+	fnja Option<Node>
+	foja Option<Node>
+	fpja Option<Node>
+	fqja Option<Node>
+	frja Option<Node>
+	fsja Option<Node>
+	ftja Option<Node>
+	fuja Option<Node>
+}
+func main() {}

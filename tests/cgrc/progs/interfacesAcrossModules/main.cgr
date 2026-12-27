@@ -1,0 +1,17 @@
+import "lib/animal"
+import "lib/zoo"
+type Cat struct { name string }
+func (k Cat) sound() string { return k.name + ": meow" }
+func main() {
+var d []animal.Animal
+d.append(Cat{name: "kitty"}, zoo.Lion{weight: 190})
+for x := range d {
+println(animal.show(x))
+switch y := x.(type) {
+case zoo.Lion:
+println("lion of", y.weight)
+case Cat:
+println("cat", y.name)
+}
+}
+}

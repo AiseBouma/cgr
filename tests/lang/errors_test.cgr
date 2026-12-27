@@ -75,3 +75,46 @@ func testErrorMessages(t testing.T) {
 	}
 	t.logf("%d programs", n)
 }
+
+// Programs with several errors: cgrc -check of each testdata/many/x.cgr (or of testdata/many/x/main.cgr, a program of
+// several files) writes exactly testdata/many/x.err: all errors in order, at most 12, syntax errors of every file and
+// type errors only when the syntax is right. Needs cgrc on the PATH.
+func testManyErrors(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	files := os.listDir("testdata/many") else err {
+		t.fatal(err)
+		return
+	}
+	n := 0
+	for _, f := range files {
+		if !strings.hasSuffix(f, ".err") {
+			continue
+		}
+		name := strings.trimSuffix(f, ".err")
+		want := os.readFile("testdata/many/" + f) else err {
+			t.fatal(err)
+			return
+		}
+		dir := "testdata/many"
+		file := name + ".cgr"
+		if os.isDir("testdata/many/" + name) {
+			dir = "testdata/many/" + name
+			file = "main.cgr"
+		}
+		out := os.Command{name: cgrc, args: []string{"-check", file}, dir: dir}.output() else err {
+			t.errorf("%s: %s", name, err)
+			continue
+		}
+		if out.code == 0 || out.stdout + out.stderr != want {
+			t.errorf("%s: exit code %d, got\n%s\nexpected\n%s", name, out.code, out.stdout + out.stderr, want)
+		}
+		n++
+	}
+	if n == 0 {
+		t.fatal("no programs in testdata/many")
+	}
+	t.logf("%d programs", n)
+}

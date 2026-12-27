@@ -513,3 +513,17 @@ m[x] = i
 return m
 }
 func count() int { return HIDDEN.len() + BY_NAME.len() }
+=== interfaces across modules
+--- type animal.Secret is private
+-- main.cgr --
+import "lib/animal"
+func main() { var g animal.Secret }
+-- lib/animal.cgr --
+type Animal interface {
+	sound() string
+}
+func show(d Animal) string { return "[" + d.sound() + "]" }
+private type Secret interface { x() }
+-- lib/zoo.cgr --
+type Lion struct { weight int }
+func (l Lion) sound() string { return "roar" }

@@ -2178,3 +2178,302 @@ func f() (int, string) {
 	return 1, 2
 }
 func main() {}
+=== 256 reference fields in a struct
+--- too many reference fields
+type Node struct {
+	faaa Option<Node>
+	fbaa Option<Node>
+	fcaa Option<Node>
+	fdaa Option<Node>
+	feaa Option<Node>
+	ffaa Option<Node>
+	fgaa Option<Node>
+	fhaa Option<Node>
+	fiaa Option<Node>
+	fjaa Option<Node>
+	fkaa Option<Node>
+	flaa Option<Node>
+	fmaa Option<Node>
+	fnaa Option<Node>
+	foaa Option<Node>
+	fpaa Option<Node>
+	fqaa Option<Node>
+	fraa Option<Node>
+	fsaa Option<Node>
+	ftaa Option<Node>
+	fuaa Option<Node>
+	fvaa Option<Node>
+	fwaa Option<Node>
+	fxaa Option<Node>
+	fyaa Option<Node>
+	fzaa Option<Node>
+	faba Option<Node>
+	fbba Option<Node>
+	fcba Option<Node>
+	fdba Option<Node>
+	feba Option<Node>
+	ffba Option<Node>
+	fgba Option<Node>
+	fhba Option<Node>
+	fiba Option<Node>
+	fjba Option<Node>
+	fkba Option<Node>
+	flba Option<Node>
+	fmba Option<Node>
+	fnba Option<Node>
+	foba Option<Node>
+	fpba Option<Node>
+	fqba Option<Node>
+	frba Option<Node>
+	fsba Option<Node>
+	ftba Option<Node>
+	fuba Option<Node>
+	fvba Option<Node>
+	fwba Option<Node>
+	fxba Option<Node>
+	fyba Option<Node>
+	fzba Option<Node>
+	faca Option<Node>
+	fbca Option<Node>
+	fcca Option<Node>
+	fdca Option<Node>
+	feca Option<Node>
+	ffca Option<Node>
+	fgca Option<Node>
+	fhca Option<Node>
+	fica Option<Node>
+	fjca Option<Node>
+	fkca Option<Node>
+	flca Option<Node>
+	fmca Option<Node>
+	fnca Option<Node>
+	foca Option<Node>
+	fpca Option<Node>
+	fqca Option<Node>
+	frca Option<Node>
+	fsca Option<Node>
+	ftca Option<Node>
+	fuca Option<Node>
+	fvca Option<Node>
+	fwca Option<Node>
+	fxca Option<Node>
+	fyca Option<Node>
+	fzca Option<Node>
+	fada Option<Node>
+	fbda Option<Node>
+	fcda Option<Node>
+	fdda Option<Node>
+	feda Option<Node>
+	ffda Option<Node>
+	fgda Option<Node>
+	fhda Option<Node>
+	fida Option<Node>
+	fjda Option<Node>
+	fkda Option<Node>
+	flda Option<Node>
+	fmda Option<Node>
+	fnda Option<Node>
+	foda Option<Node>
+	fpda Option<Node>
+	fqda Option<Node>
+	frda Option<Node>
+	fsda Option<Node>
+	ftda Option<Node>
+	fuda Option<Node>
+	fvda Option<Node>
+	fwda Option<Node>
+	fxda Option<Node>
+	fyda Option<Node>
+	fzda Option<Node>
+	faea Option<Node>
+	fbea Option<Node>
+	fcea Option<Node>
+	fdea Option<Node>
+	feea Option<Node>
+	ffea Option<Node>
+	fgea Option<Node>
+	fhea Option<Node>
+	fiea Option<Node>
+	fjea Option<Node>
+	fkea Option<Node>
+	flea Option<Node>
+	fmea Option<Node>
+	fnea Option<Node>
+	foea Option<Node>
+	fpea Option<Node>
+	fqea Option<Node>
+	frea Option<Node>
+	fsea Option<Node>
+	ftea Option<Node>
+	fuea Option<Node>
+	fvea Option<Node>
+	fwea Option<Node>
+	fxea Option<Node>
+	fyea Option<Node>
+	fzea Option<Node>
+	fafa Option<Node>
+	fbfa Option<Node>
+	fcfa Option<Node>
+	fdfa Option<Node>
+	fefa Option<Node>
+	fffa Option<Node>
+	fgfa Option<Node>
+	fhfa Option<Node>
+	fifa Option<Node>
+	fjfa Option<Node>
+	fkfa Option<Node>
+	flfa Option<Node>
+	fmfa Option<Node>
+	fnfa Option<Node>
+	fofa Option<Node>
+	fpfa Option<Node>
+	fqfa Option<Node>
+	frfa Option<Node>
+	fsfa Option<Node>
+	ftfa Option<Node>
+	fufa Option<Node>
+	fvfa Option<Node>
+	fwfa Option<Node>
+	fxfa Option<Node>
+	fyfa Option<Node>
+	fzfa Option<Node>
+	faga Option<Node>
+	fbga Option<Node>
+	fcga Option<Node>
+	fdga Option<Node>
+	fega Option<Node>
+	ffga Option<Node>
+	fgga Option<Node>
+	fhga Option<Node>
+	figa Option<Node>
+	fjga Option<Node>
+	fkga Option<Node>
+	flga Option<Node>
+	fmga Option<Node>
+	fnga Option<Node>
+	foga Option<Node>
+	fpga Option<Node>
+	fqga Option<Node>
+	frga Option<Node>
+	fsga Option<Node>
+	ftga Option<Node>
+	fuga Option<Node>
+	fvga Option<Node>
+	fwga Option<Node>
+	fxga Option<Node>
+	fyga Option<Node>
+	fzga Option<Node>
+	faha Option<Node>
+	fbha Option<Node>
+	fcha Option<Node>
+	fdha Option<Node>
+	feha Option<Node>
+	ffha Option<Node>
+	fgha Option<Node>
+	fhha Option<Node>
+	fiha Option<Node>
+	fjha Option<Node>
+	fkha Option<Node>
+	flha Option<Node>
+	fmha Option<Node>
+	fnha Option<Node>
+	foha Option<Node>
+	fpha Option<Node>
+	fqha Option<Node>
+	frha Option<Node>
+	fsha Option<Node>
+	ftha Option<Node>
+	fuha Option<Node>
+	fvha Option<Node>
+	fwha Option<Node>
+	fxha Option<Node>
+	fyha Option<Node>
+	fzha Option<Node>
+	faia Option<Node>
+	fbia Option<Node>
+	fcia Option<Node>
+	fdia Option<Node>
+	feia Option<Node>
+	ffia Option<Node>
+	fgia Option<Node>
+	fhia Option<Node>
+	fiia Option<Node>
+	fjia Option<Node>
+	fkia Option<Node>
+	flia Option<Node>
+	fmia Option<Node>
+	fnia Option<Node>
+	foia Option<Node>
+	fpia Option<Node>
+	fqia Option<Node>
+	fria Option<Node>
+	fsia Option<Node>
+	ftia Option<Node>
+	fuia Option<Node>
+	fvia Option<Node>
+	fwia Option<Node>
+	fxia Option<Node>
+	fyia Option<Node>
+	fzia Option<Node>
+	faja Option<Node>
+	fbja Option<Node>
+	fcja Option<Node>
+	fdja Option<Node>
+	feja Option<Node>
+	ffja Option<Node>
+	fgja Option<Node>
+	fhja Option<Node>
+	fija Option<Node>
+	fjja Option<Node>
+	fkja Option<Node>
+	flja Option<Node>
+	fmja Option<Node>
+	fnja Option<Node>
+	foja Option<Node>
+	fpja Option<Node>
+	fqja Option<Node>
+	frja Option<Node>
+	fsja Option<Node>
+	ftja Option<Node>
+	fuja Option<Node>
+	fvja Option<Node>
+}
+func main() {}
+=== slices and isSome 1
+--- slice [3..1]: the start comes after the end
+func main() { a := []int{1}
+b := a[3..1] }
+=== slices and isSome 2
+--- a slice a[i..j] works on an array or a string, not on map<int, int>
+func main() { m := map<int, int>{}
+b := m[1..2] }
+=== slices and isSome 3
+--- this cannot be assigned to
+func main() { a := []int{1}
+a[0..1] = []int{2} }
+=== slices and isSome 4
+--- must not be negative
+func main() { a := []int{1}
+b := a[-1..] }
+=== slices and isSome 5
+--- must be an integer, not string
+func main() { a := []int{1}
+b := a["x"..] }
+=== slices and isSome 6
+--- type Result<int, int> has no method 'value' (available: isOk, isErr, ok, err, or)
+func f() Result<int, int> { return Ok(1) }
+func main() { println(f().value()) }
+=== slices and isSome 7
+--- math.max is generic: as a value it needs a known function type
+func main() { f := math.max }
+=== slices and isSome 8
+--- math.max: type parameter T is int and also string
+func main() { var f func(int, string) int = math.max }
+=== slices and isSome 9
+--- type Option<int> has no method 'map' (available: isSome, isNone, or)
+func main() { o := Some(1)
+println(o.map(2)) }
+=== slices and isSome 10
+--- isSome takes no arguments
+func main() { o := Some(1)
+println(o.isSome(1)) }

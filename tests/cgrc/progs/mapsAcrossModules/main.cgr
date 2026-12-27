@@ -1,0 +1,11 @@
+import "lib/shape"
+func main() {
+m := shape.table()
+m["c"] = shape.Shape{n: 3}
+var extra map<string, shape.Shape>
+extra = m
+for k, v := range extra {
+print(k, v.n, " ")
+}
+println(shape.count(m))
+}

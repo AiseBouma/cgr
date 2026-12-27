@@ -1,0 +1,22 @@
+func main() {
+	x0 := missing0
+	x1 := missing1
+	x2 := missing2
+	x3 := missing3
+	x4 := missing4
+	x5 := missing5
+	x6 := missing6
+	x7 := missing7
+	x8 := missing8
+	x9 := missing9
+	x10 := missing10
+	x11 := missing11
+	x12 := missing12
+	x13 := missing13
+	x14 := missing14
+	x15 := missing15
+	x16 := missing16
+	x17 := missing17
+	x18 := missing18
+	x19 := missing19
+}

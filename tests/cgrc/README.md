@@ -17,8 +17,10 @@ each case waits for its programs in a coroutine of its own).
 
 | File | Tests |
 |---|---|
-| `panics_test.cgr` | `testdata/panics.txt`: 34 programs that stop with a panic of the runtime (exit code 2, the message), built with AddressSanitizer |
-| `examples_test.cgr` | every `examples/*.cgr` against its `.out`: with AddressSanitizer, at `-O2`, and with `CGR_BATCH=0`, `CGR_FASTFREE=0` and both; nothing may stay alive |
+| `panics_test.cgr` | `testdata/panics.txt`: programs that stop with a panic of the runtime (exit code 2, the message or the place), built with AddressSanitizer |
+| `examples_test.cgr` | every `examples/*.cgr` against its `.out`, and the examples of several modules (`modules`, `i18n`, `tls`, `folders`) against `main.out`: with AddressSanitizer, at `-O2`, and with `CGR_BATCH=0`, `CGR_FASTFREE=0` and both; nothing may stay alive |
+| `runtime_test.cgr` | examples built in other ways: as on Windows x64 (`-DCGR_WJMP`, at `-O0` and `-O2`), and with AddressSanitizer's check of frames used after their function returned |
+| `cfile_test.cgr` | the C file of `cgrc -S`: its `#line` directives |
 | `progs_test.cgr` | every `progs/x.cgr` (or `progs/x/main.cgr`, a program of several modules) against `progs/x.out`, in the same ways as the examples, with `progs/x.in` as input and `progs/x.env` (lines `NAME=value`) as environment variables when they exist |
 | `modules_test.cgr` | `testdata/modules.txt`: programs of several modules (each file after a line `-- path --`) that must not compile, with a text the errors must contain |
 
@@ -26,4 +28,5 @@ each case waits for its programs in a coroutine of its own).
 random seed: their outputs were checked against Go's packages (crypto, encoding/base64, encoding/json) and are kept as
 references.
 
-The error messages of the compiler are in `tests/lang` (`testdata/errors.txt` and `testdata/messages.txt`).
+The error messages of the compiler are in `tests/lang`: `testdata/errors.txt` (the first error, or `OK`),
+`testdata/messages.txt` (a text the errors contain) and `testdata/many` (all errors of a program, exactly).

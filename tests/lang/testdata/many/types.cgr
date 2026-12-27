@@ -1,0 +1,37 @@
+type P struct {
+	x int
+}
+
+func f(a int) int {
+	b := a + "x"
+	println(b)
+	c := b * 2
+	return c
+}
+
+func g() {
+	var p P
+	p.y = 3
+	for i := 0; i < 3; i++ {
+		if i == "a" {
+			println(i)
+		}
+		k := i
+		k = true
+	}
+}
+
+func h() string {
+	return 5
+}
+
+func main() {
+	f(1, 2)
+	switch 3 {
+	case 1:
+		y := nothing
+		println(y.z, y + 1)
+	case 2:
+		println(h().foo())
+	}
+}

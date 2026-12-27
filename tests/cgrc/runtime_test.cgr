@@ -1,0 +1,61 @@
+// The runtime built in other ways: examples built with options for the C compiler give their .out all the same.
+
+import "harness"
+
+// Build is a way to build examples: the options of cgrc, and the environment variables of the run.
+private type Build struct {
+	name string
+	opts []string
+	vars map<string, string>
+}
+
+// buildExamples builds each of the examples (names in examples/) in the way b and compares their output.
+private func buildExamples(t testing.T, examples []string, b Build) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	harness.parallel(examples.len(), func(i int) {
+		name := examples[i]
+		base := "../../examples/" + name
+		want := os.readFile(base + ".out") else e {
+			t.errorf("%s: %s", name, e)
+			return
+		}
+		exe := harness.exe(dir + "/" + name)
+		harness.build(cgrc, base + ".cgr", exe, b.opts) else e {
+			t.errorf("%s (%s): %s", name, b.name, e)
+			return
+		}
+		env := map<string, string>{"LANG": "C", "LC_ALL": "", "LC_MESSAGES": ""}
+		for k, v := range b.vars {
+			env[k] = v
+		}
+		out := harness.runProgram(exe, "", env)
+		if out.stdout != want || strings.contains(out.stderr, "Sanitizer") {
+			t.errorf("%s (%s): exit code %d, the output differs.\ngot:\n%s\nexpected:\n%s\n%s", name, b.name, out.code, out.stdout,
+				want, out.stderr)
+		}
+	})
+}
+
+// The coroutine switch and the jumps of panics as on Windows (CGR_WJMP: the context of a coroutine as the
+// Windows x64 calling convention wants it), on Linux on x86-64, at -O0 and -O2. Windows itself runs these examples in
+// its test kit.
+func testWin64Jump(t testing.T) {
+	if os.platform() == "windows" || harness.machine() != "x86_64" {
+		t.skip("only on x86-64, not on Windows")
+		return
+	}
+	examples := []string{"failures", "panics", "workers", "mixedselect", "closures"}
+	buildExamples(t, examples, Build{name: "-O0 CGR_WJMP", opts: []string{"-cflags", "-O0 -DCGR_WJMP"}})
+	buildExamples(t, examples, Build{name: "-O2 CGR_WJMP", opts: []string{"-cflags", "-DCGR_WJMP"}})
+}
+
+// A panic releases the C frames it leaves: AddressSanitizer, which checks the use of a frame after its function
+// returned (detect_stack_use_after_return), reports nothing in the example of panics.
+func testPanicReleasesFrames(t testing.T) {
+	buildExamples(t, []string{"panics"}, Build{name: "AddressSanitizer, stack use after return", opts: []string{"-asan"},
+		vars: map<string, string>{"ASAN_OPTIONS": "detect_stack_use_after_return=1"}})
+}

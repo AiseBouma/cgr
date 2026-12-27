@@ -63,12 +63,24 @@ func runProgram(exe string, input string, env map<string, string>) os.Output {
 	}
 }
 
-// checkProgram builds file (named name in the messages) with AddressSanitizer and optimized (-O2, with the object
-// pool, as a normal build) into dir, and runs it with the input and the environment variables vars: it must give want, with exit code 0, nothing alive
-// at the end and no report of the sanitizers. Also in the stress modes of the memory manager, with AddressSanitizer:
-// CGR_BATCH=0 flushes at every cleanup point, CGR_FASTFREE=0 turns direct freeing off (everything goes through the
-// candidate buffer and the flush), and both together.
-func checkProgram(t testing.T, cgrc, dir, name, file, input, want string, vars map<string, string>) {
+// Program is a program to check with checkProgram.
+type Program struct {
+	name  string              // its name in the messages (and of the executables)
+	file  string              // the file to build
+	input string              // its standard input
+	want  string              // the output it must give
+	vars  map<string, string> // more environment variables
+	dir   string              // the folder to run it in ("": the current one)
+}
+
+// checkProgram builds the program p with AddressSanitizer and optimized (-O2, with the object pool, as a normal build)
+// into dir, and runs it: it must give p.want, with exit code 0, nothing alive at the end and no report of the
+// sanitizers. Also in the stress modes of the memory manager, with AddressSanitizer: CGR_BATCH=0 flushes at every
+// cleanup point, CGR_FASTFREE=0 turns direct freeing off (everything goes through the candidate buffer and the
+// flush), and both together.
+func checkProgram(t testing.T, cgrc, dir string, p Program) {
+	name := p.name
+	file := p.file
 	asan := exe(dir + "/" + name + "-asan")
 	opt := exe(dir + "/" + name + "-O2")
 	build(cgrc, file, asan, []string{"-asan"}) else e {
@@ -80,20 +92,23 @@ func checkProgram(t testing.T, cgrc, dir, name, file, input, want string, vars m
 		return
 	}
 	check := func(what, exe string, env map<string, string>) {
-		for k, v := range vars {
+		for k, v := range p.vars {
 			env[k] = v
 		}
 		env["CGR_TRACE"] = "1"
 		env["LANG"] = "C"
 		env["LC_ALL"] = ""
 		env["LC_MESSAGES"] = ""
-		out := runProgram(exe, input, env)
+		out := os.Command{name: exe, input: p.input, env: env, dir: p.dir}.output() else e {
+			t.errorf("%s (%s): %s", name, what, e)
+			return
+		}
 		if out.code != 0 {
 			t.errorf("%s (%s): exit code %d\n%s%s", name, what, out.code, out.stdout, out.stderr)
 			return
 		}
-		if out.stdout != want {
-			t.errorf("%s (%s): the output differs.\ngot:\n%s\nexpected:\n%s", name, what, out.stdout, want)
+		if out.stdout != p.want {
+			t.errorf("%s (%s): the output differs.\ngot:\n%s\nexpected:\n%s", name, what, out.stdout, p.want)
 		}
 		if !allFreed(out.stderr) {
 			t.errorf("%s (%s): objects stay alive: %s", name, what, out.stderr)
@@ -223,4 +238,12 @@ private func writeFile(dir, path string, lines []string) Result<bool, string> {
 	}
 	os.writeFile(file, lines.join("\n"))?
 	return Ok(true)
+}
+
+// machine gives the machine of a Unix system (uname -m: x86_64, aarch64, ...), "" if it is not known.
+func machine() string {
+	out := os.exec("uname", []string{"-m"}).ok() else {
+		return ""
+	}
+	return strings.trim(out.stdout)
 }

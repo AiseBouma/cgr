@@ -1,0 +1,5 @@
+syntax.cgr:3:4: expected ';', got ':='
+syntax.cgr:7:9: expected 'name', got '{'
+syntax.cgr:12:3: expected 'name', got end of line
+syntax.cgr:16:8: an array has no fixed length: write []T, optionally with an expected size in the declaration (var a []int(100))
+syntax.cgr:19:1: expected '}', got end of file

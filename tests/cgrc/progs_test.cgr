@@ -33,7 +33,7 @@ func testPrograms(t testing.T) {
 				}
 			}
 		}
-		harness.checkProgram(t, cgrc, dir, names[i], harness.mainFile("progs", names[i]), input, want, vars)
+		harness.checkProgram(t, cgrc, dir, harness.Program{name: names[i], file: harness.mainFile("progs", names[i]), input: input, want: want, vars: vars})
 	})
 	t.logf("%d programs", names.len())
 }

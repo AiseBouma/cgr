@@ -1,0 +1,58 @@
+// The C file of cgrc -S.
+
+import "harness"
+
+// #line directives: the C code of a function names the lines of the program it comes from, so that a debugger and
+// the messages of the C compiler point at the program; the code that follows it (back in the C file) names the line
+// of the C file itself.
+func testLineDirectives(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	src := "func boom(a []int, i int) int {\n\tx := a[i]\n\treturn x * 2\n}\n\nfunc main() {\n\tprintln(boom([]int{1}, 0))\n}\n"
+	os.writeFile(dir + "/main.cgr", src) else e {
+		t.fatal(e)
+		return
+	}
+	out := os.Command{name: cgrc, args: []string{"-S", "-o", "out.c", "main.cgr"}, dir: dir}.output() else e {
+		t.fatal(e)
+		return
+	}
+	if !out.ok() {
+		t.fatal(out.stdout + out.stderr)
+		return
+	}
+	c := os.readFile(dir + "/out.c") else e {
+		t.fatal(e)
+		return
+	}
+	found := set<int>{}
+	back := 0
+	for i, line := range strings.split(c, "\n") {
+		if !strings.hasPrefix(line, "#line ") {
+			continue
+		}
+		f := strings.fields(line)
+		n := strings.atoi(f[1]).or(-1)
+		if strings.hasSuffix(f[2], "out.c\"") {
+			back++
+			if n != i + 2 { // the line after the directive (i + 1, counted from 1) is line i + 2
+				t.errorf("line %d: %s, expected %d", i + 1, line, i + 2)
+			}
+		} else if strings.hasSuffix(f[2], "main.cgr\"") {
+			found.add(n)
+		} else {
+			t.errorf("line %d: %s names another file", i + 1, line)
+		}
+	}
+	for _, want := range []int{1, 2, 3, 6, 7} {
+		if !found.has(want) {
+			t.errorf("no #line %d", want)
+		}
+	}
+	if back == 0 {
+		t.errorf("no #line back to the C file")
+	}
+}

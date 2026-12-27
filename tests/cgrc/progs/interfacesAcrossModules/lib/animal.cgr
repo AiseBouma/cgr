@@ -1,0 +1,5 @@
+type Animal interface {
+	sound() string
+}
+func show(d Animal) string { return "[" + d.sound() + "]" }
+private type Secret interface { x() }

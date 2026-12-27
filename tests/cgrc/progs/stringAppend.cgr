@@ -3,13 +3,14 @@ func worker1(s string, out link string) {
 }
 
 func main() {
-	// a million appends: linear (with copying every time this took more than 20 seconds)
+	// a million appends: linear (with copying every time this took more than 20 seconds; linear, it takes 1.4 seconds
+	// with AddressSanitizer and CGR_BATCH=0 CGR_FASTFREE=0, and longer on a busy machine)
 	begin := time.now()
 	s := ""
 	for i := 0; i < 1000000; i++ {
 		s += "x"
 	}
-	println(s.len(), time.since(begin) < 2 * time.SECOND)
+	println(s.len(), time.since(begin) < 10 * time.SECOND)
 	// branches from the same string: each keeps its own text
 	base := "a string that is long enough to get a buffer of its own: 0123456789"
 	a := base + "A"

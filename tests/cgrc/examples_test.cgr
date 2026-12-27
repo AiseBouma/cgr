@@ -1,7 +1,11 @@
-// The examples: each examples/*.cgr gives the output of its .out file (see harness.checkProgram: with
-// AddressSanitizer, optimized, and in the stress modes of the memory manager).
+// The examples: each examples/*.cgr gives the output of its .out file, and the examples of several modules in
+// FOLDERS give that of main.out, run in their folder (tls reads its certificate there); see harness.checkProgram:
+// with AddressSanitizer, optimized, and in the stress modes of the memory manager. (The other folders need more:
+// clib a C library, invoice and notes SQLite or a window, webview a display.)
 
 import "harness"
+
+const FOLDERS = []string{"modules", "i18n", "tls", "folders"}
 
 func testExamples(t testing.T) {
 	cgrc := harness.compiler() else {
@@ -16,14 +20,29 @@ func testExamples(t testing.T) {
 		t.fatal("no examples found")
 		return
 	}
-	dir := t.tempDir()
-	harness.parallel(names.len(), func(i int) {
-		base := "../../examples/" + names[i]
-		want := os.readFile(base + ".out") else e {
-			t.errorf("%s: %s", names[i], e)
-			return
+	var progs []harness.Program
+	for _, name := range names {
+		if os.isDir("../../examples/" + name) {
+			continue
 		}
-		harness.checkProgram(t, cgrc, dir, names[i], base + ".cgr", "", want, map<string, string>{})
+		base := "../../examples/" + name
+		want := os.readFile(base + ".out") else e {
+			t.errorf("%s: %s", name, e)
+			continue
+		}
+		progs.append(harness.Program{name: name, file: base + ".cgr", want: want})
+	}
+	for _, name := range FOLDERS {
+		folder := "../../examples/" + name
+		want := os.readFile(folder + "/main.out") else e {
+			t.errorf("%s: %s", name, e)
+			continue
+		}
+		progs.append(harness.Program{name: name, file: folder + "/main.cgr", want: want, dir: folder})
+	}
+	dir := t.tempDir()
+	harness.parallel(progs.len(), func(i int) {
+		harness.checkProgram(t, cgrc, dir, progs[i])
 	})
-	t.logf("%d examples", names.len())
+	t.logf("%d examples", progs.len())
 }

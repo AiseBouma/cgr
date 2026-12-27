@@ -1,5 +1,6 @@
-// Panics of the runtime: each program of testdata/panics.txt stops with exit code 2 and its message, built with
-// AddressSanitizer, which must report nothing else.
+// Panics of the runtime: each program of testdata/panics.txt (one file, or several, see harness.writeProject) stops
+// with exit code 2, a panic and its text (the message, or the place of the panic), built with AddressSanitizer, which
+// must report nothing else.
 
 import "harness"
 
@@ -15,9 +16,13 @@ func testRuntimePanics(t testing.T) {
 	dir := t.tempDir()
 	harness.parallel(cases.len(), func(i int) {
 		c := cases[i]
-		file := dir + "/p" + strings.itoa(i) + ".cgr"
-		exe := harness.exe(dir + "/p" + strings.itoa(i))
-		os.writeFile(file, c.src) else e {
+		d := dir + "/" + strings.itoa(i)
+		exe := harness.exe(d + "/p")
+		os.mkdirAll(d) else e {
+			t.errorf("%s: %s", c.name, e)
+			return
+		}
+		file := harness.writeProject(d, c.src) else e {
 			t.errorf("%s: %s", c.name, e)
 			return
 		}
@@ -26,7 +31,7 @@ func testRuntimePanics(t testing.T) {
 			return
 		}
 		out := harness.runProgram(exe, "", map<string, string>{})
-		if out.code != 2 || !strings.contains(out.stderr, "panic: " + c.want) || strings.contains(out.stderr, "Sanitizer") {
+		if out.code != 2 || !strings.contains(out.stderr, "panic: ") || !strings.contains(out.stderr, c.want) || strings.contains(out.stderr, "Sanitizer") {
 			t.errorf("%s: expected panic %q with exit code 2, got exit code %d\n%s", c.name, c.want, out.code, out.stderr)
 		}
 	})
