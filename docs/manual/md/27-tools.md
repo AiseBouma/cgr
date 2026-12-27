@@ -18,6 +18,8 @@ source.cgr → lexer → parser → checker → codegen → source.c → cc → 
 | `-g` | build for a debugger: `-g -O0` instead of `-O2` (in parts) |
 | `-parts` | build in parts, as `cgrc app dev` does: `-g -O0`, and only what changed is compiled again (see [Building faster](#build-cache)) |
 | `-incremental` | build in parts with `-O2`, as `-run` does: after a change only the modules that changed are compiled again (VS Code's Run Without Debugging uses it) |
+| `-asan` | build with AddressSanitizer and UndefinedBehaviorSanitizer (`-O0 -g`, in one piece), as `cgrc test -asan` does: errors in the use of memory are reported where they happen |
+| `-cflags "..."` | more options for the C compiler, separated by spaces (in one piece), such as `-DCGR_NO_FORK` |
 | `-cc compiler` | the C compiler to use (default: the environment variable `CC`, otherwise `cc`; `gcc` on Windows). A compiler with `mingw` in its name makes a Windows program |
 | `-translations` | warn about strings without a translation and about translations of strings the program no longer has |
 | `-strings lang` | print the translation table for `lang` with every translatable string, do not compile |
