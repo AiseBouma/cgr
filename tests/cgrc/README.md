@@ -19,7 +19,7 @@ each case waits for its programs in a coroutine of its own).
 |---|---|
 | `panics_test.cgr` | `testdata/panics.txt`: programs that stop with a panic of the runtime (exit code 2, the message or the place), built with AddressSanitizer |
 | `examples_test.cgr` | every `examples/*.cgr` against its `.out`, and the examples of several modules (`modules`, `i18n`, `tls`, `folders`) against `main.out`: with AddressSanitizer, at `-O2`, and with `CGR_BATCH=0`, `CGR_FASTFREE=0` and both; nothing may stay alive |
-| `runtime_test.cgr` | examples built in other ways: as on Windows x64 (`-DCGR_WJMP`, at `-O0` and `-O2`), and with AddressSanitizer's check of frames used after their function returned |
+| `runtime_test.cgr` | the runtime built in other ways: examples as on Windows x64 (`-DCGR_WJMP`, at `-O0` and `-O2`) and with AddressSanitizer's check of frames used after their function returned; `testing.catch` without fork, as on Windows (`-DCGR_NO_FORK`, `testdata/catchdeadlock.cgr`) |
 | `cfile_test.cgr` | the C file of `cgrc -S`: its `#line` directives |
 | `commands_test.cgr` | the commands, on the projects in `testdata/_projects` (copied first; the `_` keeps `cgrc test dir/...` out of their failing tests): `cgrc test` (also `-v`, `-run`, `-asan`, panics in tests, `t.tempDir`), `cgrc fmt`, `cgrc doc` (also `-json`: everything documented), translations (`-translations`, `-strings`) |
 | `progs_test.cgr` | every `progs/x.cgr` (or `progs/x/main.cgr`, a program of several modules) against `progs/x.out`, in the same ways as the examples, with `progs/x.in` as input and `progs/x.env` (lines `NAME=value`) as environment variables when they exist |
