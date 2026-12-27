@@ -124,7 +124,7 @@ and tests (see 7), and that compiler compiles itself; it also serves an editor (
 | `doc.cgr`     | `internal/doc/doc.go`                          | 414 / 372        |
 | `tools.cgr`   | `cmd/cgrc/doc.go`, `cmd/cgrc/bindings.go` and `cgrc fmt` (`tools.go`) | 878 / 589 + 130 |
 | `cbuild.cgr`  | `cmd/cgrc/cbuild.go` (with the hints for Windows) and `internal/sqlite3.Object` | 701 / about 540 |
-| `cbuild_test.cgr` | (tests of the hints for Windows with MSYS2, on a made-up Windows host) | 122 / - |
+| `cbuild_test.cgr` | (tests of the hints for Windows with MSYS2, on a made-up Windows host; of the build cache, of builds in parts and of every example in parts, with AddressSanitizer; run by the nightly) | 286 / - |
 | `app.cgr`     | `cmd/cgrc/app.go` and `frontend.go` (with PNG and ICO, which Go takes from its library) | 1492 / 1088 |
 | `compare-app.sh`, `peresources.py` | (test tools) | 242 + 72 / - |
 

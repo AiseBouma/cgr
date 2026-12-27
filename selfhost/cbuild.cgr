@@ -229,12 +229,13 @@ func appendAll(to []string, from []string) {
 }
 
 // build compiles the C file in one piece, or takes the program from the build cache when the same C code was compiled
-// before with the same compiler and options. The cache keeps the last BUILD_CACHE_SIZE programs, under
-// cacheDir/builds; CGR_NOCACHE=1 turns it off.
+// before with the same compiler and options: Ok(true) when it came from the cache, Ok(false) when it was compiled. The
+// cache keeps the last BUILD_CACHE_SIZE programs, under cacheDir/builds; CGR_NOCACHE=1 turns it off.
 func (b Build) build(opts []string, exe, cpath, csrc string) Result<bool, string> {
 	args := b.commandArgs(opts, exe, cpath, csrc)
 	key := b.buildKey(args, exe, cpath, csrc) else {
-		return b.cc(args)
+		b.cc(args)?
+		return Ok(false)
 	}
 	dir := pathJoin(b.cacheDir, "builds")
 	hit := pathJoin(dir, key)
@@ -243,7 +244,8 @@ func (b Build) build(opts []string, exe, cpath, csrc string) Result<bool, string
 		if os.copy(hit, exe).ok().isSome() && makeExecutable(exe) {
 			return Ok(true)
 		}
-		return b.cc(args)
+		b.cc(args)?
+		return Ok(false)
 	}
 	b.cc(args)?
 	if os.mkdirAll(dir).ok().isSome() {
@@ -254,7 +256,7 @@ func (b Build) build(opts []string, exe, cpath, csrc string) Result<bool, string
 			os.remove(tmp)
 		}
 	}
-	return Ok(true)
+	return Ok(false)
 }
 
 // makeExecutable gives the copy of a program from the cache the right to run, which os.copy does not give it (cgrc

@@ -1,0 +1,7 @@
+type P struct {
+	x, y int
+}
+
+func area(p P) int {
+	return p.x * p.y
+}

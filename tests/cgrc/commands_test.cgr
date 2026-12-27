@@ -209,3 +209,29 @@ func testTempDirs(t testing.T) {
 		t.errorf("the folder of t.tempDir is still there: %s", seen)
 	}
 }
+
+// The build cache from outside: with CGR_TIME=1, cgrc says that the second build of the same program came from the
+// build cache, and with CGR_NOCACHE=1 it compiles again. (The cache itself is tested in selfhost/cbuild_test.cgr.)
+func testBuildCacheCommand(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	os.writeFile(dir + "/p.cgr", "func main() {\n\tprintln(\"hello\")\n}\n") else e {
+		t.fatal(e)
+		return
+	}
+	cache := t.tempDir()
+	for _, c := range [](string, string, bool){("first", "", false), ("second", "", true), ("CGR_NOCACHE=1", "1", false)} {
+		out := os.Command{name: cgrc, args: []string{"p.cgr"}, dir: dir,
+			env: map<string, string>{"CGR_CACHE": cache, "CGR_TIME": "1", "CGR_NOCACHE": c.1}}.output() else e {
+			t.fatal(e)
+			return
+		}
+		if out.code != 0 || strings.contains(out.stderr, "C compiler: from the build cache") != c.2 ||
+			!strings.contains(out.stderr, "C compiler: ") {
+			t.errorf("%s build: exit code %d, from the cache expected %v:\n%s", c.0, out.code, c.2, out.stderr)
+		}
+	}
+}

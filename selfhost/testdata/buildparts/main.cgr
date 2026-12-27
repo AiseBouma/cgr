@@ -1,0 +1,26 @@
+import "lib/geo"
+
+type Shape interface {
+	name() string
+}
+
+type Sq struct {
+	s int
+}
+
+func (q Sq) name() string {
+	return "square"
+}
+
+const SIZES = map<string, int>{"a": 1}
+
+func main() {
+	var s Shape = Sq{s: 2}
+	m := map<string, int>{"b": 2}
+	f := strings.upper
+	println(geo.area(geo.P{x: 2, y: 3}), s.name(), m, SIZES["a"], f("x"), json.encode(m), set<int>{1} == set<int>{1})
+	done := run func() int {
+		return 7
+	}()
+	println(<-done)
+}

@@ -691,11 +691,15 @@ private func (a App) devBuild(dir, mainFile, tmp string, b cbuild.Build) Option<
 	took := func() string { return fmt.sprintf("%.1f", float(time.now().unixNano() - start) / 1e9) }
 	if os.getenv("CGR_PARTS").or("") == "0" { // (one C file, as cgrc -g)
 		os.writeFile(cpath, csrc)
-		if e := b.build([]string{"-O0", "-g"}, exe, cpath, csrc).err() {
+		cached := b.build([]string{"-O0", "-g"}, exe, cpath, csrc) else e {
 			a.fail(b.ccError(e, csrc))
 			return None
 		}
-		a.say("cgrc app dev: built in " + took() + "s")
+		if cached {
+			a.say("cgrc app dev: built in " + took() + "s (unchanged: from the build cache)")
+		} else {
+			a.say("cgrc app dev: built in " + took() + "s")
+		}
 		return Some(exe)
 	}
 	parts := path.join(tmp, "parts")

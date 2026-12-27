@@ -60,8 +60,8 @@ cached by a hash of its text, compiler and options (`objs` in the cache, the las
 time, and then linked. Login example: 3.8 s from scratch, 0.7 s after a change in `main.cgr`, 1.4 s after one in its GUI
 module, 0.4 s unchanged (single file at `-O0 -g`: 4.7 s). `cgrc -run` (with `-O2`) and `cgrc -g` (`-O0 -g`, so also
 the debugger of VS Code) build in parts as well; `CGR_PARTS=0` turns it off. A small puzzle program: 2 s the first
-time (the parts of the standard library at `-O2`), then 0.1–0.3 s per change. `TestBuildParts` and
-`TestExamplesInParts` (every example, with AddressSanitizer) check it.
+time (the parts of the standard library at `-O2`), then 0.1–0.3 s per change. `testBuildParts` and
+`testExamplesInParts` (every example, with AddressSanitizer) in `selfhost/cbuild_test.cgr` check it.
 
 **Build cache.** Most of a build is the C compiler. `cgrc` keeps the last 12 programs it built (`builds` in the cache
 directory: `CGR_CACHE`, or `cgr/builds` in that of the system), keyed by a hash of the C code, the compiler (path,

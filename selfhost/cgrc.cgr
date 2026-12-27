@@ -198,8 +198,17 @@ func main() {
 		if e := res.err() {
 			die(b.ccError(e, csrc))
 		}
-	} else if e := b.build(opt, exe, cpath, csrc).err() {
-		die(b.ccError(e, csrc))
+	} else {
+		switch b.build(opt, exe, cpath, csrc) {
+		case Ok(cached):
+			if cached {
+				tm.mark("C compiler: from the build cache")
+			} else {
+				tm.mark("C compiler: " + opt.join(" ") + ", one file")
+			}
+		case Err(e):
+			die(b.ccError(e, csrc))
+		}
 	}
 	if runIt {
 		code := runProgram(cbuild.absPath(exe), args[1..])
