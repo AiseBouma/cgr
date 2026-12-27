@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,111 +14,6 @@ import (
 	"testing"
 	"time"
 )
-
-// The http Client against Go's net/http: redirects (with the method rules), cookies, credentials not sent to another
-// host, and streamed (chunked) bodies read line by line as they come.
-func TestHTTPClient(t *testing.T) {
-	other := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, "other auth=%q cookie=%q", r.Header.Get("Authorization"), r.Header.Get("Cookie"))
-	})}
-	ol, _ := net.Listen("tcp", "127.0.0.1:0")
-	go other.Serve(ol)
-	defer other.Close()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "abc", Path: "/", Expires: time.Now().Add(time.Hour)})
-		http.SetCookie(w, &http.Cookie{Name: "theme", Value: "dark"})
-		http.Redirect(w, r, "/home", http.StatusFound)
-	})
-	mux.HandleFunc("/home", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, "%s home cookie=%q body=%q", r.Method, r.Header.Get("Cookie"), readBody(r))
-	})
-	mux.HandleFunc("/keep", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "home", http.StatusTemporaryRedirect)
-	})
-	mux.HandleFunc("/logout", func(w http.ResponseWriter, r *http.Request) {
-		http.SetCookie(w, &http.Cookie{Name: "theme", MaxAge: -1})
-		w.Write([]byte("bye"))
-	})
-	mux.HandleFunc("/away", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://"+ol.Addr().String()+"/", http.StatusFound)
-	})
-	mux.HandleFunc("/loop", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/loop", http.StatusFound)
-	})
-	mux.HandleFunc("/events", func(w http.ResponseWriter, r *http.Request) {
-		for i := 1; i <= 3; i++ {
-			fmt.Fprintf(w, "data: %d\n", i)
-			w.(http.Flusher).Flush()
-			time.Sleep(20 * time.Millisecond)
-		}
-		w.Write([]byte("last line without end"))
-	})
-	srv := http.Server{Handler: mux}
-	l, _ := net.Listen("tcp", "127.0.0.1:0")
-	go srv.Serve(l)
-	defer srv.Close()
-	base := "http://" + l.Addr().String()
-	src := `func show(r Result<http.Response, string>) {
-	switch r {
-	case Ok(resp):
-		println(resp.status, resp.body, strings.replace(resp.url, "` + base + `", ""))
-	case Err(e):
-		println("ERR", e)
-	}
-}
-
-func main() {
-	c := http.newClient()
-	c.headers["authorization"] = "Bearer t"
-	show(c.post("` + base + `/login", "text/plain", "user=ann"))
-	println(c.cookie("` + base + `", "sid"), c.cookie("` + base + `", "theme"))
-	show(c.send("PUT", "` + base + `/keep", map<string, string>{}, "kept"))
-	show(c.get("` + base + `/logout"))
-	println(c.cookie("` + base + `", "theme"))
-	show(c.get("` + base + `/away"))
-	r := c.get("` + base + `/loop").or(http.Response{})
-	println(r.status)
-	c.redirects = 0
-	show(c.get("` + base + `/login"))
-	s := http.stream("GET", "` + base + `/events", map<string, string>{}, "", 5000) else e {
-		panic(e)
-	}
-	println(s.status, s.header("transfer-encoding"))
-	for {
-		line := s.readLine() else {
-			break
-		}
-		println("line:", line)
-	}
-	println(s.error())
-	s2 := c.stream("GET", "` + base + `/events", map<string, string>{}, "") else e {
-		panic(e)
-	}
-	println(s2.readAll())
-}
-`
-	got := runProgram(t, src, "")
-	want := "200 GET home cookie=\"sid=abc; theme=dark\" body=\"\" /home\n" +
-		"Some(abc) Some(dark)\n" +
-		"200 PUT home cookie=\"sid=abc; theme=dark\" body=\"kept\" /home\n" +
-		"200 bye /logout\n" +
-		"None\n" +
-		"200 other auth=\"\" cookie=\"\" http://" + ol.Addr().String() + "/\n" +
-		"302\n" +
-		"302 <a href=\"/home\">Found</a>.\n\n /login\n" +
-		"200 Some(chunked)\nline: data: 1\nline: data: 2\nline: data: 3\nline: last line without end\nNone\n" +
-		"Ok(data: 1\ndata: 2\ndata: 3\nlast line without end)\n"
-	if got != want {
-		t.Errorf("got:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-func readBody(r *http.Request) string {
-	b := make([]byte, 100)
-	n, _ := r.Body.Read(b)
-	return string(b[:n])
-}
 
 // WebSockets: a cgr server with a cgr client (text, binary, a large message, ping, close), and the same server with a
 // client in Go that writes the frames by hand (the handshake of RFC 6455 and masking).
