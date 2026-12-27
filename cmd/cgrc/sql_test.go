@@ -30,36 +30,6 @@ func TestSQLErrors(t *testing.T) {
 	}
 }
 
-// What works without a database server: addresses, the errors of open, and the values of rows.
-func TestSQLOffline(t *testing.T) {
-	src := `func main() {
-	for _, a := range []string{"postgres://ann:p%40ss@db.example:6543/shop?tls=verify&ca=ca.pem&timeout=3", "mysql://root@localhost/x",
-		"mariadb://u:p@[::1]/d", "redis://x", "postgres://localhost/x?tls=sometimes"} {
-		println(sql.parseAddress(a))
-	}
-	println(sql.open("postgres://localhost/x?tls=sometimes"))
-	println(sql.open("mariadb://u:p@127.0.0.1:1/d?timeout=2"))
-	println(sql.openWith(sql.Options{driver: "oracle"}))
-	r := sql.Row{columns: []string{"n", "f", "t", "b", "z"}, kinds: []string{"", "numeric", "", "bool", ""},
-		values: []sql.Value{sql.Value.Int(42), sql.Value.Text("12.50"), sql.Value.Text("2026-11-22 10:30:15.25+01"), sql.Value.Bool(true), sql.Value.Null}}
-	println(r, r.getInt("f"), r.getFloat("f"), r.getString("n"), r.getBool("b"), r.getTime("t"), r.isNull("z"), r.has("q"))
-}
-`
-	want := `Ok({postgres db.example 6543 ann p@ss shop verify ca.pem 3})
-Ok({mariadb localhost 0 root  x   0})
-Ok({mariadb ::1 0 u p d   0})
-Err(sql: the address starts with postgres:// or mariadb:// (mysql://), not "redis")
-Ok({postgres localhost 0   x sometimes  0})
-Err(sql: tls is disable, prefer, require or verify, not "sometimes")
-Err(sql: cannot connect to 127.0.0.1:1: the connection was refused (nothing listens there))
-Err(sql: the driver is "postgres" or "mariadb", not "oracle")
-{n: 42, f: "12.50", t: "2026-11-22 10:30:15.25+01", b: true, z: NULL} 13 12.5 42 true 2026-11-22 09:30:15 +00:00 true false
-`
-	if got := runProgram(t, src, ""); got != want {
-		t.Errorf("got:\n%s\nexpected:\n%s", got, want)
-	}
-}
-
 // Against real servers, when the environment names them (with a user that may create tables in the database):
 //
 //	CGR_TEST_POSTGRES=postgres://cgr:secret@127.0.0.1/cgrtest CGR_TEST_MARIADB=mariadb://cgr:secret@127.0.0.1/cgrtest go test -run SQLServers

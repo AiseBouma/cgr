@@ -1,0 +1,18 @@
+defer runs
+early defer
+Ok(direct1) Ok(through1) Ok(deferred1) Ok(early1) Ok(value1)
+chain c1d2
+plain 2
+text t1
+defer runs
+early defer
+Err(direct: negative -1) Err(through: negative -1) Err(deferred: negative -1) Err(early: negative -1) Err(value: negative -1)
+chain error: c: negative -1
+plain error -1
+text error -1
+Ok(var3) Ok(field5) Err(array: negative -2) Ok(array2) Ok(map6) Err(map: negative -6)
+Ok(option7)
+Ok(chan8) Err(chan: negative -8)
+Ok(worker9)
+Ok(iface10) Err(iface: negative -10)
+16297

@@ -1818,3 +1818,65 @@ println(y) }
 func main() { var o Option<int> = None
 if x := o { }
 println(x) }
+=== json structs 1
+--- json.encode: func(int) int cannot be converted to JSON (field f of S)
+type S struct { f func(int) int }
+func g(x int) int { return x }
+func main() { println(json.encode(S{f: g})) }
+=== json structs 2
+--- json.encode: V cannot be converted to JSON (an element of []V)
+type V interface { m() }
+type S struct { a []V }
+func main() { var s S
+println(json.encode(s)) }
+=== json structs 3
+--- json.encode: chan int cannot be converted to JSON
+func main() { c := make(chan int)
+println(json.encode(c)) }
+=== json structs 4
+--- json.decode: Result<int, string> cannot be converted to JSON
+func main() { var r Result<int, string> = json.decode<Result<int, string>>("1") }
+=== json structs 5
+--- json.decode needs the type to read as a type argument: json.decode<Server>(...)
+func main() { println(json.decode("1")) }
+=== json structs 6
+--- json.encode takes no type argument
+func main() { println(json.encode<int>(1)) }
+=== json structs 7
+--- strings.upper takes no type arguments
+func main() { x := strings.upper<int>("a") }
+=== json structs 8
+--- cannot use an integer constant as string
+func main() { var r Result<int, string> = json.decode<int>(1) }
+=== string append 1
+--- join works on []string, not on []int
+func main() { a := []int{1}
+println(a.join()) }
+=== string append 2
+--- join expects at most one argument, the separator
+func main() { a := []string{}
+println(a.join(",", ";")) }
+=== string append 3
+--- cannot use an integer constant as string
+func main() { a := []string{}
+println(a.join(1)) }
+=== copy and clone 1
+--- P cannot be cloned: field 'c' of P: chan int belongs to one worker
+type P struct { c chan int }
+func main() { p := P{c: make(chan int)}
+println(p.clone().c.len()) }
+=== copy and clone 2
+--- int is a value, not a reference
+func main() { x := 1
+println(x.copy()) }
+=== copy and clone 3
+--- a string is immutable
+func main() { println("a".copy()) }
+=== copy and clone 4
+--- use clone() for a copy of what it holds
+func main() { o := Some(1)
+println(o.copy()) }
+=== copy and clone 5
+--- copy takes no arguments
+func main() { a := []int{1}
+println(a.copy(1)) }

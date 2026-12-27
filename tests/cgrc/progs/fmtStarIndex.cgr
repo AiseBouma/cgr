@@ -1,0 +1,20 @@
+func next(n int) int {
+	println("next", n)
+	return n
+}
+
+func main() {
+	fmt.printf("[%*d] [%-*d] [%*d]\n", 5, 42, 5, 42, -5, 42)
+	fmt.printf("[%.*f] [%*.*f] [%.*f]\n", 2, 3.14159, 8, 3, 3.14159, -1, 2.5)
+	fmt.printf("%[2]s %[1]s %[2]s\n", "world", "hello")
+	fmt.printf("%[3]*.[2]*[1]f|\n", 12.0, 2, 6)
+	fmt.printf("%d %d %[1]d %d\n", 1, 2)
+	fmt.printf("%[2]d %[1]d\n", next(1), next(2))
+	s := fmt.sprintf("%-*s|%v", 6, "ab", []int{1, 2})
+	println(s)
+	w := 4
+	fmt.printf("%0*x %[2]T %[2]v\n", w, 255)
+	type1 := fmt.sprintf("%*v|", 8, Some(3))
+	println(type1)
+	fmt.printf("plain %5.1f %s\n", 2.25, "ok")
+}

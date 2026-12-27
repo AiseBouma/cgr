@@ -1,0 +1,29 @@
+func main() {
+	println(os.lookPath("sh").isSome(), os.lookPath("no-such-program-xyz").isNone(), os.lookPath("/bin/sh").isSome())
+	p := os.Command{name: "sh", args: []string{"-c", "echo one; echo two 1>&2; printf 'three\\r\\nfour'; exit 3"}}.start() else {
+		panic("start")
+	}
+	for line := range p {
+		println("line:", line)
+	}
+	println("code", p.wait(), p.running())
+	q := os.Command{name: "sh", args: []string{"-c", "echo $CGR_X-$A"}, env: map<string, string>{"A": "a"}, unset: []string{"CGR_X"}}.start() else {
+		panic("start2")
+	}
+	println(q.wait(), q.readLine(), q.readLine())
+	r := os.Command{name: "sh", args: []string{"-c", "sleep 30 & sleep 30; echo never"}}.start() else {
+		panic("start3")
+	}
+	run func() {
+		time.sleep(200 * time.MILLISECOND)
+		println("kill", r.kill())
+	}()
+	t := time.now()
+	println("code", r.wait(), time.since(t) < 5 * time.SECOND, r.readLine())
+	switch (os.Command{name: "no-such-program-xyz"}).start() {
+	case Ok(_):
+		println("??")
+	case Err(e):
+		println(e)
+	}
+}

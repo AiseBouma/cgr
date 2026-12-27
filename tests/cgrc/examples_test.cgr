@@ -1,7 +1,5 @@
-// The examples: each examples/*.cgr gives the output of its .out file, built with AddressSanitizer and optimized
-// (-O2, with the object pool, as a normal build), and with nothing still alive at the end. Also in the stress modes
-// of the memory manager, with AddressSanitizer: CGR_BATCH=0 flushes at every cleanup point, CGR_FASTFREE=0 turns
-// direct freeing off (everything goes through the candidate buffer and the flush), and both together.
+// The examples: each examples/*.cgr gives the output of its .out file (see harness.checkProgram: with
+// AddressSanitizer, optimized, and in the stress modes of the memory manager).
 
 import "harness"
 
@@ -10,15 +8,9 @@ func testExamples(t testing.T) {
 		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
 		return
 	}
-	files := os.listDir("../../examples") else e {
+	names := harness.programs("../../examples") else e {
 		t.fatal(e)
 		return
-	}
-	var names []string
-	for _, f := range files {
-		if strings.hasSuffix(f, ".cgr") {
-			names.append(strings.trimSuffix(f, ".cgr"))
-		}
 	}
 	if names.len() == 0 {
 		t.fatal("no examples found")
@@ -26,47 +18,12 @@ func testExamples(t testing.T) {
 	}
 	dir := t.tempDir()
 	harness.parallel(names.len(), func(i int) {
-		name := names[i]
-		file := "../../examples/" + name + ".cgr"
-		want := os.readFile("../../examples/" + name + ".out") else e {
-			t.errorf("%s: %s", name, e)
+		base := "../../examples/" + names[i]
+		want := os.readFile(base + ".out") else e {
+			t.errorf("%s: %s", names[i], e)
 			return
 		}
-		asan := harness.exe(dir + "/" + name + "-asan")
-		opt := harness.exe(dir + "/" + name + "-O2")
-		harness.build(cgrc, file, asan, []string{"-asan"}) else e {
-			t.errorf("%s: %s", name, e)
-			return
-		}
-		harness.build(cgrc, file, opt, []string{}) else e {
-			t.errorf("%s: %s", name, e)
-			return
-		}
-		check := func(what, exe string, env map<string, string>) {
-			env["CGR_TRACE"] = "1"
-			env["LANG"] = "C"
-			env["LC_ALL"] = ""
-			env["LC_MESSAGES"] = ""
-			out := harness.runProgram(exe, []string{}, env)
-			if out.code != 0 {
-				t.errorf("%s (%s): exit code %d\n%s", name, what, out.code, out.stderr)
-				return
-			}
-			if out.stdout != want {
-				t.errorf("%s (%s): the output differs.\ngot:\n%s\nexpected:\n%s", name, what, out.stdout, want)
-			}
-			if !harness.allFreed(out.stderr) {
-				t.errorf("%s (%s): objects stay alive: %s", name, what, out.stderr)
-			}
-			if strings.contains(out.stderr, "ERROR: AddressSanitizer") || strings.contains(out.stderr, "runtime error") {
-				t.errorf("%s (%s): a report of the sanitizers:\n%s", name, what, out.stderr)
-			}
-		}
-		check("AddressSanitizer", asan, map<string, string>{})
-		check("-O2", opt, map<string, string>{})
-		check("CGR_BATCH=0", asan, map<string, string>{"CGR_BATCH": "0"})
-		check("CGR_FASTFREE=0", asan, map<string, string>{"CGR_FASTFREE": "0"})
-		check("CGR_BATCH=0 CGR_FASTFREE=0", asan, map<string, string>{"CGR_BATCH": "0", "CGR_FASTFREE": "0"})
+		harness.checkProgram(t, cgrc, dir, names[i], base + ".cgr", "", want, map<string, string>{})
 	})
 	t.logf("%d examples", names.len())
 }

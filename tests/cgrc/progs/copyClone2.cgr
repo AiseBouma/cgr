@@ -1,0 +1,12 @@
+type P struct {
+	x int
+}
+
+func (p P) copy() int {
+	return 42
+}
+
+func main() {
+	p := P{x: 1}
+	println(p.copy(), p.clone().x)
+}

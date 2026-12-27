@@ -1,0 +1,38 @@
+// Programs of the language and the standard library with their output: each progs/x.cgr gives progs/x.out, with
+// progs/x.in (if there is one) as its input and the environment variables of progs/x.env (lines NAME=value); see harness.checkProgram (with AddressSanitizer, optimized, and in the
+// stress modes of the memory manager). Most came from the tests of the compiler in Go; the name says from which.
+
+import "harness"
+
+func testPrograms(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	names := harness.programs("progs") else e {
+		t.fatal(e)
+		return
+	}
+	dir := t.tempDir()
+	harness.parallel(names.len(), func(i int) {
+		base := "progs/" + names[i]
+		want := os.readFile(base + ".out") else e {
+			t.errorf("%s: %s", names[i], e)
+			return
+		}
+		input := ""
+		if os.exists(base + ".in") {
+			input = os.readFile(base + ".in").or("")
+		}
+		vars := map<string, string>{}
+		if os.exists(base + ".env") {
+			for _, line := range strings.split(strings.trim(os.readFile(base + ".env").or("")), "\n") {
+				if kv := strings.cut(line, "=") {
+					vars[kv[0]] = kv[1]
+				}
+			}
+		}
+		harness.checkProgram(t, cgrc, dir, names[i], base + ".cgr", input, want, vars)
+	})
+	t.logf("%d programs", names.len())
+}

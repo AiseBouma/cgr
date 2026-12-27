@@ -55,12 +55,58 @@ func build(cgrc, file, exe string, opts []string) Result<bool, string> {
 	return Ok(true)
 }
 
-// runProgram runs a program with more environment variables, and gives what it wrote and its exit code (code -1 and the
-// reason in stderr if it could not be started).
-func runProgram(exe string, args []string, env map<string, string>) os.Output {
-	return os.Command{name: exe, args: args, env: env}.output() else e {
+// runProgram runs a program with the input and more environment variables, and gives what it wrote and its exit
+// code (code -1 and the reason in stderr if it could not be started).
+func runProgram(exe string, input string, env map<string, string>) os.Output {
+	return os.Command{name: exe, input: input, env: env}.output() else e {
 		return os.Output{code: -1, stderr: e}
 	}
+}
+
+// checkProgram builds file (named name in the messages) with AddressSanitizer and optimized (-O2, with the object
+// pool, as a normal build) into dir, and runs it with the input and the environment variables vars: it must give want, with exit code 0, nothing alive
+// at the end and no report of the sanitizers. Also in the stress modes of the memory manager, with AddressSanitizer:
+// CGR_BATCH=0 flushes at every cleanup point, CGR_FASTFREE=0 turns direct freeing off (everything goes through the
+// candidate buffer and the flush), and both together.
+func checkProgram(t testing.T, cgrc, dir, name, file, input, want string, vars map<string, string>) {
+	asan := exe(dir + "/" + name + "-asan")
+	opt := exe(dir + "/" + name + "-O2")
+	build(cgrc, file, asan, []string{"-asan"}) else e {
+		t.errorf("%s: %s", name, e)
+		return
+	}
+	build(cgrc, file, opt, []string{}) else e {
+		t.errorf("%s: %s", name, e)
+		return
+	}
+	check := func(what, exe string, env map<string, string>) {
+		for k, v := range vars {
+			env[k] = v
+		}
+		env["CGR_TRACE"] = "1"
+		env["LANG"] = "C"
+		env["LC_ALL"] = ""
+		env["LC_MESSAGES"] = ""
+		out := runProgram(exe, input, env)
+		if out.code != 0 {
+			t.errorf("%s (%s): exit code %d\n%s%s", name, what, out.code, out.stdout, out.stderr)
+			return
+		}
+		if out.stdout != want {
+			t.errorf("%s (%s): the output differs.\ngot:\n%s\nexpected:\n%s", name, what, out.stdout, want)
+		}
+		if !allFreed(out.stderr) {
+			t.errorf("%s (%s): objects stay alive: %s", name, what, out.stderr)
+		}
+		if strings.contains(out.stderr, "ERROR: AddressSanitizer") || strings.contains(out.stderr, "runtime error") {
+			t.errorf("%s (%s): a report of the sanitizers:\n%s", name, what, out.stderr)
+		}
+	}
+	check("AddressSanitizer", asan, map<string, string>{})
+	check("-O2", opt, map<string, string>{})
+	check("CGR_BATCH=0", asan, map<string, string>{"CGR_BATCH": "0"})
+	check("CGR_FASTFREE=0", asan, map<string, string>{"CGR_FASTFREE": "0"})
+	check("CGR_BATCH=0 CGR_FASTFREE=0", asan, map<string, string>{"CGR_BATCH": "0", "CGR_FASTFREE": "0"})
 }
 
 // allFreed: a program run with CGR_TRACE=1 reports, per heap (main and every worker), how many objects are still
@@ -114,4 +160,16 @@ func cores() int {
 		return 1
 	}
 	return n
+}
+
+// programs gives the names (without .cgr) of the programs in a folder, sorted.
+func programs(folder string) Result<[]string, string> {
+	var names []string
+	for _, f := range os.listDir(folder)? {
+		if strings.hasSuffix(f, ".cgr") {
+			names.append(strings.trimSuffix(f, ".cgr"))
+		}
+	}
+	names.sort()
+	return Ok(names)
 }

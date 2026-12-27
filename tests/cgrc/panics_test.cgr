@@ -25,7 +25,7 @@ func testRuntimePanics(t testing.T) {
 			t.errorf("%s: %s", c.name, e)
 			return
 		}
-		out := harness.runProgram(exe, []string{}, map<string, string>{})
+		out := harness.runProgram(exe, "", map<string, string>{})
 		if out.code != 2 || !strings.contains(out.stderr, "panic: " + c.want) || strings.contains(out.stderr, "Sanitizer") {
 			t.errorf("%s: expected panic %q with exit code 2, got exit code %d\n%s", c.name, c.want, out.code, out.stderr)
 		}

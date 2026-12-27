@@ -1,0 +1,9 @@
+Ok({postgres db.example 6543 ann p@ss shop verify ca.pem 3})
+Ok({mariadb localhost 0 root  x   0})
+Ok({mariadb ::1 0 u p d   0})
+Err(sql: the address starts with postgres:// or mariadb:// (mysql://), not "redis")
+Ok({postgres localhost 0   x sometimes  0})
+Err(sql: tls is disable, prefer, require or verify, not "sometimes")
+Err(sql: cannot connect to 127.0.0.1:1: the connection was refused (nothing listens there))
+Err(sql: the driver is "postgres" or "mariadb", not "oracle")
+{n: 42, f: "12.50", t: "2026-11-22 10:30:15.25+01", b: true, z: NULL} 13 12.5 42 true 2026-11-22 09:30:15 +00:00 true false

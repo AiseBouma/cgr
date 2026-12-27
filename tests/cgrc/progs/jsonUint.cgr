@@ -1,0 +1,26 @@
+type Rec struct {
+	id    uint
+	small uint
+	ids   []uint
+	byId  map<uint, string>
+}
+
+func main() {
+	r := Rec{id: 18446744073709551615, small: 7, ids: []uint{0, 9223372036854775808}, byId: map<uint, string>{18446744073709551615: "max"}}
+	s := json.encode(r)
+	println(s)
+	r2 := json.decode<Rec>(s) else e {
+		println(e)
+		return
+	}
+	println(r2.id, r2.small, r2.ids, r2.byId[18446744073709551615])
+	v := json.parse("[18446744073709551615, 18446744073709551616, -1, 3, 9223372036854775807, 9223372036854775808, 2.5]") else e {
+		println(e)
+		return
+	}
+	for _, x := range v.items() {
+		println(x.encode(), x.asUint(), x.asInt(), x.asNumber())
+	}
+	println(json.decode<uint>("-1"), json.decode<uint>("1.5"), json.decode<map<uint, int>>("{\"x\": 1}"))
+	println(json.unsigned(5).encode(), json.unsigned(18446744073709551615).uintOr(0), json.str("a").uintOr(3))
+}

@@ -1,0 +1,11 @@
+1 [a b] changed
+[a b] changed [a b c] deep
+y true false
+true false true
+1 2 [1 9]
+[1 9] [1 9 7]
+1 2 p true r
+Circle(2)
+false true
+true
+5 abc

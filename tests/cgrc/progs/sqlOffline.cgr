@@ -1,0 +1,12 @@
+func main() {
+	for _, a := range []string{"postgres://ann:p%40ss@db.example:6543/shop?tls=verify&ca=ca.pem&timeout=3", "mysql://root@localhost/x",
+		"mariadb://u:p@[::1]/d", "redis://x", "postgres://localhost/x?tls=sometimes"} {
+		println(sql.parseAddress(a))
+	}
+	println(sql.open("postgres://localhost/x?tls=sometimes"))
+	println(sql.open("mariadb://u:p@127.0.0.1:1/d?timeout=2"))
+	println(sql.openWith(sql.Options{driver: "oracle"}))
+	r := sql.Row{columns: []string{"n", "f", "t", "b", "z"}, kinds: []string{"", "numeric", "", "bool", ""},
+		values: []sql.Value{sql.Value.Int(42), sql.Value.Text("12.50"), sql.Value.Text("2026-11-22 10:30:15.25+01"), sql.Value.Bool(true), sql.Value.Null}}
+	println(r, r.getInt("f"), r.getFloat("f"), r.getString("n"), r.getBool("b"), r.getTime("t"), r.isNull("z"), r.has("q"))
+}

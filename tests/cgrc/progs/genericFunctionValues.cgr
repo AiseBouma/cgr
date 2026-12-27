@@ -1,0 +1,15 @@
+func apply(f func(float, float) float, a, b float) float {
+	return f(a, b)
+}
+
+func pick<T>(a, b T) T {
+	return a
+}
+
+func main() {
+	var f func(string, string) string = math.max
+	println(f("a", "b"), apply(math.min, 2.5, 1.5))
+	g := map<string, func(int, int) int>{"pick": pick, "max": math.max}
+	g["min"] = math.min
+	println(g["pick"](1, 2), g["max"](1, 2), g["min"](1, 2))
+}
