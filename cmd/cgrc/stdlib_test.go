@@ -334,24 +334,3 @@ func TestLSPStdio(t *testing.T) {
 		t.Errorf("no answer to initialize: %q", out)
 	}
 }
-
-// cgrc app dev does not rebuild an app for a change in a subfolder that is an app of its own (a project made with the
-// GUI designer inside the designer's folder), but does for its own .cgr files.
-func TestDevScanSkipsOtherApps(t *testing.T) {
-	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "lib"), 0o755)
-	os.MkdirAll(filepath.Join(dir, "myapp", "gui"), 0o755)
-	os.WriteFile(filepath.Join(dir, "main.cgr"), []byte("func main() {}\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "lib", "x.cgr"), []byte("func f() {}\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "myapp", "app.json"), []byte(`{"name": "myapp"}`), 0o644)
-	before, _ := devScan(dir, filepath.Join(dir, "frontend"))
-	os.WriteFile(filepath.Join(dir, "myapp", "main.cgr"), []byte("func main() {}\n"), 0o644)
-	os.WriteFile(filepath.Join(dir, "myapp", "gui", "gui.cgr"), []byte("// generated\n"), 0o644)
-	if after, _ := devScan(dir, filepath.Join(dir, "frontend")); after != before {
-		t.Errorf("a change in another app counts as a change:\n%s\n---\n%s", before, after)
-	}
-	os.WriteFile(filepath.Join(dir, "lib", "x.cgr"), []byte("func f() { println(1) }\n"), 0o644)
-	if after, _ := devScan(dir, filepath.Join(dir, "frontend")); after == before {
-		t.Errorf("a change in the app's own module is not seen")
-	}
-}

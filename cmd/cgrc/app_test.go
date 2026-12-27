@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -419,39 +418,4 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
-}
-
-// A program that needs zlib, with a C compiler that lacks it: the failed build and cgrc app doctor say which library
-// and what to do (here a compiler whose zlib.h stops with an error).
-func TestMissingLibraryHint(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a shell script as the compiler")
-	}
-	if _, err := exec.LookPath("cc"); err != nil {
-		t.Skip("no C compiler")
-	}
-	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, "inc"), 0o755)
-	os.WriteFile(filepath.Join(dir, "inc", "zlib.h"), []byte("#error no zlib here\n"), 0o644)
-	cc := filepath.Join(dir, "nozlib-cc")
-	os.WriteFile(cc, []byte("#!/bin/sh\nexec cc -I"+filepath.Join(dir, "inc")+" \"$@\"\n"), 0o755)
-	src := filepath.Join(dir, "gz.cgr")
-	os.WriteFile(src, []byte("func main() {\n\tprintln(gzip.compressText(\"x\").len())\n}\n"), 0o644)
-	csrc, _, err := compileProgram(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cpath := filepath.Join(dir, "gz.c")
-	os.WriteFile(cpath, []byte(csrc), 0o644)
-	err = ccCommand(cc, []string{"-O1"}, filepath.Join(dir, "gz"), cpath, csrc).Run()
-	if err == nil {
-		t.Fatal("the build should fail")
-	}
-	want := "cgrc: the program uses zlib, which the C compiler " + cc + " cannot find (zlib.h): install zlib1g-dev"
-	if msg := ccError(cc, err, csrc); !strings.Contains(msg, want) || strings.Contains(msg, "OpenSSL") {
-		t.Errorf("got %q", msg)
-	}
-	if hasHeader(cc, "stdio.h") != true || hasHeader(cc, "zlib.h") != false {
-		t.Error("hasHeader")
-	}
 }

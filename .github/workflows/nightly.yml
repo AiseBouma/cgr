@@ -37,9 +37,9 @@ jobs:
         run: go test -count=1 -timeout 170m ./...
       - name: cgrc test tests/cgrc (the command and the runtime)
         run: cgrc test -timeout 60m tests/cgrc
-      - name: cgrc test selfhost/cbuild_test.cgr (the build cache, builds in parts, the hints for Windows)
+      - name: cgrc test in selfhost (the build cache, builds in parts, the hints for Windows, cgrc app dev)
         working-directory: selfhost
-        run: cgrc test -timeout 30m cbuild_test.cgr
+        run: cgrc test -timeout 30m cbuild_test.cgr app_test.cgr
       - name: the GUI Designer
         run: |
           (cd designer/codegen && cgrc test .)

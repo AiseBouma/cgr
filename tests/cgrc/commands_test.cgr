@@ -235,3 +235,62 @@ func testBuildCacheCommand(t testing.T) {
 		}
 	}
 }
+
+// A new project is written for the language of the compiler: the cgr.mod of cgrc app new, and the template of the GUI
+// Designer (designer/project/templates/cgr.mod), say the version that cgrc version names ("cgrc for cgr 0.9").
+func testNewProjectLanguage(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	v := harness.cgrcIn(cgrc, dir, []string{"version"})
+	f := strings.fields(v.stdout)
+	if v.code != 0 || f.len() < 4 || f[1] != "for" || f[2] != "cgr" {
+		t.fatal("cgrc version: " + v.stdout + v.stderr)
+		return
+	}
+	want := "\ncgr " + f[3] + "\n"
+	n := harness.cgrcIn(cgrc, dir, []string{"app", "new", "demo"})
+	if n.code != 0 {
+		t.fatal("cgrc app new: " + n.stdout + n.stderr)
+		return
+	}
+	for _, file := range []string{dir + "/demo/cgr.mod", "../../designer/project/templates/cgr.mod"} {
+		m := os.readFile(file) else e {
+			t.errorf("%s", e)
+			continue
+		}
+		if !strings.contains(m, want) {
+			t.errorf("%s: no line %q (the language of cgrc):\n%s", file, strings.trim(want), m)
+		}
+	}
+}
+
+// A library the C compiler cannot find gets a hint: a compiler (a shell script around cc) whose zlib.h stops with
+// #error, for a program that uses gzip. Not on Windows (the script).
+func testMissingLibraryHint(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	if os.platform() == "windows" {
+		t.skip("uses a shell script as the compiler")
+		return
+	}
+	cc := os.lookPath("cc") else {
+		t.skip("no C compiler")
+		return
+	}
+	dir := t.tempDir()
+	harness.writeProject(dir, "-- inc/zlib.h --\n#error no zlib here\n" +
+		"-- gz.cgr --\nfunc main() {\n\tprintln(gzip.compressText(\"x\").len())\n}\n" +
+			"-- nozlib-cc --\n#!/bin/sh\nexec " + cc + " -I" + dir + "/inc \"$@\"\n") else e {
+		t.fatal(e)
+		return
+	}
+	os.exec("chmod", []string{"+x", dir + "/nozlib-cc"}).or(os.Output{})
+	out := harness.cgrcIn(cgrc, dir, []string{"-cc", dir + "/nozlib-cc", "gz.cgr"})
+	want := "cgrc: the program uses zlib, which the C compiler " + dir + "/nozlib-cc cannot find (zlib.h): install zlib1g-dev"
+	harness.expect(t, "cgrc -cc nozlib-cc gz.cgr", out, 1, []string{want}, []string{"OpenSSL"})
+}
