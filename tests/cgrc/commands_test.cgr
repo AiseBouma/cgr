@@ -373,3 +373,21 @@ func testBindings(t testing.T) {
 		}
 	}
 }
+
+// The language server on standard input and output (cgrc -lsp --stdio, as editors start it) answers initialize with
+// its capabilities.
+func testLSPStdio(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	msg := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}"
+	input := "Content-Length: " + strings.itoa(msg.size()) + "\r\n\r\n" + msg
+	out := os.Command{name: cgrc, args: []string{"-lsp", "--stdio"}, input: input}.output() else e {
+		t.fatal(e)
+		return
+	}
+	if !strings.contains(out.stdout, "\"id\":1,\"result\":{\"capabilities\"") {
+		t.errorf("no answer to initialize: %q\n%s", out.stdout, out.stderr)
+	}
+}

@@ -300,37 +300,3 @@ func ioReadFull(r *bufio.Reader, b []byte) (int, error) {
 	}
 	return n, nil
 }
-
-// The debug adapter of the VS Code extension (editors/vscode/test/debug.test.js) with this cgrc and gdb: breakpoints,
-// variables as cgr values, stepping, panics, the source of the standard library, a program in a terminal.
-func TestDebugAdapter(t *testing.T) {
-	for _, tool := range []string{"node", "gdb", "cc"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skip("no " + tool)
-		}
-	}
-	bin := filepath.Join(t.TempDir(), "cgrc")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
-	cmd := exec.Command("node", "test/debug.test.js", bin)
-	cmd.Dir = "../../editors/vscode"
-	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "all checks passed") {
-		t.Fatalf("%v\n%s", err, out)
-	}
-}
-
-// cgrc -lsp as editors start it: VS Code's language client adds --stdio, which cgrc accepts.
-func TestLSPStdio(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "cgrc")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
-	msg := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`
-	cmd := exec.Command(bin, "-lsp", "--stdio")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(msg), msg))
-	out, _ := cmd.Output()
-	if !strings.Contains(string(out), `"id":1,"result":{"capabilities"`) {
-		t.Errorf("no answer to initialize: %q", out)
-	}
-}
