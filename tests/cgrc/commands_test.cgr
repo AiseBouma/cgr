@@ -294,3 +294,82 @@ func testMissingLibraryHint(t testing.T) {
 	want := "cgrc: the program uses zlib, which the C compiler " + dir + "/nozlib-cc cannot find (zlib.h): install zlib1g-dev"
 	harness.expect(t, "cgrc -cc nozlib-cc gz.cgr", out, 1, []string{want}, []string{"OpenSSL"})
 }
+
+// The compile errors of embed (testdata/_projects/embed has bin.dat, which is not UTF-8; the folder empty is made
+// here, since git keeps no empty folders): each program is main.cgr in turn, checked with cgrc -check.
+func testEmbedErrors(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := harness.project(t, "embed") else e {
+		t.fatal(e)
+		return
+	}
+	os.mkdirAll(dir + "/empty").or(false)
+	for _, c := range [](string, string){
+		("println(embed.file(\"missing.txt\"))", "embed.file: cannot read missing.txt"),
+		("println(embed.text(\"bin.dat\"))", "embed.text: bin.dat is not UTF-8 text; use embed.file"),
+		("println(embed.dir(\"bin.dat\"))", "embed.dir: bin.dat is not a directory"),
+		("println(embed.dir(\"empty\"))", "embed.dir: empty contains no files"),
+		("p := \"bin.dat\"\n\tprintln(embed.file(p))", "embed.file: the path must be a string constant"),
+		("println(embed.file())", "embed.file expects 1 argument"),
+	} {
+		os.writeFile(dir + "/main.cgr", "func main() {\n\t" + c.0 + "\n}\n") else e {
+			t.fatal(e)
+			return
+		}
+		harness.expect(t, c.0, harness.cgrcIn(cgrc, dir, []string{"-check", "main.cgr"}), 1, []string{c.1}, []string{})
+	}
+}
+
+// cgrc bindings: testdata/webview/bindings.js is what it writes for bindall.cgr, bindings.d.ts what -ts writes (tsc
+// checks it, if there is tsc; node checks the JavaScript, if there is node), and examples/webview/bindings.js is up
+// to date.
+func testBindings(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	for _, c := range [](string, []string, string, string){
+		("bindings.js", []string{}, "testdata/webview/bindall.cgr", "testdata/webview/bindings.js"),
+		("bindings.d.ts", []string{"-ts"}, "testdata/webview/bindall.cgr", "testdata/webview/bindings.d.ts"),
+		("example.js", []string{}, "../../examples/webview/main.cgr", "../../examples/webview/bindings.js"),
+	} {
+		out := dir + "/" + c.0
+		args := []string{"bindings"}
+		for _, a := range c.1 {
+			args.append(a)
+		}
+		args.append("-o", out, c.2)
+		r := harness.cgrcIn(cgrc, ".", args)
+		if r.code != 0 {
+			t.errorf("cgrc %v: exit code %d\n%s%s", args, r.code, r.stdout, r.stderr)
+			continue
+		}
+		got := os.readFile(out).or("")
+		if want := os.readFile(c.3).or(""); got != want {
+			t.errorf("%s differs from %s:\n%s", c.0, c.3, got)
+		}
+	}
+	js := os.readFile(dir + "/bindings.js").or("")
+	for _, s := range []string{"@typedef {Object} Note", "@property {(boolean|null)} done", "@returns {Promise<Array<Note>>}",
+		"App.find = App.find || function (id) {", "Notes.greet", "greet says hello to name."} {
+		if !strings.contains(js, s) {
+			t.errorf("bindings.js has no %q", s)
+		}
+	}
+	if tsc := os.lookPath("tsc") {
+		r := os.Command{name: tsc, args: []string{"--noEmit", "--strict", dir + "/bindings.d.ts"}}.output().or(os.Output{code: -1})
+		if r.code != 0 {
+			t.errorf("tsc: %s%s", r.stdout, r.stderr)
+		}
+	}
+	if node := os.lookPath("node") {
+		r := os.Command{name: node, args: []string{"--check", dir + "/bindings.js"}}.output().or(os.Output{code: -1})
+		if r.code != 0 {
+			t.errorf("node: %s%s", r.stdout, r.stderr)
+		}
+	}
+}

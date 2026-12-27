@@ -11,9 +11,9 @@ import (
 	"time"
 )
 
-// The module webview on Linux, on a virtual display (Xvfb): examples/webview and testdata/webview/wt.cgr must give
-// their expected output with every heap object freed, and without a display open must say so. Skipped without
-// WebKitGTK (libwebkit2gtk-4.1-dev) or Xvfb.
+// The module webview on Linux, on a virtual display (Xvfb): examples/webview and tests/cgrc/testdata/webview/wt.cgr
+// must give their expected output with every heap object freed, and without a display open must say so. Skipped
+// without WebKitGTK (libwebkit2gtk-4.1-dev) or Xvfb.
 func TestWebview(t *testing.T) {
 	if exec.Command("pkg-config", "--exists", "webkit2gtk-4.1").Run() != nil {
 		t.Skip("WebKitGTK (webkit2gtk-4.1) is not installed")
@@ -72,16 +72,16 @@ func TestWebview(t *testing.T) {
 	}{
 		{"../../examples/webview/main.cgr", "../../examples/webview/main.out", []string{"--test"}},
 		{"../../examples/notes/main.cgr", "../../examples/notes/main.out", []string{"--test", note}},
-		{"testdata/webview/wt.cgr", "testdata/webview/wt.out", nil},
-		{"testdata/webview/bridge.cgr", "testdata/webview/bridge.out", nil},
-		{"testdata/webview/bindall.cgr", "testdata/webview/bindall.out", nil},
-		{"testdata/webview/events.cgr", "testdata/webview/events.out", nil},
-		{"testdata/webview/windowing.cgr", "testdata/webview/windowing.out", nil},
-		{"testdata/webview/features.cgr", "testdata/webview/features.out", nil},
-		{"testdata/webview/pdf.cgr", "testdata/webview/pdf.out", nil},
-		{"testdata/webview/sound.cgr", "testdata/webview/sound.out", nil},
+		{"../../tests/cgrc/testdata/webview/wt.cgr", "../../tests/cgrc/testdata/webview/wt.out", nil},
+		{"../../tests/cgrc/testdata/webview/bridge.cgr", "../../tests/cgrc/testdata/webview/bridge.out", nil},
+		{"../../tests/cgrc/testdata/webview/bindall.cgr", "../../tests/cgrc/testdata/webview/bindall.out", nil},
+		{"../../tests/cgrc/testdata/webview/events.cgr", "../../tests/cgrc/testdata/webview/events.out", nil},
+		{"../../tests/cgrc/testdata/webview/windowing.cgr", "../../tests/cgrc/testdata/webview/windowing.out", nil},
+		{"../../tests/cgrc/testdata/webview/features.cgr", "../../tests/cgrc/testdata/webview/features.out", nil},
+		{"../../tests/cgrc/testdata/webview/pdf.cgr", "../../tests/cgrc/testdata/webview/pdf.out", nil},
+		{"../../tests/cgrc/testdata/webview/sound.cgr", "../../tests/cgrc/testdata/webview/sound.out", nil},
 		{"../../examples/invoice/main.cgr", "../../examples/invoice/main.out", []string{"--test"}},
-		{"testdata/webview/theme.cgr", "testdata/webview/theme.out", nil},
+		{"../../tests/cgrc/testdata/webview/theme.cgr", "../../tests/cgrc/testdata/webview/theme.out", nil},
 	} {
 		t.Run(c.src, func(t *testing.T) {
 			exe := build(t, c.src)
@@ -101,7 +101,7 @@ func TestWebview(t *testing.T) {
 		if _, err := exec.LookPath("xdotool"); err != nil {
 			t.Skip("no xdotool")
 		}
-		exe := build(t, "testdata/webview/dialogs.cgr")
+		exe := build(t, "../../tests/cgrc/testdata/webview/dialogs.cgr")
 		files := t.TempDir()
 		os.WriteFile(filepath.Join(files, "note.txt"), []byte("hi"), 0o644)
 		xdo := func(args ...string) {
@@ -174,7 +174,7 @@ func TestWebview(t *testing.T) {
 		if _, err := exec.LookPath("xdotool"); err != nil {
 			t.Skip("no xdotool")
 		}
-		exe := build(t, "testdata/webview/keys.cgr")
+		exe := build(t, "../../tests/cgrc/testdata/webview/keys.cgr")
 		done := make(chan string)
 		go func() {
 			out, se, err := run(exe, ".", []string{"DISPLAY=" + display, "WAYLAND_DISPLAY="})
@@ -214,7 +214,7 @@ func TestWebview(t *testing.T) {
 		if _, err := exec.LookPath("xdotool"); err != nil {
 			t.Skip("no xdotool")
 		}
-		exe := build(t, "testdata/webview/ask.cgr")
+		exe := build(t, "../../tests/cgrc/testdata/webview/ask.cgr")
 		done := make(chan string)
 		go func() {
 			out, se, err := run(exe, ".", []string{"DISPLAY=" + display, "WAYLAND_DISPLAY="})
@@ -278,10 +278,10 @@ func TestWebview(t *testing.T) {
 		if err != nil {
 			t.Skip("no gio-2.0")
 		}
-		if out, err := exec.Command("cc", append([]string{"-o", watcher, "testdata/webview/sniwatcher.c"}, strings.Fields(string(flags))...)...).CombinedOutput(); err != nil {
+		if out, err := exec.Command("cc", append([]string{"-o", watcher, "../../tests/cgrc/testdata/webview/sniwatcher.c"}, strings.Fields(string(flags))...)...).CombinedOutput(); err != nil {
 			t.Fatalf("sniwatcher.c: %v\n%s", err, out)
 		}
-		exe := build(t, "testdata/webview/tray.cgr")
+		exe := build(t, "../../tests/cgrc/testdata/webview/tray.cgr")
 		c := exec.Command("dbus-run-session", "--", "sh", "-c", watcher+" & sleep 0.5; timeout 30 "+exe+"; kill $! 2>/dev/null")
 		c.Env = append(os.Environ(), "DISPLAY="+display, "WAYLAND_DISPLAY=", "CGR_TRACE=1")
 		out, _ := c.CombinedOutput()
@@ -304,100 +304,4 @@ func TestWebview(t *testing.T) {
 			t.Errorf("got %q", out)
 		}
 	})
-}
-
-// w.bindAll and w.bindAllAs: what cannot be bound is a compile error that names the method.
-func TestBindAllErrors(t *testing.T) {
-	open := "\nfunc main() {\n\tw := webview.open(\"\", 1, 1) else {\n\t\treturn\n\t}\n\t"
-	cases := []struct{ src, want string }{
-		{"type A struct { x int }\nfunc (a A) f(c chan int) {}" + open + "w.bindAll(A{})\n}", "bindAll: parameter c of A.f: chan int cannot be converted to JSON"},
-		{"type A struct { x int }\nfunc (a A) f() func() { return func() {} }" + open + "w.bindAll(A{})\n}", "bindAll: the result of A.f: func() cannot be converted to JSON"},
-		{"type A struct { x int }\nfunc (a A) f() Result<int, int> { return Ok(1) }" + open + "w.bindAll(A{})\n}", "the error of a bound method must be a string"},
-		{"type A struct { x int }" + open + "w.bindAll(A{})\n}", "bindAll: A has no public methods for the page to call"},
-		{"type A struct { x int }\nprivate func (a A) f() int { return 1 }" + open + "w.bindAll(A{})\n}", "bindAll: A has no public methods"},
-		{"func main() {\n\tw := webview.open(\"\", 1, 1) else {\n\t\treturn\n\t}\n\tw.bindAll(5)\n}", "bindAll needs a struct whose methods the page may call, not int"},
-		{"type B<T> struct { x T }\nfunc (b B<T>) f() int { return 1 }" + open + "w.bindAll(B<int>{})\n}", "B<int> is an instance of a generic struct"},
-		{"type Window struct { x int }\nfunc (w Window) f() int { return 1 }" + open + "w.bindAll(Window{})\n}", "would replace Window of the page itself"},
-		{"type A struct { x int }\nfunc (a A) f() int { return 1 }" + open + "n := \"X\"\n\tw.bindAllAs(n, A{})\n}", "bindAllAs: the name must be a string constant"},
-		{"type A struct { x int }\nfunc (a A) f() int { return 1 }" + open + "w.bindAllAs(\"a-b\", A{})\n}", "\"a-b\" is not a name in JavaScript"},
-		{"type A struct { x int }\nfunc (a A) f() int { return 1 }" + open + "w.bindAll(A{}, 1)\n}", "bindAll expects 1 argument"},
-	}
-	for _, c := range cases {
-		_, err := compile([]byte(c.src))
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%q: expected an error with %q, got %v", c.src, c.want, err)
-		}
-	}
-}
-
-// cgrc bindings: testdata/webview/bindings.js is what it writes for bindall.cgr (and node accepts it, if there is node).
-func TestBindings(t *testing.T) {
-	out := filepath.Join(t.TempDir(), "bindings.js")
-	if code := bindingsMain([]string{"-o", out, "testdata/webview/bindall.cgr"}); code != 0 {
-		t.Fatalf("exit code %d", code)
-	}
-	got, _ := os.ReadFile(out)
-	want, _ := os.ReadFile("testdata/webview/bindings.js")
-	if string(got) != string(want) {
-		t.Errorf("bindings.js differs:\n%s", got)
-	}
-	for _, s := range []string{"@typedef {Object} Note", "@property {(boolean|null)} done", "@returns {Promise<Array<Note>>}",
-		"App.find = App.find || function (id) {", "Notes.greet", "greet says hello to name."} {
-		if !strings.Contains(string(got), s) {
-			t.Errorf("bindings.js has no %q", s)
-		}
-	}
-	// TypeScript declarations (checked with tsc if there is one)
-	dts := filepath.Join(t.TempDir(), "bindings.d.ts")
-	if code := bindingsMain([]string{"-ts", "-o", dts, "testdata/webview/bindall.cgr"}); code != 0 {
-		t.Fatalf("exit code %d", code)
-	}
-	gotTS, _ := os.ReadFile(dts)
-	wantTS, _ := os.ReadFile("testdata/webview/bindings.d.ts")
-	if string(gotTS) != string(wantTS) {
-		t.Errorf("bindings.d.ts differs:\n%s", gotTS)
-	}
-	if tsc, err := exec.LookPath("tsc"); err == nil {
-		if out, err := exec.Command(tsc, "--noEmit", "--strict", dts).CombinedOutput(); err != nil {
-			t.Errorf("tsc: %v\n%s", err, out)
-		}
-	}
-	// and examples/webview/bindings.js is up to date too
-	ex := filepath.Join(t.TempDir(), "example.js")
-	if code := bindingsMain([]string{"-o", ex, "../../examples/webview/main.cgr"}); code != 0 {
-		t.Fatalf("exit code %d", code)
-	}
-	gotEx, _ := os.ReadFile(ex)
-	wantEx, _ := os.ReadFile("../../examples/webview/bindings.js")
-	if string(gotEx) != string(wantEx) {
-		t.Errorf("examples/webview/bindings.js is not up to date (cgrc bindings main.cgr):\n%s", gotEx)
-	}
-	if node, err := exec.LookPath("node"); err == nil {
-		if out, err := exec.Command(node, "--check", out).CombinedOutput(); err != nil {
-			t.Errorf("node: %v\n%s", err, out)
-		}
-	}
-}
-
-// embed.file, embed.text and embed.dir: what cannot be embedded is a compile error.
-func TestEmbedErrors(t *testing.T) {
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "bin.dat"), []byte{0xff, 0xfe, 0}, 0o644)
-	os.Mkdir(filepath.Join(dir, "empty"), 0o755)
-	cases := []struct{ src, want string }{
-		{"func main() {\n\tprintln(embed.file(\"missing.txt\"))\n}\n", "embed.file: cannot read missing.txt: no such file or directory"},
-		{"func main() {\n\tprintln(embed.text(\"bin.dat\"))\n}\n", "embed.text: bin.dat is not UTF-8 text; use embed.file"},
-		{"func main() {\n\tprintln(embed.dir(\"bin.dat\"))\n}\n", "embed.dir: bin.dat is not a directory"},
-		{"func main() {\n\tprintln(embed.dir(\"empty\"))\n}\n", "embed.dir: empty contains no files"},
-		{"func main() {\n\tp := \"bin.dat\"\n\tprintln(embed.file(p))\n}\n", "embed.file: the path must be a string constant"},
-		{"func main() {\n\tprintln(embed.file())\n}\n", "embed.file expects 1 argument"},
-	}
-	for i, c := range cases {
-		f := filepath.Join(dir, fmt.Sprintf("p%d.cgr", i))
-		os.WriteFile(f, []byte(c.src), 0o644)
-		_, err := compileFile(f)
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%q: expected an error with %q, got %v", c.src, c.want, err)
-		}
-	}
 }

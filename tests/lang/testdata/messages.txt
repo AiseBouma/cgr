@@ -2557,3 +2557,111 @@ func main() {
 	}
 	db.exec(5)
 }
+=== bindAll 1
+--- bindAll: parameter c of A.f: chan int cannot be converted to JSON
+type A struct { x int }
+func (a A) f(c chan int) {}
+func main() {
+	w := webview.open("", 1, 1) else {
+		return
+	}
+	w.bindAll(A{})
+}
+=== bindAll 2
+--- bindAll: the result of A.f: func() cannot be converted to JSON
+type A struct { x int }
+func (a A) f() func() { return func() {} }
+func main() {
+	w := webview.open("", 1, 1) else {
+		return
+	}
+	w.bindAll(A{})
+}
+=== bindAll 3
+--- the error of a bound method must be a string
+type A struct { x int }
+func (a A) f() Result<int, int> { return Ok(1) }
+func main() {
+	w := webview.open("", 1, 1) else {
+		return
+	}
+	w.bindAll(A{})
+}
+=== bindAll 4
+--- bindAll: A has no public methods for the page to call
+type A struct { x int }
+func main() {
+	w := webview.open("", 1, 1) else {
+		return
+	}
+	w.bindAll(A{})
+}
+=== bindAll 5
+--- bindAll: A has no public methods
+type A struct { x int }
+private func (a A) f() int { return 1 }
+func main() {
+	w := webview.open("", 1, 1) else {
+		return
+	}
+	w.bindAll(A{})
+}
+=== bindAll 6
+--- bindAll needs a struct whose methods the page may call, not int
+func main() {
+	w := webview.open("", 1, 1) else {
+		return
+	}
+	w.bindAll(5)
+}
+=== bindAll 7
+--- B<int> is an instance of a generic struct
+type B<T> struct { x T }
+func (b B<T>) f() int { return 1 }
+func main() {
+	w := webview.open("", 1, 1) else {
+		return
+	}
+	w.bindAll(B<int>{})
+}
+=== bindAll 8
+--- would replace Window of the page itself
+type Window struct { x int }
+func (w Window) f() int { return 1 }
+func main() {
+	w := webview.open("", 1, 1) else {
+		return
+	}
+	w.bindAll(Window{})
+}
+=== bindAll 9
+--- bindAllAs: the name must be a string constant
+type A struct { x int }
+func (a A) f() int { return 1 }
+func main() {
+	w := webview.open("", 1, 1) else {
+		return
+	}
+	n := "X"
+	w.bindAllAs(n, A{})
+}
+=== bindAll 10
+--- "a-b" is not a name in JavaScript
+type A struct { x int }
+func (a A) f() int { return 1 }
+func main() {
+	w := webview.open("", 1, 1) else {
+		return
+	}
+	w.bindAllAs("a-b", A{})
+}
+=== bindAll 11
+--- bindAll expects 1 argument
+type A struct { x int }
+func (a A) f() int { return 1 }
+func main() {
+	w := webview.open("", 1, 1) else {
+		return
+	}
+	w.bindAll(A{}, 1)
+}

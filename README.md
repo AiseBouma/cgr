@@ -1709,7 +1709,7 @@ files := w.openFilesWith(webview.FileDialog{title: "Add photos", dir: home,
 
 `examples/notes` now has a menu with shortcuts, asks before closing with unsaved changes, and opens a dropped file.
 `TestWebview` checks the window operations, `onClose` and the clipboard (`windowing.cgr`), the menu and shortcuts with
-`xdotool` (`keys.cgr`) and several files in a dialog; `TestBindings` also the `.d.ts` (with `tsc` if there is one).
+`xdotool` (`keys.cgr`) and several files in a dialog; `testBindings` also the `.d.ts` (with `tsc` if there is one).
 File drop is not tested automatically (`xdotool` cannot drag files).
 
 **The tray, notifications and the rest of the desktop.**
@@ -1764,7 +1764,7 @@ webview.openWith(webview.Options{background: "#1e1e1e", theme: "dark", transluce
 with its own buttons, notifies, fetches from its own asset handler and follows the theme. `TestWebview` checks screens,
 zoom, the console, `once`/`onMultiple`, the asset handler and one instance (`features.cgr`), the theme event
 (`theme.cgr`), `ask` and the context menu with `xdotool` (`ask.cgr`), and the tray and a notification on a private
-session bus, where `testdata/webview/sniwatcher.c` plays the desktop: it reads the item, its icon and menu, clicks it
+session bus, where `tests/cgrc/testdata/webview/sniwatcher.c` plays the desktop: it reads the item, its icon and menu, clicks it
 and its first menu item (`tray.cgr`).
 
 **Tools for apps: `cgrc app`.**
@@ -1825,14 +1825,14 @@ builds the frontend and embeds it.
 `examples/notes` is a small app with all of it: the frontend embedded with `embed.dir`, a struct `App` bound with
 `bindAll` (`frontend/bindings.js`), events for the text, the numbers and a clock, and opening and saving with the file
 dialogs; it runs once (a second `cgrc -run main.cgr other.txt` opens that file in the first). `TestWebview` also answers
-the dialogs of `testdata/webview/dialogs.cgr` with `xdotool`.
+the dialogs of `tests/cgrc/testdata/webview/dialogs.cgr` with `xdotool`.
 
 `examples/webview` shows a local page with a button that calls a method of the struct `App` (bound with `bindAll`,
 described by its `bindings.js`), a page from a string, and a coroutine
-that keeps changing the page (`eval`) and the title while the program waits for the window. `testdata/webview/bridge.cgr`
+that keeps changing the page (`eval`) and the title while the program waits for the window. `tests/cgrc/testdata/webview/bridge.cgr`
 tests the calls: results, errors and panics in bound functions, a slow call next to a quick one, a bound function that
 uses `eval`, binding after the page has loaded, bindings that stay for a new page, and a window of a worker with its own
-bindings. `TestWebview` runs it and `cmd/cgrc/testdata/webview/wt.cgr` (two windows, a page that
+bindings. `TestWebview` runs it and `tests/cgrc/testdata/webview/wt.cgr` (two windows, a page that
 loads while other coroutines go on, errors, a window of a worker, `wait` that wakes up when another coroutine closes the
 window) on a virtual display (Xvfb); the Windows test kit runs both on Windows.
 

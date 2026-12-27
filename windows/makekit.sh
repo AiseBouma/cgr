@@ -34,6 +34,6 @@ tar cf - --exclude=node_modules --exclude=dist --exclude=build --exclude='*.c' -
 cp examples/clib/tally.c "$K/examples/clib/"
 # testing.catch without fork, which is how it works on Windows (on Linux: testCatchDeadlockNoFork in tests/cgrc, with -DCGR_NO_FORK)
 cp tests/cgrc/testdata/catchdeadlock.cgr tests/cgrc/testdata/catchdeadlock.out "$K/examples/"
-cp -r cmd/cgrc/testdata/webview/. "$K/webviewtest/"
+cp -r tests/cgrc/testdata/webview/. "$K/webviewtest/"
 tar cf - --exclude=node_modules --exclude=dist --exclude=build designer | tar xf - -C "$K"
 echo "the test kit is in $K"
