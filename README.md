@@ -1453,7 +1453,7 @@ http.serveTLS(":8443", "cert.pem", "key.pem", Store{})?       // https
   handler may also give it to a coroutine and return). `send(text)`, `sendBytes(b)`, `receive()` (an
   `Option<Message>`: `None` when closed, `error()` says why if it was not a normal close), `ping()`, `close()`,
   `setTimeout`. Pings are answered and fragmented messages joined by `receive`; one coroutine may receive while another
-  sends. Messages are limited to 64 MB. `TestWebSocket` also talks to the server with frames written by hand in Go.
+  sends. Messages are limited to 64 MB. `tests/cgrc/progs/webSocket` also talks to the server with frames written by hand.
 * Header names are stored in lower case; `r.header(name)` accepts any case. Bodies are text (invalid UTF-8 becomes U+FFFD).
 * **https**: `http.get("https://...")` and the others use TLS with the trusted certificates of the system (port 443
   by default); `http.sendTLS(method, url, headers, body, ms, net.TLSConfig{caFile: "cert.pem"})` with settings of your

@@ -32,6 +32,8 @@ tests of the Go code, from a fixed random seed: their outputs were checked again
 encoding/base64, encoding/json, time with the time zone Europe/Amsterdam, and an implementation of xoshiro256** in Go)
 and are kept as references. `progs/cryptoAgainstGo` opens what Go's AES-GCM sealed and checks Go's Ed25519 signature and
 a scrypt test vector; the Go test also had Go open what cgr sealed, which the program now opens itself.
+`progs/httpClient` and `progs/webSocket` have servers or clients of their own on `net` that write the bytes as Go's
+net/http and the Go test did.
 
 The error messages of the compiler are in `tests/lang`: `testdata/errors.txt` (the first error, or `OK`),
 `testdata/messages.txt` (a text the errors contain) and `testdata/many` (all errors of a program, exactly).
