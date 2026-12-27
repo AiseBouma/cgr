@@ -3,6 +3,7 @@
 # with scgrc.exe in the place of cgrc.exe: every example, wintest, cgrc test, cgrc app (new, doctor, build with the
 # resources), the GUI Designer's tests, builds in parts, C libraries, cgrc fmt and doc. The port takes the standard
 # library, runtime.h, SQLite and the app templates from the repository (CGR_ROOT). Only on a change in selfhost/.
+# The job bootstrap builds the port without Go, from the previous release (selfhost/bootstrap.sh), on Linux and Windows.
 name: selfhost
 
 on:
@@ -17,6 +18,48 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  bootstrap:
+    # Without Go: bootstrap.sh builds the port from the release in bootstrap.txt (stage 1) and with itself (stage 2,
+    # the same C), and the result runs the tests of the language and of the standard library.
+    name: bootstrap from the previous release (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'msys2 {0}' || 'bash' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: install the C tools (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y gcc pkg-config libssl-dev zlib1g-dev
+      - uses: msys2/setup-msys2@v2
+        if: matrix.os == 'windows-latest'
+        with:
+          msystem: ucrt64
+          path-type: inherit
+          update: true
+          pacboy: >-
+            toolchain:p openssl:p zlib:p
+          install: unzip
+      - name: bootstrap
+        run: |
+          T="$RUNNER_TEMP"
+          EXE=
+          if [ "$RUNNER_OS" = Windows ]; then T="$(cygpath -u "$RUNNER_TEMP")"; EXE=.exe; fi
+          export CGR_BOOTSTRAP_DIR="$T/bootstrap"
+          time sh selfhost/bootstrap.sh "$T/bin/cgrc$EXE"
+          echo "CGRC=$T/bin/cgrc$EXE" >> "$GITHUB_ENV"
+      - name: cgrc test (the language)
+        working-directory: tests/lang
+        run: '"$CGRC" test .'
+      - name: cgrc test (the standard library)
+        working-directory: tests/std
+        run: '"$CGRC" test .'
+
   windows:
     name: selfhost on windows (${{ matrix.sys }}, ${{ matrix.cc }})
     runs-on: windows-latest

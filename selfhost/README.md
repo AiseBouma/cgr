@@ -147,6 +147,35 @@ cgrc -o cgrfmt cgrfmt.cgr
 cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./scgrc [-run] program.cgr
 ```
 
+## Building without Go
+
+The port needs no checkout of the repository: the standard library, `runtime.h`, SQLite and the templates of `cgrc
+app` are embedded in it (the files that `cmd/cgrc` embeds with `go:embed`) and written once into the cache, in
+`root/<hash>` (`CGR_ROOT` still takes them from a checkout, to work on them without building the compiler again).
+
+`bootstrap.sh` builds it without Go, from the release named in `bootstrap.txt` (now 0.9.1), as Go and Rust build
+themselves with their previous release:
+
+```sh
+selfhost/bootstrap.sh [output]       # default: selfhost/cgrc; CGRC0=<cgrc> instead of the download
+```
+
+1. It downloads that release once (the bundle for Linux or Windows), checks its SHA-256 against `bootstrap.txt`, and
+   its `cgrc` builds `cgrc.cgr`: stage 1, compiled with the standard library and the compiler of the release.
+2. Stage 1 builds `cgrc.cgr` again: stage 2, the result, with the standard library of the checkout embedded and the
+   fixes since the release.
+3. Stage 1 and stage 2 must write the same C for `cgrc.cgr`: a compiler that compiles itself right reaches this
+   fixed point at stage 2. (Stage 3, built by stage 2, is the same program, byte for byte.)
+
+With `-incremental` it takes 2.5 minutes on 4 cores. The job `bootstrap` of the workflow `selfhost` runs it on Linux and
+Windows and the tests of the language and the standard library with the result.
+
+**The rule this brings:** the compiler (`selfhost/`) may only use what the release in `bootstrap.txt` understands. A
+new feature of the language, a new function of the standard library or a fix in the compiler can be used in the
+compiler itself only after a release has it and `bootstrap.txt` names that release. (A program from the build cache
+gets the right to run with the command `chmod`, because 0.9.1 has no `os.chmod`.) The rest of the repository, the
+standard library included, can use what the checkout has: stage 2 compiles it.
+
 ## How it was checked
 
 - **The repository**: `compare.sh` and `compare-ast.sh` run both versions on every `.cgr` file (338): all the same,
