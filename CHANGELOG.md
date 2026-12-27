@@ -15,6 +15,10 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   program. Now only a call of `at` is an error, at the call. An error in the fields of an instance says which
   instance and where it is used (for a struct of the standard library, at that place in the program), and the error
   for `Option<Option<...>>` names the type.
+* On Windows, `testing.catch` (and so `t.panics` and `t.panicsWith`) catches a deadlock in the function, as on Linux
+  and macOS: the function's panic is `all coroutines are waiting: deadlock`, and the test goes on. Before, the deadlock
+  stopped the whole test program (`testDeadlock` in `tests/lang` failed on Windows). Without `fork` the function runs
+  in a coroutine of its own; a deadlock now wakes that coroutine to panic instead of ending the program.
 
 ## 0.9.1
 

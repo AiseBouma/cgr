@@ -148,7 +148,8 @@ func testDivide(t testing.T) {
 when `f` returns normally; `t.panics` and `t.panicsWith` are built on it. Because `f` runs in a copy, what it prints
 is shown but what it changes is gone afterwards, and it should not start workers. It also works with `-asan`. On
 Windows, which has no `fork`, `f` runs in a coroutine of its own instead: its panic stops only that coroutine and is
-caught, and what `f` changes stays changed.
+caught, and what `f` changes stays changed. A deadlock in `f` (it waits on a channel that nothing will fill) is
+caught there too, as its panic `all coroutines are waiting: deadlock`.
 
 | Flag | Meaning |
 |------|---------|
