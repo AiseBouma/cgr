@@ -530,3 +530,18 @@ func testEnumVariantFields(t testing.T) {
 		t.errorf("enum with fields in several variants: %d %d %d, want %d", shapeSize(c), shapeSize(back), shapeSize(got), want)
 	}
 }
+
+// _ may come back in a block: several in one declaration, and again in a later one (it was declared as a variable,
+// and the second _ was "already declared in this block").
+func testBlankAgain(t testing.T) {
+	three := func() (int, int, string) {
+		return (1, 2, "x")
+	}
+	_, _, s := three()
+	x, _ := (10, 20)
+	y, _ := (30, 40)
+	_, z, _ := three()
+	if s != "x" || x != 10 || y != 30 || z != 2 {
+		t.errorf("%s %d %d %d", s, x, y, z)
+	}
+}

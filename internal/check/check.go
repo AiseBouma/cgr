@@ -907,7 +907,7 @@ func (c *checker) pop()  { c.scopes = c.scopes[:len(c.scopes)-1] }
 
 func (c *checker) declareVar(pos diag.Pos, name string, t *types.Type) *ast.Var {
 	top := c.scopes[len(c.scopes)-1]
-	if top[name] != nil {
+	if top[name] != nil && name != "_" { // (_ may come back: x, _ := a and then y, _ := b, or _, _, z := t)
 		c.fail(pos, "'%s' is already declared in this block", name)
 	}
 	c.noShadow(pos, name)
