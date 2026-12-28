@@ -1,0 +1,105 @@
+// Tests of pkgs.cgr inside: language versions (TestVersions of internal/lang), comparing versions and reading cgr.mod
+// (TestCompare and TestParseMod of internal/pkgs). The package scenario with git is tested from outside, in tests/cgrc.
+
+func testVersions(t testing.T) {
+	if current().text() != VERSION {
+		t.fatalf("current: %s", current().text())
+	}
+	for _, bad := range []string{"", "1", "1.", ".2", "a.b", "1.2.3", "-1.2", "1.-2", "1.2 "} {
+		if parseLang(bad).isOk() {
+			t.errorf("parseLang(%q) accepted", bad)
+		}
+	}
+	a := parseLang("0.9").or(Lang{})
+	b := parseLang("0.10").or(Lang{})
+	if !a.less(b) || b.less(a) || a.less(a) || !b.since("0.9") || !a.since("0.9") || a.since("0.10") {
+		t.errorf("0.9 < 0.10")
+	}
+	if checkLang(parseLang("0.1").or(Lang{})).isSome() || checkLang(current()).isSome() ||
+		checkLang(Lang{major: current().major + 1}).isNone() {
+		t.errorf("checkLang")
+	}
+}
+
+func testCompare(t testing.T) {
+	cases := [][]string{{"v1.2.0", "v1.10.0", "-1"}, {"v2.0.0", "v1.99.99", "1"}, {"v1.0.0", "v1.0.0", "0"},
+		{"v1.0.0-rc1", "v1.0.0", "-1"}, {"v0.0.0-0123456789ab", "v0.1.0", "-1"}, {"v1.0.0", "v1.0.0-beta", "1"}}
+	for _, c := range cases {
+		if got := compare(c[0], c[1]); strings.itoa(got) != c[2] {
+			t.errorf("compare(%s, %s) = %d, want %s", c[0], c[1], got, c[2])
+		}
+	}
+}
+
+func testParseMod(t testing.T) {
+	dir := t.tempDir()
+	f := dir + "/cgr.mod"
+	os.writeFile(f, "// a comment\nmodule example.com/me/app\n\nrequire github.com/ann/geom v1.2.0 // why\nreplace github.com/ann/geom => ../geom\n").or(0)
+	switch parseMod(f) {
+	case Ok(m):
+		if m.module != "example.com/me/app" || m.requires.len() != 1 || m.requires[0].version != "v1.2.0" || m.replaces.len() != 1 ||
+			m.replaces[0].target != "../geom" {
+			t.errorf("%v", m)
+		}
+	case Err(e):
+		t.fatal(e)
+		return
+	}
+	// the language version: read, kept by write, checked
+	os.writeFile(f, "module example.com/me/app\ncgr 0.9\n").or(0)
+	m := parseMod(f) else e {
+		t.fatal(e)
+		return
+	}
+	if m.lang != "0.9" || langOf(dir) != "0.9" {
+		t.errorf("cgr line: %v", m)
+	}
+	if e := m.write().err() {
+		t.fatal(e)
+		return
+	}
+	m2 := parseMod(f) else e {
+		t.fatal(e)
+		return
+	}
+	if m2.lang != "0.9" || m2.module != "example.com/me/app" {
+		t.errorf("cgr line after write: %v", m2)
+	}
+	if langOf(t.tempDir()) != "" {
+		t.errorf("langOf without cgr.mod")
+	}
+	for _, bad := range []string{"require geom v1.0.0", "require github.com/a/b 1.0", "requires github.com/a/b v1.0.0", "replace a b",
+		"cgr 1", "cgr v0.9", "cgr 0.9.1", "cgr 0.8\ncgr 0.9"} {
+		os.writeFile(f, bad + "\n").or(0)
+		line := "cgr.mod:" + strings.itoa(strings.count(bad, "\n") + 1) + ":"
+		switch parseMod(f) {
+		case Ok(_):
+			t.errorf("%q accepted", bad)
+		case Err(e):
+			if !strings.contains(e, line) {
+				t.errorf("%q: %s", bad, e)
+			}
+		}
+	}
+	b := BuildList{pkgs: []Package{{path: "github.com/ann/geom", dir: "/x"}, {path: "github.com/ann/geom/v2", dir: "/y"}}}
+	if p := b.lookup("github.com/ann/geom/shape") {
+		if p.dir != "/x" || rest(p, "github.com/ann/geom/shape") != "shape" {
+			t.errorf("lookup: %v", p)
+		}
+	} else {
+		t.errorf("lookup found nothing")
+	}
+	if p := b.lookup("github.com/ann/geom/v2/x/y") {
+		if p.dir != "/y" || rest(p, "github.com/ann/geom/v2/x/y") != "x/y" {
+			t.errorf("lookup v2: %v", p)
+		}
+	} else {
+		t.errorf("lookup v2 found nothing")
+	}
+	if b.lookup("github.com/ann/geometry").isSome() {
+		t.errorf("lookup of another package")
+	}
+	if moduleFile(b.pkgs[0], "") != "/x/geom.cgr" {
+		t.errorf("moduleFile: %s", moduleFile(b.pkgs[0], ""))
+	}
+}

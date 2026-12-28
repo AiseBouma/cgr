@@ -35,7 +35,7 @@ go test ./internal/...                      # quick: the compiler itself
 (cd tests/std && cgrc test .)               # the standard library
 (cd designer/codegen && cgrc test .) && (cd designer/project && cgrc test .)
 cgrc test -timeout 90m tests/cgrc          # the command and the runtime: half an hour (examples, webview on Xvfb, ...)
-(cd selfhost && cgrc test cbuild_test.cgr app_test.cgr)    # inside the compiler in cgr
+(cd selfhost && cgrc test cbuild_test.cgr app_test.cgr pkgs_test.cgr load_test.cgr)   # inside the compiler in cgr
 cgrc fmt -l <files>                         # cgr formatting
 ```
 
