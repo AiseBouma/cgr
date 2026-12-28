@@ -144,8 +144,8 @@ the runtime chooses with `#ifdef _WIN32`, so `cgrc -cc x86_64-w64-mingw32-gcc-po
 `windows/` is a test kit for a Windows machine: `run-tests.cmd` compiles every example and compares its output,
 runs `windows/wintest.cgr` (files with non-ASCII names, quoting of arguments, programs, time, 10000 coroutines, workers,
 300 TCP connections at once, UDP, http, TLS, gzip) and `cgrc test` (see `windows/README-windows.md`). On Linux,
-`TestWindowsCross` builds every example with the MinGW-w64 cross compiler, and runs them (and wintest) when Wine can
-run `.exe` files.
+`testWindowsCross` (`tests/cgrc/cross_test.cgr`) builds every example with the MinGW-w64 cross compiler, and runs
+them (and wintest) when Wine can run `.exe` files.
 
 All messages of the compiler and the runtime (compile errors, panics) are in English. The standard library can also give its
 messages in another language: see [Languages](#languages-the-module-text).
