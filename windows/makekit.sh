@@ -2,15 +2,15 @@
 # makekit.sh: builds the Windows test kit (cgrc.exe, the tests, the examples and the scripts that run them) into a
 # directory, from the cgr tree this script is in. On Linux and in the MSYS2 shell on Windows (the CI does that).
 #
-#   windows/makekit.sh <kit directory>          the kit in that directory (made empty first)
+#   CGRC=<path of cgrc.exe> windows/makekit.sh <kit directory>     the kit in that directory (made empty first)
 #
-# CGRC=<path of cgrc.exe> puts that compiler in the kit (the CI builds it with selfhost/bootstrap.sh on Windows);
-# without it the kit gets cgrc.exe built from cmd/cgrc with Go.
+# CGRC is the compiler the kit gets: cgrc.exe built on Windows by selfhost/bootstrap.sh (as the CI does).
 #
 # run-tests.cmd (or run-tests.ps1) in the kit then runs everything on Windows.
 set -e
-if [ -z "$1" ]; then
-	echo "usage: windows/makekit.sh <kit directory>" >&2
+if [ -z "$1" ] || [ -z "${CGRC:-}" ]; then
+	echo "usage: CGRC=<path of cgrc.exe> windows/makekit.sh <kit directory>" >&2
+	echo "(cgrc.exe: sh selfhost/bootstrap.sh <path of cgrc.exe>, on Windows in the MSYS2 shell)" >&2
 	exit 2
 fi
 R=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,11 +19,7 @@ rm -rf "$K"
 mkdir -p "$K"
 K=$(cd "$K" && pwd)
 cd "$R"
-if [ -n "${CGRC:-}" ]; then
-	cp "$CGRC" "$K/cgrc.exe"
-else
-	GOOS=windows GOARCH=amd64 go build -o "$K/cgrc.exe" ./cmd/cgrc
-fi
+cp "$CGRC" "$K/cgrc.exe"
 cp windows/run-tests.cmd windows/run-tests.ps1 windows/README-windows.md windows/wintest.cgr windows/sqltest.cgr windows/sqltest.out "$K/"
 cp -r windows/testrunner "$K/"
 mkdir -p "$K/tests/lang" "$K/tests/std" "$K/sqltests" "$K/webviewtest"
