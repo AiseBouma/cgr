@@ -34,9 +34,6 @@ func (c Checker) expr(e ast.Expr) Result<types.Type, Fail> {
 	c.hint = None // only the outermost expression gets the hint
 	t := c.expr0(e, hint)?
 	e.setType(t)
-	if c.tracing {
-		c.trace.append(c.posText(e.pos()) + " " + e.kindName() + " " + t.text())
-	}
 	return Ok(t)
 }
 

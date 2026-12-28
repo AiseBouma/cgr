@@ -40,7 +40,7 @@ func checkInfo(mods []ast.Module, files []string, stdDir string, library bool, i
 	c.inst.nextID = mods.len()
 	c.inst.all = mods
 	c.inst.mainMod = mods[mods.len() - 1]
-	c.bodyPhases(mods, false) else {
+	c.bodyPhases(mods) else {
 	}
 	return Checked{mods: mods, insts: c.inst.mods, errs: c.errs, tooMany: c.tooMany, checker: c}
 }

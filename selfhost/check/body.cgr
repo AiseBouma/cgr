@@ -52,20 +52,6 @@ func display(fn ast.FuncDecl) string {
 	return fn.name
 }
 
-// ---------- The trace (see bodydump.cgr) ----------
-
-private func (c Checker) traceBegin(what, name string, pos diag.Pos) {
-	if c.tracing {
-		c.trace.append("begin " + what + " " + name + " " + c.posText(pos))
-	}
-}
-
-private func (c Checker) traceEnd() {
-	if c.tracing {
-		c.trace.append("end")
-	}
-}
-
 // ---------- Scopes ----------
 
 // Scopes holds the variables (and local constants) of the open blocks of a function: names[k] and vars[k] in the order
@@ -189,10 +175,7 @@ private func (c Checker) lookup(name string) Result<Option<ast.Var>, Fail> {
 
 // funcBody checks the body of a function.
 func (c Checker) funcBody(fn ast.FuncDecl) Result<bool, Fail> {
-	c.traceBegin("func", display(fn), fn.pos)
-	r := c.funcBody0(fn)
-	c.traceEnd()
-	return r
+	return c.funcBody0(fn)
 }
 
 private func (c Checker) funcBody0(fn ast.FuncDecl) Result<bool, Fail> {

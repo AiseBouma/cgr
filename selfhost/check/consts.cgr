@@ -82,7 +82,6 @@ func (c Checker) topConst(m ast.Module, d ast.ConstDecl) Result<ast.Var, Fail> {
 		return Err(fail(d.pos, "constant '" + d.name + "' refers to itself (through other constants)"))
 	}
 	d.busy = true
-	c.traceBegin("const", m.name + "." + d.name, d.pos)
 	saved := c.saveBody()
 	savedMod := c.mod
 	c.enter(m)
@@ -95,14 +94,6 @@ func (c Checker) topConst(m ast.Module, d ast.ConstDecl) Result<ast.Var, Fail> {
 	c.restoreBody(saved)
 	c.enter(savedMod)
 	d.busy = false
-	switch r {
-	case Err(f):
-		if f.unsup && c.tracing {
-			c.trace.append("unsupported: " + c.posText(f.pos) + ": " + f.msg)
-		}
-	default:
-	}
-	c.traceEnd()
 	switch r {
 	case Ok(v):
 		d.v = Some(v)

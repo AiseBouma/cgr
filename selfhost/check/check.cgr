@@ -84,13 +84,10 @@ type Checker struct {
 	// The structs and interfaces that are used as each interface (by the number of its type), for the dispatch.
 	impls map<int, []types.StructInfo>
 	flows map<int, []types.IfaceInfo>
-	// The trace of checking the bodies, if tracing (see bodydump.cgr).
 	// The modules made from the templates of results.go (by type and template), and the function values.
-	ops     map<string, ast.Module>
-	fv      FuncValues
-	tracing bool
-	trace   []string
-	nunsup  int // the number of unsupported constructs so far
+	ops    map<string, ast.Module>
+	fv     FuncValues
+	nunsup int // the number of unsupported constructs so far
 	// The function literals being checked (see closures.cgr), and the number of cells so far.
 	frames []ClosureFrame
 	ncell  int
@@ -113,44 +110,20 @@ type Checked struct {
 	checker Checker
 }
 
-// declareProgram runs the declaring phases on the modules of a program (from load). After an error in a phase the next
-// phase is not started: it would mostly report follow-up errors.
-func declareProgram(mods []ast.Module, files []string, stdDir string) Checked {
-	c := Checker{u: types.newUniverse(), files: files, stdDir: stdDir}
-	c.inst.nextID = mods.len()
-	c.inst.all = mods
-	c.inst.mainMod = mods[mods.len() - 1]
-	c.declarePhases(mods) else {
-	}
-	return Checked{mods: mods, insts: c.inst.mods, errs: c.errs, tooMany: c.tooMany, checker: c}
-}
-
-// checkBodies runs the declaring phases and then checks the constants and the bodies of the functions of the modules
-// of a program, of the instances of generics and of the modules the checker makes, with the trace on (see
-// bodydump.cgr).
-func checkBodies(mods []ast.Module, files []string, stdDir string) Checked {
-	c := Checker{u: types.newUniverse(), files: files, stdDir: stdDir}
-	c.inst.nextID = mods.len()
-	c.inst.all = mods
-	c.inst.mainMod = mods[mods.len() - 1]
-	c.bodyPhases(mods, true) else {
-	}
-	return Checked{mods: mods, insts: c.inst.mods, errs: c.errs, tooMany: c.tooMany, checker: c}
-}
-
-// checkProgram checks a program as checkBodies does, without the trace: for the compiler (cgrc.cgr). Without errors
-// checker.program holds the finished program for the code generator.
+// checkProgram runs the declaring phases and then checks the constants and the bodies of the functions of the modules
+// of a program, of the instances of generics and of the modules the checker makes. Without errors checker.program
+// holds the finished program for the code generator.
 func checkProgram(mods []ast.Module, files []string, stdDir string) Checked {
 	c := Checker{u: types.newUniverse(), files: files, stdDir: stdDir}
 	c.inst.nextID = mods.len()
 	c.inst.all = mods
 	c.inst.mainMod = mods[mods.len() - 1]
-	c.bodyPhases(mods, false) else {
+	c.bodyPhases(mods) else {
 	}
 	return Checked{mods: mods, insts: c.inst.mods, errs: c.errs, tooMany: c.tooMany, checker: c}
 }
 
-private func (c Checker) bodyPhases(mods []ast.Module, trace bool) Result<bool, Fail> {
+private func (c Checker) bodyPhases(mods []ast.Module) Result<bool, Fail> {
 	// Captured variables that are also assigned go into cells (see closures.cgr), before anything is checked.
 	for _, m := range mods {
 		for _, fn := range m.file.funcs {
@@ -160,7 +133,6 @@ private func (c Checker) bodyPhases(mods []ast.Module, trace bool) Result<bool, 
 	if !c.declarePhases(mods)? {
 		return Ok(false)
 	}
-	c.tracing = trace
 	c.initText(mods[mods.len() - 1])
 	// Evaluate all constants (also unused ones, so their errors are reported).
 	for _, m := range mods {
@@ -182,7 +154,7 @@ private func (c Checker) bodyPhases(mods []ast.Module, trace bool) Result<bool, 
 	c.instancePhases(mods)?
 	if c.errs.len() == 0 {
 		c.textWarnings()
-		c.try(c.traceProgram(mods))?
+		c.try(c.finish(mods))?
 	}
 	return Ok(c.errs.len() == 0)
 }
@@ -268,9 +240,6 @@ private func (c Checker) tryFail(f Fail) Result<bool, Fail> {
 	}
 	if f.unsup {
 		c.nunsup++
-		if c.tracing {
-			c.trace.append("unsupported: " + c.posText(f.pos) + ": " + f.msg)
-		}
 		return Ok(false)
 	}
 	if c.errCtx != "" {
@@ -297,9 +266,6 @@ private func (c Checker) add(pos diag.Pos, msg string) Result<bool, Fail> {
 	}
 	c.errSet.add(e)
 	c.errs.append(e)
-	if c.tracing {
-		c.trace.append("error: " + e)
-	}
 	return Ok(true)
 }
 

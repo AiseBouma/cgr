@@ -201,59 +201,9 @@ private func (c Checker) constDeps(d ast.ConstDecl) []ast.ConstDecl {
 	return out
 }
 
-// traceProgram finishes the program and writes what finishProgram decided, as one block of the trace (as gobody does):
-// per module its functions with their C name, impurity, reachability and callees (and the methods behind a
-// dispatcher), the borrowing in the pattern switches of their bodies, the order of the constants computed at
-// start-up, and the string literals that are translated when a table has them.
-private func (c Checker) traceProgram(mods []ast.Module) Result<bool, Fail> {
-	all := c.finishProgram(mods)?
-	c.program = all
-	if !c.tracing { // (checkProgram: the compiler)
-		return Ok(true)
-	}
-	t := c.trace
-	t.append("begin program")
-	for _, m := range all {
-		t.append("module " + m.name + " id=" + strings.itoa(m.id) + " tag=" + m.tag)
-		for _, fn := range m.file.funcs {
-			var calls []string
-			for _, callee := range fn.calls {
-				calls.append(callee.cName)
-			}
-			t.append("func " + display(fn) + " " + fn.cName + " impure=" + boolText(fn.impure) + " reached=" + boolText(fn.reached) +
-				" calls=[" + calls.join(" ") + "]")
-			for k, d := range fn.dispatch {
-				t.append("  dispatch " + fn.dispatchFor[k].typ.text() + " " + d.cName)
-			}
-			b := fn.body else {
-				continue
-			}
-			for _, st := range b.stmts {
-				var stmts []ast.Stmt
-				collectStmts(st, stmts)
-				for _, x := range stmts {
-					switch x {
-					case Switch(sw):
-						if sw.pattern {
-							var bs []string
-							for _, cc := range sw.clauses {
-								bs.append(boolText(cc.borrowed))
-							}
-							t.append("  switch " + c.posText(sw.pos) + " noRoot=" + boolText(sw.noRoot) + " borrowed=[" + bs.join(" ") + "]")
-						}
-					default:
-					}
-				}
-			}
-		}
-	}
-	for _, d := range mods[mods.len() - 1].runtimeConsts {
-		t.append("runtime const " + d.name + " " + c.posText(d.pos))
-	}
-	for _, x := range mods[mods.len() - 1].textLits {
-		t.append("text " + cgrString(x.source) + " " + c.posText(x.pos))
-	}
-	t.append("end")
+// finish finishes the program (finishProgram) and keeps it for the code generator.
+private func (c Checker) finish(mods []ast.Module) Result<bool, Fail> {
+	c.program = c.finishProgram(mods)?
 	return Ok(true)
 }
 
