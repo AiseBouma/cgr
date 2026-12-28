@@ -105,22 +105,15 @@ and tests (see 7), and that compiler compiles itself; it also serves an editor (
 | `ast.cgr`     | `internal/ast`                                | 1083 / 963       |
 | `parser.cgr`  | `internal/parser/parser.go`                   | 2124 / 1781      |
 | `format.cgr`  | `internal/format/format.go`                   | 1124 / 1080      |
-| `cgrfmt.cgr`  | `fmtMain` in `cmd/cgrc/tools.go`              | 109 / 96         |
-| `astdump.cgr` | (a test tool; `godump/main.go` is its Go twin) | 495 / 165       |
 | `types.cgr`   | `internal/types`                              | 806 / 709        |
 | `load.cgr`    | `internal/load/load.go` and the tables of `internal/std` | 1003 / 632 |
 | `pkgs.cgr`    | `internal/pkgs/pkgs.go` and `internal/lang`   | 867 / 754 + 100  |
 | `check/`      | `internal/check`: the declaring phases, the bodies of functions, the instances, the finishing of the program and the information for an editor (all but the test aids of `selfhost.go`) | 12290 / about 10,800 |
-| `decldump.cgr`| (a test tool; `check.DeclDump` and `godecl/main.go` are its Go twin) | 184 / 237 |
-| `bodydump.cgr`, `cmptrace.py` | (test tools; `check.BodyDump` and `gobody/main.go` are the Go twin) | 41 + 92 / 110 |
 | `codegen/`    | `internal/codegen`: `codegen.go`, `foreign.go`, `primitive.go` (not `split.go`) | 4132 / 3828 |
-| `cgen.cgr`, `cmpc.py` | (test tools; `gocgen/main.go` is the Go twin) | 42 + 98 / 39 |
 | `codegen/split.cgr` | `internal/codegen/split.go`, `LineDirectives`, `LibsFor` and `ForeignBuild` | 1184 / about 870 |
 | `cgrc.cgr`    | the command in `cmd/cgrc` (`main.go`), `cgrc get` and `cgrc test` (`tools.go`) | 922 / about 600 |
-| `csplit.cgr`  | (a test tool; `gosplit/main.go` is its Go twin) | 37 / 38 |
 | `check/info.cgr` | `internal/check/info.go` (and the hooks in the checker) | 664 / 518 |
 | `lsp/`        | `internal/lsp` (`server.go`, `analyze.go`, `features.go`, `document.go`) | 1274 / 1138 |
-| `infodump.cgr`, `compare-lsp.py` | (test tools; `goinfo/main.go` is the Go twin of `infodump`) | 66 + 232 / 57 |
 | `doc.cgr`     | `internal/doc/doc.go`                          | 414 / 372        |
 | `tools.cgr`   | `cmd/cgrc/doc.go`, `cmd/cgrc/bindings.go` and `cgrc fmt` (`tools.go`) | 878 / 589 + 130 |
 | `cbuild.cgr`  | `cmd/cgrc/cbuild.go` (with the hints for Windows) and `internal/sqlite3.Object` | 701 / about 540 |
@@ -130,24 +123,8 @@ and tests (see 7), and that compiler compiles itself; it also serves an editor (
 | `load_test.cgr` | (tests of `load.cgr` inside: the message tables of the standard library and the ids it uses, filling the module `text`, the language version of a project; run by the nightly) | 123 / - |
 | `types_test.cgr` | (tests of `types.cgr` inside: every shape has its own row of rules; run by the nightly) | 19 / - |
 | `app.cgr`     | `cmd/cgrc/app.go` and `frontend.go` (with PNG and ICO, which Go takes from its library) | 1492 / 1088 |
-| `compare-app.sh`, `peresources.py` | (test tools) | 242 + 72 / - |
 
 ```sh
-cgrc -o cgrfmt cgrfmt.cgr
-./cgrfmt [-l] [-w] [file or directory ...]     # without files: standard input to standard output
-./compare.sh                                   # compare with cgrc fmt on every .cgr file of the repository
-./compare-ast.sh [file ...]                    # compare the trees and errors with those of the Go parser
-./compare-decl.sh [file ...]                   # compare the declarations and errors with those of the Go checker
-./compare-body.sh [file ...]                   # compare the checking of the bodies with that of the Go checker
-./compare-c.sh [file ...]                      # compare the C with that of the Go code generator
-./compare-split.sh [file ...]                  # compare the line directives, build settings and parts
-./compare-pkgs.sh                              # compare cgrc get and builds with packages (git repositories on disk)
-./compare-test.sh [directory ...]              # compare cgrc test on testdata/cgrtest and the directories
-./compare-strings.sh [program ...]             # compare the warnings about translations and -strings
-./compare-info.sh [file ...]                   # compare the names the checkers record for an editor
-./compare-lsp.py [-edit] cgrc scgrc file ...   # compare the answers of the two language servers
-./compare-doc.sh                               # compare cgrc doc and cgrc bindings (CGRC=, SCGRC=)
-./compare-app.sh [-dev]                        # compare cgrc fmt and cgrc app (-dev: also app dev, on Xvfb)
 cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./scgrc [-run] program.cgr
 ```
 
@@ -183,6 +160,11 @@ gets the right to run with the command `chmod`, because 0.9.1 has no `os.chmod`.
 standard library included, can use what the checkout has: stage 2 compiles it.
 
 ## How it was checked
+
+The tools named here compared the port with the compiler in Go, part by part: `astdump`, `decldump`, `bodydump`,
+`cgen`, `csplit` and `infodump` with their Go twins (`godump`, `godecl`, `gobody`, `gocgen`, `gosplit`, `goinfo`), and
+the `compare-*` scripts, which ran both compilers side by side. They went with the Go code; they are in the history of
+the repository (before the commit "selfhost: remove the tools that compared the port with Go").
 
 - **The repository**: `compare.sh` and `compare-ast.sh` run both versions on every `.cgr` file (338): all the same,
   including the 16 that do not parse (snippets of the manual, a template).

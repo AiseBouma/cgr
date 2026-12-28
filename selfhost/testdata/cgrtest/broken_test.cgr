@@ -1,3 +1,0 @@
-func testBroken(t testing.T) {
-	x := undefinedThing
-}

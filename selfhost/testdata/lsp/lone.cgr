@@ -1,3 +1,0 @@
-func helper(x int) int {
-	return x + undefined
-}

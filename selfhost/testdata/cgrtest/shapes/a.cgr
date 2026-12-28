@@ -1,3 +1,0 @@
-func side() int {
-	return sideOf(3)
-}

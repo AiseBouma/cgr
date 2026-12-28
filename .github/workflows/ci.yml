@@ -1,6 +1,6 @@
 # CI: on every push and pull request. cgrc is the compiler written in cgr (selfhost/), built without Go from the
 # previous release by selfhost/bootstrap.sh. Linux: the quick tests (the language and the standard library), and,
-# until the Go code is removed, its checks and that the compiler in cgr writes the same C as the one in Go. Windows: the
+# until the Go code is removed, its checks (gofmt and vet). Windows: the
 # bootstrap and the test kit (every example with its expected output, the runtime parts that differ on Windows, cgrc
 # test, C libraries, cgrc fmt and doc, the GUI Designer's tests) with three C compilers: GCC with the UCRT runtime
 # (what MSYS2 installs by default), GCC with the old msvcrt runtime, and clang. The complete suites run every night
@@ -39,15 +39,6 @@ jobs:
         run: |
           test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
           go vet ./...
-      - name: "Go: the compiler in cgr writes the same C for itself as the compiler in Go"
-        working-directory: selfhost
-        run: |
-          go build -o "$RUNNER_TEMP/gocgrc" ../cmd/cgrc
-          "$RUNNER_TEMP/gocgrc" -S -o "$RUNNER_TEMP/go.c" cgrc.cgr
-          cgrc -S -o "$RUNNER_TEMP/cgr.c" cgrc.cgr
-          grep -v '^#line' "$RUNNER_TEMP/go.c" > "$RUNNER_TEMP/go.nolines"
-          grep -v '^#line' "$RUNNER_TEMP/cgr.c" > "$RUNNER_TEMP/cgr.nolines"
-          cmp "$RUNNER_TEMP/go.nolines" "$RUNNER_TEMP/cgr.nolines" || { diff "$RUNNER_TEMP/go.nolines" "$RUNNER_TEMP/cgr.nolines" | head -40; exit 1; }
       - name: cgrc test (the language)
         working-directory: tests/lang
         run: cgrc test .
