@@ -31,3 +31,19 @@ func testDevScanSkipsOtherApps(t testing.T) {
 		t.errorf("a change in the app's own module is not seen")
 	}
 }
+
+// pngToICO puts the PNG of a new app (defaultIcon, as cgrc app new writes it) into an icon of Windows with four sizes,
+// and winVersion gives the four numbers of a Windows version.
+func testIconAndVersion(t testing.T) {
+	switch pngToICO(defaultIcon("testapp")) {
+	case Ok(ico):
+		if ico.len() < 1000 || ico[2] != 1 || ico[4] != 4 {
+			t.errorf("pngToICO: %d bytes, type %d, %d images", ico.len(), ico[2], ico[4])
+		}
+	case Err(e):
+		t.errorf("pngToICO: %s", e)
+	}
+	if winVersion("2.1") != "2.1.0.0" || winVersion("1.2.3-beta") != "1.2.3.0" {
+		t.errorf("winVersion: %s %s", winVersion("2.1"), winVersion("1.2.3-beta"))
+	}
+}
