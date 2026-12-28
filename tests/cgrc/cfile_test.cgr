@@ -128,3 +128,22 @@ private func cFunctions(t testing.T, cgrc, dir string) map<string, string> {
 	}
 	return out
 }
+
+// The C of a function does not depend on what was generated before it: a statement that releases nothing has no gc
+// check, also when it is the first one after a declaration with a value (the gc check that the code before the
+// function left pending was once added to it). (TestFunctionStartsClean of internal/codegen.)
+func testFunctionStartsClean(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	os.writeFile(dir + "/main.cgr", "func main() {\n\tx := 5\n\tx = 1\n\tprintln(x)\n}\n").or(0)
+	f := cFunctions(t, cgrc, dir).get("cgr_fn_main") else {
+		t.fatal("no function cgr_fn_main in the C")
+		return
+	}
+	if strings.contains(f, "cgr_gc();") {
+		t.errorf("a gc check in a function that releases nothing:\n%s", f)
+	}
+}
