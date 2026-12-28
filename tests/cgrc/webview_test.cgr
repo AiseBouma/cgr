@@ -108,6 +108,19 @@ private func focus(w Webview, ids []string) {
 	}
 }
 
+// waitLine waits at most ms milliseconds for the line want in the output of r, from line from on.
+private func waitLine(r Running, from int, want string, ms int) bool {
+	for waited := 0; waited < ms; waited += 100 {
+		for i := from; i < r.out.len(); i++ {
+			if r.out[i] == want {
+				return true
+			}
+		}
+		time.sleep(100 * time.MILLISECOND)
+	}
+	return false
+}
+
 // waitOutput waits at most ms milliseconds for a program started with start to end, and gives its output. When it
 // does not end: an error with the output so far (how far it came), and the program is stopped.
 private func waitOutput(t testing.T, r Running, ms int, what string) Option<string> {
@@ -228,17 +241,36 @@ func testWebviewKeys(t testing.T) {
 		return
 	}
 	r := start(w, exe, ".")
+	if !waitLine(r, 0, "ready", 30000) {
+		t.errorf("the keys did not start; the output so far:\n%s", r.out.join("\n"))
+		r.p.kill().or(false)
+		return
+	}
 	var ids []string
 	for i := 0; i < 50 && ids.len() < 2; i++ {
 		ids = strings.fields(xdo(w, []string{"search", "--name", "^keys$"}))
 		time.sleep(200 * time.MILLISECOND)
 	}
 	time.sleep(time.SECOND)
-	focus(w, ids)
-	time.sleep(500 * time.MILLISECOND)
-	for _, k := range []string{"ctrl+o", "F5", "alt+f", "Return", "ctrl+d", "ctrl+q"} {
-		xdo(w, []string{"key", k})
-		time.sleep(600 * time.MILLISECOND)
+	// Each step: the keys and the line they give (none for Ctrl+D of the disabled item). A step that gives nothing
+	// within 3 seconds (a slow machine) is tried again, with the focus set again and an open menu closed first.
+	steps := [][]string{{"open", "ctrl+o"}, {"F5", "F5"}, {"open", "alt+f", "Return"}, {"", "ctrl+d"}, {"quit", "ctrl+q"}}
+	for _, st := range steps {
+		for attempt := 0; attempt < 3; attempt++ {
+			from := r.out.len()
+			if attempt > 0 {
+				xdo(w, []string{"key", "Escape"})
+			}
+			focus(w, ids)
+			time.sleep(300 * time.MILLISECOND)
+			for k := 1; k < st.len(); k++ {
+				xdo(w, []string{"key", st[k]})
+				time.sleep(300 * time.MILLISECOND)
+			}
+			if st[0] == "" || waitLine(r, from, st[0], 3000) {
+				break
+			}
+		}
 	}
 	out := waitOutput(t, r, 30000, "the keys") else {
 		return
