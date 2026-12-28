@@ -1,5 +1,4 @@
-// run, worker, defer and select, fmt.printf and sscanf, and the wrappers of C functions (the port of the rest of
-// internal/codegen/codegen.go and of foreign.go).
+// run, worker, defer and select, fmt.printf and sscanf, and the wrappers of C functions.
 
 // ---------- run, worker and defer ----------
 
@@ -557,7 +556,7 @@ private func (g Gen) scan(e ast.Call) string {
 // ---------- C libraries (extern blocks) ----------
 //
 // A function of an extern block gets a wrapper with the C name of a cgr function (cgr_c_<module>name), so it is called
-// like any other function. The wrapper converts the arguments (see check/foreign.go), calls the C function and converts
+// like any other function. The wrapper converts the arguments (see check/check.cgr), calls the C function and converts
 // the result. A handle type is a struct with one field, the C pointer (f_p); its type description has a finalizer
 // (cgr_cfree_<struct>) that releases the pointer with the free function of the type when the object is freed.
 //

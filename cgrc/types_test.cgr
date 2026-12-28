@@ -1,4 +1,4 @@
-// Tests of types.cgr inside: the rules of the shapes (TestShapesComplete of internal/types).
+// Tests of types.cgr inside: the rules of the shapes.
 
 // Every shape has its own row in shapeInfo, with its own name: only SH_VOID (no value) has the row at the end.
 func testShapesComplete(t testing.T) {

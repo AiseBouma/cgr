@@ -1,5 +1,5 @@
-// Map keys (hash.go, derive.go), operator methods (bigops.go), interfaces (interfaces.go) and the constraints of type
-// parameters (constraints.go): what the declaring phases need of them.
+// Map keys (hash.cgr, show.cgr), operator methods (bigops.cgr), interfaces (switch.cgr) and the constraints of type
+// parameters: what the declaring phases need of them.
 
 import "ast"
 import "diag"

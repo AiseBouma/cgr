@@ -1,6 +1,6 @@
 // Tests of the hints that cbuild gives on Windows, where they depend on MSYS2: with a made-up Windows host (its PATH
-// and where its programs are) and MSYS2 installations in a temporary folder. The texts are those of
-// the compiler in Go (libraryHint, msysEnvironmentOf, msysRoots in cmd/cgrc/cbuild.go).
+// and where its programs are) and MSYS2 installations in a temporary folder. The functions tested
+// are libraryHint, msysEnvironmentOf and msysRoots of cbuild.cgr.
 
 // win is how Windows writes a path.
 func win(p string) string {
@@ -120,8 +120,7 @@ func testNotWindows(t testing.T) {
 	}
 }
 
-// ---------- the build cache and builds in parts (TestBuildCache, TestBuildParts and TestExamplesInParts of the Go
-// compiler); need cc ----------
+// ---------- the build cache and builds in parts; need cc ----------
 
 // buildForTest is a Build with cc and a new cache, or None (skipped) without cc.
 private func buildForTest(t testing.T) Option<Build> {

@@ -1,11 +1,10 @@
-// The checker of cgr, written in cgr: a port of internal/check. This folder is one module, as the Go package is one
-// package of several files. So far it has the declaring phases: the names of all modules (types, imports, constants),
-// then the fields of the structs, the interfaces, and the signatures of the functions and methods, with what they
-// need: resolving type names, the instances of generic structs, map<K, V>, set<T> and tuples (made from templates, as
-// in Go), and the constraints of type parameters.
+// The checker of cgr. This folder is one module of several files. This file has the declaring phases: the names of all
+// modules (types, imports, constants), then the fields of the structs, the interfaces, and the signatures of the
+// functions and methods, with what they need: resolving type names, the instances of generic structs, map<K, V>, set<T>
+// and tuples (made from templates), and the constraints of type parameters.
 //
-// The Go checker reports an error with a panic, and try recovers from it to go on with the next declaration (so that
-// one run reports several errors). Here every function that can fail gives a Result with a Fail, and try records it.
+// The checker goes on with the next declaration after an error (so that one run reports several errors): every
+// function that can fail gives a Result with a Fail, and try records it.
 // After MAX_ERRORS errors the checker stops: a Fail with stop set then passes all the way up.
 
 import "ast"
@@ -27,7 +26,7 @@ const BLOCKING_EXTERNS = set<string>{"time.sleep", "net.sysDial", "net.sysListen
 	"net.sysLookup"}
 
 // A Fail is an error: a message at a position. silent: an error that follows from one that has been reported already
-// (nothing to report). stop: the checker stops (too many errors). unsup: a construct that is not ported yet (see
+// (nothing to report). stop: the checker stops (too many errors). unsup: a construct the checker does not handle (see
 // body.cgr); it is not an error of the program.
 type Fail struct {
 	pos    diag.Pos
@@ -84,7 +83,7 @@ type Checker struct {
 	// The structs and interfaces that are used as each interface (by the number of its type), for the dispatch.
 	impls map<int, []types.StructInfo>
 	flows map<int, []types.IfaceInfo>
-	// The modules made from the templates of results.go (by type and template), and the function values.
+	// The modules made from the templates of results (ops.cgr) (by type and template), and the function values.
 	ops    map<string, ast.Module>
 	fv     FuncValues
 	nunsup int // the number of unsupported constructs so far

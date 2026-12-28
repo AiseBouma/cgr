@@ -3512,7 +3512,7 @@ static inline int64_t cgr_char_digit(int32_t c) {
 /* The rest of Latin Extended-B, Greek and Cyrillic: pairs of an upper and a lower case letter next to each other (in
    these ranges the upper case one is at an even code point, or an odd one in the second list), and the digraphs
    U+01C4-U+01CC and U+01F1-U+01F3 (DZ with caron, LJ, NJ, DZ: upper, title, lower). (The comments of the runtime are
-   ASCII: then the C that cgrc writes is ASCII, which the port of cgrc can index directly.) */
+   ASCII: then the C that cgrc writes is ASCII, which cgrc can index directly.) */
 static int cgr_case_pair(int32_t c) {   /* 1: upper case at even code points, 2: at odd ones, 0: none */
     if ((c >= 0x1DE && c <= 0x1EF) || (c >= 0x1F8 && c <= 0x21F) || (c >= 0x222 && c <= 0x233) || (c >= 0x246 && c <= 0x24F) ||
         (c >= 0x3D8 && c <= 0x3EF) || (c >= 0x4D0 && c <= 0x52F)) return 1;
@@ -11877,7 +11877,7 @@ static void cgr_ext_strings_builderAddInt(cgr_str *s, int64_t n) {
     cgr_builder_put(s, q, d + sizeof d - q, d + sizeof d - q);
 }
 
-/* hashOf of a string (strHash of std/hashof.cgr, see internal/check/hash.go): FNV-1a over the characters, the value
+/* hashOf of a string (strHash of the module hashof, see cgrc/check/hash.cgr): FNV-1a over the characters, the value
    that h := -3750763034362895579 and h = (h ^ int(c)) * 1099511628211 for every character c give in cgr (with
    wrapping), but byte by byte for ASCII. (A string is valid UTF-8: the other characters decode as range does.) */
 static int64_t cgr_ext_hashof_strHash(cgr_str *s) {

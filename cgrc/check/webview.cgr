@@ -1,4 +1,4 @@
-// w.bindAll(x): the methods of a struct, callable from JavaScript (module webview; a port of internal/check/webview.go).
+// w.bindAll(x): the methods of a struct, callable from JavaScript (module webview).
 //
 // cgr has no reflection, so the checker writes the glue, as for the JSON conversion (json.cgr): per struct type a
 // module from a template with a function bindAll(w, o) that binds every public method as "Type.method" with w.bind.

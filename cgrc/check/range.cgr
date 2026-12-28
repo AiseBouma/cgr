@@ -1,5 +1,5 @@
-// Range loops (a port of rangeFor, iterator and rangeIter of internal/check/check.go, and of rangeMap and rangeSet of
-// maps.go). A range loop is checked as the loop it becomes (s.lowered), with hidden variables (#rx, #ri, ...).
+// Range loops (rangeFor, iterator, rangeIter, rangeMap and rangeSet). A range loop is checked as the loop it becomes
+// (s.lowered), with hidden variables (#rx, #ri, ...).
 
 import "ast"
 import "diag"

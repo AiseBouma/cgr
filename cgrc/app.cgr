@@ -1,4 +1,4 @@
-// app: cgrc app, the tools for desktop apps made with the module webview (a port of cmd/cgrc/app.go and frontend.go).
+// app: cgrc app, the tools for desktop apps made with the module webview.
 //
 //	cgrc app new <name>    a new project from the template (-template vite: a frontend built with Vite)
 //	cgrc app dev [dir]     run it; rebuild and restart on a change in a .cgr file, reload the page on one in frontend/
@@ -538,7 +538,7 @@ private type Running struct {
 }
 
 // Session is a session of cgrc app dev, for the stop signals (Ctrl+C): before the watch loop takes over they end the
-// dev server and cgrc (cgrc in Go simply ends, and the dev server with it, as it gets Ctrl+C too); then they go to
+// dev server and cgrc (cgrc could simply end, and the dev server with it, as it gets Ctrl+C too); then they go to
 // the watch loop on stops.
 private type Session struct {
 	tmp      string

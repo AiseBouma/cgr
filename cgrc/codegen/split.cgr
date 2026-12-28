@@ -1,5 +1,5 @@
-// Compiling a program in parts, and the line directives (the port of internal/codegen/split.go and of LineDirectives,
-// ForeignBuild and LibsFor in codegen.go and foreign.go).
+// Compiling a program in parts, the line directives, and what the C functions of a program need to build (the
+// options and libraries).
 //
 // For a quick development build the C code of a program is split into several C files that are compiled separately,
 // each into an object file that can be kept: after a change only the files whose text changed are compiled again.
@@ -19,8 +19,8 @@
 // dispatch; elsewhere they are variables (CGR_TID_x is cgr_tidv_x), so that adding a type does not change the text of
 // every file.
 //
-// Go scans the C as bytes; so does the port (the C is ASCII outside its string literals and comments, and every
-// place where it is cut is an ASCII character).
+// The C is scanned as bytes (it is ASCII outside its string literals and comments, and every place where it is cut is
+// an ASCII character).
 
 const FN_MARK_PREFIX = "/*@FN "
 
@@ -219,7 +219,7 @@ private func neededDecls(items []DeclItem, body string, defined set<string>, num
 	for i := 0; i < items.len(); i++ {
 		in.append(false)
 	}
-	// (Go goes through the names of an item in the order of a map; only whether one is needed matters)
+	// (only whether a name of an item is needed matters, not the order in which they are looked at)
 	changed := true
 	for changed {
 		changed = false
@@ -962,7 +962,7 @@ private func lineMark(t string) Option<[]int> {
 // ---------- the build settings in the C ----------
 
 private func head600(csrc string) string {
-	// (Go takes the first 600 bytes)
+	// (the first 600 bytes)
 	h := csrc
 	if h.len() > 600 {
 		h = strings.substr(h, 0, 600)

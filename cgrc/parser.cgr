@@ -1,12 +1,10 @@
-// The parser of cgr, written in cgr: a port of internal/parser (parser.go). It reads a file by recursive descent and
-// builds the syntax tree of ast.cgr, as the Go parser does, with the same errors at the same positions.
+// The parser of cgr. It reads a file by recursive descent and builds the syntax tree of ast.cgr.
 //
-// The Go parser reports an error with a panic, and recovers from it in two places: after an error in a statement or
-// declaration it records the error and skips to the next one (so that one run reports several errors), and while
-// trying type arguments (f<T>(...)) an error means it was a comparison after all. Here every function that can find
-// an error gives a Result, and ? passes the error up. recover records the error of a statement or declaration and
-// skips, typeArgs goes back to the <. After MAX_ERRORS errors the parser stops: the error TOO_MANY then passes up to
-// parse.
+// The parser recovers from an error in two places: after an error in a statement or declaration it records the error
+// and skips to the next one (so that one run reports several errors), and while trying type arguments (f<T>(...)) an
+// error means it was a comparison after all. Here every function that can find an error gives a Result, and ? passes
+// the error up. recover records the error of a statement or declaration and skips, typeArgs goes back to the <. After
+// MAX_ERRORS errors the parser stops: the error TOO_MANY then passes up to parse.
 
 import "ast"
 import "diag"

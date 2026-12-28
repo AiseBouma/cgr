@@ -1,4 +1,4 @@
-// The code generator, written in cgr: a port of internal/codegen. It translates the checked syntax tree (all modules
+// The code generator. It translates the checked syntax tree (all modules
 // of the program, as check.finishProgram gives them) to one C file.
 //
 // Memory model (see runtime.h): structs and []byte live on the heap. Roots live on a global shadow stack:
@@ -12,8 +12,8 @@
 // The actual cleanup (finding support, freeing unreachable objects) is deferred to cgr_flush(), which cgr_gc() calls
 // once there are enough candidates, and at the end of the program.
 //
-// Go writes C with fmt.Sprintf; here the C is put together with + and the helpers itoa and quote. Where cgrc keeps a
-// strings.Builder, the port keeps a list of pieces of text ([]string), joined at the end.
+// The C is put together with + and the helpers itoa and quote, in a list of pieces of text ([]string) that is joined
+// at the end.
 
 import "ast"
 import "diag"
@@ -83,8 +83,8 @@ type Gen struct {
 	fwDone    set<string>
 	fnvalTid  int
 	fmtArgs   [][]string // the temporaries of the arguments of the enclosing #fmtargs (fmt.printf with * or [n])
-	// unsup: why the function being generated has a construct the port does not have yet ("" = none); it is then
-	// left out (see function), and the comparison with cgrc skips it.
+	// unsup: why the function being generated has a construct the code generator does not handle ("" = none); it is
+	// then left out (see function), and cgrc stops with an internal error.
 	unsup string
 }
 

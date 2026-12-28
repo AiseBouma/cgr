@@ -1,4 +1,4 @@
-// Constants (a port of internal/check/consts.go).
+// Constants.
 //
 // A constant of a simple type (int, byte, float, bool, char, string) whose value can be computed from literals and
 // other such constants is evaluated at compile time. After that it is a literal: every place that uses it gets that
@@ -37,7 +37,7 @@ func (v CVal) key() string {
 	}
 }
 
-// show gives the value as in a message (as showConst in Go).
+// show gives the value as in a message.
 func (v CVal) show() string {
 	switch v {
 	case CInt(i):

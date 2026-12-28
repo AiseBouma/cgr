@@ -1,4 +1,4 @@
-// Expressions and calls (the port of the expression parts of internal/codegen/codegen.go).
+// Expressions and calls.
 
 // formatFloat writes a float as strconv.FormatFloat(v, 'e', -1, 64) of Go does: the shortest digits that give v back,
 // always with an exponent (5.0 -> 5e+00), so that C reads it as a double and the value stays exact.

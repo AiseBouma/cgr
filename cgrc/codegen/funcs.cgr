@@ -1,4 +1,4 @@
-// Functions, scopes and statements (the port of the function and statement parts of internal/codegen/codegen.go).
+// Functions, scopes and statements.
 
 // ---------- small helpers for the syntax tree ----------
 
@@ -223,7 +223,7 @@ private func (g Gen) function(fn ast.FuncDecl) {
 	g.out.add(MARK_C + "\n") // what follows is C of its own again
 }
 
-// unsupported records that the function being generated has a construct the port does not have yet.
+// unsupported records that the function being generated has a construct the code generator does not handle.
 private func (g Gen) unsupported(what string) string {
 	if g.unsup == "" {
 		g.unsup = what

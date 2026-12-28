@@ -1,4 +1,4 @@
-// Information for an editor (see internal/check/info.go): with checkInfo the checker records, while it checks, every
+// Information for an editor: with checkInfo the checker records, while it checks, every
 // name it resolves: where it is used, where it is declared and what it is (Ref). The language server (lsp/) uses that
 // for hover, go to definition, references and rename. For completion the editor's text gets the name PLACEHOLDER at
 // the cursor: where the checker meets it, it records what could be there (Members) and goes on silently.

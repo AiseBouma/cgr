@@ -1,4 +1,4 @@
-// Derived functions (a port of internal/check/derive.go) and the text form of any value (show.go): println(x) and %v.
+// Derived functions and the text form of any value: println(x) and %v.
 //
 // cgr has no reflection, so for println(x), %v and json.encode(x) the checker writes the functions: a module (in cgr)
 // with one function per type that the value contains (show3, enc3/dec3 for type T3). deriveTypes walks from the type

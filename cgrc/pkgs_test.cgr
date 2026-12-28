@@ -1,5 +1,5 @@
-// Tests of pkgs.cgr inside: language versions (TestVersions of internal/lang), comparing versions and reading cgr.mod
-// (TestCompare and TestParseMod of internal/pkgs). The package scenario with git is tested from outside, in tests/cgrc.
+// Tests of pkgs.cgr inside: language versions, comparing versions and reading cgr.mod. The package scenario with git is
+// tested from outside, in tests/cgrc.
 
 func testVersions(t testing.T) {
 	if current().text() != VERSION {

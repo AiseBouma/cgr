@@ -1,4 +1,4 @@
-// Sorting (a port of internal/check/sort.go and of sortWith in slices.go).
+// Sorting (sort and sortWith).
 //
 // a.sort(), a.sort(f), a.sort(stable) and a.sort(f, stable) on a []T. Without f: with < (int, byte, float, char), with
 // the method less(other T) bool of a struct, and strings case-insensitively. stable (a bool, default false) selects

@@ -1,4 +1,4 @@
-// Operators through methods (a port of internal/check/bigops.go).
+// Operators through methods.
 //
 // A struct or enum can give itself the arithmetic operators and the ordering with methods of these names:
 //

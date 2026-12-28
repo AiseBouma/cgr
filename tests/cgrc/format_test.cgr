@@ -1,4 +1,4 @@
-// cgrc fmt (TestCases and TestIdempotent of internal/format): the cases of testdata/format.txt, a syntax error, and
+// cgrc fmt: the cases of testdata/format.txt, a syntax error, and
 // every example and module of the standard library, which formatting a second time does not change.
 
 import "harness"

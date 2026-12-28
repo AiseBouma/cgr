@@ -1,5 +1,5 @@
-// Tests of load.cgr inside: the message tables of the standard library (TestTables, TestLibraryIDs and TestTextTables
-// of internal/std) and the language version of a project (TestLanguageVersion of internal/load).
+// Tests of load.cgr inside: the message tables of the standard library (the tables, the IDs
+// of the library and the module text) and the language version of a project.
 
 // STD is the standard library of this repository.
 const STD = "../std"

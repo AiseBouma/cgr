@@ -1,8 +1,8 @@
-// The lexer of cgr, written in cgr: a port of internal/lexer (lexer.go). It turns source code into tokens; as in Go, a
+// The lexer of cgr. It turns source code into tokens; as in Go, a
 // semicolon is inserted after certain tokens at the end of a line. With comments it also keeps the // comments, as
 // COMMENT tokens (for the formatter).
 
-// The kinds of token, in the order of internal/lexer.
+// The kinds of token.
 const (
 	EOF = iota
 	IDENT
@@ -624,7 +624,7 @@ private type RawLine struct {
 	line, col int
 }
 
-// multiline reads a string over several lines, as in Swift (see internal/lexer): the text starts on the line after
+// multiline reads a string over several lines, as in Swift: the text starts on the line after
 // the opening """ and ends before the line with the closing """, whose indentation is removed from every line.
 private func (l Lexer) multiline(line, col int) {
 	l.advance()

@@ -1,5 +1,4 @@
-// Map keys and set elements: hashing (a port of hashOfCall, hashFunc, keyCopyCall and keyCopyFunc of
-// internal/check/hash.go).
+// Map keys and set elements: hashing (hashOfCall, hashFunc, keyCopyCall and keyCopyFunc).
 //
 // A map key needs a hash, a test for the same key and a copy that the map keeps. Map<K, V> and Set<K>
 // (std/templates/collections.cgr) use hashOf(k), k == k2 and keyCopy(k): hashOf and == are derived from the contents,

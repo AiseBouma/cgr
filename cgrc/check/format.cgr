@@ -1,4 +1,4 @@
-// fmt.printf, fmt.sprintf, fmt.sscanf and fmt.scanf, and the messages of testing (a port of internal/check/format.go).
+// fmt.printf, fmt.sprintf, fmt.sscanf and fmt.scanf, and the messages of testing.
 //
 // The format must be a constant, so the checker checks it as Go's vet does, but as an error: every verb must fit the
 // type of its argument, and the number of arguments must match. The call then becomes the concatenation of the text

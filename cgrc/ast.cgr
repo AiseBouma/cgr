@@ -1,5 +1,4 @@
-// The syntax tree of cgr, written in cgr: a port of internal/ast (ast.go). For now it holds what the parser fills in;
-// the fields of the checker (types, symbols, lowered forms) come with the port of the checker.
+// The syntax tree of cgr: what the parser fills in, and the fields of the checker (types, symbols, lowered forms).
 //
 // An expression is an Expr and a statement a Stmt: an enum with one variant per kind of node, each holding the struct of
 // the node. A struct is a reference, so the checker can fill in a node wherever it is. Expr.Nil and Stmt.Nil stand for
@@ -914,7 +913,7 @@ type FuncDecl struct {
 	// a function that the checker makes).
 	litFree bool
 	// The fields of the checker: the module of the function, the name of its C function, the struct of a method, the
-	// result type (VOID without one) and whether the function is impure (see internal/ast). An instance of a generic
+	// result type (VOID without one) and whether the function is impure. An instance of a generic
 	// (isInst) has the types of its type parameters in typeArgs, and shown as its name in messages ("max<int>").
 	module   Option<Module>
 	cName    string
@@ -1152,7 +1151,7 @@ private func mentionsStmt(s Stmt, names set<string>) bool {
 	}
 }
 
-// cloneExpr gives a copy of an expression with its own nodes (as ast.Clone in Go), so that the checker can fill in each
+// cloneExpr gives a copy of an expression with its own nodes, so that the checker can fill in each
 // copy for itself.
 func cloneExpr(e Expr) Expr {
 	switch e {

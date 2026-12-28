@@ -1,4 +1,4 @@
-// Expressions (a port of the expressions of internal/check/check.go, and of literals.go, enum.go and tuples.go).
+// Expressions: literals, enums and tuples among them.
 
 import "ast"
 import "diag"
