@@ -1,5 +1,5 @@
-// Events (TestWebview): cgr.emit in the page reaches w.on (two listeners for one name), w.emit reaches cgr.on in the
-// page, and after w.off a name is no longer delivered.
+// Events (webview_test.cgr): cgr.emit in the page reaches w.on (two listeners for one name), w.emit reaches cgr.on in
+// the page, and after w.off a name is no longer delivered.
 
 func main() {
 	w := webview.open("events", 300, 200) else err {

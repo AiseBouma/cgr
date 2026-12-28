@@ -1,4 +1,4 @@
-// Message boxes with buttons of their own and a context menu (TestWebview, answered by xdotool).
+// Message boxes with buttons of their own and a context menu (webview_test.cgr, answered by xdotool).
 
 func main() {
 	w := webview.open("askwin", 400, 300) else err {

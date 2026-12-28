@@ -1,0 +1,333 @@
+// Windows with WebKitGTK on a virtual display (Xvfb): programs that test themselves (examples and testdata/webview),
+// the dialogs, a menu with shortcuts, message boxes and a context menu (keys and clicks from xdotool), the tray and a
+// notification (on a private session bus where testdata/webview/sniwatcher.c plays the desktop), and the message
+// without a display. Skipped without WebKitGTK or Xvfb; the parts with xdotool or D-Bus without those.
+
+import "harness"
+
+// WV is the folder of the test programs.
+const WV = "testdata/webview/"
+
+// Webview is what the tests of this file share: the compiler, the display and a folder for the programs.
+private type Webview struct {
+	cgrc    string
+	display harness.Display
+	dir     string
+}
+
+// setUp starts a display, or skips the test.
+private func setUp(t testing.T) Option<Webview> {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return None
+	}
+	display := harness.startXvfb(90, "1280x1024x24") else e {
+		t.skip(e)
+		return None
+	}
+	return Some(Webview{cgrc: cgrc, display: display, dir: t.tempDir()})
+}
+
+// compile builds the program file (-O1 -g) and gives its path; "" (with an error) when that fails. A main.cgr is named
+// after its folder.
+private func compile(w Webview, t testing.T, file string) string {
+	name := strings.trimSuffix(path.base(file), ".cgr")
+	if name == "main" {
+		name = path.base(path.dir(file))
+	}
+	exe := w.dir + "/" + name
+	harness.build(w.cgrc, file, exe, []string{"-cflags", "-O1 -g"}) else e {
+		t.errorf("%s: %s", file, e)
+		return ""
+	}
+	return exe
+}
+
+// runIn runs exe with args in dir on the display (with CGR_TRACE=1 and the messages of the C library in English).
+private func runIn(w Webview, exe, dir string, args []string, vars map<string, string>) os.Output {
+	env := map<string, string>{"CGR_TRACE": "1", "LC_ALL": "", "LC_MESSAGES": "", "LANG": "C", "DISPLAY": w.display.name}
+	for k, v := range vars {
+		env[k] = v
+	}
+	return os.Command{name: exe, args: args, dir: dir, env: env, unset: []string{"WAYLAND_DISPLAY"}}.output() else e {
+		return os.Output{code: -1, stderr: e}
+	}
+}
+
+// start runs exe in a coroutine; the channel gets its output, stdout and stderr together.
+private func start(w Webview, exe, dir string) chan string {
+	done := make(chan string, 1)
+	run func() {
+		out := runIn(w, exe, dir, []string{}, map<string, string>{})
+		done <- out.stdout + "\n" + out.stderr + "\nexit code " + strings.itoa(out.code)
+	}()
+	return done
+}
+
+// xdo runs xdotool on the display and gives what it wrote.
+private func xdo(w Webview, args []string) string {
+	return os.Command{name: "xdotool", args: args, env: map<string, string>{"DISPLAY": w.display.name}}.output().or(os.Output{}).stdout
+}
+
+// find gives the windows with the title, waiting up to tries * 100 ms for them to come. A dialog of GTK has two: the
+// first, which cannot get the focus, comes a little earlier, so find looks again 300 ms after it.
+private func find(w Webview, title string, tries int) []string {
+	for i := 0; i < tries; i++ {
+		if strings.fields(xdo(w, []string{"search", "--name", "^" + title + "$"})).len() > 0 {
+			break
+		}
+		time.sleep(100 * time.MILLISECOND)
+	}
+	time.sleep(300 * time.MILLISECOND)
+	return strings.fields(xdo(w, []string{"search", "--name", "^" + title + "$"}))
+}
+
+// focus gives the focus to the windows (the first may be one that cannot get it).
+private func focus(w Webview, ids []string) {
+	for _, id := range ids {
+		xdo(w, []string{"windowfocus", id})
+	}
+}
+
+// waitOutput waits at most ms milliseconds for the output of a program started with start.
+private func waitOutput(t testing.T, done chan string, ms int, what string) Option<string> {
+	select {
+	case out := <-done:
+		return Some(out)
+	case <-harness.after(ms):
+		t.errorf("%s did not finish", what)
+		return None
+	}
+}
+
+// WebviewCase is a program that tests itself, with its arguments.
+private type WebviewCase struct {
+	file string
+	args []string
+}
+
+// The programs that test themselves: each must give its .out (main.out next to a main.cgr), and free everything.
+func testWebviewPrograms(t testing.T) {
+	w := setUp(t) else {
+		return
+	}
+	defer w.display.p.kill()
+	note := t.tempDir() + "/test-note.txt"
+	cases := []WebviewCase{
+		{file: "../../examples/webview/main.cgr", args: []string{"--test"}},
+		{file: "../../examples/notes/main.cgr", args: []string{"--test", note}},
+		{file: WV + "wt.cgr"},
+		{file: WV + "bridge.cgr"},
+		{file: WV + "bindall.cgr"},
+		{file: WV + "events.cgr"},
+		{file: WV + "windowing.cgr"},
+		{file: WV + "features.cgr"},
+		{file: WV + "pdf.cgr"},
+		{file: WV + "sound.cgr"},
+		{file: "../../examples/invoice/main.cgr", args: []string{"--test"}},
+		{file: WV + "theme.cgr"},
+	}
+	for _, c := range cases {
+		exe := compile(w, t, c.file)
+		if exe == "" {
+			continue
+		}
+		want := os.readFile(strings.trimSuffix(c.file, ".cgr") + ".out").or("")
+		// (without a D-Bus session: the theme comes from GTK, which features.cgr changes)
+		out := runIn(w, exe, path.dir(c.file), c.args, map<string, string>{"DBUS_SESSION_BUS_ADDRESS": ""})
+		if out.code != 0 || out.stdout != want {
+			t.errorf("%s: exit code %d\ngot:\n%s\nexpected:\n%s\n%s", c.file, out.code, out.stdout, want, out.stderr)
+		} else if !harness.allFreed(out.stderr) {
+			t.errorf("%s: objects stay alive: %s", c.file, out.stderr)
+		}
+	}
+}
+
+// The dialogs (testdata/webview/dialogs.cgr), answered by xdotool with keys to the focused dialog.
+func testWebviewDialogs(t testing.T) {
+	if os.lookPath("xdotool").isNone() {
+		t.skip("no xdotool")
+		return
+	}
+	w := setUp(t) else {
+		return
+	}
+	defer w.display.p.kill()
+	exe := compile(w, t, WV + "dialogs.cgr")
+	if exe == "" {
+		return
+	}
+	files := t.tempDir()
+	os.writeFile(files + "/note.txt", "hi").or(0)
+	answer := func(title string, keys [][]string) {
+		focus(w, find(w, title, 50))
+		time.sleep(400 * time.MILLISECOND)
+		for _, k := range keys {
+			xdo(w, k)
+			if k[0] == "type" {
+				time.sleep(300 * time.MILLISECOND)
+			}
+		}
+		time.sleep(400 * time.MILLISECOND)
+	}
+	done := start(w, exe, files)
+	typePath := func(keys string, file string) [][]string {
+		return [][]string{{"key", keys}, {"type", "--delay", "20", files + "/" + file}, {"key", "Return"}}
+	}
+	answer("Question", [][]string{{"key", "Return"}})
+	answer("Question 2", [][]string{{"key", "Escape"}})
+	answer("Info", [][]string{{"key", "Return"}})
+	answer("Open a note", typePath("ctrl+l", "note.txt"))
+	answer("Save as", typePath("ctrl+a", "saved.txt"))
+	answer("Pick", [][]string{{"key", "Escape"}})
+	answer("Open several", typePath("ctrl+l", "note.txt"))
+	out := waitOutput(t, done, 60000, "the dialogs") else {
+		return
+	}
+	for _, want := range []string{"confirm: true", "confirm: false", "open: Some(" + files + "/note.txt)",
+		"save: Some(" + files + "/saved.txt)", "folder: None", "several: [" + files + "/note.txt]", "closed: None false"} {
+		if !strings.contains(out, want) {
+			t.errorf("no %q in:\n%s", want, out)
+		}
+	}
+}
+
+// A menu and shortcuts (testdata/webview/keys.cgr), pressed with xdotool.
+func testWebviewKeys(t testing.T) {
+	if os.lookPath("xdotool").isNone() {
+		t.skip("no xdotool")
+		return
+	}
+	w := setUp(t) else {
+		return
+	}
+	defer w.display.p.kill()
+	exe := compile(w, t, WV + "keys.cgr")
+	if exe == "" {
+		return
+	}
+	done := start(w, exe, ".")
+	var ids []string
+	for i := 0; i < 50 && ids.len() < 2; i++ {
+		ids = strings.fields(xdo(w, []string{"search", "--name", "^keys$"}))
+		time.sleep(200 * time.MILLISECOND)
+	}
+	time.sleep(time.SECOND)
+	focus(w, ids)
+	time.sleep(500 * time.MILLISECOND)
+	for _, k := range []string{"ctrl+o", "F5", "alt+f", "Return", "ctrl+d", "ctrl+q"} {
+		xdo(w, []string{"key", k})
+		time.sleep(600 * time.MILLISECOND)
+	}
+	out := waitOutput(t, done, 30000, "the keys") else {
+		return
+	}
+	if !strings.hasPrefix(out, "ready\nopen\nF5\nopen\nquit\n") {
+		t.errorf("got:\n%s", out)
+	}
+}
+
+// Message boxes with buttons of their own, and a context menu (a right click with xdotool):
+// testdata/webview/ask.cgr.
+func testWebviewAsk(t testing.T) {
+	if os.lookPath("xdotool").isNone() {
+		t.skip("no xdotool")
+		return
+	}
+	w := setUp(t) else {
+		return
+	}
+	defer w.display.p.kill()
+	exe := compile(w, t, WV + "ask.cgr")
+	if exe == "" {
+		return
+	}
+	done := start(w, exe, ".")
+	answer := func(title, key string) {
+		time.sleep(700 * time.MILLISECOND)
+		focus(w, find(w, title, 50))
+		time.sleep(500 * time.MILLISECOND)
+		xdo(w, []string{"key", key})
+	}
+	answer("Ask", "Return")
+	answer("Ask 2", "Escape")
+	answer("Ask 3", "Escape")
+	time.sleep(time.SECOND)
+	ids := find(w, "askwin", 50)
+	focus(w, ids)
+	if ids.len() > 0 {
+		xdo(w, []string{"mousemove", "--window", ids[0], "100", "100", "click", "3"})
+	}
+	time.sleep(800 * time.MILLISECOND)
+	xdo(w, []string{"key", "Down"})
+	time.sleep(300 * time.MILLISECOND)
+	xdo(w, []string{"key", "Return"})
+	want := "Ok(&Save)\nOk(Cancel)\nOk()\nErr(ask: at most 3 buttons)\n" +
+		"Err(ask: kind is \"info\", \"question\", \"warning\" or \"error\", not \"odd\")\nmenu now\nmenu for note:7\ncopy note:7\n"
+	out := waitOutput(t, done, 40000, "the dialogs or the menu") else {
+		return
+	}
+	if !strings.hasPrefix(out, want) {
+		t.errorf("got:\n%s", out)
+	}
+}
+
+// The tray and a notification (testdata/webview/tray.cgr), on a private session bus where sniwatcher.c plays the
+// desktop.
+func testWebviewTray(t testing.T) {
+	if os.lookPath("dbus-run-session").isNone() {
+		t.skip("no dbus-run-session")
+		return
+	}
+	flags := os.exec("pkg-config", []string{"--cflags", "--libs", "gio-2.0"}).or(os.Output{code: 1})
+	if !flags.ok() {
+		t.skip("no gio-2.0")
+		return
+	}
+	w := setUp(t) else {
+		return
+	}
+	defer w.display.p.kill()
+	watcher := w.dir + "/sniwatcher"
+	args := []string{"-o", watcher, WV + "sniwatcher.c"}
+	for _, f := range strings.fields(flags.stdout) {
+		args.append(f)
+	}
+	cc := os.exec("cc", args).or(os.Output{code: -1})
+	if !cc.ok() {
+		t.fatalf("sniwatcher.c:\n%s%s", cc.stdout, cc.stderr)
+		return
+	}
+	exe := compile(w, t, WV + "tray.cgr")
+	if exe == "" {
+		return
+	}
+	out := os.Command{name: "dbus-run-session", args: []string{"--", "sh", "-c", watcher + " & sleep 0.5; timeout 30 " + exe + "; kill $! 2>/dev/null"},
+		env: map<string, string>{"DISPLAY": w.display.name, "CGR_TRACE": "1"}, unset: []string{"WAYLAND_DISPLAY"}}.output().or(os.Output{code: -1})
+	text := out.stdout + out.stderr
+	for _, want := range []string{"registered a path\ntitle Tray test\nstatus Active\nicon 4x4 64 bytes\n" +
+		"menu   _Show\nmenu   ----\nmenu   More\nmenu     Deeper\nmenu   Off (disabled)\n",
+		"notification Hello: from the tray\n",
+		"Ok(true)\nclicked the icon\nshow\nOk(true)\nErr(the icon of the tray is not an image (PNG))\nOk(true)\n"} {
+		if !strings.contains(text, want) {
+			t.errorf("no %q in:\n%s", want, text)
+		}
+	}
+}
+
+// examples/desktop builds (it lives in the tray: tried by hand), and a window without a display gives a clear error.
+func testWebviewNoDisplay(t testing.T) {
+	w := setUp(t) else {
+		return
+	}
+	defer w.display.p.kill()
+	compile(w, t, "../../examples/desktop/main.cgr")
+	exe := compile(w, t, "../../examples/webview/main.cgr")
+	if exe == "" {
+		return
+	}
+	out := os.Command{name: exe, args: []string{"--test"}, dir: "../../examples/webview", unset: []string{"DISPLAY", "WAYLAND_DISPLAY"}}.output().or(os.Output{})
+	if !strings.contains(out.stdout, "error: cannot open a window: there is no display") {
+		t.errorf("got %q", out.stdout)
+	}
+}

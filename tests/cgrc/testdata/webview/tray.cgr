@@ -1,4 +1,4 @@
-// The tray and notifications (TestWebview, on a private session bus with sniwatcher.c as the desktop).
+// The tray and notifications (webview_test.cgr, on a private session bus with sniwatcher.c as the desktop).
 
 func main() {
 	w := webview.openWith(webview.Options{title: "tray", hidden: true}) else err {

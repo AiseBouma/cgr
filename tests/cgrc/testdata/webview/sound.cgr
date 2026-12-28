@@ -1,4 +1,4 @@
-// playSound: sounds play without a click first (autoplay allowed), stopSounds, a missing file (TestWebview).
+// playSound: sounds play without a click first (autoplay allowed), stopSounds, a missing file (webview_test.cgr).
 
 // wav is one second of a 440 Hz tone: 8 kHz, 8 bits, mono.
 func wav() []byte {

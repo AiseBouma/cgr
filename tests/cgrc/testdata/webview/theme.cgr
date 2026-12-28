@@ -1,5 +1,5 @@
-// The theme event on Linux (TestWebview): a second window that asks GTK for dark changes the theme of the program, and
-// so does setTheme.
+// The theme event on Linux (webview_test.cgr): a second window that asks GTK for dark changes the theme of the program,
+// and so does setTheme.
 
 func main() {
 	w := webview.open("theme", 300, 200) else err {

@@ -1,6 +1,6 @@
-// Calls between the page and cgr (TestWebview): bind and eval, errors and panics in bound functions, slow calls that
-// do not hold up quick ones, a bound function that uses the window itself, binding after the page has loaded, and a
-// window of a worker with its own bindings.
+// Calls between the page and cgr (webview_test.cgr): bind and eval, errors and panics in bound functions, slow calls
+// that do not hold up quick ones, a bound function that uses the window itself, binding after the page has loaded, and
+// a window of a worker with its own bindings.
 
 func index(a []int, i int) int {
 	return a[i]

@@ -123,79 +123,6 @@ func testAppNewBuild(t testing.T) {
 	}
 }
 
-// after gives a channel that gets true after ms milliseconds.
-private func after(ms int) chan bool {
-	c := make(chan bool, 1)
-	run func() {
-		time.sleep(ms * time.MILLISECOND)
-		c <- true
-	}()
-	return c
-}
-
-// Display is an X server of Xvfb started by a test.
-private type Display struct {
-	name string
-	p    os.Process
-}
-
-// startXvfb starts Xvfb on the first free display from first on, or gives why it cannot (no WebKitGTK, no Xvfb).
-private func startXvfb(first int, screen string) Result<Display, string> {
-	if os.exec("pkg-config", []string{"--exists", "webkit2gtk-4.1"}).or(os.Output{code: 1}).code != 0 {
-		return Err("no WebKitGTK")
-	}
-	if os.lookPath("Xvfb").isNone() {
-		return Err("no Xvfb")
-	}
-	name := ""
-	for n := first; n < first + 50; n++ {
-		if !os.exists("/tmp/.X11-unix/X" + strings.itoa(n)) {
-			name = ":" + strings.itoa(n)
-			break
-		}
-	}
-	p := os.Command{name: "Xvfb", args: []string{name, "-screen", "0", screen, "-nolisten", "tcp"}}.start()?
-	time.sleep(time.SECOND)
-	return Ok(Display{name: name, p: p})
-}
-
-// follow sends the lines of p to the channel it gives, which is closed at the end of its output.
-private func follow(p os.Process) chan string {
-	lines := make(chan string, 200)
-	run func() {
-		for {
-			line := p.readLine() else {
-				lines.close()
-				return
-			}
-			lines <- line
-		}
-	}()
-	return lines
-}
-
-// waitLine reads lines (and appends them to log) until one contains want: false, with an error, when that does not
-// come within ms milliseconds or the output ends first.
-private func waitLine(t testing.T, lines chan string, log []string, want string, ms int) bool {
-	deadline := after(ms)
-	for {
-		select {
-		case l, ok := <-lines:
-			if !ok {
-				t.errorf("the output ended before %q:\n%s", want, log.join("\n"))
-				return false
-			}
-			log.append(l)
-			if strings.contains(l, want) {
-				return true
-			}
-		case <-deadline:
-			t.errorf("no %q in:\n%s", want, log.join("\n"))
-			return false
-		}
-	}
-}
-
 // waitEnd waits at most ms milliseconds for p to end with exit code 0.
 private func waitEnd(t testing.T, p os.Process, log []string, ms int) {
 	done := make(chan int, 1)
@@ -207,7 +134,7 @@ private func waitEnd(t testing.T, p os.Process, log []string, ms int) {
 		if code != 0 {
 			t.errorf("exit code %d:\n%s", code, log.join("\n"))
 		}
-	case <-after(ms):
+	case <-harness.after(ms):
 		p.kill().or(false)
 		t.errorf("cgrc app dev did not end with the app:\n%s", log.join("\n"))
 	}
@@ -239,7 +166,7 @@ func testAppDev(t testing.T) {
 		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
 		return
 	}
-	display := startXvfb(140, "1024x768x24") else e {
+	display := harness.startXvfb(140, "1024x768x24") else e {
 		t.skip(e)
 		return
 	}
@@ -260,18 +187,18 @@ func testAppDev(t testing.T) {
 		return
 	}
 	defer p.kill()
-	lines := follow(p)
+	lines := harness.follow(p)
 	var log []string
-	if !waitLine(t, lines, log, "v1 loaded: devapp", 60000) {
+	if !harness.waitLine(t, lines, log, "v1 loaded: devapp", 60000) {
 		return
 	}
 	time.sleep(700 * time.MILLISECOND) // (the page has asked for the version of the frontend once)
 	replaceIn(dir + "/frontend/index.html", "<title>devapp</title>", "<title>devapp changed</title>")
-	if !waitLine(t, lines, log, "v1 loaded: devapp changed", 60000) {
+	if !harness.waitLine(t, lines, log, "v1 loaded: devapp changed", 60000) {
 		return
 	}
 	replaceIn(dir + "/main.cgr", V1_LINE, V2_LINE)
-	if !waitLine(t, lines, log, "v2 loaded: devapp changed", 60000) {
+	if !harness.waitLine(t, lines, log, "v2 loaded: devapp changed", 60000) {
 		return
 	}
 	waitEnd(t, p, log, 30000)
@@ -289,7 +216,7 @@ func testAppVite(t testing.T) {
 		t.skip("no npm")
 		return
 	}
-	display := startXvfb(190, "1024x768x24") else e {
+	display := harness.startXvfb(190, "1024x768x24") else e {
 		t.skip(e)
 		return
 	}
@@ -324,28 +251,28 @@ func testAppVite(t testing.T) {
 		return
 	}
 	defer p.kill()
-	lines := follow(p)
+	lines := harness.follow(p)
 	var log []string
-	if !waitLine(t, lines, log, "cgrc app dev: the frontend is served at http://localhost:5173", 90000) ||
-		!waitLine(t, lines, log, "v1 loaded: viteapp cgr:", 90000) { // (the page has the address of the app, through the proxy)
+	if !harness.waitLine(t, lines, log, "cgrc app dev: the frontend is served at http://localhost:5173", 90000) ||
+		!harness.waitLine(t, lines, log, "v1 loaded: viteapp cgr:", 90000) { // (the page has the address of the app, through the proxy)
 		return
 	}
 	time.sleep(2 * time.SECOND) // (until the hot reload of the page has connected to Vite)
 	appendTo(dir + "/frontend/src/style.css", "\nh1 { color: red }\n")
-	if !waitLine(t, lines, log, "hmr update /src/style.css", 90000) { // (Vite has sent it to the page over its websocket)
+	if !harness.waitLine(t, lines, log, "hmr update /src/style.css", 90000) { // (Vite has sent it to the page over its websocket)
 		return
 	}
 	time.sleep(time.SECOND)
 	replaceIn(dir + "/frontend/index.html", "<title>viteapp</title>", "<title>viteapp changed</title>")
-	if !waitLine(t, lines, log, "v1 loaded: viteapp changed cgr:", 90000) { // (Vite reloads the page; through the proxy again)
+	if !harness.waitLine(t, lines, log, "v1 loaded: viteapp changed cgr:", 90000) { // (Vite reloads the page; through the proxy again)
 		return
 	}
 	appendTo(dir + "/frontend/dist/index.html", "<!-- edited -->")
-	if !waitLine(t, lines, log, "cgrc app dev: frontend/dist changed: it is made by the build of the frontend", 90000) {
+	if !harness.waitLine(t, lines, log, "cgrc app dev: frontend/dist changed: it is made by the build of the frontend", 90000) {
 		return
 	}
 	replaceIn(dir + "/main.cgr", V1_LINE, V2_LINE)
-	if !waitLine(t, lines, log, "v2 loaded: viteapp changed cgr:", 90000) {
+	if !harness.waitLine(t, lines, log, "v2 loaded: viteapp changed cgr:", 90000) {
 		return
 	}
 	waitEnd(t, p, log, 30000)
@@ -379,7 +306,7 @@ func testDesignerEndToEnd(t testing.T) {
 		t.skip("no npm")
 		return
 	}
-	display := startXvfb(240, "1280x1024x24") else e {
+	display := harness.startXvfb(240, "1280x1024x24") else e {
 		t.skip(e)
 		return
 	}

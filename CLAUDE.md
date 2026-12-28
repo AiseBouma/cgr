@@ -7,7 +7,7 @@ the design; this file is about how to work on it.
 ## Layout
 
 - `cmd/cgrc`: the command (build, `test`, `fmt`, `doc`, `get`, `app`, `-lsp`, `version`), building in parts
-  (`cbuild.go`), the Go tests that run whole programs (`main_test.go`, `webview_test.go`, ...).
+  (`cbuild.go`), the Go tests that are left (`main_test.go`, ...).
 - `internal/`: `lexer`, `parser`, `ast`, `check` (the checker, by far the largest), `codegen` (C generation and
   `runtime.h`), `load` (modules, packages, the language version per module), `lang` (language version, reserved
   words), `pkgs` (`cgr.mod`, `cgr.sum`, packages), `lsp`, `format`, `doc`, `std` (embedded standard library and
@@ -39,7 +39,8 @@ cgrc fmt -l <files>                         # cgr formatting
 ```
 
 - Always run `go test` with `-timeout 100m` for the whole tree; the default 10 minutes is too short.
-- `TestWebview/dialogs` sometimes times out under load; it passes on its own. Treat a single failure there as flaky.
+- The tests with xdotool in `tests/cgrc/webview_test.cgr` depend on timing: if one fails once under load, run it again
+  on its own before you look for a bug.
 - `CGR_DUMP_INST=<file>` appends the source of every generated module (to compare the C before and after a checker
   change); `CGR_TIME=1` reports the steps of a build and of starting a program.
 

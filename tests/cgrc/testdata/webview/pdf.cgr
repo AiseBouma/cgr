@@ -1,4 +1,4 @@
-// savePdf: a document of two pages as a PDF file (TestWebview).
+// savePdf: a document of two pages as a PDF file (webview_test.cgr).
 
 const DOC = """
 	<!DOCTYPE html><html><head><style>

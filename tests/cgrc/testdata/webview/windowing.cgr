@@ -1,5 +1,6 @@
-// The window from the program and from the page (TestWebview): size and place, the state, the clipboard, the icon, the
-// event of a ready document (the page cannot fake a drop), and onClose, which refuses the first close (from the page) and allows the second.
+// The window from the program and from the page (webview_test.cgr): size and place, the state, the clipboard, the icon,
+// the event of a ready document (the page cannot fake a drop), and onClose, which refuses the first close (from the
+// page) and allows the second.
 
 func main() {
 	w := webview.openWith(webview.Options{title: "windowing", width: 500, height: 400, minWidth: 300, minHeight: 200}) else err {

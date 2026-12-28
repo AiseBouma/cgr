@@ -1,4 +1,4 @@
-// More of webview (TestWebview): screens, zoom, the console of the page, once and onMultiple, the asset handler,
+// More of webview (webview_test.cgr): screens, zoom, the console of the page, once and onMultiple, the asset handler,
 // and one instance.
 
 func main() {

@@ -1,4 +1,4 @@
-// The dialogs (TestWebview answers them with xdotool): confirm, message, open, save and choose a folder; a dialog
+// The dialogs (webview_test.cgr answers them with xdotool): confirm, message, open, save and choose a folder; a dialog
 // of a closed window gives nothing.
 
 func main() {

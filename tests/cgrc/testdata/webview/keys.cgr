@@ -1,5 +1,5 @@
-// A menu and shortcuts (TestWebview presses the keys with xdotool): Ctrl+O and F5 while the page has the focus, and
-// the menu itself with Alt+F; Ctrl+D of a disabled item does nothing.
+// A menu and shortcuts (webview_test.cgr presses the keys with xdotool): Ctrl+O and F5 while the page has the focus,
+// and the menu itself with Alt+F; Ctrl+D of a disabled item does nothing.
 
 func main() {
 	w := webview.open("keys", 500, 400) else err {

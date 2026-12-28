@@ -309,3 +309,79 @@ func expect(t testing.T, what string, out os.Output, code int, wants, nots []str
 		}
 	}
 }
+
+// after gives a channel that gets true after ms milliseconds.
+func after(ms int) chan bool {
+	c := make(chan bool, 1)
+	run func() {
+		time.sleep(ms * time.MILLISECOND)
+		c <- true
+	}()
+	return c
+}
+
+// Display is an X server of Xvfb started by a test.
+type Display struct {
+	name string
+	p    os.Process
+}
+
+// startXvfb starts Xvfb on the first free display from first on, or gives why it cannot (no WebKitGTK, no Xvfb).
+func startXvfb(first int, screen string) Result<Display, string> {
+	if os.exec("pkg-config", []string{"--exists", "webkit2gtk-4.1"}).or(os.Output{code: 1}).code != 0 {
+		return Err("no WebKitGTK")
+	}
+	if os.lookPath("Xvfb").isNone() {
+		return Err("no Xvfb")
+	}
+	name := ""
+	for n := first; n < first + 50; n++ {
+		if !os.exists("/tmp/.X11-unix/X" + strings.itoa(n)) && !os.exists("/tmp/.X" + strings.itoa(n) + "-lock") {
+			name = ":" + strings.itoa(n)
+			break
+		}
+	}
+	p := os.Command{name: "Xvfb", args: []string{name, "-screen", "0", screen, "-nolisten", "tcp"}}.start()?
+	for i := 0; i < 50 && !os.exists("/tmp/.X11-unix/X" + strings.trimPrefix(name, ":")); i++ {
+		time.sleep(100 * time.MILLISECOND)
+	}
+	time.sleep(200 * time.MILLISECOND)
+	return Ok(Display{name: name, p: p})
+}
+
+// follow sends the lines of p to the channel it gives, which is closed at the end of its output.
+func follow(p os.Process) chan string {
+	lines := make(chan string, 200)
+	run func() {
+		for {
+			line := p.readLine() else {
+				lines.close()
+				return
+			}
+			lines <- line
+		}
+	}()
+	return lines
+}
+
+// waitLine reads lines (and appends them to log) until one contains want: false, with an error, when that does not
+// come within ms milliseconds or the output ends first.
+func waitLine(t testing.T, lines chan string, log []string, want string, ms int) bool {
+	deadline := after(ms)
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				t.errorf("the output ended before %q:\n%s", want, log.join("\n"))
+				return false
+			}
+			log.append(l)
+			if strings.contains(l, want) {
+				return true
+			}
+		case <-deadline:
+			t.errorf("no %q in:\n%s", want, log.join("\n"))
+			return false
+		}
+	}
+}

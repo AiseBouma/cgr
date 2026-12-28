@@ -1,4 +1,4 @@
-// The module webview on a virtual display (TestWebview): two windows, a page that loads while other coroutines go
+// The module webview on a virtual display (webview_test.cgr): two windows, a page that loads while other coroutines go
 // on, files, errors, a window of a worker, and waiting for a window that another coroutine closes.
 
 func inWorker(out link string) {

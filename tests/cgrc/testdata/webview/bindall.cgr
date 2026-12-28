@@ -1,4 +1,4 @@
-// w.bindAll (TestWebview): every public method of App callable from JavaScript, with structs, arrays, Option,
+// w.bindAll (webview_test.cgr): every public method of App callable from JavaScript, with structs, arrays, Option,
 // Result (errors become rejected Promises), wrong arguments, a private method that stays out, and a second binding of
 // the same struct under another name (bindAllAs). bindall.html loads bindings.js, which cgrc bindings made from this
 // file (TestBindings checks that it is up to date).
