@@ -247,3 +247,50 @@ func testRuntimeASCII(t testing.T) {
 		}
 	}
 }
+
+// A program ends while a worker waits for input on stdin, which stays open (a named pipe that the test holds open): at
+// the end of main, with os.exit and with a panic it must end, with its exit code, instead of hanging
+// (testdata/readerexit.cgr).
+func testEndWhileReading(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	if os.platform() == "windows" || os.lookPath("mkfifo").isNone() {
+		t.skip("no mkfifo")
+		return
+	}
+	dir := t.tempDir()
+	exe := dir + "/readerexit"
+	harness.build(cgrc, "testdata/readerexit.cgr", exe, []string{}) else e {
+		t.fatal(e)
+		return
+	}
+	for _, c := range [][]string{{"end", "0"}, {"exit", "3"}, {"panic", "2"}} {
+		fifo := dir + "/in-" + c[0]
+		os.exec("mkfifo", []string{fifo}).or(os.Output{})
+		p := os.Command{name: "sh", args: []string{"-c", "exec \"$0\" \"$1\" < \"$2\"", exe, c[0], fifo}}.start() else e {
+			t.fatal(e)
+			return
+		}
+		in := os.openAppend(fifo) else e {
+			p.kill().or(false)
+			t.fatal(e)
+			return
+		}
+		done := make(chan int, 1)
+		run func() {
+			done <- p.wait()
+		}()
+		select {
+		case code := <-done:
+			if strings.itoa(code) != c[1] {
+				t.errorf("%s: exit code %d, want %s", c[0], code, c[1])
+			}
+		case <-harness.after(10000):
+			t.errorf("%s: the program did not end", c[0])
+			p.kill().or(false)
+		}
+		in.close().or(false)
+	}
+}
