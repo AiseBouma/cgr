@@ -1,0 +1,197 @@
+// Modules of the standard library that need more than a program with its output.
+
+import "harness"
+
+// The module os (testdata/ostest.cgr): files, folders, lines, standard input and output, arguments, environment
+// variables, errors (also translated: text.setLanguage) and the exit code (7). Run with the folder data and "second"
+// as arguments, with AddressSanitizer, in the stress modes and optimized.
+func testOS(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	data := dir + "/data"
+	for _, v := range [](string, []string, map<string, string>){
+		("AddressSanitizer", []string{"-asan"}, map<string, string>{}),
+		("CGR_BATCH=0", []string{"-asan"}, map<string, string>{"CGR_BATCH": "0"}),
+		("CGR_FASTFREE=0", []string{"-asan"}, map<string, string>{"CGR_FASTFREE": "0"}),
+		("-O2", []string{}, map<string, string>{}),
+	} {
+		exe := harness.exe(dir + "/ostest")
+		harness.build(cgrc, "testdata/ostest.cgr", exe, v.1) else e {
+			t.errorf("%s: %s", v.0, e)
+			continue
+		}
+		os.removeAll(data).or(false)
+		os.mkdirAll(data) else e {
+			t.fatal(e)
+			return
+		}
+		env := v.2
+		env["LANG"] = "C"
+		env["LC_ALL"] = ""
+		env["LC_MESSAGES"] = ""
+		env["CGR_OS_TEST"] = "yes"
+		out := os.Command{name: exe, args: []string{data, "second"}, input: "Ann\nrest of\ninput\n", env: env}.output() else e {
+			t.errorf("%s: %s", v.0, e)
+			continue
+		}
+		want := "15 6\n" +
+			"[one][two][][three][four] lines: 5 None\n" +
+			"f.txt 21 false true true\n" +
+			"5 255 169 4\n" +
+			"[a f.txt g.bin] 0 true false\n" +
+			"false true\n" +
+			"to stdout\nSHOUTING\n" +
+			"3 second Some(yes) None\n" +
+			"name? hello Ann\n" +
+			"14\n" +
+			"ok\n" +
+			"error: cannot remove \"" + data + "/a\": the directory is not empty\n" +
+			"error: cannot create directory \"" + data + "/a\": it already exists\n" +
+			"error: cannot remove \"" + data + "/missing\": the file or directory does not exist\n" +
+			"error: the file is not open\n" +
+			"kan \"" + data + "/a\" niet lezen: het is een map\n" +
+			"geen informatie over \"" + data + "/nope\": het bestand of de map bestaat niet\n"
+		if out.code != 7 || out.stdout != want || strings.contains(out.stderr, "Sanitizer") {
+			t.errorf("%s: exit code %d (expected 7), got\n%s\nexpected\n%s\n%s", v.0, out.code, out.stdout, want, out.stderr)
+		}
+	}
+}
+
+// The module zip (testdata/zipfiles.cgr): it reads testdata/go.zip, made by Go's archive/zip (deflated, stored, and an
+// empty file; the last two have the DOS date 0, day 0 of month 0 of 1980, which is 30 November 1979 as in Go), and
+// writes cgr.zip, which unzip -t (if there is one) must find in order, CRC-32 included.
+func testZip(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	os.copy("testdata/go.zip", dir + "/go.zip") else e {
+		t.fatal(e)
+		return
+	}
+	want := os.readFile("testdata/zipfiles.out") else e {
+		t.fatal(e)
+		return
+	}
+	harness.checkProgram(t, cgrc, t.tempDir(), harness.Program{name: "zip", file: "testdata/zipfiles.cgr", want: want, dir: dir,
+		vars: map<string, string>{"TZ": "UTC"}})
+	unzip := os.lookPath("unzip") else {
+		t.logf("no unzip: cgr.zip is not checked by another program")
+		return
+	}
+	out := os.Command{name: unzip, args: []string{"-t", "cgr.zip"}, dir: dir}.output() else e {
+		t.fatal(e)
+		return
+	}
+	harness.expect(t, "unzip -t cgr.zip", out, 0, []string{"testing: a/b.txt", "testing: tiny", "No errors detected"}, []string{})
+}
+
+// The module net with poll() instead of epoll (-DCGR_NET_POLL, as on systems without epoll): progs/network, with
+// AddressSanitizer, gives the same output, and everything is freed.
+func testNetPoll(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	want := os.readFile("progs/network.out") else e {
+		t.fatal(e)
+		return
+	}
+	dir := t.tempDir()
+	exe := harness.exe(dir + "/network")
+	harness.build(cgrc, "progs/network.cgr", exe, []string{"-asan", "-cflags", "-DCGR_NET_POLL"}) else e {
+		t.fatal(e)
+		return
+	}
+	out := os.Command{name: exe, env: map<string, string>{"CGR_TRACE": "1"}, dir: dir}.output() else e {
+		t.fatal(e)
+		return
+	}
+	if out.code != 0 || out.stdout != want || !harness.allFreed(out.stderr) {
+		t.errorf("exit code %d, got\n%s\nexpected\n%s\n%s", out.code, out.stdout, want, out.stderr)
+	}
+}
+
+// The module sql with real database servers, when the environment variable CGR_TEST_POSTGRES or CGR_TEST_MARIADB
+// gives the address of one (as postgres://user:password@host/db and mysql://...): testdata/sqlservers.cgr, with the
+// address as its argument, and examples/sql. Skipped without them.
+func testSQLServers(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	var addresses [](string, string)
+	for _, v := range []string{"CGR_TEST_POSTGRES", "CGR_TEST_MARIADB"} {
+		if a := os.getenv(v) {
+			if a != "" {
+				addresses.append((v, a))
+			}
+		}
+	}
+	if addresses.len() == 0 {
+		t.skip("CGR_TEST_POSTGRES and CGR_TEST_MARIADB are not set")
+		return
+	}
+	want := os.readFile("testdata/sqlservers.out") else e {
+		t.fatal(e)
+		return
+	}
+	dir := t.tempDir()
+	prog := harness.exe(dir + "/sqlservers")
+	example := harness.exe(dir + "/sqlexample")
+	harness.build(cgrc, "testdata/sqlservers.cgr", prog, []string{"-asan"}) else e {
+		t.fatal(e)
+		return
+	}
+	harness.build(cgrc, "../../examples/sql/main.cgr", example, []string{}) else e {
+		t.fatal(e)
+		return
+	}
+	for _, a := range addresses {
+		out := os.Command{name: prog, args: []string{a.1}}.output() else e {
+			t.errorf("%s: %s", a.0, e)
+			continue
+		}
+		if out.code != 0 || out.stdout != want {
+			t.errorf("%s: exit code %d, got\n%s\nexpected\n%s\n%s", a.0, out.code, out.stdout, want, out.stderr)
+		}
+		ex := os.Command{name: example, args: []string{a.1}}.output() else e {
+			t.errorf("%s: %s", a.0, e)
+			continue
+		}
+		if ex.code != 0 || !strings.contains(ex.stdout + ex.stderr, "loans: 1\nbooks now: 4\n") {
+			t.errorf("%s, examples/sql: exit code %d\n%s%s", a.0, ex.code, ex.stdout, ex.stderr)
+		}
+	}
+}
+
+// Extern blocks (testdata/foreign): a C library (zlib) and a C file next to the program with a handle type; the
+// handles are released when their objects are freed (and not twice after close), with AddressSanitizer and
+// optimized. (Not in the stress modes: the program counts the handles released at once, and with CGR_FASTFREE=0 that
+// waits for the next flush.)
+func testForeign(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	want := os.readFile("testdata/foreign/main.out") else e {
+		t.fatal(e)
+		return
+	}
+	dir := t.tempDir()
+	for _, v := range [](string, []string){("AddressSanitizer", []string{"-asan"}), ("-O2", []string{})} {
+		exe := harness.exe(dir + "/foreign")
+		harness.build(cgrc, "testdata/foreign/main.cgr", exe, v.1) else e {
+			t.errorf("%s: %s", v.0, e)
+			continue
+		}
+		out := harness.runProgram(exe, "", map<string, string>{"CGR_TRACE": "1"})
+		if out.code != 0 || out.stdout != want || !harness.allFreed(out.stderr) || strings.contains(out.stderr, "Sanitizer") {
+			t.errorf("%s: exit code %d, got\n%s\nexpected\n%s\n%s", v.0, out.code, out.stdout, want, out.stderr)
+		}
+	}
+}

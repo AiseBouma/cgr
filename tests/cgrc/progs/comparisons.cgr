@@ -1,0 +1,9 @@
+type P struct { x int }
+
+// Comparisons of a field with a value, also in parentheses and with a comparison of their result (written as the
+// test of the compiler in Go had them: cgrc fmt writes them otherwise).
+func main() {
+	p := P{x: 1}
+	b := 2
+	println(p.x < b, p.x > (b), p.x < b == true)
+}

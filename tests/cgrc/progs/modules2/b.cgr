@@ -1,0 +1,3 @@
+type B struct { n int }
+func g() int { return math.abs(-5) + k - k }
+const k = math.MAX_INT >> 62

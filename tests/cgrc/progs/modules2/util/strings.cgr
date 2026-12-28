@@ -1,0 +1,1 @@
+func split() string { return strings.repeat("-", 3) }

@@ -1,0 +1,58 @@
+type P struct { x int }
+
+func find(xs []int, v int) Option<int> {
+	for i, x := range xs {
+		if x == v {
+			return Some(i)
+		}
+	}
+	return None
+}
+
+func get(b bool) Option<P> {
+	if b {
+		return Some(P{x: 1})
+	}
+	return None
+}
+
+func mid(xs []string) []string { return xs[1..xs.len() - 1] }
+
+const DAYS = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+
+func main() {
+	a := []int{10, 20, 30, 40, 50}
+	println(a[1..3], a[..2], a[3..], a[..], a[2..2], a[5..], a[..0])
+	b := a[1..4] // a copy: changing it leaves a alone
+	b[0] = 99
+	b.append(7)
+	println(a, b)
+	n := 3
+	println(a[n - 2..n], a[..a.len() - 1], a[n..][0])
+	s := "héllo wörld" // in characters, not bytes
+	println(s[0..5], s[6..], s[..1], s[..] == s, s[3..3].len(), s[7..8])
+	ps := []P{{x: 1}, {x: 2}, {x: 3}}
+	qs := ps[1..] // a new array with the same elements (structs are references)
+	qs[0].x = 100
+	qs.append(P{x: 4})
+	println(ps[1].x, ps.len(), qs.len())
+	println(mid(DAYS), DAYS[5..].join("+"))
+	weekend := DAYS[5..] // a copy of a constant may change
+	weekend.append("holiday")
+	println(weekend, DAYS.len())
+	bs := []byte("abcdef")
+	println(bs[2..4], string(bs[..3]))
+	var big []int
+	for i := 0; i < 10000; i++ {
+		big.append(i)
+	}
+	total := 0
+	for i := 0; i < 100; i++ {
+		total += big[i * 100..i * 100 + 50].len()
+	}
+	println(total)
+	println(find(a, 30).isSome(), find(a, 31).isNone(), get(true).isSome(), get(false).isNone(), !find(a, 10).isNone())
+	if get(true).isSome() && find(a, 99).isNone() {
+		println("both")
+	}
+}

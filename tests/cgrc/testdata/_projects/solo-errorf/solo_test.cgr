@@ -1,0 +1,3 @@
+func testAdd(t testing.T) {
+	t.errorf("%d", "x")
+}

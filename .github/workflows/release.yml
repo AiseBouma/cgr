@@ -1,10 +1,11 @@
 # Release: builds the bundles for Linux and Windows with release/makebundle.sh and puts them in a GitHub release. Each
 # bundle has cgrc, the cgr GUI Designer, the VS Code extension and the PDFs: the cgr Programmer's Manual, the cgr GUI
-# Designer Manual and cgr Getting Started. The Windows bundle is built natively in MSYS2 UCRT64, as the CI tests it.
+# Designer Manual and cgr Getting Started. cgrc is the compiler in cgr, built from the previous release
+# (cgrc/bootstrap.sh, in makebundle.sh). The Windows bundle is built natively in MSYS2 UCRT64, as the CI tests it.
 #
 # - a tag v<version> (pushed): the release of that tag;
 # - Run workflow (workflow_dispatch) on a branch: the release v<version>.0 of the version of the language
-#   (internal/lang), with a new tag on the commit of the run if there is none yet;
+#   (VERSION in cgrc/pkgs.cgr), with a new tag on the commit of the run if there is none yet;
 # - a pull request that changes what goes into the bundles: only the bundles (artifacts of the run), no release.
 name: release
 
@@ -26,9 +27,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -53,9 +51,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -81,18 +76,15 @@ jobs:
         shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - uses: msys2/setup-msys2@v2
         with:
           msystem: ucrt64
-          path-type: inherit # (Go and Node.js stay in PATH)
+          path-type: inherit # (Node.js stays in PATH)
           update: true
-          install: zip
+          install: zip unzip
           pacboy: >-
             toolchain:p openssl:p zlib:p
       - uses: actions/download-artifact@v4
@@ -116,7 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: internal/lang
+          sparse-checkout: cgrc # (VERSION in cgrc/pkgs.cgr)
       - uses: actions/download-artifact@v4
         with:
           pattern: bundle-*
@@ -129,7 +121,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             TAG=$GITHUB_REF_NAME
           else
-            TAG=v$(sed -n 's/^const Version = "\(.*\)"$/\1/p' internal/lang/lang.go).0
+            TAG=v$(sed -n 's/^const VERSION = "\(.*\)"$/\1/p' cgrc/pkgs.cgr).0
           fi
           V=${TAG#v}
           cat > notes.md <<EOF
@@ -139,8 +131,8 @@ jobs:
           Start with cgr-getting-started.pdf in the bundle: it shows how to install the C compiler (on Windows with
           MSYS2), cgrc and the designer, and how to make your first program and your first app.
 
-          - cgr-${V%.0}-linux-x86_64.tar.gz: Linux (the designer needs WebKitGTK 4.1, Ubuntu 24.04, Debian 13, Fedora 40
-            or newer)
+          - cgr-${V%.0}-linux-x86_64.tar.gz: Linux (Ubuntu 24.04, Debian 13, Fedora 40 or newer, for their glibc; the
+            designer also needs WebKitGTK 4.1)
           - cgr-${V%.0}-windows-x86_64.zip: Windows 10 and 11
           EOF
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

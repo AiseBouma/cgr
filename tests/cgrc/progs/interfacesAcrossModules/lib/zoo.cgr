@@ -1,0 +1,2 @@
+type Lion struct { weight int }
+func (l Lion) sound() string { return "roar" }

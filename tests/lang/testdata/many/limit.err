@@ -1,0 +1,13 @@
+limit.cgr:2:8: unknown name 'missing0'
+limit.cgr:3:8: unknown name 'missing1'
+limit.cgr:4:8: unknown name 'missing2'
+limit.cgr:5:8: unknown name 'missing3'
+limit.cgr:6:8: unknown name 'missing4'
+limit.cgr:7:8: unknown name 'missing5'
+limit.cgr:8:8: unknown name 'missing6'
+limit.cgr:9:8: unknown name 'missing7'
+limit.cgr:10:8: unknown name 'missing8'
+limit.cgr:11:8: unknown name 'missing9'
+limit.cgr:12:9: unknown name 'missing10'
+limit.cgr:13:9: unknown name 'missing11'
+too many errors (stopped after 12)

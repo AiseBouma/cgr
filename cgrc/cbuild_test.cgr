@@ -1,0 +1,335 @@
+// Tests of the hints that cbuild gives on Windows, where they depend on MSYS2: with a made-up Windows host (its PATH
+// and where its programs are) and MSYS2 installations in a temporary folder. The texts are those of
+// the compiler in Go (libraryHint, msysEnvironmentOf, msysRoots in cmd/cgrc/cbuild.go).
+
+// win is how Windows writes a path.
+func win(p string) string {
+	return strings.replace(p, "/", "\\")
+}
+
+// fakeHost is a Windows host with PATH, where a compiler named by its full path is found as it is.
+func fakeHost(pathEnv string) Host {
+	return Host{windows: true, pathEnv: pathEnv, lookPath: func(name string) Option<string> {
+		if strings.contains(name, "/") {
+			return Some(name)
+		}
+		return None
+	}}
+}
+
+func touch(t testing.T, p string) {
+	os.mkdirAll(path.dir(p)) else e {
+		t.fatal(e)
+	}
+	os.writeFile(p, "") else e {
+		t.fatal(e)
+	}
+}
+
+func lib(name string) CLibrary {
+	for _, l := range C_LIBRARIES {
+		if l.name == name {
+			return l
+		}
+	}
+	return CLibrary{}
+}
+
+func testMsysOwnEnvironment(t testing.T) {
+	root := path.join(t.tempDir(), "msys64")
+	touch(t, path.join(root, "usr/bin/msys-2.0.dll"))
+	h := fakeHost("C:\\Windows;" + win(path.join(root, "usr/bin")))
+	for _, c := range [](string, string){("ucrt64", "mingw-w64-ucrt-x86_64-"), ("mingw64", "mingw-w64-x86_64-"),
+		("clang64", "mingw-w64-clang-x86_64-")} {
+		gcc := path.join(root, c.0 + "/bin/gcc.exe")
+		dir, prefix := h.msysEnvironmentOf(gcc)
+		if dir != path.join(root, c.0) || prefix != c.1 {
+			t.errorf("msysEnvironmentOf(%s) = %s, %s", gcc, dir, prefix)
+		}
+		if got, want := h.libraryHint(gcc, lib("OpenSSL")), "in the MSYS2 shell: pacman -S " + c.1 + "openssl"; got != want {
+			t.errorf("got %q, want %q", got, want)
+		}
+	}
+	// the same in other letter case and with the \ of Windows (Windows ignores case)
+	gcc := win(strings.upper(path.join(root, "ucrt64/bin/gcc.exe")))
+	if _, prefix := h.msysEnvironmentOf(gcc); prefix != "mingw-w64-ucrt-x86_64-" {
+		t.errorf("msysEnvironmentOf(%s): %q", gcc, prefix)
+	}
+	if got, want := h.libraryHint(path.join(root, "ucrt64/bin/gcc.exe"), lib("zlib")),
+	"in the MSYS2 shell: pacman -S mingw-w64-ucrt-x86_64-zlib"; got != want {
+		t.errorf("got %q, want %q", got, want)
+	}
+}
+
+func testMsysAnotherGcc(t testing.T) {
+	tmp := t.tempDir()
+	root := path.join(tmp, "msys64")
+	touch(t, path.join(root, "usr/bin/msys-2.0.dll"))
+	touch(t, path.join(root, "mingw64/include/zlib.h"))
+	touch(t, path.join(root, "mingw64/bin/gcc.exe"))
+	touch(t, path.join(root, "clang64/include/openssl/ssl.h"))
+	h := fakeHost(win(path.join(root, "usr/bin")))
+	other := path.join(tmp, "w64devkit/bin/gcc.exe")
+	dir := path.join(root, "mingw64")
+	want := "it is installed for MSYS2's gcc in " + win(dir) + ", not for this one. Use that gcc: put " +
+		win(path.join(dir, "bin")) + " first in PATH, or set CC=" + win(path.join(dir, "bin/gcc.exe"))
+	if got := h.libraryHint(other, lib("zlib")); got != want {
+		t.errorf("zlib: got %q, want %q", got, want)
+	}
+	dir = path.join(root, "clang64")
+	want = "it is installed for MSYS2's gcc in " + win(dir) + ", not for this one, and that gcc is not installed: " +
+		"in the MSYS2 shell: pacman -S mingw-w64-clang-x86_64-gcc, then put " + win(path.join(dir, "bin")) + " first in PATH"
+	if got := h.libraryHint(other, lib("OpenSSL")); got != want {
+		t.errorf("OpenSSL: got %q, want %q", got, want)
+	}
+	if got := h.compilerPath(other); got != win(other) {
+		t.errorf("compilerPath: got %q", got)
+	}
+}
+
+func testNoMsys(t testing.T) {
+	h := fakeHost("C:\\Windows")
+	want := "this gcc does not come from MSYS2, whose packages have the libraries. The simplest: install MSYS2, then in " +
+		"its shell pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl, and put C:\\msys64\\ucrt64\\bin " +
+		"first in PATH"
+	if got := h.libraryHint("Z:/nowhere/gcc.exe", lib("OpenSSL")); got != want {
+		t.errorf("got %q, want %q", got, want)
+	}
+}
+
+// testMsysRoots: the roots from the PATH come first, the last one found first, then the usual places.
+func testMsysRoots(t testing.T) {
+	tmp := t.tempDir()
+	a, b := path.join(tmp, "a"), path.join(tmp, "b")
+	touch(t, path.join(a, "usr/bin/msys-2.0.dll"))
+	touch(t, path.join(b, "usr/bin/msys-2.0.dll"))
+	h := fakeHost(win(path.join(a, "usr/bin")) + ";\"" + win(path.join(b, "usr/bin")) + "\";C:\\Windows")
+	got := h.msysRoots().join(" ")
+	if want := b + " " + a + " C:/msys64 C:/msys2 C:/tools/msys64"; got != want {
+		t.errorf("got %q, want %q", got, want)
+	}
+}
+
+func testNotWindows(t testing.T) {
+	h := Host{windows: false, lookPath: os.lookPath}
+	if got := h.libraryHint("cc", lib("zlib")); got != "install zlib1g-dev (Debian/Ubuntu) or zlib-devel (Fedora)" {
+		t.errorf("got %q", got)
+	}
+	if got := h.libraryHint("x86_64-w64-mingw32-gcc", lib("OpenSSL")); got != "install OpenSSL for the MinGW-w64 cross compiler" {
+		t.errorf("got %q", got)
+	}
+}
+
+// ---------- the build cache and builds in parts (TestBuildCache, TestBuildParts and TestExamplesInParts of the Go
+// compiler); need cc ----------
+
+// buildForTest is a Build with cc and a new cache, or None (skipped) without cc.
+private func buildForTest(t testing.T) Option<Build> {
+	if os.lookPath("cc").isNone() {
+		t.skip("no C compiler")
+		return None
+	}
+	return Some(Build{root: findRoot(""), compiler: "cc", cacheDir: t.tempDir(), stderr: os.stderr()})
+}
+
+// cacheBuild builds src (written to p.cgr in dir) from the C file cname with opts, runs it, and gives its output and
+// whether it came from the build cache.
+private func cacheBuild(t testing.T, b Build, dir, src, cname string, opts []string) (string, bool) {
+	file := path.join(dir, "p.cgr")
+	os.writeFile(file, src) else e {
+		t.fatal(e)
+	}
+	cpath := path.join(dir, cname)
+	c := compileProgram(file, b.root, cpath) else e {
+		t.fatal(e)
+		return ("", false)
+	}
+	os.writeFile(cpath, c.1) else e {
+		t.fatal(e)
+	}
+	exe := exeName(path.join(dir, "p"), b.compiler)
+	cached := b.build(opts, exe, cpath, c.1) else e {
+		t.fatal(e)
+		return ("", false)
+	}
+	out := os.exec(exe, []string{}) else e {
+		t.fatal(e)
+		return ("", false)
+	}
+	return (strings.trim(out.stdout), cached)
+}
+
+// The build cache: the same C code again is taken from the cache (also from another C file name, as cgrc app dev
+// has), other C code or other options are compiled, and the cache keeps at most BUILD_CACHE_SIZE programs. (That
+// CGR_NOCACHE turns it off is tested from outside, in tests/cgrc.)
+func testBuildCache(t testing.T) {
+	b := buildForTest(t) else {
+		return
+	}
+	dir := t.tempDir()
+	hello := "func main() {\n\tprintln(\"hello\")\n}\n"
+	bye := strings.replace(hello, "hello", "bye")
+	for _, c := range [](string, string, string, string, string, bool){
+		("first build", hello, "a.c", "-O0", "hello", false),
+		("the same program from another C file", hello, "b.c", "-O0", "hello", true),
+		("other options", hello, "b.c", "-O1", "hello", false),
+		("another program", bye, "b.c", "-O0", "bye", false),
+		("back to the first", hello, "b.c", "-O0", "hello", true),
+	} {
+		out, cached := cacheBuild(t, b, dir, c.1, c.2, []string{c.3})
+		if out != c.4 || cached != c.5 {
+			t.errorf("%s: %q, cached %v", c.0, out, cached)
+		}
+	}
+	// the same program in another folder: its #line directives name another .cgr file (a debugger must find it), so
+	// it is built again, although the name of its C file (p.c next to p.cgr) is a prefix of that .cgr name
+	if out, cached := cacheBuild(t, b, t.tempDir(), hello, "p.c", []string{"-O0"}); out != "hello" || cached {
+		t.errorf("another folder: %q, cached %v", out, cached)
+	}
+	for i := 0; i < BUILD_CACHE_SIZE + 3; i++ {
+		cacheBuild(t, b, dir, strings.replace(hello, "hello", strings.repeat("x", i + 1)), "b.c", []string{"-O0"})
+	}
+	entries := os.listDir(path.join(b.cacheDir, "builds")).or([]string{})
+	if entries.len() != BUILD_CACHE_SIZE {
+		t.errorf("%d programs in the cache, want %d: %v", entries.len(), BUILD_CACHE_SIZE, entries)
+	}
+}
+
+// partsBuild builds the program file in parts with opts (C files in work) and runs it with env: the number of parts,
+// how many were compiled, and the output (stdout, stderr).
+private func partsBuild(t testing.T, b Build, file, work string, opts []string, env map<string, string>) (int, int, string, string) {
+	c := compileProgram(file, b.root, path.join(work, "p.c")) else e {
+		t.fatal(e)
+		return (0, 0, "", "")
+	}
+	exe := exeName(path.join(work, "p"), b.compiler)
+	n := b.buildPartsCount(opts, exe, c.0, c.1, work) else e {
+		t.fatal(e)
+		return (0, 0, "", "")
+	}
+	out := os.Command{name: exe, env: env}.output() else e {
+		t.fatal(e)
+		return (0, 0, "", "")
+	}
+	if out.code != 0 {
+		t.errorf("%s: exit code %d\n%s", file, out.code, out.stderr)
+	}
+	return (n.0, n.1, out.stdout, out.stderr)
+}
+
+// A build in parts (testdata/buildparts: a module, an interface, a map constant, a function value, json, sets and a
+// coroutine): the first build compiles every part, the second none, and after a change in lib/geo one.
+func testBuildParts(t testing.T) {
+	b := buildForTest(t) else {
+		return
+	}
+	dir := t.tempDir()
+	for _, f := range []string{"main.cgr", "lib/geo.cgr"} {
+		os.mkdirAll(path.dir(path.join(dir, f))).or(false)
+		os.copy(path.join("testdata/buildparts", f), path.join(dir, f)) else e {
+			t.fatal(e)
+		}
+	}
+	main := path.join(dir, "main.cgr")
+	opts := []string{"-O0", "-g"}
+	want := "6 square map[b:2] 1 X {\"b\":2} true\nOk(7)\n"
+	parts, compiled, out, _ := partsBuild(t, b, main, t.tempDir(), opts, map<string, string>{})
+	if out != want || compiled != parts || parts < 4 {
+		t.errorf("first build: %d of %d parts, %q", compiled, parts, out)
+	}
+	_, compiled2, out2, _ := partsBuild(t, b, main, t.tempDir(), opts, map<string, string>{})
+	if out2 != want || compiled2 != 0 {
+		t.errorf("second build: %d compiled, %q", compiled2, out2)
+	}
+	geo := os.readFile(path.join(dir, "lib/geo.cgr")).or("")
+	os.writeFile(path.join(dir, "lib/geo.cgr"), strings.replace(geo, "p.x * p.y", "p.x * p.y + 1")) else e {
+		t.fatal(e)
+	}
+	_, compiled3, out3, _ := partsBuild(t, b, main, t.tempDir(), opts, map<string, string>{})
+	if out3 != strings.replace(want, "6 ", "7 ") || compiled3 != 1 {
+		t.errorf("after a change in lib/geo: %d compiled, %q", compiled3, out3)
+	}
+}
+
+// Every example with its output (../examples/x.cgr and x.out) built in parts with the sanitizers: the same output,
+// everything freed, and no report of the sanitizers.
+func testExamplesInParts(t testing.T) {
+	b := buildForTest(t) else {
+		return
+	}
+	files := os.listDir("../examples") else e {
+		t.fatal(e)
+		return
+	}
+	n := 0
+	for _, f := range files {
+		if !strings.hasSuffix(f, ".cgr") {
+			continue
+		}
+		file := path.join("../examples", f)
+		want := os.readFile(strings.trimSuffix(file, ".cgr") + ".out") else {
+			continue
+		}
+		n++
+		_, _, out, stderr := partsBuild(t, b, file, t.tempDir(), []string{"-O0", "-g", "-fsanitize=address,undefined"},
+			map<string, string>{"CGR_TRACE": "1", "LC_ALL": "", "LC_MESSAGES": "", "LANG": "C"})
+		if out != want {
+			t.errorf("%s: the output differs.\ngot:\n%s\nexpected:\n%s", f, out, want)
+		}
+		freed := strings.contains(stderr, "still alive: 0") && !regexp.mustCompile("still alive: [1-9]").matches(stderr)
+		if !freed || strings.contains(stderr, "ERROR: AddressSanitizer") || strings.contains(stderr, "runtime error") {
+			t.errorf("%s:\n%s", f, stderr)
+		}
+	}
+	t.logf("%d examples", n)
+}
+
+// In parts the C file of an extern block is a part of its own: compiled again after a change of it, or of a header
+// next to it, and only then (the program of ../tests/cgrc/testdata/foreign, copied).
+func testForeignParts(t testing.T) {
+	b := buildForTest(t) else {
+		return
+	}
+	dir := t.tempDir()
+	for _, f := range []string{"main.cgr", "counter.c", "counter.h"} {
+		os.copy(path.join("../tests/cgrc/testdata/foreign", f), path.join(dir, f)) else e {
+			t.fatal(e)
+		}
+	}
+	want := os.readFile("../tests/cgrc/testdata/foreign/main.out").or("")
+	main := path.join(dir, "main.cgr")
+	opts := []string{"-O0", "-g"}
+	none := map<string, string>{}
+	partsBuild(t, b, main, t.tempDir(), opts, none)
+	_, n1, out1, _ := partsBuild(t, b, main, t.tempDir(), opts, none)
+	if n1 != 0 || out1 != want {
+		t.errorf("unchanged: %d compiled, output\n%s", n1, out1)
+	}
+	c := os.readFile(path.join(dir, "counter.c")).or("")
+	os.writeFile(path.join(dir, "counter.c"), strings.replace(c, "return x / 2;", "return x / 4;")) else e {
+		t.fatal(e)
+	}
+	_, n2, out2, _ := partsBuild(t, b, main, t.tempDir(), opts, none)
+	if n2 == 0 || !strings.contains(out2, " 0.75 ") {
+		t.errorf("after a change of the C file: %d compiled, output\n%s", n2, out2)
+	}
+	h := os.readFile(path.join(dir, "counter.h")).or("")
+	os.writeFile(path.join(dir, "counter.h"), h + "\n") else e {
+		t.fatal(e)
+	}
+	if _, n3, _, _ := partsBuild(t, b, main, t.tempDir(), opts, none); n3 == 0 {
+		t.errorf("a change of the header compiled nothing")
+	}
+}
+
+// examples/clib (the math library and a C file with a handle type) in parts gives its output. (In one C file, with
+// the sanitizers and in the stress modes, it is in testExamples of tests/cgrc.)
+func testForeignExampleInParts(t testing.T) {
+	b := buildForTest(t) else {
+		return
+	}
+	want := os.readFile("../examples/clib/main.out").or("")
+	if _, _, out, _ := partsBuild(t, b, "../examples/clib/main.cgr", t.tempDir(), []string{"-O0", "-g"}, map<string, string>{}); out != want {
+		t.errorf("in parts:\n%s", out)
+	}
+}

@@ -1,0 +1,37 @@
+func get(n int) Option<int> {
+	if n > 0 {
+		return Some(n)
+	}
+	return None
+}
+
+func parse(s string) Result<int, string> {
+	return strings.atoi(s)
+}
+
+func describe(a bool, n int, s string) string {
+	if a {
+		return "a"
+	} else if v := get(n) {
+		return "some " + strings.itoa(v)
+	} else if w := parse(s) {
+		return "parsed " + strings.itoa(w)
+	} else if s == "x" {
+		return "x"
+	} else {
+		return "none"
+	}
+}
+
+func main() {
+	println(describe(true, 1, ""), describe(false, 2, ""), describe(false, 0, "7"), describe(false, 0, "x"), describe(false, 0, "y"))
+	total := 0
+	for i := 0; i < 4; i++ {
+		if i == 0 {
+			total += 100
+		} else if v := get(i - 1) {
+			total += v
+		}
+	}
+	println(total)
+}

@@ -1,0 +1,49 @@
+// Tests of cgrc app (app.cgr) that look inside: what cgrc app dev counts as a change (TestDevScanSkipsOtherApps of
+// the Go compiler). The commands themselves are tested from outside, in tests/cgrc.
+
+// write writes a file in dir, with its folders.
+private func write(t testing.T, dir, name, content string) {
+	p := path.join(dir, name)
+	os.mkdirAll(path.dir(p)) else e {
+		t.fatal(e)
+	}
+	os.writeFile(p, content) else e {
+		t.fatal(e)
+	}
+}
+
+// devScan leaves out a subfolder with an app.json of its own (another app, as a project of the GUI Designer inside
+// the folder), but sees a change in a module of the app itself.
+func testDevScanSkipsOtherApps(t testing.T) {
+	dir := t.tempDir()
+	frontend := path.join(dir, "frontend")
+	write(t, dir, "main.cgr", "func main() {}\n")
+	write(t, dir, "lib/x.cgr", "func f() {}\n")
+	write(t, dir, "myapp/app.json", "{\"name\": \"myapp\"}")
+	before, _ := devScan(dir, frontend)
+	write(t, dir, "myapp/main.cgr", "func main() {}\n")
+	write(t, dir, "myapp/gui/gui.cgr", "// generated\n")
+	if after, _ := devScan(dir, frontend); after != before {
+		t.errorf("a change in another app counts as a change:\n%s\n---\n%s", before, after)
+	}
+	write(t, dir, "lib/x.cgr", "func f() { println(1) }\n")
+	if after, _ := devScan(dir, frontend); after == before {
+		t.errorf("a change in the app's own module is not seen")
+	}
+}
+
+// pngToICO puts the PNG of a new app (defaultIcon, as cgrc app new writes it) into an icon of Windows with four sizes,
+// and winVersion gives the four numbers of a Windows version.
+func testIconAndVersion(t testing.T) {
+	switch pngToICO(defaultIcon("testapp")) {
+	case Ok(ico):
+		if ico.len() < 1000 || ico[2] != 1 || ico[4] != 4 {
+			t.errorf("pngToICO: %d bytes, type %d, %d images", ico.len(), ico[2], ico[4])
+		}
+	case Err(e):
+		t.errorf("pngToICO: %s", e)
+	}
+	if winVersion("2.1") != "2.1.0.0" || winVersion("1.2.3-beta") != "1.2.3.0" {
+		t.errorf("winVersion: %s %s", winVersion("2.1"), winVersion("1.2.3-beta"))
+	}
+}

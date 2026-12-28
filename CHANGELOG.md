@@ -9,6 +9,15 @@ or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatib
 
 Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 
+* The compiler `cgrc` is the one written in cgr (`cgrc/`); the compiler in Go is removed. To build `cgrc` from a
+  checkout, `cgrc/bootstrap.sh` builds it with the `cgrc` of the previous release (downloaded once, its checksum
+  checked) instead of `go build ./cmd/cgrc`; Go is no longer needed. On Windows it links the icon of cgr into
+  `cgrc.exe`, with the new option below.
+* The files the compiler embeds left `internal/` and `cmd/`: the standard library is in `std/`, the runtime and SQLite
+  are in `runtime/`, and the templates of `cgrc app new` in `apptemplates/`. `CGR_ROOT` (the files from a checkout
+  instead of those built into the compiler) expects this layout; an older `cgrc` needs a checkout of its own version.
+* `cgrc -ldflags "..."`: more options for linking the program, such as an object file with the icon of a Windows
+  program (made with `windres`), also when the program is built in parts (`-incremental`, `-run`).
 * A generic struct can be used with type arguments that one of its method signatures does not allow, as its method
   bodies already could: `grid.Grid<Option<grid.Point>>` was refused because of `at(p Point) Option<T>`, with an error
   at that line of the standard library (`std/grid.cgr:232:30: Option<Option<T>> is not supported`) instead of in the
@@ -25,7 +34,8 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   declared in this block".
 * A program no longer hangs at its end while a worker waits for input on stdin (or another stream that stays open):
   at the end of `main`, in `os.exit` and after a panic. The waiting read held the lock of the stream, and the C
-  library waited for that lock to flush the streams before the program ended.
+  library waited for that lock to flush the streams before the program ended. This also stopped `cgrc -lsp`, whose
+  reader of stdin is a worker, from ending on the editor's `exit` (it ended only when the editor closed its input).
 
 ## 0.9.1
 

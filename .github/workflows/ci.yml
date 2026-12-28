@@ -1,7 +1,8 @@
-# CI: on every push and pull request. Linux: the quick tests (the compiler, the language and the standard library).
-# Windows: the compiler's own tests and the test kit (every example with its expected output, the runtime parts that
-# differ on Windows, cgrc test, C libraries, cgrc fmt and doc), with three C compilers: GCC with the UCRT runtime (what
-# MSYS2 installs by default), GCC with the old msvcrt runtime, and clang. The complete suites run every night
+# CI: on every push and pull request. cgrc is the compiler, written in cgr (cgrc/), built from the previous release
+# by cgrc/bootstrap.sh. Linux: the formatting and the quick tests (the language and the standard library). Windows:
+# the bootstrap and the test kit (every example with its expected output, the runtime parts that differ on Windows, cgrc
+# test, C libraries, cgrc fmt and doc, the GUI Designer's tests) with three C compilers: GCC with the UCRT runtime
+# (what MSYS2 installs by default), GCC with the old msvcrt runtime, and clang. The complete suites run every night
 # (nightly.yml).
 name: ci
 
@@ -20,24 +21,16 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
       - name: install the C tools
         run: sudo apt-get update && sudo apt-get install -y gcc gdb pkg-config libssl-dev zlib1g-dev
-      - name: build cgrc
+      - name: build cgrc from the previous release (cgrc/bootstrap.sh)
         run: |
-          go build -o bin/cgrc ./cmd/cgrc
+          CGR_BOOTSTRAP_DIR="$RUNNER_TEMP/bootstrap" sh cgrc/bootstrap.sh "$PWD/bin/cgrc"
           echo "$PWD/bin" >> "$GITHUB_PATH"
-      - name: format and vet
-        run: |
-          test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
-          go vet ./...
-          cgrc fmt -l examples
       - name: version
         run: cgrc version && gcc --version | head -1
-      - name: go test (the compiler)
-        run: go test -count=1 ./internal/...
+      - name: format
+        run: cgrc fmt -l examples cgrc/*.cgr $(ls -d cgrc/*/ | grep -v testdata)
       - name: cgrc test (the language)
         working-directory: tests/lang
         run: cgrc test .
@@ -63,23 +56,23 @@ jobs:
       CC: ${{ matrix.cc }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
       - uses: msys2/setup-msys2@v2
         with:
           msystem: ${{ matrix.sys }}
-          path-type: inherit # (Go of setup-go stays in PATH)
+          path-type: inherit
           update: true
           pacboy: >-
             toolchain:p gdb:p openssl:p zlib:p
+          install: unzip
       - name: versions
         run: |
-          go version
           "$CC" --version | head -1
           gdb --version | head -1
-      - name: go test (the compiler)
-        run: go test -count=1 ./internal/...
+      - name: build cgrc from the previous release (cgrc/bootstrap.sh)
+        run: |
+          T="$(cygpath -u "$RUNNER_TEMP")"
+          CGR_BOOTSTRAP_DIR="$T/bootstrap" sh cgrc/bootstrap.sh "$T/bin/cgrc.exe"
+          echo "CGRC=$T/bin/cgrc.exe" >> "$GITHUB_ENV"
       - name: build the test kit
         run: |
           KIT="$(cygpath -u "$RUNNER_TEMP")/kit"

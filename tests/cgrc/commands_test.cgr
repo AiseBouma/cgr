@@ -1,0 +1,393 @@
+// The commands of cgrc: cgrc test and cgrc fmt, run on the projects in testdata/_projects (copied into a temporary
+// folder first; the leading _ keeps cgrc test dir/... out of them, since some of their tests fail on purpose).
+
+import "harness"
+
+// cgrc test on a project with a main program, a module with a private function, and passing, failing, fatal,
+// skipped and panicking tests; -v and -run; a test with a wrong signature, a test file on its own, and t.errorf,
+// whose arguments are checked as those of fmt.sprintf.
+func testTestCommand(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := harness.project(t, "testcommand") else e {
+		t.fatal(e)
+		return
+	}
+	out := harness.cgrcIn(cgrc, "", []string{"test", dir + "/..."})
+	harness.expect(t, "cgrc test dir/...", out, 1, []string{
+		"ok  \t" + dir + "/lib/shapes",
+		"--- FAIL: testFails", "main_test.cgr:9: computing 4", "main_test.cgr:11: double(2) = 4, want 5",
+		"--- FAIL: testFatal", "main_test.cgr:16: stop here",
+		"--- FAIL: testPanics", "panic: index out of range",
+		"FAIL\t" + dir + "/main",
+	}, []string{"never", "testDouble", "testSkipped", "testArea"})
+	out = harness.cgrcIn(cgrc, "", []string{"test", "-v", "-run", "Double|Skip", dir})
+	harness.expect(t, "cgrc test -v -run", out, 0, []string{"=== RUN   testDouble", "--- PASS: testDouble",
+		"main_test.cgr:26: not today", "--- SKIP: testSkipped", "ok  \t"}, []string{})
+	for _, c := range [](string, int, string){
+		("solo-signature", 1, "test testBad must be func testBad(t testing.T)"),
+		("solo-ok", 0, "ok  \t"),
+		("solo-errorf", 1, "%d needs an integer, not string"),
+	} {
+		d := harness.project(t, c.0) else e {
+			t.fatal(e)
+			return
+		}
+		harness.expect(t, c.0, harness.cgrcIn(cgrc, "", []string{"test", d + "/solo_test.cgr"}), c.1, []string{c.2}, []string{})
+	}
+}
+
+// Panics in tests: testing.panics and testing.catch, also with AddressSanitizer.
+func testPanicsInTests(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := harness.project(t, "panicsintests") else e {
+		t.fatal(e)
+		return
+	}
+	out := harness.cgrcIn(cgrc, "", []string{"test", "-v", dir})
+	harness.expect(t, "cgrc test -v", out, 1, []string{
+		"--- PASS: testPanics",
+		"calc_test.cgr:19: the function panicked with \"index out of range (line 6)\", which does not contain \"division\"",
+		"--- FAIL: testWrongText",
+		"calc_test.cgr:23: the function did not panic", "--- FAIL: testNoPanic",
+		"calc_test.cgr:28: caught: division by zero (line 2)", "still here", "--- PASS: testCatch",
+	}, []string{})
+	out = harness.cgrcIn(cgrc, "", []string{"test", "-asan", "-run", "Panics|Catch", dir})
+	harness.expect(t, "cgrc test -asan", out, 0, []string{}, []string{"AddressSanitizer"})
+}
+
+// cgrc fmt -l lists the files that are not formatted, -w formats them, and a syntax error gives exit code 2.
+func testFmtCommand(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	messy := dir + "/a.cgr"
+	os.writeFile(messy, "func main(){\nx:=1+2\nprintln(x)}\n").or(0)
+	os.writeFile(dir + "/b.cgr", "func main() {\n\tprintln(1)\n}\n").or(0)
+	out := harness.cgrcIn(cgrc, "", []string{"fmt", "-l", dir})
+	if strings.trim(out.stdout) != messy {
+		t.errorf("-l: %q", out.stdout)
+	}
+	harness.cgrcIn(cgrc, "", []string{"fmt", "-w", messy})
+	if got := os.readFile(messy).or(""); got != "func main() {\n\tx := 1 + 2\n\tprintln(x) }\n" {
+		t.errorf("-w: %q", got)
+	}
+	os.writeFile(messy, "func main() { x := }\n").or(0)
+	if bad := harness.cgrcIn(cgrc, "", []string{"fmt", "-l", messy}); bad.code != 2 {
+		t.errorf("a syntax error: exit code %d\n%s", bad.code, bad.stderr)
+	}
+}
+
+// Translations (testdata/_projects/translations): a string that is text in one place and data in another gives a
+// warning; with -translations also the translations that are not used and the missing ones (not for English, the
+// language of the program); the program translates its text (testdata/translations.out); -strings nl gives the table
+// for translators, with every translatable string and the translations there are. (Errors in a table: modules.txt.)
+func testTranslations(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := harness.project(t, "translations") else e {
+		t.fatal(e)
+		return
+	}
+	out := harness.cgrcIn(cgrc, dir, []string{"-check", "main.cgr"})
+	harness.expect(t, "cgrc -check", out, 0, []string{"\"word\" is translated here"}, []string{"does not occur"})
+	out = harness.cgrcIn(cgrc, dir, []string{"-translations", "-o", harness.exe("prog"), "main.cgr"})
+	harness.expect(t, "cgrc -translations", out, 0, []string{"\"wrod\" does not occur", "\", \" does not occur",
+		"\"string(text)\" has no translation into nl", "\"other\" has no translation into nl",
+		"\"word {x}\" has no translation into de"}, []string{"into en", "\"string(rope)\" has no translation into nl"})
+	want := os.readFile("testdata/translations.out") else e {
+		t.fatal(e)
+		return
+	}
+	harness.checkProgram(t, cgrc, t.tempDir(), harness.Program{name: "translations", file: dir + "/main.cgr", want: want, dir: dir})
+	out = harness.cgrcIn(cgrc, dir, []string{"-strings", "nl", "main.cgr"})
+	harness.expect(t, "cgrc -strings nl", out, 0, []string{"\"word\" = \"woord\"", "\"other\" = \"\"",
+		"\"word {x}\" = \"{x} woord\"", "# \"wrod\" = \"typo\""}, []string{})
+	if strings.contains(out.stdout, "\"a word\"") || strings.contains(out.stdout, "\"word2\"") {
+		t.errorf("the table has strings that are data:\n%s", out.stdout)
+	}
+}
+
+// cgrc doc: the modules of the standard library, a module, a function, a type and its methods, a name in every module,
+// what the compiler writes (fmt.sscanf, testing.T.errorf), -src, -u (private names), builtin, an unknown name, a
+// module of your own (testdata/_projects/doc) with -all, and -json: every module and every public function and type
+// of the standard library has a comment.
+func testDocCommand(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	doc := func(dir string, args []string, wants []string) os.Output {
+		all := []string{"doc"}
+		for _, a := range args {
+			all.append(a)
+		}
+		out := harness.cgrcIn(cgrc, dir, all)
+		harness.expect(t, "cgrc doc " + args.join(" "), out, 0, wants, []string{})
+		return out
+	}
+	doc("", []string{}, []string{"strings   working with text.", "net       TCP connections", "builtin"})
+	out := doc("", []string{"strings"}, []string{"module strings // the standard library", "func split(s, sep string) []string",
+		"\nfunc trim(s string) string\n"})
+	if strings.contains(out.stdout, "isWordByte") {
+		t.errorf("a private function is shown:\n%s", out.stdout)
+	}
+	doc("", []string{"strings.split"}, []string{"func split(s, sep string) []string\n    split splits s at every sep"})
+	doc("", []string{"strings", "Split"}, []string{"func split(s, sep string)"}) // case is ignored when nothing matches exactly
+	doc("", []string{"net.Conn"}, []string{"type Conn struct { ... }\n    Conn is a TCP connection",
+		"func (c Conn) readLine() Option<string>"})
+	doc("", []string{"net.Conn.readLine"}, []string{"readLine reads the next line"})
+	doc("", []string{"readLine"}, []string{"module net", "module os"}) // in every module
+	doc("", []string{"fmt.sscanf"}, []string{"func sscanf(text string, format string, variables ...) Result<int, string>"})
+	doc("", []string{"testing.T.errorf"}, []string{"func (t T) errorf(format string, args ...)"})
+	doc("", []string{"-src", "strings.trim"}, []string{"func trim(s string) string {", "\n}\n"})
+	doc("", []string{"-u", "strings.isWordByte"}, []string{"func isWordByte(c byte) bool"})
+	doc("", []string{"builtin"}, []string{"println(x, ...)", "o.isSome()"})
+	if bad := harness.cgrcIn(cgrc, "", []string{"doc", "strings.splt"}); bad.code != 1 {
+		t.errorf("an unknown name: exit code %d", bad.code)
+	}
+	dir := harness.project(t, "doc") else e {
+		t.fatal(e)
+		return
+	}
+	doc(dir, []string{"geo/shape"}, []string{"module shape // import \"geo/shape\"", "shape: shapes.", "const PI = 3.14",
+		"type Circle struct { ... }\n    func (c Circle) area() float"})
+	doc(dir, []string{"geo/shape.Circle.area"}, []string{"func (c Circle) area() float\n    area of the circle."})
+	doc(dir, []string{"-all", "geo/shape"}, []string{"type Circle struct {\n\tr float\n}\n    Circle is round."})
+	out = doc("", []string{"-json"}, []string{})
+	v := json.parse(out.stdout) else e {
+		t.fatal(e)
+		return
+	}
+	for _, name := range v.keys() {
+		m := v.get(name)
+		if m.get("doc").asString().or("") == "" {
+			t.errorf("module %s has no comment at the top", name)
+		}
+		for _, e := range m.get("entries").items() {
+			if e.get("doc").asString().or("") == "" && e.get("kind").asString().or("") != "const" {
+				recv := e.get("recv").asString().or("")
+				t.errorf("%s.%s has no comment", name, strings.trimPrefix(recv + "." + e.get("name").asString().or(""), "."))
+			}
+		}
+	}
+	if v.keys().len() < 10 {
+		t.errorf("cgrc doc -json: only %d modules", v.keys().len())
+	}
+}
+
+// t.tempDir in a test: each call gives a folder of its own, which is gone after the test.
+func testTempDirs(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	test := "func testDirs(t testing.T) {\n\ta := t.tempDir()\n\tb := t.tempDir()\n\tif a == b || !os.isDir(a) || !os.isDir(b) {\n" +
+		"\t\tt.errorf(\"%s %s\", a, b)\n\t}\n\tos.writeFile(a + \"/x.txt\", \"x\") else e {\n\t\tt.fatal(e)\n\t}\n" +
+		"\tos.writeFile(\"" + dir + "/seen.txt\", a) else e {\n\t\tt.fatal(e)\n\t}\n}\n"
+	os.writeFile(dir + "/a_test.cgr", test) else e {
+		t.fatal(e)
+		return
+	}
+	harness.expect(t, "cgrc test", harness.cgrcIn(cgrc, "", []string{"test", dir}), 0, []string{"ok "}, []string{})
+	seen := os.readFile(dir + "/seen.txt").or("")
+	if seen == "" {
+		t.fatal("the test wrote no folder name")
+		return
+	}
+	if os.exists(seen) {
+		t.errorf("the folder of t.tempDir is still there: %s", seen)
+	}
+}
+
+// The build cache from outside: with CGR_TIME=1, cgrc says that the second build of the same program came from the
+// build cache, and with CGR_NOCACHE=1 it compiles again. (The cache itself is tested in cgrc/cbuild_test.cgr.)
+func testBuildCacheCommand(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	os.writeFile(dir + "/p.cgr", "func main() {\n\tprintln(\"hello\")\n}\n") else e {
+		t.fatal(e)
+		return
+	}
+	cache := t.tempDir()
+	for _, c := range [](string, string, bool){("first", "", false), ("second", "", true), ("CGR_NOCACHE=1", "1", false)} {
+		out := os.Command{name: cgrc, args: []string{"p.cgr"}, dir: dir,
+			env: map<string, string>{"CGR_CACHE": cache, "CGR_TIME": "1", "CGR_NOCACHE": c.1}}.output() else e {
+			t.fatal(e)
+			return
+		}
+		if out.code != 0 || strings.contains(out.stderr, "C compiler: from the build cache") != c.2 ||
+			!strings.contains(out.stderr, "C compiler: ") {
+			t.errorf("%s build: exit code %d, from the cache expected %v:\n%s", c.0, out.code, c.2, out.stderr)
+		}
+	}
+}
+
+// A new project is written for the language of the compiler: the cgr.mod of cgrc app new, and the template of the GUI
+// Designer (designer/project/templates/cgr.mod), say the version that cgrc version names ("cgrc for cgr 0.9").
+func testNewProjectLanguage(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	v := harness.cgrcIn(cgrc, dir, []string{"version"})
+	f := strings.fields(v.stdout)
+	if v.code != 0 || f.len() < 4 || f[1] != "for" || f[2] != "cgr" {
+		t.fatal("cgrc version: " + v.stdout + v.stderr)
+		return
+	}
+	want := "\ncgr " + f[3] + "\n"
+	n := harness.cgrcIn(cgrc, dir, []string{"app", "new", "demo"})
+	if n.code != 0 {
+		t.fatal("cgrc app new: " + n.stdout + n.stderr)
+		return
+	}
+	for _, file := range []string{dir + "/demo/cgr.mod", "../../designer/project/templates/cgr.mod"} {
+		m := os.readFile(file) else e {
+			t.errorf("%s", e)
+			continue
+		}
+		if !strings.contains(m, want) {
+			t.errorf("%s: no line %q (the language of cgrc):\n%s", file, strings.trim(want), m)
+		}
+	}
+}
+
+// A library the C compiler cannot find gets a hint: a compiler (a shell script around cc) whose zlib.h stops with
+// #error, for a program that uses gzip. Not on Windows (the script).
+func testMissingLibraryHint(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	if os.platform() == "windows" {
+		t.skip("uses a shell script as the compiler")
+		return
+	}
+	cc := os.lookPath("cc") else {
+		t.skip("no C compiler")
+		return
+	}
+	dir := t.tempDir()
+	harness.writeProject(dir, "-- inc/zlib.h --\n#error no zlib here\n" +
+		"-- gz.cgr --\nfunc main() {\n\tprintln(gzip.compressText(\"x\").len())\n}\n" +
+			"-- nozlib-cc --\n#!/bin/sh\nexec " + cc + " -I" + dir + "/inc \"$@\"\n") else e {
+		t.fatal(e)
+		return
+	}
+	os.exec("chmod", []string{"+x", dir + "/nozlib-cc"}).or(os.Output{})
+	out := harness.cgrcIn(cgrc, dir, []string{"-cc", dir + "/nozlib-cc", "gz.cgr"})
+	want := "cgrc: the program uses zlib, which the C compiler " + dir + "/nozlib-cc cannot find (zlib.h): install zlib1g-dev"
+	harness.expect(t, "cgrc -cc nozlib-cc gz.cgr", out, 1, []string{want}, []string{"OpenSSL"})
+}
+
+// The compile errors of embed (testdata/_projects/embed has bin.dat, which is not UTF-8; the folder empty is made
+// here, since git keeps no empty folders): each program is main.cgr in turn, checked with cgrc -check.
+func testEmbedErrors(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := harness.project(t, "embed") else e {
+		t.fatal(e)
+		return
+	}
+	os.mkdirAll(dir + "/empty").or(false)
+	for _, c := range [](string, string){
+		("println(embed.file(\"missing.txt\"))", "embed.file: cannot read missing.txt"),
+		("println(embed.text(\"bin.dat\"))", "embed.text: bin.dat is not UTF-8 text; use embed.file"),
+		("println(embed.dir(\"bin.dat\"))", "embed.dir: bin.dat is not a directory"),
+		("println(embed.dir(\"empty\"))", "embed.dir: empty contains no files"),
+		("p := \"bin.dat\"\n\tprintln(embed.file(p))", "embed.file: the path must be a string constant"),
+		("println(embed.file())", "embed.file expects 1 argument"),
+	} {
+		os.writeFile(dir + "/main.cgr", "func main() {\n\t" + c.0 + "\n}\n") else e {
+			t.fatal(e)
+			return
+		}
+		harness.expect(t, c.0, harness.cgrcIn(cgrc, dir, []string{"-check", "main.cgr"}), 1, []string{c.1}, []string{})
+	}
+}
+
+// cgrc bindings: testdata/webview/bindings.js is what it writes for bindall.cgr, bindings.d.ts what -ts writes (tsc
+// checks it, if there is tsc; node checks the JavaScript, if there is node), and examples/webview/bindings.js is up
+// to date.
+func testBindings(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	for _, c := range [](string, []string, string, string){
+		("bindings.js", []string{}, "testdata/webview/bindall.cgr", "testdata/webview/bindings.js"),
+		("bindings.d.ts", []string{"-ts"}, "testdata/webview/bindall.cgr", "testdata/webview/bindings.d.ts"),
+		("example.js", []string{}, "../../examples/webview/main.cgr", "../../examples/webview/bindings.js"),
+	} {
+		out := dir + "/" + c.0
+		args := []string{"bindings"}
+		for _, a := range c.1 {
+			args.append(a)
+		}
+		args.append("-o", out, c.2)
+		r := harness.cgrcIn(cgrc, ".", args)
+		if r.code != 0 {
+			t.errorf("cgrc %v: exit code %d\n%s%s", args, r.code, r.stdout, r.stderr)
+			continue
+		}
+		got := os.readFile(out).or("")
+		if want := os.readFile(c.3).or(""); got != want {
+			t.errorf("%s differs from %s:\n%s", c.0, c.3, got)
+		}
+	}
+	js := os.readFile(dir + "/bindings.js").or("")
+	for _, s := range []string{"@typedef {Object} Note", "@property {(boolean|null)} done", "@returns {Promise<Array<Note>>}",
+		"App.find = App.find || function (id) {", "Notes.greet", "greet says hello to name."} {
+		if !strings.contains(js, s) {
+			t.errorf("bindings.js has no %q", s)
+		}
+	}
+	if tsc := os.lookPath("tsc") {
+		r := os.Command{name: tsc, args: []string{"--noEmit", "--strict", dir + "/bindings.d.ts"}}.output().or(os.Output{code: -1})
+		if r.code != 0 {
+			t.errorf("tsc: %s%s", r.stdout, r.stderr)
+		}
+	}
+	if node := os.lookPath("node") {
+		r := os.Command{name: node, args: []string{"--check", dir + "/bindings.js"}}.output().or(os.Output{code: -1})
+		if r.code != 0 {
+			t.errorf("node: %s%s", r.stdout, r.stderr)
+		}
+	}
+}
+
+// The language server on standard input and output (cgrc -lsp --stdio, as editors start it) answers initialize with
+// its capabilities.
+func testLSPStdio(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	msg := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}"
+	input := "Content-Length: " + strings.itoa(msg.size()) + "\r\n\r\n" + msg
+	out := os.Command{name: cgrc, args: []string{"-lsp", "--stdio"}, input: input}.output() else e {
+		t.fatal(e)
+		return
+	}
+	if !strings.contains(out.stdout, "\"id\":1,\"result\":{\"capabilities\"") {
+		t.errorf("no answer to initialize: %q\n%s", out.stdout, out.stderr)
+	}
+}

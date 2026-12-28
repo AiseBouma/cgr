@@ -1,0 +1,31 @@
+type Box<T> struct {
+	v T
+}
+
+func swap<A, B>(t (A, B)) (B, A) {
+	return t.1, t.0
+}
+
+func zipWith<A, B>(as []A, bs []B) [](A, B) {
+	var out [](A, B)
+	for i := 0; i < as.len() && i < bs.len(); i++ {
+		out.append((as[i], bs[i]))
+	}
+	return out
+}
+
+func main() {
+	println(swap((1, "a")))
+	println(zipWith([]int{1, 2, 3}, []string{"x", "y"}))
+	b := Box<(int, bool)>{v: (1, true)}
+	println(b.v.1)
+	f := func(p (int, int)) int { return p.0 * p.1 }
+	println(f((6, 7)))
+	done := make(link (int, string), 1)
+	worker send(done)
+	println(<-done)
+}
+
+func send(l link (int, string)) {
+	l <- (42, "from a worker")
+}

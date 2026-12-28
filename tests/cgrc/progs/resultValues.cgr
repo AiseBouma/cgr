@@ -1,0 +1,142 @@
+type P struct { name string; n int }
+type Holder struct { r Result<P, string> }
+type Maker interface { make(n int) Result<P, string> }
+type M struct { prefix string }
+
+func (m M) make(n int) Result<P, string> { return mk(m.prefix, n) }
+
+func mk(prefix string, n int) Result<P, string> {
+	if n < 0 {
+		return Err(prefix + ": negative " + strings.itoa(n))
+	}
+	return Ok(P{name: prefix + strings.itoa(n), n: n})
+}
+
+func plain(n int) Result<int, int> {
+	if n < 0 {
+		return Err(n)
+	}
+	return Ok(n * 2)
+}
+
+func label(n int) Result<string, int> {
+	if n < 0 {
+		return Err(n)
+	}
+	return Ok("t" + strings.itoa(n))
+}
+
+// ? on a call with a heap value, a plain value, and passing a Result on
+func chain(n int) Result<string, string> {
+	p := mk("c", n)?
+	q := mk("d", p.n + 1)?.name
+	return Ok(p.name + q)
+}
+
+func through(n int) Result<P, string> {
+	return mk("through", n)
+}
+
+func withDefer(n int) Result<P, string> {
+	defer println("defer runs")
+	return mk("deferred", n)
+}
+
+func early(n int) Result<P, string> {
+	defer println("early defer")
+	p := mk("early", n)?
+	return Ok(p)
+}
+
+func viaValue(f func(string, int) Result<P, string>, n int) Result<P, string> {
+	return f("value", n)
+}
+
+func show(r Result<P, string>) string {
+	switch r {
+	case Ok(p):
+		return "Ok(" + p.name + ")"
+	case Err(e):
+		return "Err(" + e + ")"
+	}
+	return "?"
+}
+
+func sender(n int, out chan Result<P, string>) {
+	out <- mk("chan", n)
+}
+
+func work(n int, out link Result<P, string>) {
+	out <- mk("worker", n)
+}
+
+func ignored(n int) {
+	mk("ignored", n)
+	plain(n)
+}
+
+func main() {
+	for n := range []int{1, -1} {
+		println(show(mk("direct", n)), show(through(n)), show(withDefer(n)), show(early(n)), show(viaValue(mk, n)))
+		switch chain(n) {
+		case Ok(s):
+			println("chain", s)
+		case Err(e):
+			println("chain error:", e)
+		}
+		switch plain(n) {
+		case Ok(v):
+			println("plain", v)
+		case Err(e):
+			println("plain error", e)
+		}
+		switch label(n) {
+		case Ok(s):
+			println("text", s)
+		case Err(e):
+			println("text error", e)
+		}
+	}
+	// stored: a variable, a field, an array, a map, Option, a channel and a link
+	r := mk("var", 3)
+	h := Holder{r: mk("field", 4)}
+	h.r = mk("field", 5)
+	var rs []Result<P, string>
+	for i := 0; i < 5; i++ {
+		rs.append(mk("array", i - 2))
+	}
+	var m map<string, Result<P, string>>
+	m["a"] = mk("map", 6)
+	m["b"] = mk("map", -6)
+	var o Option<Result<P, string>> = Some(mk("option", 7))
+	println(show(r), show(h.r), show(rs[0]), show(rs[4]), show(m["a"]), show(m["b"]))
+	switch o {
+	case Some(x):
+		println(show(x))
+	case None:
+	}
+	c := make(chan Result<P, string>, 2)
+	run sender(8, c)
+	run sender(-8, c)
+	println(show(<-c), show(<-c))
+	l := make(link Result<P, string>)
+	worker work(9, l)
+	println(show(<-l))
+	var mk2 Maker = M{prefix: "iface"}
+	println(show(mk2.make(10)), show(mk2.make(-10)))
+	run ignored(11)
+	ignored(12)
+	yield()
+	defer mk("deferred call", 13)
+	// many results in a row (flushes in between in the stress modes)
+	total := 0
+	for i := 0; i < 2000; i++ {
+		switch mk("loop", i % 7 - 3) {
+		case Ok(p):
+			total += p.n
+		case Err(e):
+			total += e.len()
+		}
+	}
+	println(total)
+}

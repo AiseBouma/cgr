@@ -1,0 +1,1530 @@
+// The syntax tree of cgr, written in cgr: a port of internal/ast (ast.go). For now it holds what the parser fills in;
+// the fields of the checker (types, symbols, lowered forms) come with the port of the checker.
+//
+// An expression is an Expr and a statement a Stmt: an enum with one variant per kind of node, each holding the struct of
+// the node. A struct is a reference, so the checker can fill in a node wherever it is. Expr.Nil and Stmt.Nil stand for
+// a missing expression or statement (nil in Go), which is also their default value; a missing type, block or other
+// struct is an Option.
+
+import "diag"
+import "types"
+
+// NO_TYPE_REFS: the type arguments of a name, selector or call that has none, one frozen array for all of them (the
+// parser's nodes would otherwise each make an empty one; nothing changes them, they are only replaced).
+const NO_TYPE_REFS = []TypeRef{}
+
+// A TypeRef is a type as written in the source: int, []byte, map<string, P>, lib.Point, func(int) bool, (int, string).
+type TypeRef struct {
+	pos  diag.Pos
+	name string    // "[]" for an array, "func", "()" for a tuple, "chan", "link", or the name of the type
+	args []TypeRef // the type arguments of Option<T> and Result<T, E>, the element type of []T, the parameters of a func
+	// module is M in M.Name (a struct from another module), otherwise empty.
+	module string
+	// ret is the result of a func type.
+	ret Option<TypeRef>
+	// resolved: the type itself, for a reference the checker makes (then name only says what it is).
+	resolved Option<types.Type>
+}
+
+// A Constraint is the constraint of a type parameter, `T: Ordered` or `T: int | float | Stringer`.
+type Constraint struct {
+	pos   diag.Pos
+	terms []TypeRef
+}
+
+// ---------- Expressions ----------
+
+// Every kind of expression has a field t: the type the checker found for it (see typeOf and setType).
+type Expr enum {
+	Nil
+	IntLit(n IntLit)
+	CharLit(n CharLit)
+	Conv(n Conv)
+	FloatLit(n FloatLit)
+	StringLit(n StringLit)
+	BoolLit(n BoolLit)
+	Ident(n Ident)
+	Question(n Question)
+	Unary(n Unary)
+	Binary(n Binary)
+	Call(n Call)
+	Selector(n Selector)
+	Index(n Index)
+	Make(n Make)
+	TupleLit(n TupleLit)
+	Composite(n Composite)
+	FuncLit(n FuncLit)
+	ArrayLit(n ArrayLit)
+	MapLit(n MapLit)
+	SetLit(n SetLit)
+	ElidedLit(n ElidedLit)
+	RunExpr(n RunExpr)
+	TypeAssert(n TypeAssert)
+	Slice(n Slice)
+	TypeCase(n TypeCase)
+	ConstRef(n ConstRef) // (checker)
+	CExpr(n CExpr)       // (code generator)
+}
+
+type IntLit struct {
+	pos   diag.Pos
+	t     types.Type
+	value int
+	// unsigned: a literal too large for an int (2^63 up to 2^64-1); value holds its bits. It is a uint.
+	unsigned bool
+}
+
+type CharLit struct {
+	pos   diag.Pos
+	t     types.Type
+	value char
+}
+
+// A Conv is []byte(s) or []char(s): converting a string to an array.
+type Conv struct {
+	pos    diag.Pos
+	t      types.Type
+	target TypeRef
+	x      Expr
+}
+
+type FloatLit struct {
+	pos   diag.Pos
+	t     types.Type
+	value float
+}
+
+type StringLit struct {
+	pos   diag.Pos
+	t     types.Type
+	value []byte
+	fixed bool // written between backquotes, never translated
+	data  bool // (checker) used as data (compared, a map key, ...): not translated
+	// (checker) the call text.literal(trIndex, s) that replaces the string at run time, because the program has a
+	// translation of it
+	translate Option<FuncDecl>
+	trIndex   int
+}
+
+type BoolLit struct {
+	pos   diag.Pos
+	t     types.Type
+	value bool
+}
+
+type Ident struct {
+	pos  diag.Pos
+	t    types.Type
+	name string
+	// typeArgs: Tree<int> in Tree<int>.Leaf (a generic enum)
+	typeArgs []TypeRef
+	// (checker) the variable, None as a value (builtin), the value of a constant as a literal (lit), a function as a
+	// value (funcRef)
+	v       Option<Var>
+	builtin string
+	lit     Expr
+	funcRef Option<FuncDecl>
+	// (boxCaptured) the cell that holds the variable: the use becomes cell.v
+	cell string
+}
+
+// A Question is the ? operator: x? gives the value of a Some or Ok, or returns from the function with None or Err.
+type Question struct {
+	pos diag.Pos
+	t   types.Type
+	x   Expr
+}
+
+type Unary struct {
+	pos     diag.Pos
+	t       types.Type
+	op      int // a kind of token of the lexer: SUB, NOT, ARROW or XOR
+	x       Expr
+	lowered Expr // (checker) the operator as a call (-a on a bigint.Int is a.neg())
+}
+
+type Binary struct {
+	pos     diag.Pos
+	t       types.Type
+	op      int
+	x, y    Expr
+	lowered Expr // (checker) the operator as a call (== on an Option, + on a bigint.Int)
+}
+
+// A Call is a function call, a builtin (len, print, println) or a conversion (int, byte).
+type Call struct {
+	pos  diag.Pos
+	t    types.Type
+	fun  Expr
+	args []Expr
+	// typeArgs: module.f<T>(...), only for json.decode<T> and json.fromValue<T>.
+	typeArgs []TypeRef
+	// (checker) a builtin, the function called (callee), a call through a function value (value), a call that
+	// changes its first argument (changes)
+	builtin string
+	callee  Option<FuncDecl>
+	value   bool
+	changes bool
+	// (checker) a verb of fmt.printf (builtin #fmt), the argument #fmtarg refers to, and fmt.sscanf used as a bool
+	verb     Option<FmtVerb>
+	argIndex int
+	scanBool bool
+}
+
+// A FmtVerb is a verb of a format of fmt.printf: %-8.2f.
+type FmtVerb primitive {
+	verb        char
+	flags       int
+	width, prec int // -1: not given; FMT_STAR: from the arguments
+}
+
+const FMT_STAR = -2
+
+// The flags of a FmtVerb.
+const (
+	FMT_MINUS = 1 << iota
+	FMT_PLUS
+	FMT_SPACE
+	FMT_ZERO
+	FMT_SHARP
+)
+
+type Selector struct {
+	pos      diag.Pos // the dot
+	t        types.Type
+	x        Expr
+	name     string
+	namePos  diag.Pos // the name after the dot
+	typeArgs []TypeRef
+	// unpack: the selector of an element of a tuple made by a, b := e; the number of names on the left.
+	unpack int
+	// (checker) the field, module.Constant as a literal (lit), module.function as a value (funcRef)
+	field   Option<types.Field>
+	lit     Expr
+	funcRef Option<FuncDecl>
+	// (checker) x.method as a value: func(r R) func(...) { return func(...) { return r.method(...) } }(x)
+	bound Expr
+}
+
+type Index struct {
+	pos      diag.Pos
+	t        types.Type
+	x, index Expr
+	mapAt    Option<FuncDecl> // (checker) m[k] on a map: its method at
+	mapSet   Option<FuncDecl> // (checker) m[k] = v: the method set
+}
+
+// A Make is make([]T, n) or make(chan T, n).
+type Make struct {
+	pos    diag.Pos
+	t      types.Type
+	elem   TypeRef
+	length Expr // Nil: not given (a channel)
+}
+
+// A TupleLit is (a, b), or a, b after return.
+type TupleLit struct {
+	pos   diag.Pos
+	t     types.Type
+	elems []Expr
+	lit   Expr // (checker) the struct literal of the tuple
+}
+
+// A Composite is a struct literal: Name{a: 1, b: 2} or M.Name{...}.
+type Composite struct {
+	pos      diag.Pos
+	t        types.Type
+	module   string // M in M.Name{...} (a struct from another module), otherwise empty
+	typeName string
+	typeArgs []TypeRef // Name<T, ...>{...}: a generic struct
+	elems    []KeyValue
+	// (checker) the struct, and whether the checker made it for a value of an enum
+	st     Option<types.StructInfo>
+	isEnum bool
+}
+
+// A FuncLit is an anonymous function: func(x int) int { return x * n }.
+type FuncLit struct {
+	pos    diag.Pos
+	t      types.Type
+	params []Param
+	result Option<TypeRef>
+	body   Block
+	// (checker) the function made from it, and the captured variables as the function around it sees them
+	decl     Option<FuncDecl>
+	captured []Var
+}
+
+type ArrayLit struct {
+	pos    diag.Pos
+	t      types.Type
+	target Option<TypeRef> // None: an element of another literal ({1, 2})
+	elems  []Expr
+}
+
+type MapLit struct {
+	pos        diag.Pos
+	t          types.Type
+	target     Option<TypeRef>
+	keys, vals []Expr
+	mapSet     Option<FuncDecl> // (checker) the method set of the map
+}
+
+type SetLit struct {
+	pos    diag.Pos
+	t      types.Type
+	target Option<TypeRef>
+	elems  []Expr
+	setAdd Option<FuncDecl> // (checker) the method add of the set
+}
+
+// An ElidedLit is {...} without a type: an element of a literal or the value of a field. keys[i] is Expr.Nil for an
+// element without a key.
+type ElidedLit struct {
+	pos        diag.Pos
+	t          types.Type
+	keys, vals []Expr
+}
+
+// A KeyValue is a field of a struct literal.
+type KeyValue struct {
+	pos   diag.Pos
+	key   string
+	value Expr
+	field Option<types.Field> // (checker)
+}
+
+// A RunExpr is `run f(x)` or `worker f(x)` as a value: a channel or link with the result.
+type RunExpr struct {
+	pos      diag.Pos
+	t        types.Type
+	call     Call
+	isWorker bool
+}
+
+// A TypeAssert is x.(T) or, in a type switch, x.(type).
+type TypeAssert struct {
+	pos    diag.Pos
+	t      types.Type
+	x      Expr
+	target Option<TypeRef>
+	isType bool
+	// (checker) the target type, and what the assertion gives: 0 Option<T>, 1 a bool (is it a T? in a type switch),
+	// 2 the T (in a type switch, known to be one)
+	info Option<types.StructInfo>
+	mode int
+}
+
+// A Slice is a[lo..hi] (a copy); lo and hi may be missing.
+type Slice struct {
+	pos    diag.Pos
+	t      types.Type
+	x      Expr
+	lo, hi Expr
+}
+
+// A TypeCase is a type in a case of a type switch.
+type TypeCase struct {
+	pos diag.Pos
+	t   types.Type
+	ref TypeRef
+}
+
+// A CExpr is C code as an expression (made by the code generator: a temporary that is already computed).
+type CExpr struct {
+	pos  diag.Pos
+	t    types.Type
+	code string
+}
+
+// A ConstRef is the use of a constant that is computed when the program starts (made by the checker).
+type ConstRef struct {
+	pos  diag.Pos
+	t    types.Type
+	decl ConstDecl
+}
+
+// A Var is a local variable or parameter (made by the checker).
+type Var struct {
+	pos      diag.Pos // where it is declared
+	name     string
+	t        types.Type // (VOID: its declaration had an error)
+	cName    string     // the name in the generated C code
+	assigned bool       // assigned again after its declaration
+	konst    Expr       // a constant: its value as a literal (Nil: not a constant)
+	failed   bool       // its declaration had an error: a use is silent
+}
+
+// pos gives the position of an expression.
+func (e Expr) pos() diag.Pos {
+	switch e {
+	case Nil:
+		return diag.Pos{}
+	case IntLit(n):
+		return n.pos
+	case CharLit(n):
+		return n.pos
+	case Conv(n):
+		return n.pos
+	case FloatLit(n):
+		return n.pos
+	case StringLit(n):
+		return n.pos
+	case BoolLit(n):
+		return n.pos
+	case Ident(n):
+		return n.pos
+	case Question(n):
+		return n.pos
+	case Unary(n):
+		return n.pos
+	case Binary(n):
+		return n.pos
+	case Call(n):
+		return n.pos
+	case Selector(n):
+		return n.pos
+	case Index(n):
+		return n.pos
+	case Make(n):
+		return n.pos
+	case TupleLit(n):
+		return n.pos
+	case Composite(n):
+		return n.pos
+	case FuncLit(n):
+		return n.pos
+	case ArrayLit(n):
+		return n.pos
+	case MapLit(n):
+		return n.pos
+	case SetLit(n):
+		return n.pos
+	case ElidedLit(n):
+		return n.pos
+	case RunExpr(n):
+		return n.pos
+	case TypeAssert(n):
+		return n.pos
+	case Slice(n):
+		return n.pos
+	case TypeCase(n):
+		return n.pos
+	case ConstRef(n):
+		return n.pos
+	case CExpr(n):
+		return n.pos
+	}
+}
+
+// typeOf gives the type the checker found for an expression (id 0: not checked).
+func (e Expr) typeOf() types.Type {
+	switch e {
+	case Nil:
+		return types.Type{}
+	case IntLit(n):
+		return n.t
+	case CharLit(n):
+		return n.t
+	case Conv(n):
+		return n.t
+	case FloatLit(n):
+		return n.t
+	case StringLit(n):
+		return n.t
+	case BoolLit(n):
+		return n.t
+	case Ident(n):
+		return n.t
+	case Question(n):
+		return n.t
+	case Unary(n):
+		return n.t
+	case Binary(n):
+		return n.t
+	case Call(n):
+		return n.t
+	case Selector(n):
+		return n.t
+	case Index(n):
+		return n.t
+	case Make(n):
+		return n.t
+	case TupleLit(n):
+		return n.t
+	case Composite(n):
+		return n.t
+	case FuncLit(n):
+		return n.t
+	case ArrayLit(n):
+		return n.t
+	case MapLit(n):
+		return n.t
+	case SetLit(n):
+		return n.t
+	case ElidedLit(n):
+		return n.t
+	case RunExpr(n):
+		return n.t
+	case TypeAssert(n):
+		return n.t
+	case Slice(n):
+		return n.t
+	case TypeCase(n):
+		return n.t
+	case ConstRef(n):
+		return n.t
+	case CExpr(n):
+		return n.t
+	}
+}
+
+// setType records the type of an expression (the checker).
+func (e Expr) setType(t types.Type) {
+	switch e {
+	case Nil:
+	case IntLit(n):
+		n.t = t
+	case CharLit(n):
+		n.t = t
+	case Conv(n):
+		n.t = t
+	case FloatLit(n):
+		n.t = t
+	case StringLit(n):
+		n.t = t
+	case BoolLit(n):
+		n.t = t
+	case Ident(n):
+		n.t = t
+	case Question(n):
+		n.t = t
+	case Unary(n):
+		n.t = t
+	case Binary(n):
+		n.t = t
+	case Call(n):
+		n.t = t
+	case Selector(n):
+		n.t = t
+	case Index(n):
+		n.t = t
+	case Make(n):
+		n.t = t
+	case TupleLit(n):
+		n.t = t
+	case Composite(n):
+		n.t = t
+	case FuncLit(n):
+		n.t = t
+	case ArrayLit(n):
+		n.t = t
+	case MapLit(n):
+		n.t = t
+	case SetLit(n):
+		n.t = t
+	case ElidedLit(n):
+		n.t = t
+	case RunExpr(n):
+		n.t = t
+	case TypeAssert(n):
+		n.t = t
+	case Slice(n):
+		n.t = t
+	case TypeCase(n):
+		n.t = t
+	case ConstRef(n):
+		n.t = t
+	case CExpr(n):
+		n.t = t
+	}
+}
+
+// kindName is the name of the kind of an expression, as in Go (for the trace of the checker).
+func (e Expr) kindName() string {
+	switch e {
+	case Nil:
+		return "Nil"
+	case IntLit(_):
+		return "IntLit"
+	case CharLit(_):
+		return "CharLit"
+	case Conv(_):
+		return "Conv"
+	case FloatLit(_):
+		return "FloatLit"
+	case StringLit(_):
+		return "StringLit"
+	case BoolLit(_):
+		return "BoolLit"
+	case Ident(_):
+		return "Ident"
+	case Question(_):
+		return "Question"
+	case Unary(_):
+		return "Unary"
+	case Binary(_):
+		return "Binary"
+	case Call(_):
+		return "Call"
+	case Selector(_):
+		return "Selector"
+	case Index(_):
+		return "Index"
+	case Make(_):
+		return "Make"
+	case TupleLit(_):
+		return "TupleLit"
+	case Composite(_):
+		return "Composite"
+	case FuncLit(_):
+		return "FuncLit"
+	case ArrayLit(_):
+		return "ArrayLit"
+	case MapLit(_):
+		return "MapLit"
+	case SetLit(_):
+		return "SetLit"
+	case ElidedLit(_):
+		return "ElidedLit"
+	case RunExpr(_):
+		return "RunExpr"
+	case TypeAssert(_):
+		return "TypeAssert"
+	case Slice(_):
+		return "Slice"
+	case TypeCase(_):
+		return "TypeCase"
+	case ConstRef(_):
+		return "ConstRef"
+	case CExpr(_):
+		return "CExpr"
+	}
+}
+
+// ---------- Statements ----------
+
+type Stmt enum {
+	Nil
+	VarDecl(n VarDecl)
+	MultiAssign(n MultiAssign)
+	Seq(n Seq)
+	Assign(n Assign)
+	ExprStmt(n ExprStmt)
+	Return(n Return)
+	Block(n Block)
+	If(n If)
+	For(n For)
+	RangeFor(n RangeFor)
+	RunStmt(n RunStmt)
+	SelectStmt(n SelectStmt)
+	ConstStmt(n ConstStmt)
+	DeferStmt(n DeferStmt)
+	Send(n Send)
+	Break(n Break)
+	Continue(n Continue)
+	Switch(n Switch)
+	LetElse(n LetElse)
+}
+
+// A VarDecl is var x T = e, var x T, var x = e or x := e.
+type VarDecl struct {
+	pos  diag.Pos
+	name string
+	typ  Option<TypeRef>
+	init Expr
+	cap  Expr        // the expected size in var a []T(n)
+	v    Option<Var> // (checker) the variable
+	// (boxCaptured) what the declaration becomes when the variable goes into a cell (Nil: it does not)
+	boxed Stmt
+}
+
+// A MultiAssign is a, b = e1, e2.
+type MultiAssign struct {
+	pos      diag.Pos
+	lhs, rhs []Expr
+	assigns  []Assign // (checker) one per target
+}
+
+// A Seq is several statements made from one (x, y := e1, e2); a block takes them as its own.
+type Seq struct {
+	pos   diag.Pos
+	stmts []Stmt
+}
+
+// An Assign is x = e, or x op= e with op the operator (x++ is x += 1).
+type Assign struct {
+	pos      diag.Pos
+	lhs, rhs Expr
+	op       int // 0 for a plain =
+}
+
+type ExprStmt struct {
+	pos diag.Pos
+	x   Expr
+}
+
+type Return struct {
+	pos diag.Pos
+	x   Expr
+}
+
+type Block struct {
+	pos   diag.Pos
+	stmts []Stmt
+}
+
+type If struct {
+	pos  diag.Pos
+	init Stmt
+	cond Expr
+	then Block
+	els  Stmt // Nil, a Block or an If
+}
+
+type For struct {
+	pos  diag.Pos
+	init Stmt
+	cond Expr
+	post Stmt
+	body Block
+}
+
+// A RangeFor is for k, v := range x { ... } or for v := range x { ... }.
+type RangeFor struct {
+	pos            diag.Pos
+	key, val       string // "" = not given, "_" = ignored
+	keyPos, valPos diag.Pos
+	x              Expr
+	body           Block
+	lowered        Stmt // (checker) the loop it becomes
+}
+
+// A RunStmt is run f(x) or worker f(x).
+type RunStmt struct {
+	pos      diag.Pos
+	call     Call
+	isWorker bool
+}
+
+type SelectStmt struct {
+	pos     diag.Pos
+	clauses []SelectClause
+	// (checker) only links, or links and channels
+	link, mixed bool
+}
+
+type ConstStmt struct {
+	pos   diag.Pos
+	decls []ConstDecl
+}
+
+type DeferStmt struct {
+	pos  diag.Pos
+	call Call
+}
+
+// A Send is c <- v.
+type Send struct {
+	pos       diag.Pos
+	ch, value Expr
+}
+
+type Break primitive {
+	pos diag.Pos
+}
+
+type Continue primitive {
+	pos diag.Pos
+}
+
+// A Switch is a switch on a value, an Option, a Result, an enum or a type, or one of the short forms (see let).
+type Switch struct {
+	pos     diag.Pos
+	init    Stmt
+	tag     Expr
+	clauses []CaseClause
+	// typeBind is x in switch x := v.(type) {.
+	typeBind    string
+	typeBindPos diag.Pos
+	// let: the switch is a short form (LET_IF, ...), or LET_NONE.
+	let int
+	// (checker) a switch on the patterns of an Option, Result or enum (complete without a default), and what it
+	// becomes (a switch on an enum)
+	pattern bool
+	lowered Stmt
+	// (finishProgram) the subject is a variable or a chain of its fields (see borrow.cgr)
+	noRoot bool
+}
+
+// A LetElse is x := e else { ... } while a block is read; the block turns it into a Switch (see nestLetElse).
+type LetElse struct {
+	pos     diag.Pos
+	name    string
+	x       Expr
+	errName string // "" = no name for the error
+	errPos  diag.Pos
+	els     Block
+}
+
+// The short forms of a switch on an Option or Result (Switch.let).
+const (
+	LET_NONE = iota
+	LET_IF
+	LET_ELSE_FORM
+	LET_FOR
+	LET_CHECK  // f() else { ... } (or _ := f() else): no value is bound, so the else block need not leave
+	LET_ASSIGN // x = e else { ... }: x keeps its value when e has none, so the else block need not leave
+	LET_RETURN // return e else { ... }: returns the value of e; the else block must leave
+)
+
+// The patterns of the switches that the short forms make: the value, no value, the error.
+const (
+	VALUE_PATTERN    = "$value"
+	NO_VALUE_PATTERN = "$none"
+	ERROR_PATTERN    = "$error"
+)
+
+type CaseClause struct {
+	pos       diag.Pos
+	exprs     []Expr // patterns (Some(x), None, Ok(v), Err(e)) or values
+	isDefault bool
+	body      []Stmt
+	// (checker) the pattern ("Some", "None", "Ok" or "Err"), and the variable it binds
+	variant string
+	bind    Option<Var>
+	// (finishProgram) the bound variable may borrow from the subject (see borrow.cgr)
+	borrowed bool
+}
+
+type SelectClause struct {
+	pos            diag.Pos
+	isDefault      bool
+	send           bool
+	ch             Expr // the channel
+	value          Expr // the value of a send
+	bind, ok       string
+	bindPos, okPos diag.Pos
+	body           []Stmt
+	// (checker) the variables of bind and ok
+	bindVar Option<Var>
+	okVar   Option<Var>
+}
+
+// pos gives the position of a statement.
+func (s Stmt) pos() diag.Pos {
+	switch s {
+	case Nil:
+		return diag.Pos{}
+	case VarDecl(n):
+		return n.pos
+	case MultiAssign(n):
+		return n.pos
+	case Seq(n):
+		return n.pos
+	case Assign(n):
+		return n.pos
+	case ExprStmt(n):
+		return n.pos
+	case Return(n):
+		return n.pos
+	case Block(n):
+		return n.pos
+	case If(n):
+		return n.pos
+	case For(n):
+		return n.pos
+	case RangeFor(n):
+		return n.pos
+	case RunStmt(n):
+		return n.pos
+	case SelectStmt(n):
+		return n.pos
+	case ConstStmt(n):
+		return n.pos
+	case DeferStmt(n):
+		return n.pos
+	case Send(n):
+		return n.pos
+	case Break(n):
+		return n.pos
+	case Continue(n):
+		return n.pos
+	case Switch(n):
+		return n.pos
+	case LetElse(n):
+		return n.pos
+	}
+}
+
+// ---------- Declarations ----------
+
+type FieldDecl struct {
+	pos  diag.Pos
+	name string
+	typ  TypeRef
+}
+
+// A StructDecl is a struct, an enum (a struct with a hidden tag and one field per field of a variant), a primitive or
+// a handle of a C library.
+type StructDecl struct {
+	pos         diag.Pos
+	namePos     diag.Pos // the name itself (pos is "type")
+	priv        bool
+	name        string
+	typeParams  []string
+	constraints []Option<Constraint> // None: that parameter has no constraint; empty: none has one
+	fields      []FieldDecl
+	variants    []EnumVariant
+	handle      Option<Handle>
+	primitive   bool
+	info        types.StructInfo // (checker)
+}
+
+type EnumVariant struct {
+	pos     diag.Pos
+	name    string
+	params  []Param
+	fields  []string // the names of the fields of the struct that hold params
+	wrapped []bool   // fields[i] is an Option of the type of params[i]
+}
+
+type Param struct {
+	pos  diag.Pos
+	name string
+	typ  TypeRef
+	t    types.Type  // (checker) the type
+	v    Option<Var> // (checker) the variable
+}
+
+type FuncDecl struct {
+	pos         diag.Pos
+	namePos     diag.Pos // the name itself (pos is "func")
+	name        string
+	typeParams  []string
+	constraints []Option<Constraint>
+	method      bool // params[0] is the receiver
+	params      []Param
+	result      Option<TypeRef>
+	body        Option<Block>
+	priv        bool
+	extern      bool // implemented in C; no body
+	foreign     Option<Foreign>
+	// litFree (parser): the body has no function literal, so boxCaptured has nothing to do (false: not known, as for
+	// a function that the checker makes).
+	litFree bool
+	// The fields of the checker: the module of the function, the name of its C function, the struct of a method, the
+	// result type (VOID without one) and whether the function is impure (see internal/ast). An instance of a generic
+	// (isInst) has the types of its type parameters in typeArgs, and shown as its name in messages ("max<int>").
+	module   Option<Module>
+	cName    string
+	recv     Option<types.StructInfo>
+	ret      types.Type
+	impure   bool
+	isInst   bool
+	typeArgs map<string, types.Type>
+	shown    string
+	// calls: the functions it calls; consts: the constants computed at start-up that it reads; konst: the constant
+	// this function computes (it is its initFn); hasDefer: it contains a defer.
+	calls    []FuncDecl
+	consts   []ConstDecl
+	konst    Option<ConstDecl>
+	hasDefer bool
+	// A function literal: the struct of its closure object, and its captured variables as it sees them.
+	closure  Option<types.StructInfo>
+	captures []Var
+	// isDispatch: the function that calls a method of an interface on the struct inside it (made by the checker).
+	isDispatch bool
+	// (finishProgram) reached from main; for a dispatcher the methods it calls and their structs (dispatchFor[k] for
+	// dispatch[k]); mark is for walks over the functions (see orderConsts).
+	reached     bool
+	dispatch    []FuncDecl
+	dispatchFor []types.StructInfo
+	mark        int
+}
+
+// An Extern is a block with the functions and types of a C library: extern "lib" { ... }.
+type Extern struct {
+	pos     diag.Pos
+	lib     string   // the library: pkg-config name or -l name ("" = none)
+	headers []string // #include
+	links   []string // extra options for the linker
+	cflags  []string // extra options for the C compiler
+	sources []string // C files next to the module
+	dir     string   // the folder of the module (filled in by the loader)
+}
+
+// A Foreign is how a function of an extern block calls C.
+type Foreign struct {
+	ext   Extern
+	cName string // the C function ("" = the same name)
+	free  string // a string result is released with this C function after it is copied ("" = it is not released)
+}
+
+// A Handle is a type of an extern block: a pointer of C.
+type Handle struct {
+	ext   Extern
+	cType string
+	free  string // "" = never released by cgr
+}
+
+type Import struct {
+	pos   diag.Pos
+	alias string // the name of the module in this file ("" = the last part of the path)
+	path  string
+}
+
+type File struct {
+	name    string // the source file ("" if there is none)
+	imports []Import
+	structs []StructDecl
+	funcs   []FuncDecl
+	consts  []ConstDecl
+	ifaces  []InterfaceDecl
+	externs []Extern
+}
+
+type InterfaceDecl struct {
+	pos     diag.Pos
+	namePos diag.Pos
+	name    string
+	methods []IfaceMethodDecl
+	terms   []TypeRef // a constraint: int | float
+	priv    bool
+	info    types.IfaceInfo // (checker)
+}
+
+type IfaceMethodDecl struct {
+	pos    diag.Pos
+	name   string
+	params []Param
+	result Option<TypeRef>
+}
+
+type ConstDecl struct {
+	pos   diag.Pos
+	name  string
+	typ   Option<TypeRef>
+	value Expr
+	iota  int
+	priv  bool
+	// (checker) the module, the constant as a variable once evaluated (v), whether that failed or is under way, and
+	// for a constant computed at start-up (runtime) the function that computes it and its C name
+	module  Option<Module>
+	v       Option<Var>
+	failed  bool
+	busy    bool
+	runtime bool
+	initFn  Option<FuncDecl>
+	cName   string
+	state   int // (orderConsts) 1 being ordered, 2 ordered
+}
+
+// ---------- Mentions and clones ----------
+
+// mentions reports whether one of the expressions uses one of the names (an Ident, also inside a function literal).
+func mentions(xs []Expr, names set<string>) bool {
+	for _, x := range xs {
+		if mentionsExpr(x, names) {
+			return true
+		}
+	}
+	return false
+}
+
+private func mentionsExpr(e Expr, names set<string>) bool {
+	switch e {
+	case Ident(n):
+		return names.has(n.name)
+	case Conv(n):
+		return mentionsExpr(n.x, names)
+	case Question(n):
+		return mentionsExpr(n.x, names)
+	case Unary(n):
+		return mentionsExpr(n.x, names)
+	case Binary(n):
+		return mentionsExpr(n.x, names) || mentionsExpr(n.y, names)
+	case Call(n):
+		return mentionsExpr(n.fun, names) || mentions(n.args, names)
+	case Selector(n):
+		return mentionsExpr(n.x, names)
+	case Index(n):
+		return mentionsExpr(n.x, names) || mentionsExpr(n.index, names)
+	case Make(n):
+		return mentionsExpr(n.length, names)
+	case TupleLit(n):
+		return mentions(n.elems, names)
+	case Composite(n):
+		for _, kv := range n.elems {
+			if mentionsExpr(kv.value, names) {
+				return true
+			}
+		}
+		return false
+	case FuncLit(n):
+		return mentionsStmts(n.body.stmts, names)
+	case ArrayLit(n):
+		return mentions(n.elems, names)
+	case MapLit(n):
+		return mentions(n.keys, names) || mentions(n.vals, names)
+	case SetLit(n):
+		return mentions(n.elems, names)
+	case ElidedLit(n):
+		return mentions(n.keys, names) || mentions(n.vals, names)
+	case RunExpr(n):
+		return mentionsExpr(Expr.Call(n.call), names)
+	case TypeAssert(n):
+		return mentionsExpr(n.x, names)
+	case Slice(n):
+		return mentionsExpr(n.x, names) || mentionsExpr(n.lo, names) || mentionsExpr(n.hi, names)
+	default:
+		return false
+	}
+}
+
+private func mentionsStmts(ss []Stmt, names set<string>) bool {
+	for _, s := range ss {
+		if mentionsStmt(s, names) {
+			return true
+		}
+	}
+	return false
+}
+
+private func mentionsStmt(s Stmt, names set<string>) bool {
+	switch s {
+	case VarDecl(n):
+		return mentionsExpr(n.init, names) || mentionsExpr(n.cap, names)
+	case MultiAssign(n):
+		return mentions(n.lhs, names) || mentions(n.rhs, names)
+	case Seq(n):
+		return mentionsStmts(n.stmts, names)
+	case Assign(n):
+		return mentionsExpr(n.lhs, names) || mentionsExpr(n.rhs, names)
+	case ExprStmt(n):
+		return mentionsExpr(n.x, names)
+	case Return(n):
+		return mentionsExpr(n.x, names)
+	case Block(n):
+		return mentionsStmts(n.stmts, names)
+	case If(n):
+		return mentionsStmt(n.init, names) || mentionsExpr(n.cond, names) || mentionsStmts(n.then.stmts, names) ||
+			mentionsStmt(n.els, names)
+	case For(n):
+		return mentionsStmt(n.init, names) || mentionsExpr(n.cond, names) || mentionsStmt(n.post, names) ||
+			mentionsStmts(n.body.stmts, names)
+	case RangeFor(n):
+		return mentionsExpr(n.x, names) || mentionsStmts(n.body.stmts, names)
+	case RunStmt(n):
+		return mentionsExpr(Expr.Call(n.call), names)
+	case SelectStmt(n):
+		for _, c := range n.clauses {
+			if mentionsExpr(c.ch, names) || mentionsExpr(c.value, names) || mentionsStmts(c.body, names) {
+				return true
+			}
+		}
+		return false
+	case ConstStmt(n):
+		for _, d := range n.decls {
+			if mentionsExpr(d.value, names) {
+				return true
+			}
+		}
+		return false
+	case DeferStmt(n):
+		return mentionsExpr(Expr.Call(n.call), names)
+	case Send(n):
+		return mentionsExpr(n.ch, names) || mentionsExpr(n.value, names)
+	case Switch(n):
+		if mentionsStmt(n.init, names) || mentionsExpr(n.tag, names) {
+			return true
+		}
+		for _, c := range n.clauses {
+			if mentions(c.exprs, names) || mentionsStmts(c.body, names) {
+				return true
+			}
+		}
+		return false
+	case LetElse(n):
+		return mentionsExpr(n.x, names) || mentionsStmts(n.els.stmts, names)
+	default:
+		return false
+	}
+}
+
+// cloneExpr gives a copy of an expression with its own nodes (as ast.Clone in Go), so that the checker can fill in each
+// copy for itself.
+func cloneExpr(e Expr) Expr {
+	switch e {
+	case Nil:
+		return Expr.Nil
+	case IntLit(n):
+		return Expr.IntLit(IntLit{pos: n.pos, value: n.value, unsigned: n.unsigned})
+	case CharLit(n):
+		return Expr.CharLit(CharLit{pos: n.pos, value: n.value})
+	case Conv(n):
+		return Expr.Conv(Conv{pos: n.pos, target: cloneType(n.target), x: cloneExpr(n.x)})
+	case FloatLit(n):
+		return Expr.FloatLit(FloatLit{pos: n.pos, value: n.value})
+	case StringLit(n):
+		return Expr.StringLit(StringLit{pos: n.pos, value: n.value[..], fixed: n.fixed})
+	case BoolLit(n):
+		return Expr.BoolLit(BoolLit{pos: n.pos, value: n.value})
+	case Ident(n):
+		return Expr.Ident(Ident{pos: n.pos, name: n.name, typeArgs: cloneTypes(n.typeArgs)})
+	case Question(n):
+		return Expr.Question(Question{pos: n.pos, x: cloneExpr(n.x)})
+	case Unary(n):
+		return Expr.Unary(Unary{pos: n.pos, op: n.op, x: cloneExpr(n.x)})
+	case Binary(n):
+		return Expr.Binary(Binary{pos: n.pos, op: n.op, x: cloneExpr(n.x), y: cloneExpr(n.y)})
+	case Call(n):
+		return Expr.Call(cloneCall(n))
+	case Selector(n):
+		return Expr.Selector(Selector{pos: n.pos, x: cloneExpr(n.x), name: n.name, namePos: n.namePos,
+			typeArgs: cloneTypes(n.typeArgs), unpack: n.unpack})
+	case Index(n):
+		return Expr.Index(Index{pos: n.pos, x: cloneExpr(n.x), index: cloneExpr(n.index)})
+	case Make(n):
+		return Expr.Make(Make{pos: n.pos, elem: cloneType(n.elem), length: cloneExpr(n.length)})
+	case TupleLit(n):
+		return Expr.TupleLit(TupleLit{pos: n.pos, elems: cloneExprs(n.elems)})
+	case Composite(n):
+		var elems []KeyValue
+		for _, kv := range n.elems {
+			elems.append(KeyValue{pos: kv.pos, key: kv.key, value: cloneExpr(kv.value)})
+		}
+		return Expr.Composite(Composite{pos: n.pos, module: n.module, typeName: n.typeName,
+			typeArgs: cloneTypes(n.typeArgs), elems: elems})
+	case FuncLit(n):
+		return Expr.FuncLit(FuncLit{pos: n.pos, params: cloneParams(n.params), result: cloneOptType(n.result),
+			body: cloneBlock(n.body)})
+	case ArrayLit(n):
+		return Expr.ArrayLit(ArrayLit{pos: n.pos, target: cloneOptType(n.target), elems: cloneExprs(n.elems)})
+	case MapLit(n):
+		return Expr.MapLit(MapLit{pos: n.pos, target: cloneOptType(n.target), keys: cloneExprs(n.keys),
+			vals: cloneExprs(n.vals)})
+	case SetLit(n):
+		return Expr.SetLit(SetLit{pos: n.pos, target: cloneOptType(n.target), elems: cloneExprs(n.elems)})
+	case ElidedLit(n):
+		return Expr.ElidedLit(ElidedLit{pos: n.pos, keys: cloneExprs(n.keys), vals: cloneExprs(n.vals)})
+	case RunExpr(n):
+		return Expr.RunExpr(RunExpr{pos: n.pos, call: cloneCall(n.call), isWorker: n.isWorker})
+	case TypeAssert(n):
+		return Expr.TypeAssert(TypeAssert{pos: n.pos, x: cloneExpr(n.x), target: cloneOptType(n.target),
+			isType: n.isType})
+	case Slice(n):
+		return Expr.Slice(Slice{pos: n.pos, x: cloneExpr(n.x), lo: cloneExpr(n.lo), hi: cloneExpr(n.hi)})
+	case TypeCase(n):
+		return Expr.TypeCase(TypeCase{pos: n.pos, ref: cloneType(n.ref)})
+	case ConstRef(n):
+		return Expr.ConstRef(ConstRef{pos: n.pos, t: n.t, decl: n.decl})
+	case CExpr(n):
+		return Expr.CExpr(CExpr{pos: n.pos, t: n.t, code: n.code})
+	}
+}
+
+private func cloneExprs(xs []Expr) []Expr {
+	var out []Expr
+	for _, x := range xs {
+		out.append(cloneExpr(x))
+	}
+	return out
+}
+
+private func cloneCall(c Call) Call {
+	return Call{pos: c.pos, fun: cloneExpr(c.fun), args: cloneExprs(c.args), typeArgs: cloneTypes(c.typeArgs)}
+}
+
+func cloneType(t TypeRef) TypeRef {
+	return TypeRef{pos: t.pos, name: t.name, args: cloneTypes(t.args), module: t.module, ret: cloneOptType(t.ret),
+		resolved: t.resolved}
+}
+
+private func cloneTypes(ts []TypeRef) []TypeRef {
+	var out []TypeRef
+	for _, t := range ts {
+		out.append(cloneType(t))
+	}
+	return out
+}
+
+private func cloneOptType(t Option<TypeRef>) Option<TypeRef> {
+	if r := t {
+		return Some(cloneType(r))
+	}
+	return None
+}
+
+private func cloneParams(ps []Param) []Param {
+	var out []Param
+	for _, p := range ps {
+		out.append(Param{pos: p.pos, name: p.name, typ: cloneType(p.typ)})
+	}
+	return out
+}
+
+private func cloneBlock(b Block) Block {
+	return Block{pos: b.pos, stmts: cloneStmts(b.stmts)}
+}
+
+private func cloneStmts(ss []Stmt) []Stmt {
+	var out []Stmt
+	for _, s := range ss {
+		out.append(cloneStmt(s))
+	}
+	return out
+}
+
+private func cloneStmt(s Stmt) Stmt {
+	switch s {
+	case Nil:
+		return Stmt.Nil
+	case VarDecl(n):
+		return Stmt.VarDecl(VarDecl{pos: n.pos, name: n.name, typ: cloneOptType(n.typ), init: cloneExpr(n.init),
+			cap: cloneExpr(n.cap)})
+	case MultiAssign(n):
+		return Stmt.MultiAssign(MultiAssign{pos: n.pos, lhs: cloneExprs(n.lhs), rhs: cloneExprs(n.rhs)})
+	case Seq(n):
+		return Stmt.Seq(Seq{pos: n.pos, stmts: cloneStmts(n.stmts)})
+	case Assign(n):
+		return Stmt.Assign(Assign{pos: n.pos, lhs: cloneExpr(n.lhs), rhs: cloneExpr(n.rhs), op: n.op})
+	case ExprStmt(n):
+		return Stmt.ExprStmt(ExprStmt{pos: n.pos, x: cloneExpr(n.x)})
+	case Return(n):
+		return Stmt.Return(Return{pos: n.pos, x: cloneExpr(n.x)})
+	case Block(n):
+		return Stmt.Block(cloneBlock(n))
+	case If(n):
+		return Stmt.If(If{pos: n.pos, init: cloneStmt(n.init), cond: cloneExpr(n.cond), then: cloneBlock(n.then),
+			els: cloneStmt(n.els)})
+	case For(n):
+		return Stmt.For(For{pos: n.pos, init: cloneStmt(n.init), cond: cloneExpr(n.cond), post: cloneStmt(n.post),
+			body: cloneBlock(n.body)})
+	case RangeFor(n):
+		return Stmt.RangeFor(RangeFor{pos: n.pos, key: n.key, val: n.val, keyPos: n.keyPos, valPos: n.valPos,
+			x: cloneExpr(n.x), body: cloneBlock(n.body)})
+	case RunStmt(n):
+		return Stmt.RunStmt(RunStmt{pos: n.pos, call: cloneCall(n.call), isWorker: n.isWorker})
+	case SelectStmt(n):
+		var cls []SelectClause
+		for _, c := range n.clauses {
+			cl := SelectClause{pos: c.pos, isDefault: c.isDefault, send: c.send, ch: cloneExpr(c.ch)}
+			cl.value, cl.body = cloneExpr(c.value), cloneStmts(c.body)
+			cl.bind, cl.ok, cl.bindPos, cl.okPos = c.bind, c.ok, c.bindPos, c.okPos
+			cls.append(cl)
+		}
+		return Stmt.SelectStmt(SelectStmt{pos: n.pos, clauses: cls})
+	case ConstStmt(n):
+		var ds []ConstDecl
+		for _, d := range n.decls {
+			ds.append(ConstDecl{pos: d.pos, name: d.name, typ: cloneOptType(d.typ), value: cloneExpr(d.value),
+				iota: d.iota, priv: d.priv})
+		}
+		return Stmt.ConstStmt(ConstStmt{pos: n.pos, decls: ds})
+	case DeferStmt(n):
+		return Stmt.DeferStmt(DeferStmt{pos: n.pos, call: cloneCall(n.call)})
+	case Send(n):
+		return Stmt.Send(Send{pos: n.pos, ch: cloneExpr(n.ch), value: cloneExpr(n.value)})
+	case Break(n):
+		return Stmt.Break(Break{pos: n.pos})
+	case Continue(n):
+		return Stmt.Continue(Continue{pos: n.pos})
+	case Switch(n):
+		var cls []CaseClause
+		for _, c := range n.clauses {
+			cls.append(CaseClause{pos: c.pos, exprs: cloneExprs(c.exprs), isDefault: c.isDefault,
+				body: cloneStmts(c.body)})
+		}
+		return Stmt.Switch(Switch{pos: n.pos, init: cloneStmt(n.init), tag: cloneExpr(n.tag), clauses: cls,
+			typeBind: n.typeBind, typeBindPos: n.typeBindPos, let: n.let})
+	case LetElse(n):
+		return Stmt.LetElse(LetElse{pos: n.pos, name: n.name, x: cloneExpr(n.x), errName: n.errName,
+			errPos: n.errPos, els: cloneBlock(n.els)})
+	}
+}
+
+// A Module is a module of the program: a file, a folder of files, a module of the standard library, or one the
+// checker makes from a template (a map, a tuple, ...).
+type Module struct {
+	path  string // the import path ("" for the main program)
+	name  string // the name of the module (the last part of the path)
+	file  File
+	parts []string // a folder module: the files it is made of
+	std   bool     // from the standard library
+	isMap bool     // the module of map<K, V> and set<T>, made from the template (also std)
+	id    int      // sequence number (0 = the main program)
+	// tag makes the C names of the module unique and stable (s_strings, u_lib_calc, i_map_<hash>).
+	tag string
+	// deps: the module of every import of the file (deps[i] for file.imports[i]).
+	deps []Module
+	// Only in the main program: the translation tables of the program (translations/<language>.txt) and the
+	// languages that have a table (also an empty one), sorted.
+	translations []Translation
+	tableLangs   []string
+	// Only in the main program: the contents of the files of embed.file, embed.text and embed.dir (number k for
+	// embed.sysBlob(k)).
+	embeds [][]byte
+	// Only in the main program: the structs the program makes callable from JavaScript with w.bindAll(x) (module
+	// webview), for cgrc bindings, which writes bindings.js; jsTypes: the structs those methods use, as JavaScript
+	// object types.
+	bound   []BoundAPI
+	jsTypes []JSType
+	// Only in the main program: the constants computed at start-up, in the order they are computed, and the string
+	// literals of the program that are translated when a table has them.
+	runtimeConsts []ConstDecl
+	textLits      []TextLit
+	// Only in the main program: the warnings of the checker (a string translated in one place and used as data in
+	// another), and those about the translation tables (missing translations, translations of strings the program does
+	// not have), which cgrc reports with -translations.
+	warnings      []string
+	tableWarnings []string
+}
+
+// A TextLit is a string literal of the program that is translated when a table has it.
+type TextLit struct {
+	source string
+	pos    diag.Pos
+}
+
+// A BoundAPI is a struct bound with w.bindAll: in the page window.name.method(...) for every public method.
+type BoundAPI struct {
+	name    string
+	methods []BoundMethod
+}
+
+// A BoundMethod is one method of a bound struct, with the JavaScript types of its parameters and of what its Promise
+// resolves to (in the notation of JSDoc).
+type BoundMethod struct {
+	pos    diag.Pos // the declaration (its comment goes into bindings.js)
+	name   string
+	params []JSField
+	result string
+}
+
+// A JSField is a parameter or a field with its JavaScript type.
+type JSField struct {
+	name, typ string
+}
+
+// A JSType is a struct of cgr as a JavaScript object type.
+type JSType struct {
+	name   string
+	fields []JSField
+	union  string // an enum: the type as a union ("Leaf"|{Node: {left: Tree_int, value: number}})
+}
+
+// A Translation is a line of a translation table: the translation of source into lang.
+type Translation struct {
+	lang, source, text string
+	pos                diag.Pos
+}
+
+// translationKeys gives the source strings of the tables, sorted, each once.
+func translationKeys(trs []Translation) []string {
+	var seen set<string>
+	var keys []string
+	for _, t := range trs {
+		if !seen.has(t.source) {
+			seen.add(t.source)
+			keys.append(t.source)
+		}
+	}
+	keys.sort(func(a, b string) bool { return a < b })
+	return keys
+}
+
+// cPrefix is the prefix of the C names of the module ("" for the main program).
+func (m Module) cPrefix() string {
+	if m.id == 0 {
+		return ""
+	}
+	return m.tag + "__"
+}
+
+// cTag makes a C name out of a path: letters and digits stay, / becomes _, other characters (also _) _xHH.
+func cTag(path string) string {
+	var b []byte
+	for _, ch := range []byte(path) {
+		c := char(ch)
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
+			b.append(ch)
+		} else if c == '/' {
+			b.append(byte('_'))
+		} else {
+			b.append([]byte("_x" + hexByte(ch)))
+		}
+	}
+	return string(b)
+}
+
+// hexByte gives b as two hexadecimal digits (upper case).
+// goQuote quotes s as Go's %q does (control characters as escapes).
+func goQuote(s string) string {
+	var b []byte
+	b.append(byte('"'))
+	for _, c := range []byte(s) {
+		switch char(c) {
+		case '\\':
+			b.append([]byte("\\\\"))
+		case '"':
+			b.append([]byte("\\\""))
+		case '\n':
+			b.append([]byte("\\n"))
+		case '\t':
+			b.append([]byte("\\t"))
+		case '\r':
+			b.append([]byte("\\r"))
+		default:
+			if c < 32 || c == 127 {
+				b.append([]byte("\\x" + strings.lower(hexByte(c))))
+			} else {
+				b.append(c)
+			}
+		}
+	}
+	b.append(byte('"'))
+	return string(b)
+}
+
+func hexByte(b byte) string {
+	digits := "0123456789ABCDEF"
+	return digits[int(b) / 16..int(b) / 16 + 1] + digits[int(b) % 16..int(b) % 16 + 1]
+}
+
+// text is the type reference as it is written: []int, map<string, P>, lib.Point, func(int) bool.
+func (tr TypeRef) text() string {
+	var args []string
+	for _, a := range tr.args {
+		args.append(a.text())
+	}
+	switch tr.name {
+	case "[]":
+		return "[]" + args[0]
+	case "chan", "link":
+		return tr.name + " " + args[0]
+	case "func":
+		s := "func(" + args.join(", ") + ")"
+		if r := tr.ret {
+			s += " " + r.text()
+		}
+		return s
+	}
+	s := tr.name
+	if tr.module != "" {
+		s = tr.module + "." + s
+	}
+	if args.len() > 0 {
+		s += "<" + args.join(", ") + ">"
+	}
+	return s
+}
+
+// text is the constraint as it is written: int | float.
+func (c Constraint) text() string {
+	var s []string
+	for _, t := range c.terms {
+		s.append(t.text())
+	}
+	return s.join(" | ")
+}

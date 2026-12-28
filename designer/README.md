@@ -606,7 +606,7 @@ says so; move your handlers from `handlers.cgr` into `gui/handlers.cgr` (as `fun
     project/project.cgr    projects: create, name, load, save, find a handler, VS Code
     project/runner.cgr     runs cgrc app dev and build (in a language), stops them, and cgrc -strings
     project/templates/     the files of a new project
-    e2e.cgr                end-to-end test of the designer in a window (TestDesigner in cmd/cgrc)
+    e2e.cgr                end-to-end test of the designer in a window (testDesignerEndToEnd in tests/cgrc)
     examples/login/        an example app made with the designer
     examples/*.json        designs: login.json, all-items.json
     frontend/src/
@@ -624,5 +624,5 @@ says so; move your handlers from `handlers.cgr` into `gui/handlers.cgr` (as `fun
       MenuEditor.svelte    The menu editor
 
 Tests: `cgrc test ./...` in this folder runs the tests of the generator and of projects (with `cgrc` on the PATH
-also that a generated project compiles); `go test -run TestDesigner ./cmd/cgrc` in the cgr repository runs them and
-the end-to-end test.
+also that a generated project compiles); `cgrc test -run DesignerEndToEnd .` in `tests/cgrc` of the cgr repository
+runs the end-to-end test.

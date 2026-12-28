@@ -1,0 +1,123 @@
+// Tests of load.cgr inside: the message tables of the standard library (TestTables, TestLibraryIDs and TestTextTables
+// of internal/std) and the language version of a project (TestLanguageVersion of internal/load).
+
+// STD is the standard library of this repository.
+const STD = "../std"
+
+// placeholders gives the placeholders ({name}) of a text, sorted, separated by spaces.
+private func placeholders(s string) string {
+	re := regexp.mustCompile("\\{[a-zA-Z]+\\}")
+	p := re.findAll(s)
+	p.sort(func(a, b string) bool {
+		return a < b
+	})
+	return p.join(" ")
+}
+
+// English is the default and the fallback: it must exist and contain every id. Every other language may only use ids
+// that English has, with the same placeholders.
+func testTables(t testing.T) {
+	ts := tables(STD)
+	if ts.len() == 0 || ts[0].lang != "en" {
+		t.fatal("no English table first")
+		return
+	}
+	en := ts[0]
+	for _, tb := range ts {
+		if tb.texts.len() == 0 {
+			t.errorf("%s: empty table", tb.lang)
+		}
+		for id, txt := range tb.texts {
+			e := en.texts.get(id) else {
+				t.errorf("%s: id %q does not exist in en", tb.lang, id)
+				continue
+			}
+			if placeholders(e) != placeholders(txt) {
+				t.errorf("%s: id %q has placeholders [%s], en has [%s]", tb.lang, id, placeholders(txt), placeholders(e))
+			}
+		}
+	}
+}
+
+// Every id the standard library asks for with text.get("...") or text.format("...", ...) exists in English. Ids that
+// are put together at run time (like "time.month." + n) are checked through their prefix.
+func testLibraryIDs(t testing.T) {
+	en := tables(STD)[0]
+	use := regexp.mustCompile("text\\.(?:get|format)\\(\"([^\"]+)\"")
+	n := 0
+	for _, f := range os.walk(STD + "/lib").or([]string{}) {
+		if !strings.hasSuffix(f, ".cgr") {
+			continue
+		}
+		for _, m := range use.groupsAll(os.readFile(f).or("")) {
+			id := m[1]
+			n++
+			if strings.hasSuffix(id, ".") {
+				found := false
+				for k, _ := range en.texts {
+					found = found || strings.hasPrefix(k, id)
+				}
+				if !found {
+					t.errorf("%s: no id starting with %q in en", f, id)
+				}
+			} else if !en.texts.has(id) {
+				t.errorf("%s: id %q does not exist in en", f, id)
+			}
+		}
+	}
+	if n == 0 {
+		t.fatal("no text ids found in the standard library")
+	}
+}
+
+// The module text must get its generated tables: the marker must be found, also with CRLF line endings (it was not
+// when Git checked the library out with CRLF on Windows, and every program using text failed with "unknown function
+// 'lookup'").
+func testTextTables(t testing.T) {
+	src := fillTables(os.readFile(STD + "/lib/text.cgr").or(""), STD, []ast.Translation{})
+	for _, f := range []string{"func codes()", "func lookup(", "func progLookup(", "func progIndex("} {
+		if !strings.contains(src, f) {
+			t.errorf("module text has no %s", f)
+		}
+	}
+	if strings.contains(src, "// TABLES") {
+		t.errorf("the marker // TABLES was not replaced")
+	}
+	crlf := fillTables("package text\r\n\r\n// TABLES\r\n", STD, []ast.Translation{})
+	if strings.contains(crlf, "// TABLES") || !strings.contains(crlf, "func lookup(") {
+		t.errorf("the marker was not replaced in a source with CRLF line endings:\n%s", crlf)
+	}
+}
+
+// LANG_PROG uses words reserved since 0.9 as names: await as a variable (an error), try as a method (after a dot:
+// allowed).
+const LANG_PROG = "type Job struct {\n\tn int\n}\n\nfunc (j Job) try() int {\n\treturn j.n\n}\n\nfunc main() {\n\tawait := Job{n: 1}\n\tprintln(await.try())\n}\n"
+
+// langProject writes LANG_PROG with the cgr.mod (none for "") into a new folder and gives the path of main.cgr.
+private func langProject(t testing.T, mod string) string {
+	dir := t.tempDir()
+	os.writeFile(dir + "/main.cgr", LANG_PROG).or(0)
+	if mod != "" {
+		os.writeFile(dir + "/cgr.mod", mod).or(0)
+	}
+	return dir + "/main.cgr"
+}
+
+// The language version of a project (the cgr line of its cgr.mod) and the reserved words.
+func testLanguageVersion(t testing.T) {
+	// without cgr.mod: the current version, so 'await' cannot be a name; the method try (after a dot) can
+	errs := load(langProject(t, ""), STD, false).errs.join("\n")
+	if !strings.contains(errs, "main.cgr:10:2: 'await' is reserved") || strings.contains(errs, "try") {
+		t.errorf("current version: %s", errs)
+	}
+	// written for 0.8, before the words were reserved: it loads as it did
+	if old := load(langProject(t, "cgr 0.8\n"), STD, false).errs; old.len() > 0 {
+		t.errorf("cgr 0.8: %s", old.join("\n"))
+	}
+	// a newer version than this cgrc knows
+	future := strings.itoa(pkgs.current().major + 1) + ".0"
+	errs = load(langProject(t, "cgr " + future + "\n"), STD, false).errs.join("\n")
+	if !strings.contains(errs, "written for cgr " + future) || !strings.contains(errs, "update cgrc") {
+		t.errorf("a newer version: %s", errs)
+	}
+}

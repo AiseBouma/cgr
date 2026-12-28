@@ -1,8 +1,8 @@
 // vsgo compares cgr with Go: the same algorithms in both languages; it builds them, checks that the
 // output is equal and then runs them several times. Usage (from the project directory):
 //
-//	go build -o cgrc ./cmd/cgrc
-//	go run ./bench/vsgo [-runs 5] [-only fib,list] [-cgrc ./cgrc]
+//	cgrc/bootstrap.sh bin/cgrc
+//	go run ./bench/vsgo [-runs 5] [-only fib,list] [-cgrc bin/cgrc]
 package main
 
 import (
@@ -59,7 +59,7 @@ func run(bin string, runs int) (*result, error) {
 func main() {
 	runs := flag.Int("runs", 5, "number of runs per program (the median is reported)")
 	only := flag.String("only", "", "comma-separated list of programs (default: all)")
-	cgrc, _ := filepath.Abs("./cgrc")
+	cgrc, _ := filepath.Abs("bin/cgrc")
 	cgrcFlag := flag.String("cgrc", cgrc, "path to the cgr compiler")
 	flag.Parse()
 

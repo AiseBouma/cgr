@@ -1,0 +1,19 @@
+import "lib/coll"
+type P struct { name string }
+type Wrap<T> struct { inner T }
+func show(s string) { print(s, ";") }
+func main() {
+	l := coll.of([]string{"a", "b"})
+	l.add("c").add("d")
+	println(l.size(), l.get(3), coll.first(l), l.name)
+	l.each(show)
+	println()
+	ps := coll.of([]P{{name: "q"}})
+	ps.add(P{name: "r"})
+	println(ps.size(), coll.first(ps).name, ps.get(1).name)
+	nested := coll.of([]coll.List<Wrap<int>>{coll.of([]Wrap<int>{{inner: 5}})})
+	println(coll.first(coll.first(nested)).inner)
+	var w Wrap<coll.List<float>>
+	w.inner.add(1.5)
+	println(w.inner.size(), coll.sum(w.inner.items), coll.sum([]int{4, 5}))
+}

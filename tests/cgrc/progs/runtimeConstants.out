@@ -1,0 +1,11 @@
+20 [0 1 4 9 16 25 36 49 64 81] 285 [jan feb mrt] 1 2 HELLO jan 1.4142135623730951 3 [7 8 9]
+demo [80 443] 1 true {"name":"demo","ports":[80,443],"tags":{"a":1,"b":2},"home":{"x":1,"y":2},"next":{"x":9,"y":0}}
+6 10
+[jan feb mrt apr] 3
+true 1
+[80 443] true
+[a b]
+[9 8 7]
+285 demo 2 mrt
+285 demo 2 mrt
+done

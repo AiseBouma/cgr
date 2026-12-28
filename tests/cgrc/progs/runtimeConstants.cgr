@@ -1,0 +1,87 @@
+type Point struct {
+	x, y int
+}
+
+type Config struct {
+	name  string
+	ports []int
+	tags  map<string, int>
+	home  Point
+	next  Option<Point>
+}
+
+const MAX = 10
+const DOUBLE = MAX * 2          // compile time, as before
+const TABLE = squares(MAX)      // computed at start-up, after MAX
+const TOTAL = total(TABLE)      // needs TABLE: computed after it
+const NAMES = []string{"jan", "feb", "mrt"}
+const ORIGIN = Point{x: 1, y: 2}
+const CONFIG = Config{name: "demo", ports: []int{80, 443}, tags: map<string, int>{"a": 1, "b": 2}, home: ORIGIN, next: Some(Point{x: 9})}
+const GREETING = strings.upper("hello ") + NAMES[0]
+const ROOT2 = math.sqrt(2.0)
+const LAST = LATER.len()        // LATER comes further on: the order follows what is needed
+const LATER = []int{7, 8, 9}
+const OPS = []func(int) int{inc, twice}
+
+func inc(x int) int { return x + 1 }
+func twice(x int) int { return x * 2 }
+
+func squares(n int) []int {
+	var out []int
+	for i := 0; i < n; i++ {
+		out.append(i * i)
+	}
+	return out
+}
+
+func total(xs []int) int {
+	t := 0
+	for _, x := range xs {
+		t += x
+	}
+	return t
+}
+
+func work(out link string) {
+	// a worker has its own copy: the same values, and just as frozen
+	out <- strings.itoa(total(TABLE)) + " " + CONFIG.name + " " + strings.itoa(CONFIG.tags["b"]) + " " + NAMES[2]
+}
+
+func nested(out link string) {
+	worker work(out)
+}
+
+func main() {
+	println(DOUBLE, TABLE, TOTAL, NAMES, ORIGIN.x, ORIGIN.y, GREETING, ROOT2, LAST, LATER)
+	println(CONFIG.name, CONFIG.ports, CONFIG.tags["a"], CONFIG.home == ORIGIN, json.encode(CONFIG))
+	println(OPS[0](5), OPS[1](5))
+	// reading, copying and sharing is fine
+	var mine []string
+	mine.append(NAMES)
+	mine.append("apr")
+	println(mine, NAMES.len())
+	p := ORIGIN
+	println(p == ORIGIN, p.x)
+	holder := Config{ports: CONFIG.ports}
+	println(holder.ports, holder.ports == CONFIG.ports)
+	keys := CONFIG.tags.keys()
+	keys.sort()
+	println(keys)
+	sorted := []int{}
+	sorted.append(LATER)
+	sorted.sort(desc)
+	println(sorted)
+	out := make(link string)
+	worker work(out)
+	worker nested(out)
+	println(<-out)
+	println(<-out)
+	for i := 0; i < 1000; i++ {
+		t := TABLE
+		h := Config{ports: t, home: ORIGIN}
+		h.name = NAMES[i % 3]
+	}
+	println("done")
+}
+
+func desc(a, b int) bool { return a > b }

@@ -6,6 +6,8 @@ node_modules/
 dist/
 build/
 /bin/
+/cgrc/cgrc
+/cgrc/cgrc.exe
 # the manual: the PDFs that docs/manual/build.py makes
 docs/manual/*.pdf
 docs/manual/build.log

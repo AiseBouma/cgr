@@ -1,0 +1,26 @@
+func main() {
+	tmp := os.tempDir()
+	println(tmp != "", !strings.hasSuffix(tmp, "/"), !strings.contains(tmp, "\\"))
+	d := os.makeTempDir("cgrx-") else e {
+		panic(e)
+	}
+	println(strings.hasPrefix(path.base(d), "cgrx-"), os.isDir(d))
+	os.mkdirAll(d + "/a/b/c") else e {
+		panic(e)
+	}
+	os.writeFile(d + "/a/b/c/f.txt", "deep") else e {
+		panic(e)
+	}
+	os.writeFile(d + "/a/g.txt", "top") else e {
+		panic(e)
+	}
+	os.copy(d + "/a/g.txt", d + "/h.txt") else e {
+		panic(e)
+	}
+	println(os.readFile(d + "/h.txt"))
+	println(os.copy(d + "/nope", d + "/x").isErr())
+	os.removeAll(d) else e {
+		panic(e)
+	}
+	println(os.exists(d), os.removeAll(d))
+}

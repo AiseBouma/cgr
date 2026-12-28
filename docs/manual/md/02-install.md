@@ -5,16 +5,21 @@
 The releases of cgr (on GitHub) have a ready bundle for Linux on x86-64 (`cgr-0.9.1-linux-x86_64.tar.gz`) and one for
 Windows (`cgr-0.9.1-windows-x86_64.zip`): `cgrc`, the cgr GUI Designer, the VS Code extension, this manual, the Designer
 manual and *cgr Getting Started*, which explains step by step how to install them with a C compiler (on Windows with
-MSYS2). With a bundle you do not need Go; the rest of this section is about building the compiler yourself.
+MSYS2). The rest of this section is about building the compiler yourself.
 
 ## Building the compiler
 
-cgr's compiler is written in Go. You need Go (1.21 or newer) to build it and a C11 compiler (gcc or clang) with POSIX
-threads to compile the programs it generates. In the directory of the project:
+cgr's compiler is written in cgr, so it is built with the compiler of the previous release, as Go and Rust build
+themselves. You need a C11 compiler (gcc or clang) with POSIX threads, OpenSSL and zlib, for the compiler and for the
+programs it generates. In the directory of the project:
 
 ```sh
-go build -o cgrc ./cmd/cgrc
+cgrc/bootstrap.sh bin/cgrc
 ```
+
+It downloads the `cgrc` of the previous release once (and checks its checksum), builds the compiler with it, and then
+builds the compiler again with that one: the result has the standard library of your checkout built in. `CGRC0=<path
+of a cgrc>` uses that compiler instead of the download.
 
 Put `cgrc` somewhere in your `PATH`. The standard library is built into the compiler (SQLite too), so `cgrc` is all
 you need; packages of other projects (`cgrc get`) are fetched with git.
@@ -51,8 +56,8 @@ cgr runs on 64-bit Windows with the C compiler of MinGW-w64. The easiest way to 
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-zlib
 ```
 
-Add `C:\msys64\ucrt64\bin` to the `PATH`, and build the compiler with `GOOS=windows go build -o cgrc.exe ./cmd/cgrc`
-(or use a ready `cgrc.exe`). Then everything works as on Linux: `cgrc -run hello.cgr` makes `hello.exe` and runs it,
+Add `C:\msys64\ucrt64\bin` to the `PATH`, and use the `cgrc.exe` of a release (or build it in the UCRT64 shell
+with `cgrc/bootstrap.sh bin/cgrc.exe`). Then everything works as on Linux: `cgrc -run hello.cgr` makes `hello.exe` and runs it,
 `cgrc test`, `cgrc fmt` and `cgrc doc` work the same, and the VS Code extension finds `cgrc.exe` in the `PATH`. The
 programs are linked statically, so they run on other Windows machines without MinGW's DLLs. OpenSSL is needed for
 programs that use TLS (every program that imports `http`), zlib for `gzip` and `zip`.

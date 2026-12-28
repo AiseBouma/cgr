@@ -1,0 +1,136 @@
+// WebSockets (from TestWebSocket of the Go compiler): a cgr server with a cgr client (text, binary, a large message,
+// ping, close, and an answer that is no upgrade), and the same server with a client that writes the frames by hand
+// (byHand), as the Go test did in Go.
+
+type Echo struct {
+	n int
+}
+
+func (e Echo) handle(r http.Request) http.Response {
+	if r.path != "/ws" {
+		if r.isUpgrade() {
+			return http.reply(200, "plain upgrade")
+		}
+		return http.reply(200, "plain")
+	}
+	ws := http.upgrade(r) else err {
+		return http.reply(400, err)
+	}
+	run echo(ws)
+	return http.reply(200, "")
+}
+
+func echo(ws http.WebSocket) {
+	for {
+		m := ws.receive() else {
+			break
+		}
+		if m.text() == "bye" {
+			ws.close()
+			return
+		}
+		if m.binary {
+			ws.sendBytes(m.data)
+		} else {
+			ws.send("echo " + m.text())
+		}
+	}
+}
+
+func main() {
+	l := net.listen("127.0.0.1:0") else e {
+		panic(e)
+	}
+	stopped := make(chan bool)
+	run serve(l, stopped)
+	base := "127.0.0.1:" + strings.itoa(l.port())
+	println(http.get("http://" + base + "/").or(http.Response{}).body)
+	ws := http.websocket("ws://" + base + "/ws") else e {
+		panic(e)
+	}
+	ws.send("hi")
+	println(ws.receive())
+	ws.sendBytes([]byte{0, 1, 255})
+	m := ws.receive().or(http.Message{})
+	println(m.binary, hash.hex(m.data))
+	ws.send(strings.repeat("ab", 40000))
+	println(ws.receive().or(http.Message{}).data.len())
+	ws.ping()
+	ws.send("bye")
+	println(ws.receive(), ws.error(), ws.isOpen())
+	println(strings.replace(http.websocket("ws://" + base + "/plain").err().or(""), base, "ADDR"))
+	byHand(base)
+	l.close()
+	<-stopped
+	time.sleep(50 * time.MILLISECOND)
+}
+
+func serve(l net.Listener, stopped chan bool) {
+	http.serveOn(l, Echo{})
+	stopped <- true
+}
+
+// byHand is a client that writes the frames itself: the handshake of RFC 6455 (with the key of its example, whose
+// Sec-WebSocket-Accept is s3pPLMBiTxaQ9kYGzzhZRbK+xOo=), a masked text message in two frames with a ping in between,
+// and a close with code 1000. The server's frames must have no mask.
+func byHand(base string) {
+	c := net.dial(base) else e {
+		panic(e)
+	}
+	c.setTimeout(5000)
+	c.write("GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").or(0)
+	status := c.readLine().or("")
+	accept := ""
+	for {
+		line := c.readLine() else {
+			break
+		}
+		if line == "" {
+			break
+		}
+		if kv := strings.cut(line, ": ") {
+			if strings.lower(kv[0]) == "sec-websocket-accept" {
+				accept = kv[1]
+			}
+		}
+	}
+	println(strings.hasPrefix(status, "HTTP/1.1 101 "), accept)
+	c.writeBytes(frame(0x01, []byte("hel"))).or(0)
+	c.writeBytes(frame(0x89, []byte("p"))).or(0)
+	c.writeBytes(frame(0x80, []byte("lo"))).or(0)
+	read(c)
+	read(c)
+	c.writeBytes(frame(0x88, []byte{3, 0xe8})).or(0)
+	read(c)
+	c.close().or(false)
+}
+
+// frame is a frame of a client: first (FIN and the opcode), the length with the mask bit, the mask, and the payload
+// masked with it.
+func frame(first byte, p []byte) []byte {
+	mask := []byte{1, 2, 3, 4}
+	b := []byte{first, byte(0x80 | p.len())}
+	for _, x := range mask {
+		b.append(x)
+	}
+	for i, x := range p {
+		b.append(x ^ mask[i % 4])
+	}
+	return b
+}
+
+// read reads a frame of the server and prints its first byte, whether it had a mask, and its payload (in hex).
+func read(c net.Conn) {
+	h := c.readFull(2) else e {
+		println("read:", e)
+		return
+	}
+	n := int(h[1] & 0x7f)
+	if n == 126 {
+		e := c.readFull(2).or([]byte{0, 0})
+		n = int(e[0]) * 256 + int(e[1])
+	}
+	p := c.readFull(n).or([]byte{})
+	println(hash.hex([]byte{h[0]}), h[1] & 0x80 != 0, hash.hex(p))
+}

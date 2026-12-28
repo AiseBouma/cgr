@@ -1,0 +1,94 @@
+type Address struct {
+	city string
+	zip  Option<string>
+}
+
+type Tree struct {
+	name     string
+	children []Tree
+}
+
+type Person struct {
+	name    string
+	age     int
+	height  float
+	admin   bool
+	initial char
+	level   byte
+	tags    []string
+	scores  map<string, int>
+	byYear  map<int, string>
+	flags   map<bool, char>
+	home    Address
+	moved   []Address
+	partner Option<Person>
+	photo   []byte
+	born    time.Time
+	extra   json.Value
+	tree    Tree
+}
+
+func work() Result<bool, string> {
+	var p Person
+	p.name = "Ann \"A\""
+	p.age = -31
+	p.height = 1.75
+	p.initial = 'é'
+	p.level = 200
+	p.tags = []string{"x", "y"}
+	p.scores["math"] = 9
+	p.byYear[2024] = "good"
+	p.flags[true] = 'y'
+	p.home = Address{city: "Utrecht", zip: Some("3511")}
+	p.moved.append(Address{city: "Delft"})
+	p.partner = Some(Person{name: "Bob"})
+	p.photo = []byte{1, 2, 255}
+	p.born = time.dateUTC(1995, 5, 17, 8, 30, 0)
+	p.extra = json.object().set("free", json.boolean(true))
+	p.tree = Tree{name: "root", children: []Tree{{name: "a"}, {name: "b", children: []Tree{{name: "c"}}}}}
+	s := json.encode(p)
+	println(s)
+	q := json.decode<Person>(s)?
+	println(json.encode(q) == s, q.name, q.initial, q.level, q.flags[true], q.photo.len(), q.born.string(), q.tree.children[1].children[0].name)
+	switch q.partner {
+	case Some(b):
+		println("partner", b.name, b.age)
+	case None:
+	}
+	println(json.pretty(Address{city: "Gouda"}))
+	println(json.encode([]int{1, 2}), json.encode(3), json.encode("x"), json.encode(map<string, []float>{"a": {0.5}}), json.encode(json.null()))
+	// missing fields keep their default value, unknown fields are ignored
+	a := json.decode<Address>("{\"city\": \"Ede\", \"country\": \"NL\"}")?
+	b := json.decode<Address>("{}")?
+	println(a.city, b.city == "", json.encode(b))
+	n := json.decode<[]int>("[1, 2, 3]")?
+	m := json.decode<map<string, []Option<bool>>>("{\"x\": [true], \"y\": [null]}")?
+	v := json.toValue(p.home)
+	h := json.fromValue<Address>(v)?
+	println(n.len(), m.len(), v.get("city").stringOr(""), h.city, json.decode<int>("42")?, json.decode<string>("\"é\"")?)
+	return Ok(true)
+}
+
+func main() {
+	switch work() {
+	case Ok(_):
+	case Err(e):
+		println("error:", e)
+	}
+	for s := range []string{"{\"name\": 5}", "{\"tags\": [\"a\", 2]}", "{\"byYear\": {\"x\": \"y\"}}", "{\"level\": 300}", "[1]",
+		"{\"born\": \"yesterday\"}", "{\"home\": {\"zip\": 7}}", "{\"photo\": \"!!\"}", "{\"initial\": \"ab\"}", "{\"flags\": {\"maybe\": \"x\"}}",
+		"{\"age\": 1.5}", "{\"tree\": {\"children\": [{\"children\": [{\"name\": false}]}]}}", "{"} {
+		switch json.decode<Person>(s) {
+		case Ok(_):
+			println("ok")
+		case Err(e):
+			println(e)
+		}
+	}
+	text.setLanguage(`nl`)
+	switch json.decode<Person>("{\"age\": \"old\"}") {
+	case Ok(_):
+	case Err(e):
+		println(e)
+	}
+}

@@ -1,6 +1,6 @@
 # Tests of the module sql against real servers
 
-These tests run only on request: `go test ./...` does not run them, and without a server in the environment every
+These tests run only on request: `cgrc test tests/cgrc` does not run them, and without a server in the environment every
 test here is skipped. They need a PostgreSQL and/or MariaDB (or MySQL) server with a user that may create and drop
 tables in a database of its own (the tables are called `cgrt_...`).
 

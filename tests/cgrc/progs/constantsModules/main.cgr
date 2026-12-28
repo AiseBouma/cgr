@@ -1,0 +1,5 @@
+import "lib/colors"
+const MINE = colors.ALL.len() + 1
+func main() {
+println(colors.ALL, colors.BY_NAME["red"], MINE, colors.count())
+}

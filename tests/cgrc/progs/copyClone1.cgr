@@ -1,0 +1,70 @@
+type Node struct {
+	name string
+	kids []Node
+	next Option<Node>
+}
+
+type Shape enum {
+	Circle(r float)
+	Rect(w float, h float)
+}
+
+type Point struct {
+	x    int
+	tags []string
+	n    Node
+}
+
+func main() {
+	a := Point{x: 1, tags: []string{"a"}, n: Node{name: "n"}}
+	b := a.copy()
+	b.x = 2
+	b.tags.append("b")
+	b.n.name = "changed"
+	println(a.x, a.tags, a.n.name)          // 1 [a b] changed: shallow
+	c := a.clone()
+	c.tags.append("c")
+	c.n.name = "deep"
+	println(a.tags, a.n.name, c.tags, c.n.name)
+
+	// cycles and sharing
+	x := Node{name: "x"}
+	y := Node{name: "y", next: Some(x)}
+	x.next = Some(y)
+	shared := Node{name: "s"}
+	x.kids = []Node{shared, shared}
+	x2 := x.clone()
+	switch x2.next {
+	case Some(y2):
+		println(y2.name, sameObject(y2.next.or(Node{}), x2), sameObject(y2, y))
+	case None:
+	}
+	println(sameObject(x2.kids[0], x2.kids[1]), sameObject(x2.kids[0], shared), x2.kids[0] == shared)
+
+	m := map<string, []int>{"a": []int{1}}
+	m2 := m.copy()
+	m2["b"] = []int{2}
+	m2["a"].append(9)
+	println(m.len(), m2.len(), m["a"])
+	m3 := m.clone()
+	m3["a"].append(7)
+	println(m["a"], m3["a"])
+
+	arr := []Node{Node{name: "p"}}
+	arr2 := arr.copy()
+	arr2.append(Node{name: "q"})
+	arr3 := arr.clone()
+	arr3[0].name = "r"
+	println(arr.len(), arr2.len(), arr[0].name, sameObject(arr2[0], arr[0]), arr3[0].name)
+
+	s := Shape.Circle(2.0)
+	s2 := s.clone()
+	println(s2)
+	o := Some(a)
+	o2 := o.clone()
+	println(sameObject(o2.or(Point{}), a), o2.or(Point{}) == a)
+	var r Result<Point, string> = Ok(a)
+	println(r.clone().isOk())
+	n := 5
+	println(n.clone(), "abc".clone())
+}

@@ -1,0 +1,5 @@
+type P struct { x int }
+func f() int { return g() }
+private func g() int { return 1 }
+func (p P) m() int { return p.n() }
+private func (p P) n() int { return 2 }

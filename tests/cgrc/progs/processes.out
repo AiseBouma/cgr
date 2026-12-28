@@ -1,0 +1,10 @@
+true true true
+line: one
+line: two
+line: three
+line: four
+code 3 false
+0 Some(-a) None
+kill Ok(true)
+code 143 true None
+cannot run "no-such-program-xyz": the file or directory does not exist

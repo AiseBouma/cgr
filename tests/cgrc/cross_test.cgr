@@ -1,0 +1,172 @@
+// The Windows port, tested on Linux with a MinGW-w64 cross compiler: every example must compile into a Windows
+// program (with -Wall, without warnings from the runtime). If .exe files can be run here (Wine registered with
+// binfmt_misc), the programs must also give the expected output, and windows/wintest.cgr must pass.
+
+import "harness"
+
+// The examples of several modules that are built as well (webview, notes and desktop are only built).
+const CROSS_FOLDERS = []string{"modules", "i18n", "tls", "webview", "notes", "desktop"}
+
+// CROSS_FLAGS: warnings, except for what generated C has plenty of (unused variables and functions).
+const CROSS_FLAGS = "-O1 -Wall -Wno-unused -Wno-unused-but-set-variable -Wno-unused-function"
+
+// crossCompiler is the MinGW-w64 cross compiler, if there is one.
+private func crossCompiler() Option<string> {
+	for _, c := range []string{"x86_64-w64-mingw32-gcc-posix", "x86_64-w64-mingw32-gcc"} {
+		if os.lookPath(c).isSome() {
+			return Some(c)
+		}
+	}
+	return None
+}
+
+// crossBuild builds file into exe with cc: Err with the reason when it fails or the C compiler warns; Ok(false) when
+// the OpenSSL or zlib of MinGW-w64 is missing (not this test's business).
+private func crossBuild(cgrc, cc, file, exe string) Result<bool, string> {
+	cfile := strings.trimSuffix(file, ".cgr") + ".c" // (cgrc writes the C file next to the source: removed again)
+	had := os.exists(cfile)
+	out := os.Command{name: cgrc, args: []string{"-cc", cc, "-cflags", CROSS_FLAGS, "-o", exe, file}}.output()?
+	if !had {
+		os.remove(cfile).or(false)
+	}
+	text := out.stdout + out.stderr
+	if out.code != 0 {
+		if strings.contains(text, "openssl/ssl.h") || strings.contains(text, "zlib.h") {
+			return Ok(false)
+		}
+		return Err("exit code " + strings.itoa(out.code) + "\n" + text)
+	}
+	if strings.contains(text, "warning") {
+		return Err("warnings:\n" + text)
+	}
+	return Ok(true)
+}
+
+// runExe runs a Windows program in dir (with Wine through binfmt_misc).
+private func runExe(exe, dir string, args []string) os.Output {
+	return os.Command{name: exe, args: args, dir: dir, env: map<string, string>{"LC_ALL": "C.UTF-8", "LANG": "C", "LC_MESSAGES": ""}}.output() else e {
+		return os.Output{code: -1, stderr: e}
+	}
+}
+
+func testWindowsCross(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	cc := crossCompiler() else {
+		t.skip("no MinGW-w64 cross compiler")
+		return
+	}
+	dir := t.tempDir()
+	// can .exe files run here?
+	os.writeFile(dir + "/hello.cgr", "func main() {\n\tprintln(\"hi\")\n}\n") else e {
+		t.fatal(e)
+		return
+	}
+	canRun := false
+	if crossBuild(cgrc, cc, dir + "/hello.cgr", dir + "/hello.exe").or(false) {
+		canRun = runExe(dir + "/hello.exe", dir, []string{}).stdout == "hi\n"
+	}
+	if !canRun {
+		t.logf("Windows programs do not run here: they are only built")
+	}
+	var files []string
+	for _, f := range os.listDir("../../examples").or([]string{}) {
+		if strings.hasSuffix(f, ".cgr") {
+			files.append("../../examples/" + f)
+		}
+	}
+	for _, d := range CROSS_FOLDERS {
+		files.append("../../examples/" + d + "/main.cgr")
+	}
+	harness.parallel(files.len(), func(i int) {
+		f := files[i]
+		name := strings.trimPrefix(f, "../../examples/")
+		folder := strings.hasSuffix(f, "/main.cgr")
+		exe := dir + "/" + strings.replace(strings.trimSuffix(name, ".cgr"), "/", "_") + ".exe"
+		built := crossBuild(cgrc, cc, f, exe) else e {
+			t.errorf("%s: %s", name, e)
+			return
+		}
+		// (programs runs Linux commands; webview needs a display and the WebView2 runtime, which Wine lacks)
+		if !built || !canRun || name == "programs.cgr" || strings.hasPrefix(name, "webview/") || strings.hasPrefix(name, "notes/") ||
+			strings.hasPrefix(name, "desktop/") {
+			return
+		}
+		wantFile := strings.trimSuffix(f, ".cgr") + ".out"
+		wd := dir
+		if folder {
+			wantFile = path.dir(f) + "/main.out"
+			wd = path.dir(f)
+		}
+		want := os.readFile(wantFile).or("")
+		out := runExe(exe, wd, []string{})
+		if out.code != 0 || out.stdout != want {
+			t.errorf("%s: exit code %d\ngot:\n%s\nexpected:\n%s\n%s", name, out.code, out.stdout, want, out.stderr)
+		}
+	})
+	t.logf("%d examples", files.len())
+	built := crossBuild(cgrc, cc, "../../windows/wintest.cgr", dir + "/wintest.exe") else e {
+		t.errorf("wintest: %s", e)
+		return
+	}
+	if built && canRun {
+		out := runExe(dir + "/wintest.exe", dir, []string{"with space", "ünïcode"})
+		if out.code != 0 || !strings.contains(out.stdout, " passed, 0 failed") {
+			t.errorf("wintest: exit code %d\n%s\n%s", out.code, out.stdout, out.stderr)
+		}
+	}
+}
+
+// cgrc -ldflags links an object file into the program, in one piece and in parts (-incremental): the icon of cgrc.exe
+// (logo/cgrc.rc, compiled with windres, as cgrc/bootstrap.sh does on Windows) gives a Windows program its resource
+// section, and a program built without it has none.
+func testWindowsIcon(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	cc := crossCompiler() else {
+		t.skip("no MinGW-w64 cross compiler")
+		return
+	}
+	windres := "x86_64-w64-mingw32-windres"
+	objdump := "x86_64-w64-mingw32-objdump"
+	if os.lookPath(windres).isNone() || os.lookPath(objdump).isNone() {
+		t.skip("no windres or objdump of MinGW-w64")
+		return
+	}
+	dir := t.tempDir()
+	res := dir + "/cgrc_res.o"
+	o := os.Command{name: windres, args: []string{"-O", "coff", "-i", "cgrc.rc", "-o", res}, dir: "../../logo"}.output() else e {
+		t.fatal(e)
+		return
+	}
+	if o.code != 0 {
+		t.fatalf("windres: %s%s", o.stdout, o.stderr)
+		return
+	}
+	os.writeFile(dir + "/hello.cgr", "func main() {\n\tprintln(\"hi\")\n}\n")
+	for _, c := range [][]string{{"one piece", ""}, {"in parts", "-incremental"}, {"without", ""}} {
+		exe := dir + "/hello.exe"
+		var args []string
+		if c[1] != "" {
+			args.append(c[1])
+		}
+		if c[0] != "without" {
+			args.append("-ldflags", res)
+		}
+		args.append("-cc", cc, "-o", exe, dir + "/hello.cgr")
+		b := os.Command{name: cgrc, args: args}.output().or(os.Output{code: -1})
+		if b.code != 0 {
+			t.errorf("%s: cgrc: %s%s", c[0], b.stdout, b.stderr)
+			continue
+		}
+		h := os.exec(objdump, []string{"-h", exe}).or(os.Output{})
+		if has := strings.contains(h.stdout, ".rsrc"); has != (c[0] != "without") {
+			t.errorf("%s: .rsrc in the program: %v\n%s", c[0], has, h.stdout)
+		}
+		os.remove(exe).or(false)
+	}
+}

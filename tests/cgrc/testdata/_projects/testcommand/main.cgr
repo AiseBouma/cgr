@@ -1,0 +1,9 @@
+import "lib/shapes"
+
+func double(x int) int {
+	return x * 2
+}
+
+func main() {
+	println(double(shapes.area(2, 3)))
+}

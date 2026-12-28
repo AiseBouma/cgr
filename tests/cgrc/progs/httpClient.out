@@ -1,0 +1,20 @@
+200 GET home cookie="sid=abc; theme=dark" body="" /home
+Some(abc) Some(dark)
+200 PUT home cookie="sid=abc; theme=dark" body="kept" /home
+200 bye /logout
+None
+200 other auth="" cookie="" http://other/
+302
+302 <a href="/home">Found</a>.
+
+ /login
+200 Some(chunked)
+line: data: 1
+line: data: 2
+line: data: 3
+line: last line without end
+None
+Ok(data: 1
+data: 2
+data: 3
+last line without end)

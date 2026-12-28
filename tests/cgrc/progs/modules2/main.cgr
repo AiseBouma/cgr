@@ -1,0 +1,11 @@
+import t "util/strings"
+import "a"
+import m "math"
+func main() {
+extern := strings.upper("ab")
+println(extern, t.split(), a.f(), strings.itoa(7))
+math := 2
+println(math, m.sqrt(4.0))
+var d a.D
+println(d.b.n)
+}

@@ -1,0 +1,28 @@
+[client 0 190 client 1 4190 client 2 8190 client 3 12190 client 4 16190 client 5 20190]
+[client 0 190 client 1 4190 client 2 8190 client 3 12190 client 4 16190 client 5 20190]
+time limit
+true true
+time limit
+has been closed not open not open
+end true
+refused host:port host:port unknown host
+ping true
+pong
+time limit
+listening listening
+20 done done
+ok
+true
+::1 8080 [::1]:8080 a.b:1
+200 GET Ann & Bé 0 
+200 POST form user! 21 
+200 PUT ? 6000 
+200 "a, b" 
+404 no /nothing 
+200  
+stopped after 6
+200 hello wwwwwwwwww a, b
+10 true true true
+stopped
+refused invalid URL invalid URL refused
+a%20b%2Fc%3Fd%3D%C3%A9~ a b/c?d=é~%zz Not Found

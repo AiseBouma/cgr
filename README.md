@@ -6,7 +6,8 @@ A Go-like programming language for beginning and seasoned programmers alike: sim
 evenings, complete enough for real programs (files, networking, databases, desktop apps, workers on every core).
 The name is pronounced "cigar": cgr is inspired by **C**, **G**o and **R**ust (C's speed and target, Go's syntax and
 simplicity, Rust's safety without a garbage collector: no nil, `Option`/`Result`, enums with data).
-The compiler (`cgrc`) is written in Go and generates C, which you build into an executable with an ordinary C compiler.
+The compiler (`cgrc`) is written in cgr itself and generates C, which you build into an executable with an ordinary C
+compiler.
 
 ```
 source.cgr → lexer → parser → checker → codegen → source.c → cc → executable
@@ -17,25 +18,28 @@ for every change, and *Compatibility* in the manual for how `cgr 0.9` in `cgr.mo
 
 ## Usage
 
-```sh
-go build -o cgrc ./cmd/cgrc
+Take `cgrc` from a release, or build it from this checkout: `cgrc/bootstrap.sh` downloads the previous release
+(once, its checksum checked) and builds the compiler with it (see `cgrc/README.md`; it needs `gcc`, OpenSSL and zlib).
 
-./cgrc examples/structs.cgr        # creates structs.c and the executable ./examples/structs
-./cgrc -run examples/basics.cgr    # compile and run right away
-./cgrc -S examples/basics.cgr      # only generate the C code
-./cgrc -run examples/modules/main.cgr   # a program with its own modules (searched from the directory of main.cgr)
+```sh
+cgrc/bootstrap.sh bin/cgrc            # then put bin in your PATH
+
+cgrc examples/structs.cgr        # creates structs.c and the executable ./examples/structs
+cgrc -run examples/basics.cgr    # compile and run right away
+cgrc -S examples/basics.cgr      # only generate the C code
+cgrc -run examples/modules/main.cgr   # a program with its own modules (searched from the directory of main.cgr)
 CGR_TRACE=1 ./examples/structs      # reports at the end how many heap objects are still alive
-./cgrc -strings nl examples/i18n/main.cgr   # the translation table for Dutch, with every translatable string
-./cgrc -translations examples/i18n/main.cgr # also warn about missing and unused translations
-./cgrc -check examples/basics.cgr  # only check: report the errors, do not compile
-./cgrc -g examples/basics.cgr      # a build for a debugger (-g -O0)
-./cgrc test ./...                  # run the tests in every *_test.cgr file (see Tests)
-./cgrc fmt -w examples             # format the source code (see Formatting)
-./cgrc doc strings.split           # documentation, as go doc (see Documentation)
-./cgrc bindings main.cgr           # bindings.js for the structs bound with w.bindAll (see the module webview)
-./cgrc app new myapp               # a desktop app; also cgrc app dev, cgrc app build, cgrc app doctor
-./cgrc get github.com/ann/geom     # use a package of another project (see Packages)
-./cgrc -lsp                        # the language server, for an editor (see Editor support)
+cgrc -strings nl examples/i18n/main.cgr   # the translation table for Dutch, with every translatable string
+cgrc -translations examples/i18n/main.cgr # also warn about missing and unused translations
+cgrc -check examples/basics.cgr  # only check: report the errors, do not compile
+cgrc -g examples/basics.cgr      # a build for a debugger (-g -O0)
+cgrc test ./...                  # run the tests in every *_test.cgr file (see Tests)
+cgrc fmt -w examples             # format the source code (see Formatting)
+cgrc doc strings.split           # documentation, as go doc (see Documentation)
+cgrc bindings main.cgr           # bindings.js for the structs bound with w.bindAll (see the module webview)
+cgrc app new myapp               # a desktop app; also cgrc app dev, cgrc app build, cgrc app doctor
+cgrc get github.com/ann/geom     # use a package of another project (see Packages)
+cgrc -lsp                        # the language server, for an editor (see Editor support)
 ```
 
 The generated C file is self-contained (the runtime is included) and needs a C11 compiler (gcc/clang) with pthreads; `cgrc` compiles
@@ -48,7 +52,7 @@ for the standard library, `u_lib_calc__` for `lib/calc.cgr`, `i_map_<hash>__` fo
 from its types; `ast.Module.Tag`), variables, temporaries and labels are numbered within their function, function
 literals and starters are named after the function they are in, type numbers are used through names
 (`#define CGR_TID_...`), and locations in messages use fixed numbers for the files of the standard library and a hash
-of the path for the program's own files. `TestStableCNames` checks it.
+of the path for the program's own files. `testStableCNames` in `tests/cgrc` checks it.
 
 **In parts** (`cgrc app dev`, `cgrc -parts`). `codegen.Split` takes the C file apart: the runtime (its functions and
 variables get external linkage; the other parts get a header made from it: types, macros, inline functions,
@@ -60,8 +64,8 @@ cached by a hash of its text, compiler and options (`objs` in the cache, the las
 time, and then linked. Login example: 3.8 s from scratch, 0.7 s after a change in `main.cgr`, 1.4 s after one in its GUI
 module, 0.4 s unchanged (single file at `-O0 -g`: 4.7 s). `cgrc -run` (with `-O2`) and `cgrc -g` (`-O0 -g`, so also
 the debugger of VS Code) build in parts as well; `CGR_PARTS=0` turns it off. A small puzzle program: 2 s the first
-time (the parts of the standard library at `-O2`), then 0.1–0.3 s per change. `TestBuildParts` and
-`TestExamplesInParts` (every example, with AddressSanitizer) check it.
+time (the parts of the standard library at `-O2`), then 0.1–0.3 s per change. `testBuildParts` and
+`testExamplesInParts` (every example, with AddressSanitizer) in `cgrc/cbuild_test.cgr` check it.
 
 **Build cache.** Most of a build is the C compiler. `cgrc` keeps the last 12 programs it built (`builds` in the cache
 directory: `CGR_CACHE`, or `cgr/builds` in that of the system), keyed by a hash of the C code, the compiler (path,
@@ -86,7 +90,7 @@ would mostly give follow-up errors.
 
 **Editor support.** `editors/vscode` is an extension for Visual Studio Code: colours, editor behaviour, snippets, and
 everything the compiler knows, through the compiler as a language server (`cgrc -lsp`, the Language Server Protocol over
-stdin/stdout, in `internal/lsp`):
+stdin/stdout, in `cgrc/lsp`):
 
 * **errors while you type**, a moment after every change, also with files that have not been saved yet;
 * **hover**: the type of a variable, the signature of a function or method, the fields of a struct, the value of a
@@ -111,7 +115,7 @@ cgr names and variables as cgr values (`Point{x: 3, name: "ann"}`, `Some(5)`, `{
 extension with `code --install-extension cgr-0.9.1.vsix` and put `cgrc` in your `PATH` (or set `cgr.compilerPath`); see
 `editors/vscode/README.md`.
 
-**Windows.** cgr also runs on Windows (64-bit): `cgrc.exe` (`GOOS=windows go build -o cgrc.exe ./cmd/cgrc`) uses the
+**Windows.** cgr also runs on Windows (64-bit): `cgrc.exe` (from a release, or `cgrc/bootstrap.sh` in the shell of MSYS2) uses the
 `gcc` of MinGW-w64 (for example from MSYS2: `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl
 mingw-w64-ucrt-x86_64-zlib`) and makes a static `.exe` that needs no DLLs. The generated C is the same on every system:
 the runtime chooses with `#ifdef _WIN32`, so `cgrc -cc x86_64-w64-mingw32-gcc-posix -o app main.cgr` on Linux makes
@@ -144,8 +148,8 @@ the runtime chooses with `#ifdef _WIN32`, so `cgrc -cc x86_64-w64-mingw32-gcc-po
 `windows/` is a test kit for a Windows machine: `run-tests.cmd` compiles every example and compares its output,
 runs `windows/wintest.cgr` (files with non-ASCII names, quoting of arguments, programs, time, 10000 coroutines, workers,
 300 TCP connections at once, UDP, http, TLS, gzip) and `cgrc test` (see `windows/README-windows.md`). On Linux,
-`TestWindowsCross` builds every example with the MinGW-w64 cross compiler, and runs them (and wintest) when Wine can
-run `.exe` files.
+`testWindowsCross` (`tests/cgrc/cross_test.cgr`) builds every example with the MinGW-w64 cross compiler, and runs
+them (and wintest) when Wine can run `.exe` files.
 
 All messages of the compiler and the runtime (compile errors, panics) are in English. The standard library can also give its
 messages in another language: see [Languages](#languages-the-module-text).
@@ -679,7 +683,7 @@ keys.sort()                           // the keys of a map in order
 * **Case**: `strings.lessFold(a, b)` compares case-insensitively, character by character and without creating new strings
   (`"Ape"` and `"ape"` are then equal, so with `true` their order stays); `strings.equalFold(a, b)` is the equality. Like
   `upper`/`lower` and `a.sort()` they only fold A-Z (not `É`/`é`). The operators `<` and `==` on strings stay by code point.
-* The sorting code is written in cgr itself (`internal/std/templates/sort.cgr`); the compiler makes a version of it for each element type, with the
+* The sorting code is written in cgr itself (`std/templates/sort.cgr`); the compiler makes a version of it for each element type, with the
   comparison inlined (no call through a function pointer with `a.sort()`). Sorting 2 million ints (unstable and stable) plus
   300 000 strings takes 0.6 s; in Go 1.15 s (`sort.Ints`, `sort.SliceStable`, `sort.Strings`).
 
@@ -850,7 +854,7 @@ for name, y := range age {           // in insertion order
 * **The map may change during `range`**: the loop goes over the keys of the start; a key that has been deleted in the meantime
   is skipped, a new one is not visited, and a changed value is seen.
 * **How it works**: `map<K, V>` is the generic struct `Map<K, V>`, written in cgr itself with ordinary methods
-  (`internal/std/templates/collections.cgr`); the compiler makes an instance per `K` and `V`, as for any generic struct.
+  (`std/templates/collections.cgr`); the compiler makes an instance per `K` and `V`, as for any generic struct.
   Keys and values are in arrays in insertion order, with a hash table (open addressing) next to them; a key is hashed
   with `hashOf`, compared with `==` and kept as a copy, which for simple keys are short functions the C compiler inlines. Memory management, workers and the checks therefore work without anything special. Adding, looking up and deleting cost
   O(1) on average; adding and looking up 2 million int keys and deleting half of them, plus 300 000 string keys, takes about as
@@ -883,7 +887,7 @@ words := []string{"b", "a", "b"}.toSet() // set[b a]
 | `for x := range s` | the elements, in insertion order |
 
 * **Elements** are what a map key can be, structs by content (the set keeps a copy).
-* It is the map without values: the generic struct `Set<K>` in `internal/std/templates/collections.cgr`. Adding, looking up and deleting cost O(1) on
+* It is the map without values: the generic struct `Set<K>` in `std/templates/collections.cgr`. Adding, looking up and deleting cost O(1) on
   average; the order is the insertion order, as with maps.
 * `s[x]` is not possible (use `s.has(x)`). `println(s)` shows `set[1 2 3]`; JSON writes a set as an array.
 * `set` is a reserved name (a method may still be called `set`, as `m.set(k, v)`).
@@ -994,7 +998,7 @@ cgrc fmt -d file.cgr       # show the changes as a diff
   lines (`"key": value`), the bodies of consecutive one-line functions and comments at the end of consecutive lines.
 * At most one empty line in a row, none at the start or end of a block; no `;` at the end of a line.
 * The line breaks and comments stay where they are. A file with a syntax error is not formatted. The formatter works
-  on the tokens (`internal/format`) and checks that the result has exactly the same tokens.
+  on the tokens (`cgrc/format.cgr`) and checks that the result has exactly the same tokens.
 * In VS Code formatting happens on save (and with Format Document); see Editor support.
 
 ### Modules and the standard library
@@ -1046,7 +1050,7 @@ func main() {
 * Everything becomes one C file, with only the functions that are reachable from `main`: an unused function from a module or
   the standard library does not end up in it.
 
-**The standard library** is part of the compiler (`internal/std/lib/*.cgr`, one file per module) and is mostly written in cgr
+**The standard library** is part of the compiler (`std/lib/*.cgr`, one file per module) and is mostly written in cgr
 itself. What needs C (`math.sqrt`, `strings.ftoa`, ...) is a function without a body there: `func sqrt(x float) float`. The
 compiler connects it to the runtime; in your own code a function without a body gives the error "function f has no body".
 Besides that, `print`, `println`, `make`, the conversions (`int(x)`, `string(x)`, ...), `Some`/`None`/`Ok`/`Err` and `yield` work everywhere.
@@ -1123,9 +1127,9 @@ replace github.com/ann/geom => ../geom  // work on both at once (or => another g
   A build (`cgrc`, `cgrc test`, `cgrc app`) fetches what is missing, as `cgr.sum` describes it: a tag that now points
   to another commit, or files with another hash, are an error (`cgrc get path@version` accepts the new state). The
   language server never fetches; it says `run cgrc get`.
-* `TestPackages` makes git repositories on disk that stand in for `https://example.com/...` (with `insteadOf`) and goes
-  through `cgrc get`, a commit without a tag, `-u`, version selection between two packages, a fresh cache, a moved
-  tag, a replace and the errors.
+* `testPackages` (in `tests/cgrc`) makes git repositories on disk that stand in for `https://example.com/...` (with
+  `insteadOf`) and goes through `cgrc get`, a commit without a tag, `-u`, version selection between two packages, a
+  fresh cache, a moved tag, a replace and the errors.
 
 ### Time (the module time)
 
@@ -1170,7 +1174,7 @@ println(time.formatDuration(time.since(now)))      // "250.3ms"
   in the order of their wake times. A worker in which only sleeping is going on waits without using the processor, and does not count
   as stuck (sleeping is not a deadlock). Because something else can happen during the sleep, `sleep` counts as
   waiting for the compiler (like a channel operation): arguments from fields are kept alive.
-* The library is written in cgr (`internal/std/lib/time.cgr`); only the clock, the local time zone (`localtime_r`, `mktime`) and
+* The library is written in cgr (`std/lib/time.cgr`); only the clock, the local time zone (`localtime_r`, `mktime`) and
   sleeping are C. A test compares 400 random moments (layout, weekday, day of the year, parsing back; UTC and
   Europe/Amsterdam with daylight saving time) and `addDate` with Go's `time` package.
 
@@ -1190,7 +1194,7 @@ case Err(e): println(e)                      // geen geheel getal: "12x"
 }
 ```
 
-* **The tables** are text files in the compiler, one per language: `internal/std/lang/en.txt`, `nl.txt`. Each line is
+* **The tables** are text files in the compiler, one per language: `std/lang/en.txt`, `nl.txt`. Each line is
   `id = text`, with `{name}` placeholders and `#` comments:
 
   ```
@@ -1335,7 +1339,7 @@ switch os.stdin().readLine() { ... }           // stdin: what was printed appear
 * **Waiting**: reading and writing block the thread, so the other coroutines of that worker wait too (they are cooperative, see
   Coroutines). A program that must keep working while it waits for input can read in a worker of its own and send the lines over a
   link. A `File` belongs to one worker: do not use the same file from two workers.
-* The module is written in cgr (`internal/std/lib/os.cgr`); the system calls (`fopen`, `getline`, `stat`, `opendir`, ...) are C.
+* The module is written in cgr (`std/lib/os.cgr`); the system calls (`fopen`, `getline`, `stat`, `opendir`, ...) are C.
   See `examples/files.cgr`.
 
 ### Networking (the modules net and http)
@@ -1453,7 +1457,7 @@ http.serveTLS(":8443", "cert.pem", "key.pem", Store{})?       // https
   handler may also give it to a coroutine and return). `send(text)`, `sendBytes(b)`, `receive()` (an
   `Option<Message>`: `None` when closed, `error()` says why if it was not a normal close), `ping()`, `close()`,
   `setTimeout`. Pings are answered and fragmented messages joined by `receive`; one coroutine may receive while another
-  sends. Messages are limited to 64 MB. `TestWebSocket` also talks to the server with frames written by hand in Go.
+  sends. Messages are limited to 64 MB. `tests/cgrc/progs/webSocket` also talks to the server with frames written by hand.
 * Header names are stored in lower case; `r.header(name)` accepts any case. Bodies are text (invalid UTF-8 becomes U+FFFD).
 * **https**: `http.get("https://...")` and the others use TLS with the trusted certificates of the system (port 443
   by default); `http.sendTLS(method, url, headers, body, ms, net.TLSConfig{caFile: "cert.pem"})` with settings of your
@@ -1708,9 +1712,9 @@ files := w.openFilesWith(webview.FileDialog{title: "Add photos", dir: home,
   and `cgr` with `cgr.window`); `cgrc app dev` and `build` keep a `frontend/bindings.d.ts` up to date when there is one.
 
 `examples/notes` now has a menu with shortcuts, asks before closing with unsaved changes, and opens a dropped file.
-`TestWebview` checks the window operations, `onClose` and the clipboard (`windowing.cgr`), the menu and shortcuts with
-`xdotool` (`keys.cgr`) and several files in a dialog; `TestBindings` also the `.d.ts` (with `tsc` if there is one).
-File drop is not tested automatically (`xdotool` cannot drag files).
+`tests/cgrc/webview_test.cgr` checks the window operations, `onClose` and the clipboard (`windowing.cgr`), the menu and
+shortcuts with `xdotool` (`keys.cgr`) and several files in a dialog; `testBindings` also the `.d.ts` (with `tsc` if
+there is one). File drop is not tested automatically (`xdotool` cannot drag files).
 
 **The tray, notifications and the rest of the desktop.**
 
@@ -1761,11 +1765,11 @@ webview.openWith(webview.Options{background: "#1e1e1e", theme: "dark", transluce
   behind a translucent window); on Linux `translucent` gives the window an alpha channel.
 
 `examples/desktop` puts it together: a task list that lives in the tray, runs once, has a context menu per task, asks
-with its own buttons, notifies, fetches from its own asset handler and follows the theme. `TestWebview` checks screens,
-zoom, the console, `once`/`onMultiple`, the asset handler and one instance (`features.cgr`), the theme event
-(`theme.cgr`), `ask` and the context menu with `xdotool` (`ask.cgr`), and the tray and a notification on a private
-session bus, where `testdata/webview/sniwatcher.c` plays the desktop: it reads the item, its icon and menu, clicks it
-and its first menu item (`tray.cgr`).
+with its own buttons, notifies, fetches from its own asset handler and follows the theme. `tests/cgrc/webview_test.cgr`
+checks screens, zoom, the console, `once`/`onMultiple`, the asset handler and one instance (`features.cgr`), the theme
+event (`theme.cgr`), `ask` and the context menu with `xdotool` (`ask.cgr`), and the tray and a notification on a private
+session bus, where `tests/cgrc/testdata/webview/sniwatcher.c` plays the desktop: it reads the item, its icon and menu,
+clicks it and its first menu item (`tray.cgr`).
 
 **Tools for apps: `cgrc app`.**
 
@@ -1817,22 +1821,22 @@ cgrc app doctor               # is everything there: C compiler, WebKitGTK or wi
   `-cc x86_64-w64-mingw32-gcc-posix` builds the Windows version on Linux (with `x86_64-w64-mingw32-windres`).
 * The VS Code extension has *cgr: Run the app in development mode* and *cgr: Build the app for release*.
 
-`TestAppVite` makes a Vite project, runs `npm install` (skipped without npm or the registry), and runs `cgrc app dev`
-under Xvfb: the page comes through the proxy with the address `cgr:`, a CSS change goes to the page over Vite's hot
-reload, a change in `main.cgr` restarts the app, and the dev server is gone when the app ends; then `cgrc app build`
-builds the frontend and embeds it.
+`testAppVite` (`tests/cgrc/apps_test.cgr`) makes a Vite project, runs `npm install` (skipped without npm or the
+registry), and runs `cgrc app dev` under Xvfb: the page comes through the proxy with the address `cgr:`, a CSS change
+goes to the page over Vite's hot reload, a change in `main.cgr` restarts the app, and the dev server is gone when the
+app ends; then `cgrc app build` builds the frontend and embeds it.
 
 `examples/notes` is a small app with all of it: the frontend embedded with `embed.dir`, a struct `App` bound with
 `bindAll` (`frontend/bindings.js`), events for the text, the numbers and a clock, and opening and saving with the file
-dialogs; it runs once (a second `cgrc -run main.cgr other.txt` opens that file in the first). `TestWebview` also answers
-the dialogs of `testdata/webview/dialogs.cgr` with `xdotool`.
+dialogs; it runs once (a second `cgrc -run main.cgr other.txt` opens that file in the first).
+`tests/cgrc/webview_test.cgr` also answers the dialogs of `tests/cgrc/testdata/webview/dialogs.cgr` with `xdotool`.
 
 `examples/webview` shows a local page with a button that calls a method of the struct `App` (bound with `bindAll`,
 described by its `bindings.js`), a page from a string, and a coroutine
-that keeps changing the page (`eval`) and the title while the program waits for the window. `testdata/webview/bridge.cgr`
+that keeps changing the page (`eval`) and the title while the program waits for the window. `tests/cgrc/testdata/webview/bridge.cgr`
 tests the calls: results, errors and panics in bound functions, a slow call next to a quick one, a bound function that
 uses `eval`, binding after the page has loaded, bindings that stay for a new page, and a window of a worker with its own
-bindings. `TestWebview` runs it and `cmd/cgrc/testdata/webview/wt.cgr` (two windows, a page that
+bindings. `tests/cgrc/webview_test.cgr` runs it and `tests/cgrc/testdata/webview/wt.cgr` (two windows, a page that
 loads while other coroutines go on, errors, a window of a worker, `wait` that wakes up when another coroutine closes the
 window) on a virtual display (Xvfb); the Windows test kit runs both on Windows.
 
@@ -1866,8 +1870,8 @@ rewritten in cgr. `cd designer && cgrc app dev` runs it; see `designer/README.md
   events, the page reports changes as `gui:changed`.
 * The generator gives the same `gui.js` and `gui.css` as the Go generator of the Wails version (checked on a set of
   designs with every item type, border, flexbox, grid and theme property). `cgrc test ./...` in `designer/` runs its
-  tests; `TestDesigner` runs them and `designer/e2e.cgr`, which drives the designer in a window: it opens a project,
-  saves it with Ctrl+S and builds it with Ctrl+B.
+  tests; `testDesignerEndToEnd` in `tests/cgrc/apps_test.cgr` runs `designer/e2e.cgr`, which drives the designer in a
+  window: it opens a project, saves it with Ctrl+S and builds it with Ctrl+B.
 * It needed four things from cgr that are now in the standard library: `os.Command.start` (output as lines while
   the program runs, and `kill` of the whole process tree), `os.lookPath`, the module `zip`, and `vscode://` links in
   `webview.openURL`.
@@ -1978,7 +1982,7 @@ title := regexp.mustCompile(`\b\w`).replaceFunc(s, func(m string) string { retur
 * `groups` gives the match and its groups (`""` for a group that did not take part), `groupsAll` that of every match,
   `named` the named groups. `replace` knows `$1`, `${1}`, `${name}`, `$0` and `$$`. Positions (`findIndex`) count in
   characters. A wrong pattern is an `Err` with the place: ``regexp: missing ) at position 4 in `(a|b` ``.
-* **Linear time**: the module is written in cgr itself (`internal/std/lib/regexp.cgr`): the pattern becomes a small
+* **Linear time**: the module is written in cgr itself (`std/lib/regexp.cgr`): the pattern becomes a small
   program that a Pike VM runs for every possibility at the same time, with the priorities of Perl (leftmost match;
   greedy or lazy; the first alternative first). There is no exponential backtracking: `(a*)*b` on 5000 a's takes 2 ms.
   A test compares the matches, groups, `split` and `replace` with Go's `regexp` on 62 patterns. It is not as fast as a
@@ -2090,14 +2094,14 @@ stack.truncate(0)
 n := '7'.digit()                                   // 7 ('a'..'z' give 10..35, others -1)
 ```
 
-* **`grid`**: `Grid<T>` is a generic struct (written in cgr, `internal/std/lib/grid.cgr`); `get`/`set` outside the grid
+* **`grid`**: `Grid<T>` is a generic struct (written in cgr, `std/lib/grid.cgr`); `get`/`set` outside the grid
   are a panic with the point and the size, `at` gives an `Option`. A `Point` is a struct: compare with `p.equals(q)`
   (`==` compares the coordinates too); as a map key it is compared by content. `y` grows downwards, so `grid.up()` is (0, -1).
 * **`bigint`**: an `Int` never changes; `div`/`rem` round towards zero as with `int`; `mod` is the remainder after rounding down, with the sign of `b` (as `math.mod`).
   **Operators**: `+ - * / %`, unary `-`, `< <= > >= == !=` (by value, not identity), `+=` etc. and `++`/`--`; an `int`
   (or a constant, or a `byte`) on one side becomes `bigint.of(n)`: `f *= i`, `a == 0`, `1 - a`. The checker turns the
   operator into a call of the method (`a + b` is `a.add(b)`, `a < b` is `a.cmp(b) < 0`; `internal/check/bigops.go`). The digits are
-  stored in base 10^9 (`internal/std/lib/bigint.cgr`); division is long division with a binary search per digit.
+  stored in base 10^9 (`std/lib/bigint.cgr`); division is long division with a binary search per digit.
 * **Dividing whole numbers**: `a / b` and `a % b` round towards zero, as in Go. `math.divFloor(a, b)`,
   `math.divCeil(a, b)` and `math.divRound(a, b)` (halves away from zero) round down, up and to the nearest, exactly (no
   float in between); `math.mod(a, b)` is the remainder of `divFloor`, with the sign of `b`: `math.mod(-1, n)` is
@@ -2143,7 +2147,7 @@ for !q.isEmpty() {
   Constants). JSON writes and reads it exactly (above 2^53 many other JSON readers, such as JavaScript, round it).
 * **`heap.of(less)`** makes an empty priority queue `Heap<T>`; `less(a, b)` says whether `a` must come out before `b` (for
   the largest first, compare the other way round). `push(x)` and `pop()` take O(log n); `pop()` and `peek()` give an
-  `Option<T>` (`None` when empty). It is written in cgr itself, as a generic struct (`internal/std/lib/heap.cgr`).
+  `Option<T>` (`None` when empty). It is written in cgr itself, as a generic struct (`std/lib/heap.cgr`).
 * **`strings.lines(s)`** splits at `"\n"` (a `"\r"` before it goes too) without an empty last line; **`strings.fields(s)`**
   splits at runs of white space; **`strings.ints(s)`** gives all whole numbers in `s`. In `ints` a `-` directly before the
   digits is a minus sign unless a letter or digit comes before it: `"x=-3"` gives -3, `"1-3"` gives 1 and 3.
@@ -2250,7 +2254,7 @@ println(doc.pretty())     // over several lines, indented with two spaces
   adding the same value in two places shares it. A value that contains itself cannot be written (a panic after 1000 levels).
 * **Strict parsing** (RFC 8259): no comments, no trailing commas, no single quotes, no leading zeros. `\uXXXX` escapes and surrogate
   pairs are read, a lone surrogate becomes U+FFFD. The error gives the line and column, in the language of the user.
-* The module is written in cgr (`internal/std/lib/json.cgr`). A test sends 300 random documents (escapes, non-ASCII, all kinds of
+* The module is written in cgr (`std/lib/json.cgr`). A test sends 300 random documents (escapes, non-ASCII, all kinds of
   numbers) through `parse` and `encode`/`pretty` and compares the result with Go's `encoding/json`. Parsing 2 MB of JSON takes
   about 85 ms (Go: 40 ms); see "Reading JSON: why it was slow" under Speedups. See `examples/config.cgr`.
 
@@ -2291,15 +2295,15 @@ db.transaction(func() Result<bool, string> { ... })?                      // COM
   JSON fills an array or struct field, a time field reads the text that a `time.Time` value was stored as.
 * `script` runs several statements (a schema); `exec`, `insert` and `query` take exactly one (more is an error that
   says to use `script`). Errors are `Err("sqlite: ...")` with SQLite's message (`UNIQUE constraint failed: ...`).
-* **Inside**: the amalgamation of SQLite 3.54.1 (public domain) is in cgrc, gzipped (`internal/sqlite3`, 2.4 MB). The
+* **Inside**: the amalgamation of SQLite 3.54.1 (public domain) is in cgrc, gzipped (`runtime/sqlite3`, 2.4 MB). The
   first build of a program that uses `sqlite` compiles it with that C compiler into the cache (about 30 seconds,
   `~/.cache/cgr/sqlite/...`); after that it is only linked. The runtime declares the few SQLite functions it calls
   itself, so no `sqlite3.h` is needed. Options: foreign keys on, FTS5, JSON, R-tree and math functions, thread-safe
   (a connection may be used from any worker, one call at a time), a busy timeout of 5 seconds for writes from
   several connections. A call blocks its worker while SQLite works: give long queries a worker of their own.
 * `examples/database.cgr` is a small library (schema, parameters of every kind, structs, a transaction that a foreign
-  key rolls back, errors, an attempt at SQL injection); `TestSQLiteFile` checks a database file with two connections
-  and a read-only one, and `TestSQLiteErrors` the compile errors for values. It also runs under Wine for Windows.
+  key rolls back, errors, an attempt at SQL injection); `tests/cgrc/progs/sqliteFile` checks a database file with two
+  connections and a read-only one, and `tests/lang/testdata/messages.txt` the compile errors for values. It also runs under Wine for Windows.
 
 ### PostgreSQL and MariaDB (the module sql)
 
@@ -2316,7 +2320,7 @@ notes := sql.scan<Note>(db.query("SELECT * FROM note")?)?
 * The same methods as `sqlite` (`script`, `exec`, `insert`, `query`, `queryRow`, `transaction`, the `Row` getters plus
   `getTime`, `scan<T>`), with the same compile-time check of the values: `internal/check/sqlite.go` handles both
   modules. Named `sql` rather than `db` because `db` is what every program calls the connection.
-* **No client library**: both wire protocols are written in cgr (`internal/std/lib/sql.cgr`), on top of `net`.
+* **No client library**: both wire protocols are written in cgr (`std/lib/sql.cgr`), on top of `net`.
   PostgreSQL: protocol 3, SSLRequest and TLS, sign-in with SCRAM-SHA-256 (PBKDF2 and HMAC from `hash`), md5 or a
   clear-text password, the extended protocol (Parse/Bind/Describe/Execute/Sync) for statements with values (text
   parameters, `[]byte` binary as `bytea`), the simple protocol for `script`; the `?` become `$1`, `$2`, ... (not in
@@ -2331,8 +2335,9 @@ notes := sql.scan<Note>(db.query("SELECT * FROM note")?)?
   no LISTEN/NOTIFY or COPY; a query reads all its rows. A failed statement inside `transaction` that `f` ignores makes
   the transaction an `Err` on PostgreSQL (the server has aborted it). MySQL statements that cannot be prepared run as
   text when they have no values.
-* `examples/sql` runs on both (`cgrc -run main.cgr mariadb://user:pw@localhost/test`). `TestSQLErrors` and
-  `TestSQLOffline` need no server; `TestSQLServers` and `TestSQLExample` run against the servers named in
+* `examples/sql` runs on both (`cgrc -run main.cgr mariadb://user:pw@localhost/test`). Its compile errors
+  (`tests/lang/testdata/messages.txt`) and `tests/cgrc/progs/sqlOffline` need no server; `testSQLServers` in
+  `tests/cgrc` runs `tests/cgrc/testdata/sqlservers.cgr` and the example against the servers named in
   `CGR_TEST_POSTGRES` and `CGR_TEST_MARIADB` (e.g. `postgres://cgr:secret@127.0.0.1/cgrtest`), tested with PostgreSQL 16
   and MariaDB 10.11. The Windows test kit runs `windows/sqltest.cgr` when those variables are set.
 * **Extensive tests, on request**: `tests/sql` (see its README) is a `cgrc test` suite of about 40 tests against real
@@ -2950,15 +2955,15 @@ array with references the runtime walks along all elements (proportional to the 
 ## Tests
 
 **Continuous integration** (GitHub Actions, `.github/workflows`): `ci.yml` runs on every push. On Linux it runs the
-quick tests: the compiler (`go test ./internal/...`), `tests/lang`, `tests/std`, and the formatting. On Windows it
+quick tests: `tests/lang`, `tests/std`, and the formatting. On Windows it
 runs the test kit (`windows/makekit.sh` builds it, `run-tests.ps1` runs it) with three C compilers of MSYS2: GCC with
-UCRT, GCC with msvcrt, and clang. `nightly.yml` runs everything every night (and on request): `go test ./...` with the
-webview on Xvfb, the GUI Designer and the VS Code extension on Linux, and on Windows also the Designer and the
-debugger. The results of the test kit (`results.txt`) are kept with each run.
+UCRT, GCC with msvcrt, and clang. `nightly.yml` runs everything every night (and on request): `tests/cgrc` with the
+webview on Xvfb, the tests inside the compiler in cgr (`cgrc/`), the GUI Designer and the VS Code extension on Linux,
+and on Windows also the Designer and the debugger. The results of the test kit (`results.txt`) are kept with each run.
 
 
 ```sh
-go test ./...
+cgrc test -timeout 90m tests/cgrc    # the command and the runtime, with the cgrc on the PATH
 ```
 
 * all `examples/*.cgr` are compiled and run under AddressSanitizer/UBSan (pool off), optimized with the object pool on,
@@ -2966,8 +2971,8 @@ go test ./...
   `examples/*.out` and no objects may be alive at the end. The programs run with `LANG=C`, so the standard library speaks English
 * the tools: `cgrc test` on a project with a module and a main program (passing, failing, fatal, skipped and panicking
   tests, `-v`, `-run`, a wrong signature, `t.errorf` checked as `fmt.sprintf`), `cgrc fmt -l/-w`, and the `#line`
-  directives (every directive back to the C file names the right line); the formatter (`internal/format`) on cases and
-  on every example and module of the standard library (the same tokens, and formatting twice changes nothing); the
+  directives (every directive back to the C file names the right line); `cgrc fmt` on the cases of `tests/cgrc/testdata/format.txt`
+  and on every example and module of the standard library (formatting twice changes nothing); the
   language server's formatting and test lenses
 * the code the checker generates (`==`, `println`, JSON, maps, sets, ...): `CGR_DUMP_INST=file cgrc -check x.cgr`
   appends the source of every generated module to `file`; running that over all programs before and after a change
@@ -2992,7 +2997,7 @@ go test ./...
   (`?` in the middle of a loop with live heap variables, `Result` with heap values on both sides, nested types) and `unpacking.cgr` (the
   cases in which an unpacked value may NOT borrow; the test was verified by deliberately making borrowing too permissive: then it fails with
   a use-after-free)
-* the time library against Go's `time` package (see Time), and the message tables of the module `text` (`internal/std/std_test.go`:
+* the time library against Go's `time` package (see Time), and the message tables of the module `text` (`cgrc/load_test.cgr`:
   every id of every language exists in English with the same placeholders, and every id the library asks for exists)
 * translating a program: which strings are text and which are data, the warnings, `cgrc -strings`, errors in tables, and
   `examples/i18n/` in the same build variants as the other examples
@@ -3022,7 +3027,7 @@ they are caught.
 
 ### On request: extensive suites and fuzzers
 
-These do not run with `go test ./...` (they take minutes, or need servers); each folder has a README.
+These do not run with `tests/cgrc` (they take minutes, or need servers); each folder has a README.
 
 ```sh
 cgrc test tests/lang                 # the language, the compiler and the runtime (about 60 tests)
@@ -3233,7 +3238,7 @@ Computation stayed the same (Collatz 0%, `sieve` +3%; `fib` keeps the separate c
 random access (a tree) that costs a second cache miss per node. With the list (a sequential stream) that does not matter.
 
 The fuzz test was checked again with mutations for the new packing (ignoring the field index, not updating or freeing the hash index, not freeing
-the parent array, ...); all are caught. `go test` also checks the limit of 255 reference fields.
+the parent array, ...); all are caught. `tests/lang/testdata/errors.txt` also checks the limit of 255 reference fields.
 
 ### Cost of moving pointers: what the measurement showed
 
@@ -3319,23 +3324,19 @@ the return register on a return, makes `TestResultValues` fail (objects that sta
 ## Project layout
 
 ```
-cmd/cgrc/             command-line driver
-internal/diag/        positions and error messages
-internal/lexer/       tokens, automatic semicolon insertion
-internal/ast/         syntax tree
-internal/parser/      recursive descent parser
-internal/types/       type system; shape.go: per kind of type (map, set, tuple, enum, handle, ...) what copy, clone,
-                      workers, map keys, JSON, == and println allow (the checker reads that table)
-internal/check/       name resolution and type checking
-internal/codegen/     C generation + runtime.h (embedded with go:embed)
-internal/load/        finding and loading modules
-internal/lsp/         the language server (cgrc -lsp): errors while you type, hover, definition, references, rename, completion, outline, formatting, test lenses
-internal/format/      the formatter (cgrc fmt)
-cmd/cgrc/tools.go     cgrc test and cgrc fmt
-internal/std/         the standard library: lib/*.cgr (modules), templates/ (map, set and sort in cgr), lang/*.txt (message tables)
+cgrc/             the compiler cgrc, written in cgr (see cgrc/README.md): cgrc.cgr (the command), lexer, parser,
+                      ast, types (per kind of type what copy, clone, workers, map keys, JSON, == and println allow),
+                      load (modules), pkgs (cgr.mod, packages), check/ (name resolution and type checking), codegen/
+                      (C generation, building in parts), cbuild (the C compiler and the build cache), lsp/ (cgrc -lsp),
+                      format (cgrc fmt), doc, tools (fmt, doc, bindings), app (cgrc app); bootstrap.sh builds it from
+                      the previous release
+runtime/              runtime.h, the runtime in C, and sqlite3/ (SQLite, the amalgamation, compressed): embedded in cgrc
+std/                  the standard library: lib/*.cgr (modules), templates/ (map, set and sort in cgr), lang/*.txt (message tables)
+apptemplates/         the templates of cgrc app new: default/ and vite/
 bench/                benchmark templates (a, b, d, t), runner and ab.sh (alternating A/B comparison of two compiler versions)
 bench/vsgo/           comparison with Go (the same algorithms in both languages)
-tests/                fuzz test of the runtime (in C) and the ThreadSanitizer program
+tests/                lang, std (cgrc test), cgrc (the command and the runtime), sql; the fuzz test of the runtime (in C)
+                      and the ThreadSanitizer program
 editors/vscode/       the Visual Studio Code extension (grammar, snippets, client for cgrc -lsp; npm test, npm run package)
 examples/             example programs, each with the expected output (.out); modules/ and i18n/ are projects with a directory of their own
 designer/             cgr GUI Designer: a drag-and-drop GUI designer for cgr apps, itself a cgr app (see designer/README.md)

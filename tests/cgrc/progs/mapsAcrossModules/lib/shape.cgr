@@ -1,0 +1,8 @@
+type Shape struct { n int }
+func table() map<string, Shape> {
+var m map<string, Shape>
+m["a"] = Shape{n: 1}
+m["b"] = Shape{n: 2}
+return m
+}
+func count(m map<string, Shape>) int { return m.len() }

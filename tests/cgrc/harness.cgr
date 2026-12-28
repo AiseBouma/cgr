@@ -1,0 +1,387 @@
+// harness: what the tests of this folder share. The compiler under test (CGRC, or cgrc on the PATH), building a
+// program with it, running a program, and the cases of a data file in the format of tests/lang/testdata/errors.txt.
+
+// Case is one case of a data file: a line "=== name", a line "--- want", then the program.
+type Case struct {
+	name string
+	want string
+	src  string
+}
+
+// cases reads the cases of a data file (lines before the first case are comments).
+func cases(file string) Result<[]Case, string> {
+	text := os.readFile(file)?
+	var all []Case
+	for _, part := range strings.split(text, "=== ")[1..] {
+		lines := strings.split(part, "\n")
+		all.append(Case{name: lines[0], want: strings.trimPrefix(lines[1], "--- "), src: lines[2..].join("\n")})
+	}
+	return Ok(all)
+}
+
+// compiler gives the cgrc to test: $CGRC, or cgrc on the PATH.
+func compiler() Option<string> {
+	if c := os.getenv("CGRC") {
+		if c != "" {
+			return Some(c)
+		}
+	}
+	return os.lookPath("cgrc")
+}
+
+// exe gives the name of a program: with .exe on Windows.
+func exe(path string) string {
+	if os.platform() == "windows" {
+		return path + ".exe"
+	}
+	return path
+}
+
+// build compiles file into the program exe (see exe) with cgrc and the options opts (such as -asan or -cflags). Err:
+// what cgrc said. cgrc writes the C file next to the program; build removes it again (if it was not there before).
+// Two builds of the same file must not run at the same time.
+func build(cgrc, file, exe string, opts []string) Result<bool, string> {
+	args := opts.clone()
+	args.append("-o", exe, file)
+	cfile := strings.trimSuffix(file, ".cgr") + ".c"
+	had := os.exists(cfile)
+	out := os.exec(cgrc, args)?
+	if !had {
+		os.remove(cfile).or(false)
+	}
+	if !out.ok() {
+		return Err(strings.trim(out.stdout + out.stderr))
+	}
+	return Ok(true)
+}
+
+// runProgram runs a program with the input and more environment variables, and gives what it wrote and its exit
+// code (code -1 and the reason in stderr if it could not be started).
+func runProgram(exe string, input string, env map<string, string>) os.Output {
+	return os.Command{name: exe, input: input, env: env}.output() else e {
+		return os.Output{code: -1, stderr: e}
+	}
+}
+
+// Program is a program to check with checkProgram.
+type Program struct {
+	name  string              // its name in the messages (and of the executables)
+	file  string              // the file to build
+	input string              // its standard input
+	want  string              // the output it must give
+	vars  map<string, string> // more environment variables
+	dir   string              // the folder to run it in ("": the current one)
+	fresh bool                // run it each time in a new empty folder (instead of dir)
+}
+
+// checkProgram builds the program p with AddressSanitizer and optimized (-O2, with the object pool, as a normal build)
+// into dir, and runs it: it must give p.want, with exit code 0, nothing alive at the end and no report of the
+// sanitizers. Also in the stress modes of the memory manager, with AddressSanitizer: CGR_BATCH=0 flushes at every
+// cleanup point, CGR_FASTFREE=0 turns direct freeing off (everything goes through the candidate buffer and the
+// flush), and both together.
+func checkProgram(t testing.T, cgrc, dir string, p Program) {
+	name := p.name
+	file := p.file
+	// (each in a folder of its own, under the name of the program, which it may show: Usage of name)
+	os.mkdirAll(dir + "/asan").or(false)
+	os.mkdirAll(dir + "/O2").or(false)
+	asan := exe(dir + "/asan/" + name)
+	opt := exe(dir + "/O2/" + name)
+	build(cgrc, file, asan, []string{"-asan"}) else e {
+		t.errorf("%s: %s", name, e)
+		return
+	}
+	build(cgrc, file, opt, []string{}) else e {
+		t.errorf("%s: %s", name, e)
+		return
+	}
+	check := func(what, exe string, env map<string, string>) {
+		for k, v := range p.vars {
+			env[k] = v
+		}
+		env["CGR_TRACE"] = "1"
+		env["LANG"] = "C"
+		env["LC_ALL"] = ""
+		env["LC_MESSAGES"] = ""
+		runDir := p.dir
+		if p.fresh {
+			runDir = os.makeTempDir("cgrtest-run") else e {
+				t.errorf("%s (%s): %s", name, what, e)
+				return
+			}
+		}
+		out := os.Command{name: exe, input: p.input, env: env, dir: runDir}.output() else e {
+			t.errorf("%s (%s): %s", name, what, e)
+			return
+		}
+		if out.code != 0 {
+			t.errorf("%s (%s): exit code %d\n%s%s", name, what, out.code, out.stdout, out.stderr)
+			return
+		}
+		if out.stdout != p.want {
+			t.errorf("%s (%s): the output differs.\ngot:\n%s\nexpected:\n%s", name, what, out.stdout, p.want)
+		}
+		if !allFreed(out.stderr) {
+			t.errorf("%s (%s): objects stay alive: %s", name, what, out.stderr)
+		}
+		if strings.contains(out.stderr, "ERROR: AddressSanitizer") || strings.contains(out.stderr, "runtime error") {
+			t.errorf("%s (%s): a report of the sanitizers:\n%s", name, what, out.stderr)
+		}
+		if p.fresh {
+			os.removeAll(runDir).or(false)
+		}
+	}
+	check("AddressSanitizer", asan, map<string, string>{})
+	check("-O2", opt, map<string, string>{})
+	check("CGR_BATCH=0", asan, map<string, string>{"CGR_BATCH": "0"})
+	check("CGR_FASTFREE=0", asan, map<string, string>{"CGR_FASTFREE": "0"})
+	check("CGR_BATCH=0 CGR_FASTFREE=0", asan, map<string, string>{"CGR_BATCH": "0", "CGR_FASTFREE": "0"})
+}
+
+// allFreed: a program run with CGR_TRACE=1 reports, per heap (main and every worker), how many objects are still
+// alive at the end; that must be 0 everywhere.
+func allFreed(stderr string) bool {
+	return strings.contains(stderr, "still alive: 0") && !regexp.mustCompile("still alive: [1-9]").matches(stderr)
+}
+
+// parallel calls f(0), ..., f(count - 1), as many at the same time as there are cores: each in a coroutine, which lets
+// the others go on while it waits for a program (cgrc, the C compiler, the program it built), so that those run in
+// parallel. It returns when all calls have returned.
+func parallel(count int, f func(int)) {
+	next := make(chan int, count)
+	for i := 0; i < count; i++ {
+		next <- i
+	}
+	next.close()
+	done := make(chan bool, count)
+	n := cores()
+	if n > count {
+		n = count
+	}
+	for k := 0; k < n; k++ {
+		run calls(next, done, f)
+	}
+	for i := 0; i < count; i++ {
+		<-done
+	}
+}
+
+private func calls(next chan int, done chan bool, f func(int)) {
+	for i := range next {
+		f(i)
+		done <- true
+	}
+}
+
+// cores gives the number of processors, at least 1.
+func cores() int {
+	text := ""
+	if os.platform() == "windows" {
+		text = os.getenv("NUMBER_OF_PROCESSORS").or("4")
+	} else {
+		o := os.exec("nproc", []string{}).ok() else {
+			return 4
+		}
+		text = o.stdout
+	}
+	n := strings.atoi(strings.trim(text)).or(4)
+	if n < 1 {
+		return 1
+	}
+	return n
+}
+
+// programs gives the names of the programs in a folder, sorted: x for x.cgr, and for a folder x with a main.cgr (a
+// program of several modules).
+func programs(folder string) Result<[]string, string> {
+	var names []string
+	for _, f := range os.listDir(folder)? {
+		if strings.hasSuffix(f, ".cgr") {
+			names.append(strings.trimSuffix(f, ".cgr"))
+		} else if os.exists(folder + "/" + f + "/main.cgr") {
+			names.append(f)
+		}
+	}
+	names.sort()
+	return Ok(names)
+}
+
+// mainFile gives the file to build of the program name in folder (see programs).
+func mainFile(folder, name string) string {
+	if os.isDir(folder + "/" + name) {
+		return folder + "/" + name + "/main.cgr"
+	}
+	return folder + "/" + name + ".cgr"
+}
+
+// writeProject writes the source of a case into the folder dir and gives the file to build. The source is one
+// program (main.cgr), or several files, each after a line "-- path --":
+//
+//	-- main.cgr --
+//	import "lib/a"
+//	...
+//	-- lib/a.cgr --
+//	...
+func writeProject(dir, src string) Result<string, string> {
+	if !strings.hasPrefix(src, "-- ") {
+		os.writeFile(dir + "/main.cgr", src)?
+		return Ok(dir + "/main.cgr")
+	}
+	path := ""
+	var lines []string
+	for _, line := range strings.split(src, "\n") {
+		if strings.hasPrefix(line, "-- ") && strings.hasSuffix(line, " --") && line.len() > 6 {
+			writeFile(dir, path, lines)?
+			path = strings.substr(line, 3, line.len() - 3)
+			lines = []string{}
+		} else {
+			lines.append(line)
+		}
+	}
+	writeFile(dir, path, lines)?
+	return Ok(dir + "/main.cgr")
+}
+
+private func writeFile(dir, path string, lines []string) Result<bool, string> {
+	if path == "" {
+		return Ok(true)
+	}
+	file := dir + "/" + path
+	if i := strings.lastIndex(file, "/"); i > 0 {
+		os.mkdirAll(strings.substr(file, 0, i))?
+	}
+	os.writeFile(file, lines.join("\n"))?
+	return Ok(true)
+}
+
+// machine gives the machine of a Unix system (uname -m: x86_64, aarch64, ...), "" if it is not known.
+func machine() string {
+	out := os.exec("uname", []string{"-m"}).ok() else {
+		return ""
+	}
+	return strings.trim(out.stdout)
+}
+
+// copyTree copies the folder src with everything in it to dst (which it makes).
+func copyTree(src, dst string) Result<bool, string> {
+	os.mkdirAll(dst)?
+	for _, n := range os.listDir(src)? {
+		if os.isDir(src + "/" + n) {
+			copyTree(src + "/" + n, dst + "/" + n)?
+		} else {
+			os.copy(src + "/" + n, dst + "/" + n)?
+		}
+	}
+	return Ok(true)
+}
+
+// project copies the project testdata/_projects/name into a new temporary folder of t and gives that folder.
+func project(t testing.T, name string) Result<string, string> {
+	dir := t.tempDir() + "/" + name
+	copyTree("testdata/_projects/" + name, dir)?
+	return Ok(dir)
+}
+
+// cgrcIn runs cgrc with the arguments in the folder dir ("": the current one); code -1 and the reason in stderr if it
+// could not be started.
+func cgrcIn(cgrc, dir string, args []string) os.Output {
+	return os.Command{name: cgrc, args: args, dir: dir}.output() else e {
+		return os.Output{code: -1, stderr: e}
+	}
+}
+
+// expect checks that a command (what) ended with the exit code and that its output (standard output and error) has
+// each of wants and none of nots.
+func expect(t testing.T, what string, out os.Output, code int, wants, nots []string) {
+	all := out.stdout + out.stderr
+	if out.code != code {
+		t.errorf("%s: exit code %d, expected %d:\n%s", what, out.code, code, all)
+		return
+	}
+	for _, w := range wants {
+		if !strings.contains(all, w) {
+			t.errorf("%s: %q is missing in:\n%s", what, w, all)
+		}
+	}
+	for _, n := range nots {
+		if strings.contains(all, n) {
+			t.errorf("%s: %q should not be in:\n%s", what, n, all)
+		}
+	}
+}
+
+// after gives a channel that gets true after ms milliseconds.
+func after(ms int) chan bool {
+	c := make(chan bool, 1)
+	run func() {
+		time.sleep(ms * time.MILLISECOND)
+		c <- true
+	}()
+	return c
+}
+
+// Display is an X server of Xvfb started by a test.
+type Display struct {
+	name string
+	p    os.Process
+}
+
+// startXvfb starts Xvfb on the first free display from first on, or gives why it cannot (no WebKitGTK, no Xvfb).
+func startXvfb(first int, screen string) Result<Display, string> {
+	if os.exec("pkg-config", []string{"--exists", "webkit2gtk-4.1"}).or(os.Output{code: 1}).code != 0 {
+		return Err("no WebKitGTK")
+	}
+	if os.lookPath("Xvfb").isNone() {
+		return Err("no Xvfb")
+	}
+	name := ""
+	for n := first; n < first + 50; n++ {
+		if !os.exists("/tmp/.X11-unix/X" + strings.itoa(n)) && !os.exists("/tmp/.X" + strings.itoa(n) + "-lock") {
+			name = ":" + strings.itoa(n)
+			break
+		}
+	}
+	p := os.Command{name: "Xvfb", args: []string{name, "-screen", "0", screen, "-nolisten", "tcp"}}.start()?
+	for i := 0; i < 50 && !os.exists("/tmp/.X11-unix/X" + strings.trimPrefix(name, ":")); i++ {
+		time.sleep(100 * time.MILLISECOND)
+	}
+	time.sleep(200 * time.MILLISECOND)
+	return Ok(Display{name: name, p: p})
+}
+
+// follow sends the lines of p to the channel it gives, which is closed at the end of its output.
+func follow(p os.Process) chan string {
+	lines := make(chan string, 200)
+	run func() {
+		for {
+			line := p.readLine() else {
+				lines.close()
+				return
+			}
+			lines <- line
+		}
+	}()
+	return lines
+}
+
+// waitLine reads lines (and appends them to log) until one contains want: false, with an error, when that does not
+// come within ms milliseconds or the output ends first.
+func waitLine(t testing.T, lines chan string, log []string, want string, ms int) bool {
+	deadline := after(ms)
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				t.errorf("the output ended before %q:\n%s", want, log.join("\n"))
+				return false
+			}
+			log.append(l)
+			if strings.contains(l, want) {
+				return true
+			}
+		case <-deadline:
+			t.errorf("no %q in:\n%s", want, log.join("\n"))
+			return false
+		}
+	}
+}

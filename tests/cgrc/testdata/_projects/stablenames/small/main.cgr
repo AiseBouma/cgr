@@ -1,0 +1,6 @@
+import "lib/geo"
+func main() {
+	println(strings.upper("x"), strings.split("a,b", ","), geo.area(geo.P{x: 2, y: 3}))
+	m := map<string, int>{"a": 1}
+	println(m, json.encode(m))
+}

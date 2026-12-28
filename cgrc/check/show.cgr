@@ -1,0 +1,367 @@
+// Derived functions (a port of internal/check/derive.go) and the text form of any value (show.go): println(x) and %v.
+//
+// cgr has no reflection, so for println(x), %v and json.encode(x) the checker writes the functions: a module (in cgr)
+// with one function per type that the value contains (show3, enc3/dec3 for type T3). deriveTypes walks from the type
+// through what it contains (the fields of a struct, the elements of an array, the keys and values of a map, the
+// variants of an enum, the structs that implement an interface) and numbers every type it meets, T0 being the type
+// itself; each operation says which parts it visits and what code it writes for a type of each shape.
+//
+// println and %v show numbers, bool, char, string and arrays of those directly (in the runtime). For every other type
+// the forms follow Go's %v:
+//
+//	struct      {1 ann [2 3]}, with %+v {x:1 name:ann tags:[2 3]}; a struct with a method toString() string
+//	            shows as its result (as Go's String(): bigint.Int, time.Time, json.Value)
+//	array       [a b c]
+//	map         map[a:1 b:2] (in the order of the map)
+//	Option      Some(3), None; Result: Ok(3), Err(no such file)
+//	interface   the value of the struct inside it (or its toString)
+//	enum        Circle(1.5), Rect(2, 3), Empty; with %+v Circle(r:1.5)
+//	function    <func>, a channel <chan int>, a link <link int>
+//
+// Structs can refer to themselves (a list, a tree, a cycle): from 20 levels deep a value shows as {...}.
+
+import "ast"
+import "diag"
+import "types"
+
+// ---------- Derived modules ----------
+
+// A Derivation: the types of one derived module, in the order they were met (list[i] is T<i>), by number.
+private type Derivation struct {
+	list  []types.Type
+	index map<int, int>
+	impls map<int, []types.StructInfo> // the structs that implement an interface of the list
+	kids  map<int, []types.Type>       // the parts of each type, by its number
+}
+
+// deriveTypes lists t and every type reached from it through parts (depth first, in the order of the parts); check
+// is called for every type first, with where it is ("" for t itself).
+private func (c Checker) deriveTypes(t types.Type, parts func(Derivation, types.Type) []Part,
+	check func(types.Type, string) Result<bool, Fail>) Result<Derivation, Fail> {
+	d := Derivation{}
+	c.deriveVisit(d, t, "", parts, check)?
+	return Ok(d)
+}
+
+private func (c Checker) deriveVisit(d Derivation, t types.Type, where string, parts func(Derivation, types.Type) []Part,
+	check func(types.Type, string) Result<bool, Fail>) Result<bool, Fail> {
+	if d.index.has(t.id) {
+		return Ok(true)
+	}
+	d.index[t.id] = d.list.len()
+	d.list.append(t)
+	check(t, where)?
+	ps := parts(d, t)
+	var kids []types.Type
+	for _, p := range ps {
+		kids.append(p.t)
+	}
+	d.kids[t.id] = kids
+	for _, p := range ps {
+		c.deriveVisit(d, p.t, p.where, parts, check)?
+	}
+	return Ok(true)
+}
+
+// cyclic: can a value of type s contain itself (through the parts visited)? Then a function that walks it must guard
+// against walking a pair or an object twice.
+private func (d Derivation) cyclic(s types.Type) bool {
+	seen := set<int>{}
+	var stack []types.Type
+	for _, k := range d.kids.get(s.id).or([]types.Type{}) {
+		stack.append(k)
+	}
+	for stack.len() > 0 {
+		x := stack[stack.len() - 1]
+		stack.truncate(stack.len() - 1)
+		if x.is(s) {
+			return true
+		}
+		if seen.has(x.id) {
+			continue
+		}
+		seen.add(x.id)
+		for _, k := range d.kids.get(x.id).or([]types.Type{}) {
+			stack.append(k)
+		}
+	}
+	return false
+}
+
+// aliases: T0, T1, ... for the module.
+private func (d Derivation) aliases() map<string, types.Type> {
+	m := map<string, types.Type>{}
+	for i, t := range d.list {
+		m["T" + strings.itoa(i)] = t
+	}
+	return m
+}
+
+private func (d Derivation) at(t types.Type) int {
+	return d.index.get(t.id) else {
+		panic("check: a type that was not derived: " + t.text())
+	}
+}
+
+private func noCheck(t types.Type, where string) Result<bool, Fail> {
+	return Ok(true)
+}
+
+// derivedParts gives the types a value of type t contains, as the derived functions visit them: contents, and for an
+// interface the structs that implement it (recorded in d.impls).
+private func (c Checker) derivedParts(d Derivation, t types.Type) []Part {
+	if t.shape() != types.SH_INTERFACE {
+		return contents(t)
+	}
+	impls := c.implementers(t.ifaceInfo())
+	d.impls[t.id] = impls
+	var ps []Part
+	for _, s := range impls {
+		ps.append(Part{t: s.typ, where: "a " + s.display() + " in " + t.text()})
+	}
+	return ps
+}
+
+// implementers: the structs of the program that implement interface i (sorted by name, for a stable result).
+private func (c Checker) implementers(i types.IfaceInfo) []types.StructInfo {
+	var out []types.StructInfo
+	seen := set<int>{}
+	var all []types.StructInfo
+	for _, m := range c.inst.all {
+		if sc := c.scopes.get(m.id) {
+			for _, s := range sc.structs.values() {
+				all.append(s)
+			}
+		}
+	}
+	for _, s := range c.inst.byTypes.values() {
+		all.append(s)
+	}
+	for _, s := range all {
+		if !seen.has(s.id) && s.typ.id != 0 && !s.typ.isMapOrSet() && !s.primitive && c.implements(s, i) == "" {
+			seen.add(s.id)
+			out.append(s)
+		}
+	}
+	out.sort(func(a, b types.StructInfo) bool {
+		return a.display() < b.display()
+	})
+	return out
+}
+
+// ---------- The text form ----------
+
+// plainShow: types the runtime shows itself (println and the cgr_fmt_* functions).
+private func plainShow(t types.Type) bool {
+	return printable(t) || t.kind == types.UNTYPED_INT
+}
+
+// showCall gives a call that turns the value a (of type t) into its text form; plus: with the names of struct fields.
+private func (c Checker) showCall(a ast.Expr, t types.Type, plus bool) Result<ast.Expr, Fail> {
+	m := c.showModule(a.pos(), t)?
+	name := "show"
+	if plus {
+		name = "showPlus"
+	}
+	fn := c.scopeOf(m).funcs.get(name) else {
+		panic("check: a show module without " + name)
+	}
+	c.cur().calls.append(fn)
+	return Ok(ast.Expr.Call(ast.Call{pos: a.pos(), t: c.u.tString, callee: Some(fn), args: []ast.Expr{a}}))
+}
+
+// stringer: the method toString() string of a struct, if it has one.
+private func (c Checker) stringer(s types.StructInfo) Option<ast.FuncDecl> {
+	fn := c.method(s, "toString") else {
+		return None
+	}
+	if fn.params.len() == 1 && fn.ret.is(c.u.tString) {
+		return Some(fn)
+	}
+	return None
+}
+
+// A Writer collects the lines of a module that the checker writes.
+private type Writer struct {
+	b []string
+}
+
+private func (w Writer) raw(s string) {
+	w.b.append(s)
+}
+
+// line writes one line of a function body (indented once).
+private func (w Writer) line(s string) {
+	w.b.append("\t" + s + "\n")
+}
+
+private func (w Writer) text() string {
+	return w.b.join("")
+}
+
+private func (c Checker) showModule(pos diag.Pos, t0 types.Type) Result<ast.Module, Fail> {
+	t := t0
+	if t.kind == types.UNTYPED_INT {
+		t = c.u.tInt
+	}
+	if m := c.inst.shows.get(t.id) {
+		return Ok(m)
+	}
+	d := c.deriveTypes(t, func(d Derivation, x types.Type) []Part {
+		switch x.shape() {
+		case types.SH_ENUM, types.SH_STRUCT, types.SH_TUPLE, types.SH_PRIMITIVE:
+			if c.stringer(x.info()).isSome() { // its own toString: not looked into
+				return []Part{}
+			}
+		case types.SH_INTERFACE:
+			if x.ifaceInfo().method("toString").isSome() {
+				return []Part{}
+			}
+		}
+		return c.derivedParts(d, x)
+	}, noCheck)?
+	w := Writer{}
+	w.raw(`func show(x T0) string {
+	return show0(x, false, 0)
+}
+
+func showPlus(x T0) string {
+	return show0(x, true, 0)
+}
+`)
+	for i, x := range d.list {
+		n := strings.itoa(i)
+		w.raw("\nprivate func show" + n + "(x T" + n + ", plus bool, depth int) string {\n")
+		c.showBody(w, d, x)
+		w.raw("}\n")
+	}
+	m := c.instantiate("show", w.text(), d.aliases(), false, noBetween)?
+	c.inst.shows[t.id] = m
+	return Ok(m)
+}
+
+// sub: the call that shows expr, a value of type e.
+private func sub(d Derivation, e types.Type, expr string) string {
+	return "show" + strings.itoa(d.at(e)) + "(" + expr + ", plus, depth + 1)"
+}
+
+// plusLabel: the statement that adds a part with its label (with %+v) or without.
+private func plusLabel(label, s string) string {
+	return "if plus {\n\t\t\tparts.append(" + ast.goQuote(label) + " + " + s + ")\n\t\t} else {\n\t\t\tparts.append(" + s + ")\n\t\t}"
+}
+
+private func (c Checker) showBody(w Writer, d Derivation, t types.Type) {
+	if t.isMap() {
+		w.line("if depth > 20 {\n\t\treturn \"map[...]\"\n\t}")
+		w.line("parts := []string{}")
+		w.line("for k, v := range x {")
+		w.line("\tparts.append(" + sub(d, t.info().mapKey.or(t), "k") + " + \":\" + " + sub(d, t.info().mapVal.or(t), "v") + ")")
+		w.line("}")
+		w.line(`return "map[" + parts.join(" ") + "]"`)
+		return
+	}
+	if t.isSet() { // set[1 2 3], in insertion order
+		w.line("parts := []string{}")
+		w.line("for v := range x {")
+		w.line("\tparts.append(" + sub(d, t.info().setElem.or(t), "v") + ")")
+		w.line("}")
+		w.line(`return "set[" + parts.join(" ") + "]"`)
+		return
+	}
+	if t.isEnum() && c.stringer(t.info()).isNone() { // Circle(1.5), Empty; with %+v Circle(r:1.5)
+		w.line("if depth > 20 {\n\t\treturn \"...\"\n\t}")
+		w.line("switch x._tag {")
+		for _, v := range t.info().variants {
+			w.line("case " + strings.itoa(v.tag) + ":")
+			if v.params.len() == 0 {
+				w.line("\treturn " + ast.goQuote(v.name))
+				continue
+			}
+			w.line("\tparts := []string{}")
+			for i, p := range v.params {
+				f := v.fields[i].name
+				if v.wrapped[i] {
+					w.line("\tswitch x." + f + " {\n\tcase Some(v):")
+					s := sub(d, v.types[i], "v")
+					w.line("\t\t" + strings.replace(plusLabel(p + ":", s), "\n\t\t", "\n\t\t\t"))
+					w.line("\tcase None:\n\t}")
+				} else {
+					w.line("\t" + plusLabel(p + ":", sub(d, v.types[i], "x." + f)))
+				}
+			}
+			w.line("\treturn " + ast.goQuote(v.name + "(") + " + parts.join(\", \") + \")\"")
+		}
+		w.line("}")
+		w.line(`return "?"`)
+		return
+	}
+	if t.rules().opaque && (t.kind != types.STRUCT || c.stringer(t.info()).isNone()) { // functions, channels, links, handles
+		w.line("return " + ast.goQuote("<" + t.text() + ">"))
+		return
+	}
+	if t.isTuple() { // (1, a)
+		w.line("parts := []string{}")
+		for _, f := range t.info().fields {
+			w.line("parts.append(" + sub(d, f.typ, "x." + f.name) + ")")
+		}
+		w.line(`return "(" + parts.join(", ") + ")"`)
+		return
+	}
+	switch t.kind {
+	case types.STRUCT:
+		if c.stringer(t.info()).isSome() {
+			w.line("return x.toString()")
+			return
+		}
+		w.line("if depth > 20 {\n\t\treturn \"{...}\"\n\t}")
+		w.line("parts := []string{}")
+		for _, f := range t.info().fields {
+			s := sub(d, f.typ, "x." + f.name)
+			w.line("if plus {\n\t\tparts.append(" + ast.goQuote(f.name + ":") + " + " + s + ")\n\t} else {\n\t\tparts.append(" + s + ")\n\t}")
+		}
+		w.line(`return "{" + parts.join(" ") + "}"`)
+	case types.ARRAY:
+		w.line("if depth > 20 {\n\t\treturn \"[...]\"\n\t}")
+		w.line("parts := []string{}")
+		w.line("for _, e := range x {")
+		w.line("\tparts.append(" + sub(d, t.elem(), "e") + ")")
+		w.line("}")
+		w.line(`return "[" + parts.join(" ") + "]"`)
+	case types.OPTION:
+		w.line("switch x {\n\tcase Some(v):\n\t\treturn \"Some(\" + " + sub(d, t.elem(), "v") + " + \")\"\n\tcase None:\n\t}")
+		w.line(`return "None"`)
+	case types.RESULT:
+		w.line("switch x {\n\tcase Ok(v):\n\t\treturn \"Ok(\" + " + sub(d, t.elem(), "v") + " + \")\"\n\tcase Err(e):\n\t\treturn \"Err(\" + " +
+			sub(d, t.errType(), "e") + " + \")\"\n\t}")
+	case types.INTERFACE:
+		if t.ifaceInfo().method("toString").isSome() {
+			w.line("return x.toString()")
+			return
+		}
+		impls := d.impls.get(t.id).or([]types.StructInfo{})
+		if impls.len() > 0 {
+			w.line("switch v := x.(type) {")
+			for _, s := range impls {
+				w.line("case T" + strings.itoa(d.at(s.typ)) + ":\n\t\treturn " + sub(d, s.typ, "v"))
+			}
+			w.line("default:\n\t}")
+		}
+		w.line("return " + ast.goQuote("<" + t.text() + ">"))
+	case types.INT:
+		w.line("return strings.itoa(x)")
+	case types.BYTE:
+		w.line("return strings.itoa(int(x))")
+	case types.UINT:
+		w.line("return strings.utoa(x)")
+	case types.FLOAT:
+		w.line("return strings.ftoa(x)")
+	case types.BOOL:
+		w.line("if x {\n\t\treturn \"true\"\n\t}\n\treturn \"false\"")
+	case types.CHAR:
+		w.line("return string(x)")
+	case types.STRING:
+		w.line("return x")
+	default:
+		w.line("return " + ast.goQuote("<" + t.text() + ">"))
+	}
+}

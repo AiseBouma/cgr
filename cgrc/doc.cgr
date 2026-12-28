@@ -1,0 +1,414 @@
+// The documentation of a module, read from its source (a port of internal/doc): the comment at the top of the file, and
+// the comment right above every declaration (as Go does). cgrc doc shows it (see tools.cgr), and the manual takes its
+// API reference from it (cgrc doc -json).
+
+import "lexer"
+import "parser"
+
+// Entry is one declaration of a module.
+type Entry struct {
+	kind string // "func", "method", "type", "const"
+	name string
+	recv string // a method: the type it belongs to
+	sig  string // the declaration without body: func split(s, sep string) []string
+	doc  string // the comment above it, without //
+	src  string // the whole declaration, with body
+	priv bool
+	line int
+}
+
+// Module is the documentation of one module.
+type Module struct {
+	name    string
+	path    string // the import path (or the file)
+	std     bool
+	doc     string
+	entries []Entry
+}
+
+// read reads the documentation of a module from its source; an error is the text of the syntax errors.
+func read(name, path string, src []byte, std bool) Result<Module, string> {
+	toks := lexer.lex(src) else err {
+		return Err(path + ":" + err)
+	}
+	f, errs := parser.parse(toks)
+	if errs.list.len() > 0 {
+		var lines []string
+		for _, e := range errs.list {
+			lines.append(path + ":" + e)
+		}
+		if errs.tooMany {
+			lines.append("too many errors (stopped after 12)")
+		}
+		return Err(lines.join("\n"))
+	}
+	lines := strings.split(string(src), "\n")
+	m := Module{name: name, path: path, std: std, doc: moduleDoc(lines)}
+	for _, c := range f.consts {
+		l := strings.trim(stripComment(lines[c.pos.line - 1]))
+		l = strings.trimPrefix(l, "private ")
+		if !strings.hasPrefix(l, "const ") {
+			l = "const " + l
+		}
+		if strings.hasSuffix(l, "(") { // const ( on its own line: the constant is on a line of its own anyway
+			continue
+		}
+		add(m, lines, Entry{kind: "const", name: c.name, sig: l, priv: c.priv}, c.pos.line)
+	}
+	for _, s := range f.structs {
+		b := block(lines, s.pos.line)
+		add(m, lines, Entry{kind: "type", name: s.name, sig: b, src: b, priv: s.priv}, s.pos.line)
+	}
+	for _, i := range f.ifaces {
+		b := block(lines, i.pos.line)
+		add(m, lines, Entry{kind: "type", name: i.name, sig: b, src: b, priv: i.priv}, i.pos.line)
+	}
+	for _, fn := range f.funcs {
+		e := Entry{kind: "func", name: fn.name, priv: fn.priv}
+		if fn.method {
+			e.kind, e.recv = "method", fn.params[0].typ.name
+		}
+		if fn.body.isNone() {
+			e.sig = strings.trim(stripComment(lines[fn.pos.line - 1]))
+		} else {
+			e.sig, e.src = header(lines, fn.pos.line), block(lines, fn.pos.line)
+		}
+		e.sig = strings.trimPrefix(e.sig, "private ")
+		add(m, lines, e, fn.pos.line)
+	}
+	m.entries.sort(func(a, b Entry) bool { return a.line < b.line }, true)
+	return Ok(m)
+}
+
+private func add(m Module, lines []string, e Entry, line int) {
+	e.line = line
+	e.doc = commentAbove(lines, line)
+	if e.src == "" {
+		e.src = e.sig
+	}
+	m.entries.append(e)
+}
+
+// moduleDoc: the comment at the top of the file, if a blank line separates it from what follows.
+private func moduleDoc(lines []string) string {
+	var doc []string
+	i := 0
+	for i < lines.len() && strings.hasPrefix(strings.trim(lines[i]), "//") {
+		doc.append(uncomment(lines[i]))
+		i++
+	}
+	k := i
+	if k > lines.len() - 1 {
+		k = lines.len() - 1
+	}
+	next := strings.trim(lines[k])
+	if i < lines.len() && next != "" && !strings.hasPrefix(next, "import") {
+		return "" // it belongs to the first declaration
+	}
+	return strings.trim(doc.join("\n"))
+}
+
+// commentAbove: the comment lines right above line (1-based).
+func commentAbove(lines []string, line int) string {
+	var doc []string
+	for i := line - 2; i >= 0; i-- {
+		if !strings.hasPrefix(strings.trim(lines[i]), "//") {
+			break
+		}
+		doc.append(uncomment(lines[i]))
+	}
+	doc.reverse()
+	return strings.trim(doc.join("\n"))
+}
+
+private func uncomment(l string) string {
+	l = strings.trim(l)
+	l = strings.trimPrefix(l, "//")
+	return strings.trimPrefix(l, " ")
+}
+
+const QUOTE = byte('"')
+const APOS = byte('\'')
+const BACKSLASH = byte('\\')
+const SLASH = byte('/')
+
+// stripComment removes a // comment at the end of a line (not inside a string).
+func stripComment(l string) string {
+	b := []byte(l)
+	in := false
+	for i := 0; i < b.len(); i++ {
+		if b[i] == QUOTE && (i == 0 || b[i - 1] != BACKSLASH) {
+			in = !in
+		} else if !in && b[i] == SLASH && i + 1 < b.len() && b[i + 1] == SLASH {
+			return trimTabs(string(b[..i]))
+		}
+	}
+	return l
+}
+
+// trimTabs removes spaces and tabs at the end (strings.TrimRight(s, " \t")).
+private func trimTabs(s string) string {
+	b := []byte(s)
+	n := b.len()
+	for n > 0 && (b[n - 1] == byte(' ') || b[n - 1] == byte('\t')) {
+		n--
+	}
+	return string(b[..n])
+}
+
+// header: a function declaration up to the { of its body.
+private func header(lines []string, line int) string {
+	var out []string
+	for i := line - 1; i < lines.len(); i++ {
+		l := stripComment(lines[i])
+		if j := strings.index(l, "{"); j >= 0 {
+			out.append(strings.substr(l, 0, j))
+			break
+		}
+		out.append(l + " ")
+	}
+	return strings.trim(out.join(""))
+}
+
+// block: a declaration from line up to its closing } (or the line itself, if it has no {).
+private func block(lines []string, line int) string {
+	depth, started := 0, false
+	var out []string
+	for i := line - 1; i < lines.len(); i++ {
+		out.append(lines[i])
+		in := false
+		code := []byte(stripComment(lines[i]))
+		for j := 0; j < code.len(); j++ {
+			c := code[j]
+			if c == QUOTE && (j == 0 || code[j - 1] != BACKSLASH) {
+				in = !in
+			} else if c == APOS && !in && j + 2 < code.len() {
+				if code[j + 1] == BACKSLASH {
+					j += 3
+				} else {
+					j += 2
+				}
+			} else if in {
+			} else if c == byte('{') {
+				depth++
+				started = true
+			} else if c == byte('}') {
+				depth--
+			}
+		}
+		if !started || depth <= 0 {
+			break
+		}
+	}
+	return strings.trimPrefix(out.join("\n"), "private ")
+}
+
+// find returns the entries named name (a function, type or constant), or Type.method; case is ignored when nothing
+// matches exactly.
+func (m Module) find(name string, priv bool) []Entry {
+	recv, member := "", name
+	if parts := strings.cut(name, ".") {
+		recv, member = parts[0], parts[1]
+	}
+	for _, fold := range []bool{false, true} {
+		var out []Entry
+		for _, e := range m.entries {
+			if e.priv && !priv {
+				continue
+			}
+			if recv == "" && e.kind != "method" && same(e.name, member, fold) {
+				out.append(e)
+			}
+			if recv != "" && e.kind == "method" && same(e.recv, recv, fold) && same(e.name, member, fold) {
+				out.append(e)
+			}
+		}
+		if out.len() > 0 || fold {
+			return out
+		}
+	}
+	return []Entry{}
+}
+
+private func same(a, b string, fold bool) bool {
+	if fold {
+		return strings.lower(a) == strings.lower(b)
+	}
+	return a == b
+}
+
+// findAny returns the declarations named name of any kind, also methods (case ignored when nothing matches exactly).
+func (m Module) findAny(name string, priv bool) []Entry {
+	for _, fold := range []bool{false, true} {
+		var out []Entry
+		for _, e := range m.entries {
+			if (priv || !e.priv) && same(e.name, name, fold) {
+				out.append(e)
+			}
+		}
+		if out.len() > 0 {
+			return out
+		}
+	}
+	return []Entry{}
+}
+
+// methods returns the methods of type t.
+func (m Module) methods(t string, priv bool) []Entry {
+	var out []Entry
+	for _, e := range m.entries {
+		if e.kind == "method" && e.recv == t && (priv || !e.priv) {
+			out.append(e)
+		}
+	}
+	return out
+}
+
+// summary: the first sentence of the module documentation (after "name: ").
+func (m Module) summary() string {
+	d := m.doc
+	if parts := strings.cut(d, "\n\n") {
+		d = parts[0]
+	}
+	d = strings.fields(d).join(" ")
+	d = strings.trimPrefix(d, m.name + ": ")
+	if i := strings.index(d, ". "); i >= 0 {
+		d = strings.substr(d, 0, i + 1)
+	}
+	return d
+}
+
+// text writes the documentation of the module as cgrc doc shows it: the module comment, then the constants, functions
+// and types (with their methods) as one-line declarations; with all, every declaration with its comment.
+func (m Module) text(all, priv bool) string {
+	var b []string
+	isProgram := false
+	for _, e := range m.entries {
+		isProgram = isProgram || e.kind == "func" && e.name == "main"
+	}
+	if m.std {
+		b.append("module " + m.name + " // the standard library: no import needed\n\n")
+	} else if isProgram {
+		b.append("program " + m.path + "\n\n")
+	} else {
+		b.append("module " + m.name + " // import " + goQuote(strings.trimSuffix(m.path, ".cgr")) + "\n\n")
+	}
+	if m.doc != "" {
+		b.append(m.doc + "\n\n")
+	}
+	titles := []string{"CONSTANTS", "FUNCTIONS", "TYPES"}
+	for k, kind := range []string{"const", "func", "type"} {
+		var es []Entry
+		for _, e := range m.entries {
+			if e.kind == kind && (priv || !e.priv) {
+				es.append(e)
+			}
+		}
+		if es.len() == 0 {
+			continue
+		}
+		if all {
+			b.append(titles[k] + "\n\n")
+		}
+		for _, e := range es {
+			if all {
+				b.append(e.text(None, priv, false)) // (None: without the one-line list of methods)
+				if e.kind == "type" {
+					for _, me := range m.methods(e.name, priv) {
+						b.append(me.text(Some(m), priv, false))
+					}
+				}
+				continue
+			}
+			b.append(oneLine(e) + "\n")
+			if e.kind == "type" {
+				for _, me := range m.methods(e.name, priv) {
+					b.append("    " + oneLine(me) + "\n")
+				}
+			}
+		}
+		if !all {
+			b.append("\n")
+		}
+	}
+	return trimNewlines(b.join("")) + "\n"
+}
+
+// trimSpaces removes spaces at the end (strings.TrimRight(s, " ")).
+private func trimSpaces(s string) string {
+	b := []byte(s)
+	n := b.len()
+	for n > 0 && b[n - 1] == byte(' ') {
+		n--
+	}
+	return string(b[..n])
+}
+
+private func trimNewlines(s string) string {
+	for strings.hasSuffix(s, "\n") {
+		s = strings.trimSuffix(s, "\n")
+	}
+	return s
+}
+
+// oneLine: a declaration on one line (a struct or interface as type Name struct{ ... }).
+func oneLine(e Entry) string {
+	s := e.sig
+	if e.kind == "type" {
+		first := s
+		if parts := strings.cut(s, "\n") {
+			first = strings.trimSuffix(strings.trim(parts[0]), "{") + "{ ... }"
+		}
+		return first
+	}
+	return strings.fields(s).join(" ")
+}
+
+// text writes one declaration with its comment (indented); a type also with the methods of m. With src the whole
+// source.
+func (e Entry) text(m Option<Module>, priv, src bool) string {
+	if src {
+		return e.src + "\n\n"
+	}
+	var b []string
+	b.append(e.sig + "\n")
+	if e.doc != "" {
+		for _, l := range strings.split(e.doc, "\n") {
+			b.append(trimSpaces("    " + l) + "\n")
+		}
+	}
+	if mm := m {
+		if e.kind == "type" {
+			ms := mm.methods(e.name, priv)
+			if ms.len() > 0 {
+				b.append("\n")
+			}
+			for _, me := range ms {
+				b.append(oneLine(me) + "\n")
+			}
+		}
+	}
+	b.append("\n")
+	return b.join("")
+}
+
+// names of the declarations of a module (for "did you mean").
+func (m Module) names() []string {
+	var out []string
+	for _, e := range m.entries {
+		if e.priv {
+			continue
+		}
+		n := e.name
+		if e.recv != "" {
+			n = e.recv + "." + n
+		}
+		out.append(n)
+	}
+	return out
+}
+
+// goQuote quotes s as Go's %q does (for the names of files and modules: no special characters).
+private func goQuote(s string) string {
+	return "\"" + strings.replace(strings.replace(s, "\\", "\\\\"), "\"", "\\\"") + "\""
+}

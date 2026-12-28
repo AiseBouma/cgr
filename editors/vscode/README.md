@@ -36,18 +36,15 @@ Support for the cgr language:
 
 ## Installing
 
-1. Build the compiler and put it in your `PATH` (or remember where it is):
-
-   ```sh
-   go build -o cgrc ./cmd/cgrc
-   ```
+1. Get the compiler from a release (or build it from a checkout with `cgrc/bootstrap.sh bin/cgrc`) and put it in
+   your `PATH` (or remember where it is).
 
 2. Install the extension: in VS Code *Extensions* → `...` → *Install from VSIX...* and choose `cgr-0.9.1.vsix`, or
    on the command line `code --install-extension cgr-0.9.1.vsix`.
 3. If `cgrc` is not in your `PATH`: set **cgr.compilerPath** (Settings → search for "cgr") to the full path of
    `cgrc`. The language server restarts by itself.
 
-On Windows the compiler is `cgrc.exe` (`GOOS=windows go build -o cgrc.exe ./cmd/cgrc`) and needs MinGW-w64's `gcc`
+On Windows the compiler is `cgrc.exe` and needs MinGW-w64's `gcc`
 in the `PATH` to build programs (see `windows/README-windows.md`); everything in the editor works the same. The
 commands that run in the terminal (run, tests) work in PowerShell, the default terminal there.
 
@@ -115,5 +112,5 @@ npm run package   # makes cgr-0.9.1.vsix
 ```
 
 `src/extension.js` is bundled with esbuild into `dist/extension.js`. The extension contains no knowledge of the
-language beyond the colours: everything else comes from the language server in the compiler (`internal/lsp`), so
+language beyond the colours: everything else comes from the language server in the compiler (`cgrc/lsp`), so
 features such as hover, go to definition and completion only need to be added there.

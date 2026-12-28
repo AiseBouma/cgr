@@ -1,0 +1,4 @@
+func f() {
+	y := )
+}
+func g() int { return "no type error yet" }

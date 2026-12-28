@@ -1,0 +1,27 @@
+type List<T> struct {
+	items []T
+	name string
+}
+func (l List<T>) add(x T) List<T> {
+	l.items.append(x)
+	return l
+}
+func (l List<T>) size() int { return l.items.len() }
+func (l List<T>) get(i int) T { return l.items[i] }
+func (l List<T>) each(f func(T)) {
+	for _, x := range l.items {
+		f(x)
+	}
+}
+func of<T>(xs []T) List<T> { return List<T>{items: xs, name: secret()} }
+func first<T>(l List<T>) T { return l.items[0] }
+private func secret() string { return "lst" }
+func sum<T>(xs []T) T {
+	var t T
+	for _, x := range xs {
+		t = t + x
+	}
+	return t
+}
+private type Hidden<T> struct { x T }
+private func hidden<T>(x T) T { return x }

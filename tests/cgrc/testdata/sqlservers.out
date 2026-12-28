@@ -1,0 +1,10 @@
+ids 1 2
+changed 1
+1 The C Programming Language 1978 39.95 true 1795343415123456000 false 000102ff
+2 Grüße aus 'Köln' 2015 12.5 false 1795343415123456000 true 
+1 The C Programming Language 39.95 true 2026-11-22 10:30:15 +00:00 Some(K&R) 4 [c classic]
+2 Grüße aus 'Köln' 12.5 false 2026-11-22 10:30:15 +00:00 None 0 []
+0
+true
+transaction failed: true loans: 0
+true true Ok(true)

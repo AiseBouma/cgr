@@ -1,0 +1,63 @@
+extern "z" {
+	header "zlib.h"
+	func crc32(crc uint, data []byte) uint
+}
+
+extern {
+	header "counter.h"
+	source "counter.c"
+	type Counter handle "counter *" free "counter_free"
+	func newCounter(name string) Option<Counter> = "counter_new"
+	func mustCounter(name string) Counter = "counter_new"
+	func add(c Counter, n int) = "counter_add"
+	func get(c Counter) int = "counter_get"
+	func name(c Counter) string = "counter_name"
+	func describe(c Counter) string = "counter_describe" free "free"
+	func close(c Counter) = "counter_free"
+	func freed() int = "counter_freed"
+	func sumBytes(b []byte) int = "sum_bytes"
+	func fill(b []byte)
+	func half(x float) float
+	func isEven(n int) bool = "is_even"
+}
+
+type Box struct {
+	c Counter
+	n int
+}
+
+func (c Counter) inc() {
+	add(c, 1)
+}
+
+func churn() {
+	for i := 0; i < 1000; i++ {
+		c := mustCounter("tmp")
+		add(c, i)
+	}
+}
+
+func main() {
+	println(crc32(0, []byte("hello")))
+	c := mustCounter("apples")
+	add(c, 3)
+	c.inc()
+	println(get(c), name(c), describe(c), c, c == c)
+	switch newCounter("") {
+	case Some(x):
+		println("some", get(x))
+	case None:
+		println("none")
+	}
+	b := []byte{0, 0, 0}
+	fill(b)
+	println(b[0], b[2], sumBytes(b), half(3), isEven(4), isEven(5))
+	before := freed()
+	churn()
+	println(freed() - before >= 990)
+	box := Box{c: mustCounter("boxed")}
+	var empty Box
+	println(get(box.c), empty.n)
+	close(c)
+	println(freed() - before >= 1001)
+}

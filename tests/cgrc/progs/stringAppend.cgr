@@ -1,0 +1,59 @@
+func worker1(s string, out link string) {
+	out <- s + "|worker"
+}
+
+func main() {
+	// a million appends: linear (with copying every time this took more than 20 seconds; linear, it takes 1.4 seconds
+	// with AddressSanitizer and CGR_BATCH=0 CGR_FASTFREE=0, and longer on a busy machine)
+	begin := time.now()
+	s := ""
+	for i := 0; i < 1000000; i++ {
+		s += "x"
+	}
+	println(s.len(), time.since(begin) < 10 * time.SECOND)
+	// branches from the same string: each keeps its own text
+	base := "a string that is long enough to get a buffer of its own: 0123456789"
+	a := base + "A"
+	b := base + "B"
+	c := a + "C"
+	d := a + "D"
+	println(base.size(), a[a.len() - 1], b[b.len() - 1], c[c.len() - 2], c[c.len() - 1], d[d.len() - 1], base == strings.substr(a, 0, base.len()))
+	// characters and multi-byte text, and strings kept in an array while their buffer is shared
+	var kept []string
+	t := "é"
+	for i := 0; i < 300; i++ {
+		t += 'ü'
+		t = t + "😀"
+		if i % 50 == 0 {
+			kept.append(t)
+		}
+	}
+	println(t.len(), t.size(), t[1], t[2], t[599], t[600])
+	for k := range kept {
+		print(k.len(), " ")
+	}
+	println()
+	// s + s, appending the empty string, and a string to another worker (copied)
+	u := base + base
+	u = u + u
+	println(u.size(), (u + "").size(), u + "" == u)
+	out := make(link string)
+	worker worker1(a, out)
+	println(<-out == base + "A|worker", a == base + "A")
+	// many strings that share one buffer, freed in between (the stress modes flush at every point)
+	total := 0
+	for round := 0; round < 100; round++ {
+		w := "start: a string of more than sixty-four bytes so that it has a buffer"
+		var parts []string
+		for i := 0; i < 50; i++ {
+			w += strings.itoa(i)
+			parts.append(w)
+		}
+		total += parts[49].len() - parts[0].len()
+	}
+	println(total)
+	// join
+	words := []string{"a", "bé", "c"}
+	var none []string
+	println(words.join(), words.join(", "), "[" + none.join("-") + "]", []string{"x"}.join(" and "), strings.join(words, "/"), kept.join("").len())
+}

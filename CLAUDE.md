@@ -1,20 +1,24 @@
 # cgr: notes for Claude
 
-cgr is a Go-like language that compiles to C. The compiler `cgrc` is written in Go; the runtime is C (in
-`internal/codegen/runtime.h`); the standard library is cgr (`internal/std/lib`). Read `README.md` for the language and
-the design; this file is about how to work on it.
+cgr is a Go-like language that compiles to C. The compiler `cgrc` is written in cgr (`cgrc/`) and built from the
+previous release (`cgrc/bootstrap.sh`); the runtime is C (in `runtime/runtime.h`); the standard library is
+cgr (`std/lib`). Read `README.md` for the language and the design; this file is about how to work on it.
 
 ## Layout
 
-- `cmd/cgrc`: the command (build, `test`, `fmt`, `doc`, `get`, `app`, `-lsp`, `version`), building in parts
-  (`cbuild.go`), the Go tests that run whole programs (`main_test.go`, `webview_test.go`, ...).
-- `internal/`: `lexer`, `parser`, `ast`, `check` (the checker, by far the largest), `codegen` (C generation and
-  `runtime.h`), `load` (modules, packages, the language version per module), `lang` (language version, reserved
-  words), `pkgs` (`cgr.mod`, `cgr.sum`, packages), `lsp`, `format`, `doc`, `std` (embedded standard library and
-  templates such as `templates/collections.cgr`, which defines map and set).
+- `cgrc/`: the compiler. `cgrc.cgr` is the command (build, `test`, `get`, `-lsp`, `version`; the others in
+  `tools.cgr` (`fmt`, `doc`, `bindings`) and `app.cgr`), `cbuild.cgr` builds the C (cache, parts, hints for Windows);
+  `lexer`, `parser`, `ast`, `types`, `load` (modules, the language version per module, reserved words in `RESERVED`),
+  `pkgs` (`cgr.mod`, `cgr.sum`, packages, `VERSION`), `check/` (the checker, by far the largest), `codegen/` (C
+  generation, `split.cgr`: building in parts), `lsp/`, `format`, `doc`. Its tests are in `tests/cgrc` and the
+  `*_test.cgr` files in `cgrc/`. `cgrc/README.md` tells how it was ported from the compiler in Go (removed).
+- Files the compiler embeds: `runtime/runtime.h` (the runtime) and `runtime/sqlite3/sqlite3.c.gz`, `std` (the
+  standard library `lib/`, templates such as `templates/collections.cgr`, which defines map and set, and the message
+  tables `lang/`), and the templates of `cgrc app` in `apptemplates/` (`default`, `vite`).
 - `tests/lang`, `tests/std`: cgr tests (`*_test.cgr`, run with `cgrc test`); `tests/lang/testdata/errors.txt`: programs
-  that must give exactly one compile error.
-- `examples/`: programs with their expected output (`x.cgr` and `x.out`); the Go tests and the Windows kit run them.
+  that must give exactly one compile error. `tests/lang/gen` and `tests/std/gen` are Go programs that make test vectors
+  from Go's packages (`go run ./gen`), and `bench/vsgo` compares speed with Go (`go.mod`); not part of the compiler.
+- `examples/`: programs with their expected output (`x.cgr` and `x.out`); `tests/cgrc` and the Windows kit run them.
 - `designer/`: the GUI Designer (a cgr app) and its tests (`designer/codegen`, `designer/project`).
 - `editors/vscode`: the VS Code extension (language client, debug adapter `src/debugAdapter.js`, gdb script
   `debug/cgr_gdb.py`, tests in `test/`).
@@ -26,19 +30,19 @@ the design; this file is about how to work on it.
 ## Build and test
 
 ```sh
-go build -o /tmp/cgrc ./cmd/cgrc            # the compiler; put it in PATH for the cgr tests
-gofmt -l cmd internal                       # must print nothing
-go vet ./...
-go test ./internal/...                      # quick: the compiler itself
+cgrc/bootstrap.sh /tmp/cgrc             # the compiler, from the previous release (as CI); put it in PATH
+(cd cgrc && cgrc -incremental -o /tmp/cgrc2 cgrc.cgr)   # then: the compiler of the checkout, built by that one
 (cd tests/lang && cgrc test .)              # the language
 (cd tests/std && cgrc test .)               # the standard library
 (cd designer/codegen && cgrc test .) && (cd designer/project && cgrc test .)
-go test -timeout 100m ./...                 # everything: more than an hour (webview on Xvfb, MinGW builds, ...)
+cgrc test -timeout 90m tests/cgrc          # the command and the runtime: half an hour (examples, webview on Xvfb, ...)
+(cd cgrc && cgrc test cbuild_test.cgr app_test.cgr pkgs_test.cgr load_test.cgr types_test.cgr)   # inside the compiler in cgr
 cgrc fmt -l <files>                         # cgr formatting
 ```
 
-- Always run `go test` with `-timeout 100m` for the whole tree; the default 10 minutes is too short.
-- `TestWebview/dialogs` sometimes times out under load; it passes on its own. Treat a single failure there as flaky.
+- Always run `cgrc test tests/cgrc` with a longer `-timeout`; the default is too short.
+- The tests with xdotool in `tests/cgrc/webview_test.cgr` depend on timing: if one fails once under load, run it again
+  on its own before you look for a bug.
 - `CGR_DUMP_INST=<file>` appends the source of every generated module (to compare the C before and after a checker
   change); `CGR_TIME=1` reports the steps of a build and of starting a program.
 
@@ -46,20 +50,22 @@ cgrc fmt -l <files>                         # cgr formatting
 
 - One commit per step, with a message that says what and why. Run the relevant tests before committing; run the
   whole suite for changes to the checker, codegen or runtime.
-- A bug fix gets a regression test: a cgr test in `tests/`, an entry in `errors.txt`, or a Go test.
+- A bug fix gets a regression test: a cgr test in `tests/` or `cgrc/`, or an entry in `errors.txt`.
 - Comments and messages are in English, in full sentences, in the style of the surrounding code.
-- The language is versioned (`internal/lang`, `cgr 0.9` in `cgr.mod`). A change that can break existing code is
+- The language is versioned (`VERSION` in `cgrc/pkgs.cgr`, `cgr 0.9` in `cgr.mod`). A change that can break existing code is
   marked **Breaking** in `CHANGELOG.md`; where possible it applies only to modules of the version that introduced it
-  (see `lang.Since`). Reserved words are in `lang.ReservedWords`.
+  (see `since` in `cgrc/pkgs.cgr`). Reserved words are in `RESERVED` in `cgrc/load.cgr`.
 - Keep the manual in step: a change to the language, the standard library or `cgrc` usually needs `docs/manual/md`
-  (the API reference is generated from the doc comments in `internal/std/lib`).
+  (the API reference is generated from the doc comments in `std/lib`).
 - The runtime has Windows-only code (`#ifdef _WIN32`): MinGW-w64 with GCC (UCRT and msvcrt) and clang. GCC 16
   uses native TLS; top-level `__asm__` must not leave the assembler in another section (that put thread-locals
   outside the TLS block once). Windows can only be tested in CI (the `windows` jobs): read their `results.txt`.
 
 ## CI
 
-`ci.yml`: Linux quick tests, and on Windows the test kit with three compilers (MSYS2 ucrt64/gcc, mingw64/gcc,
-clang64/clang). `nightly.yml`: everything. When a Windows job fails, the job log and the `results-*` artifact
+`ci.yml`: `cgrc` is the compiler in cgr, built from the previous release by `cgrc/bootstrap.sh` (the release and
+its checksums are in `cgrc/bootstrap.txt`); Linux formatting and quick tests, and on Windows the bootstrap and the test
+kit with three compilers (MSYS2 ucrt64/gcc, mingw64/gcc, clang64/clang). The compiler in `cgrc/` may only use what
+that release understands. `nightly.yml`: everything. When a Windows job fails, the job log and the `results-*` artifact
 (`results.txt` of the kit) say which example or test failed and how; fix it, test what can be tested on Linux, push,
 and check the next run.

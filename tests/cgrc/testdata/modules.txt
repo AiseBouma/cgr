@@ -1,0 +1,554 @@
+# Programs of several modules that must not compile, with a text that the errors must contain (from TestModuleErrors,
+# TestGenerics and TestRuntimeConstants of the Go tests). A case: a line with three = and the name, a line with
+# three - and the text, then the files, each after a line "-- path --".
+=== modules 1
+--- modules must not import each other cyclically: "a" -> "b" -> "a"
+-- main.cgr --
+import "a"
+func main() {}
+-- a.cgr --
+import "b"
+func f() {}
+-- b.cgr --
+import "a"
+func g() {}
+=== modules 2
+--- cyclically
+-- main.cgr --
+import "a"
+func main() {}
+-- a.cgr --
+import "a"
+func f() {}
+=== modules 3
+--- function a.f is private
+-- main.cgr --
+import "a"
+func main() { a.f() }
+-- a.cgr --
+private func f() {}
+=== modules 4
+--- type a.P is private
+-- main.cgr --
+import "a"
+func main() { var p a.P }
+-- a.cgr --
+private type P struct { x int }
+=== modules 5
+--- type a.P is private
+-- main.cgr --
+import "a"
+func main() { p := a.P{x: 1} }
+-- a.cgr --
+private type P struct { x int }
+=== modules 6
+--- method a.P.m is private
+-- main.cgr --
+import "a"
+func main() { var p a.P
+p.m() }
+-- a.cgr --
+type P struct { x int }
+private func (p P) m() {}
+=== modules 7
+--- module a has no function 'g'
+-- main.cgr --
+import "a"
+func main() { a.g() }
+-- a.cgr --
+func f() {}
+=== modules 8
+--- module a has no type 'Q'
+-- main.cgr --
+import "a"
+func main() { var x a.Q }
+-- a.cgr --
+func f() {}
+=== modules 9
+--- module "nowhere" not found
+-- main.cgr --
+import "nowhere"
+func main() {}
+=== modules 10
+--- unknown module 'a'
+-- main.cgr --
+func main() { var x a.Q }
+=== modules 11
+--- 'a' is a module, not a value
+-- main.cgr --
+import "a"
+func main() { x := a }
+-- a.cgr --
+func f() {}
+=== modules 12
+--- module a has no 'g'
+-- main.cgr --
+import "a"
+func main() { x := a.g }
+-- a.cgr --
+func f() int { return 1 }
+=== modules 13
+--- a.P is a type
+-- main.cgr --
+import "a"
+func main() { a.P() }
+-- a.cgr --
+type P struct { x int }
+=== modules: folder modules: a folder whose files form one module 1
+--- import "a" is ambiguous: there is a file a.cgr and a folder a
+-- main.cgr --
+import "a"
+func main() {}
+-- a.cgr --
+func f() {}
+-- a/x.cgr --
+func g() {}
+=== modules: folder modules: a folder whose files form one module 2
+--- x.cgr is part of the folder module "a": import the folder, not the file
+-- main.cgr --
+import "a"
+import "a/x"
+func main() {}
+-- a/x.cgr --
+func g() {}
+-- a/y.cgr --
+func h() {}
+=== modules: folder modules: a folder whose files form one module 3
+--- x.cgr is part of the folder module "a", but it is also imported as a module of its own
+-- main.cgr --
+import "a/x"
+import "a"
+func main() {}
+-- a/x.cgr --
+func g() {}
+-- a/y.cgr --
+func h() {}
+=== modules: folder modules: a folder whose files form one module 4
+--- g
+-- main.cgr --
+import "a"
+func main() {}
+-- a/x.cgr --
+func g() {}
+-- a/y.cgr --
+func g() {}
+=== modules: the standard library can be used without import, so its names are taken 1
+--- strings.cgr has the same name as module strings of the standard library
+-- main.cgr --
+func main() {}
+-- strings.cgr --
+func f() {}
+=== modules: the standard library can be used without import, so its names are taken 2
+--- the same name as module strings
+-- main.cgr --
+import "strings"
+func main() {}
+-- strings.cgr --
+func f() {}
+=== modules: the standard library can be used without import, so its names are taken 3
+--- has the same name as module math of the standard library; give it another name
+-- main.cgr --
+import "util/math"
+func main() {}
+-- util/math.cgr --
+func f() {}
+=== modules: the standard library can be used without import, so its names are taken 4
+--- 'math' is the name of a module of the standard library
+-- main.cgr --
+import math "a"
+func main() {}
+-- a.cgr --
+func f() {}
+=== modules: the standard library can be used without import, so its names are taken 5
+--- 'math' is the name of a module of the standard library
+-- main.cgr --
+import math "strings"
+func main() {}
+=== modules: the standard library can be used without import, so its names are taken 6
+--- 'strings' is the name of a module of the standard library
+-- main.cgr --
+func strings() {}
+func main() {}
+=== modules: the standard library can be used without import, so its names are taken 7
+--- 'math' is the name of a module of the standard library
+-- main.cgr --
+type math struct { x int }
+func main() {}
+=== modules: the standard library can be used without import, so its names are taken 8
+--- 'math' is the name of a module of the standard library
+-- main.cgr --
+import "a"
+func main() {}
+-- a.cgr --
+func math() {}
+=== modules: the standard library can be used without import, so its names are taken 9
+--- module strings has no function 'nope'
+-- main.cgr --
+func main() { strings.nope() }
+=== modules: the standard library can be used without import, so its names are taken 10
+--- constant a.k is private
+-- main.cgr --
+import "a"
+func main() { println(a.k) }
+-- a.cgr --
+private const k = 1
+=== modules: the standard library can be used without import, so its names are taken 11
+--- a.k is a constant and cannot change
+-- main.cgr --
+import "a"
+func main() { a.k = 2 }
+-- a.cgr --
+const k = 1
+=== modules: the standard library can be used without import, so its names are taken 12
+--- a.cgr:1:7: constant 'y' refers
+-- main.cgr --
+import "a"
+const x = a.y
+func main() {}
+-- a.cgr --
+const y = z
+const z = y
+=== modules: the standard library can be used without import, so its names are taken 13
+--- function strings.isFloat is private
+-- main.cgr --
+func main() { println(strings.isFloat("1")) }
+=== modules: the standard library can be used without import, so its names are taken 14
+--- the module conv is no more: itoa, atoi, utoa, atou, ftoa and atof are in strings now, which needs no import
+-- main.cgr --
+import "conv"
+func main() {}
+=== modules: the standard library can be used without import, so its names are taken 15
+--- 'math' is a module, not a value
+-- main.cgr --
+func main() { x := math }
+=== modules: a function without a body only exists in the standard library (written in C) 1
+--- function f has no body
+-- main.cgr --
+func f() int
+func main() {}
+=== modules: a function without a body only exists in the standard library (written in C) 2
+--- function f has no body
+-- main.cgr --
+import "a"
+func main() {}
+-- a.cgr --
+func f()
+=== modules: a function without a body only exists in the standard library (written in C) 3
+--- function m has no body
+-- main.cgr --
+type P struct { x int }
+func (p P) m()
+func main() {}
+=== modules: a function without a body only exists in the standard library (written in C) 4
+--- a method can only be defined on a struct of the same module
+-- main.cgr --
+import "a"
+func (p a.P) m() {}
+func main() {}
+-- a.cgr --
+type P struct { x int }
+=== modules: a function without a body only exists in the standard library (written in C) 5
+--- there is already a module named 'a'
+-- main.cgr --
+import "a"
+import "b/a"
+func main() {}
+-- a.cgr --
+func f() {}
+-- b/a.cgr --
+func g() {}
+=== modules: a function without a body only exists in the standard library (written in C) 6
+--- invalid import path
+-- main.cgr --
+import "../a"
+func main() {}
+=== modules: a function without a body only exists in the standard library (written in C) 7
+--- invalid import path
+-- main.cgr --
+import "a.cgr"
+func main() {}
+=== modules: a function without a body only exists in the standard library (written in C) 8
+--- is not a valid module name; give it a name
+-- main.cgr --
+import "my-mod"
+func main() {}
+-- my-mod.cgr --
+func f() {}
+=== modules: a function without a body only exists in the standard library (written in C) 9
+--- is already the name of an imported module
+-- main.cgr --
+import "a"
+func a() {}
+func main() {}
+-- a.cgr --
+func f() {}
+=== modules: a function without a body only exists in the standard library (written in C) 10
+--- main belongs in the main program
+-- main.cgr --
+import "a"
+func main() {}
+-- a.cgr --
+func main() {}
+=== modules: a function without a body only exists in the standard library (written in C) 11
+--- imports must be at the top
+-- main.cgr --
+func main() {}
+import "a"
+=== modules: a function without a body only exists in the standard library (written in C) 12
+--- a.f expects 0 argument(s)
+-- main.cgr --
+import "a"
+func main() { a.f(1) }
+-- a.cgr --
+func f() {}
+=== modules: errors in a module name the file 1
+--- lib/a.cgr:1:
+-- main.cgr --
+import "lib/a"
+func main() {}
+-- lib/a.cgr --
+func f() { x := 1 + "b" }
+=== generics across modules 1
+--- type coll.Hidden is private
+-- main.cgr --
+import "lib/coll"
+func main() { var h coll.Hidden<int> }
+-- lib/coll.cgr --
+type List<T> struct {
+	items []T
+	name string
+}
+func (l List<T>) add(x T) List<T> {
+	l.items.append(x)
+	return l
+}
+func (l List<T>) size() int { return l.items.len() }
+func (l List<T>) get(i int) T { return l.items[i] }
+func (l List<T>) each(f func(T)) {
+	for _, x := range l.items {
+		f(x)
+	}
+}
+func of<T>(xs []T) List<T> { return List<T>{items: xs, name: secret()} }
+func first<T>(l List<T>) T { return l.items[0] }
+private func secret() string { return "lst" }
+func sum<T>(xs []T) T {
+	var t T
+	for _, x := range xs {
+		t = t + x
+	}
+	return t
+}
+private type Hidden<T> struct { x T }
+private func hidden<T>(x T) T { return x }
+=== generics across modules 2
+--- function coll.hidden is private
+-- main.cgr --
+import "lib/coll"
+func main() { coll.hidden(1) }
+-- lib/coll.cgr --
+type List<T> struct {
+	items []T
+	name string
+}
+func (l List<T>) add(x T) List<T> {
+	l.items.append(x)
+	return l
+}
+func (l List<T>) size() int { return l.items.len() }
+func (l List<T>) get(i int) T { return l.items[i] }
+func (l List<T>) each(f func(T)) {
+	for _, x := range l.items {
+		f(x)
+	}
+}
+func of<T>(xs []T) List<T> { return List<T>{items: xs, name: secret()} }
+func first<T>(l List<T>) T { return l.items[0] }
+private func secret() string { return "lst" }
+func sum<T>(xs []T) T {
+	var t T
+	for _, x := range xs {
+		t = t + x
+	}
+	return t
+}
+private type Hidden<T> struct { x T }
+private func hidden<T>(x T) T { return x }
+=== generics across modules 3
+--- coll.first is generic: as a value it needs a known function type
+-- main.cgr --
+import "lib/coll"
+func main() { f := coll.first }
+-- lib/coll.cgr --
+type List<T> struct {
+	items []T
+	name string
+}
+func (l List<T>) add(x T) List<T> {
+	l.items.append(x)
+	return l
+}
+func (l List<T>) size() int { return l.items.len() }
+func (l List<T>) get(i int) T { return l.items[i] }
+func (l List<T>) each(f func(T)) {
+	for _, x := range l.items {
+		f(x)
+	}
+}
+func of<T>(xs []T) List<T> { return List<T>{items: xs, name: secret()} }
+func first<T>(l List<T>) T { return l.items[0] }
+private func secret() string { return "lst" }
+func sum<T>(xs []T) T {
+	var t T
+	for _, x := range xs {
+		t = t + x
+	}
+	return t
+}
+private type Hidden<T> struct { x T }
+private func hidden<T>(x T) T { return x }
+=== generics across modules 4
+--- List is generic: give the type arguments, like List<T>
+-- main.cgr --
+import "lib/coll"
+func main() { var l coll.List }
+-- lib/coll.cgr --
+type List<T> struct {
+	items []T
+	name string
+}
+func (l List<T>) add(x T) List<T> {
+	l.items.append(x)
+	return l
+}
+func (l List<T>) size() int { return l.items.len() }
+func (l List<T>) get(i int) T { return l.items[i] }
+func (l List<T>) each(f func(T)) {
+	for _, x := range l.items {
+		f(x)
+	}
+}
+func of<T>(xs []T) List<T> { return List<T>{items: xs, name: secret()} }
+func first<T>(l List<T>) T { return l.items[0] }
+private func secret() string { return "lst" }
+func sum<T>(xs []T) T {
+	var t T
+	for _, x := range xs {
+		t = t + x
+	}
+	return t
+}
+private type Hidden<T> struct { x T }
+private func hidden<T>(x T) T { return x }
+=== generics across modules 5
+--- operator + cannot be applied to bool and bool (in sum<bool>, used at 
+-- main.cgr --
+import "lib/coll"
+func main() { coll.sum([]bool{true}) }
+-- lib/coll.cgr --
+type List<T> struct {
+	items []T
+	name string
+}
+func (l List<T>) add(x T) List<T> {
+	l.items.append(x)
+	return l
+}
+func (l List<T>) size() int { return l.items.len() }
+func (l List<T>) get(i int) T { return l.items[i] }
+func (l List<T>) each(f func(T)) {
+	for _, x := range l.items {
+		f(x)
+	}
+}
+func of<T>(xs []T) List<T> { return List<T>{items: xs, name: secret()} }
+func first<T>(l List<T>) T { return l.items[0] }
+private func secret() string { return "lst" }
+func sum<T>(xs []T) T {
+	var t T
+	for _, x := range xs {
+		t = t + x
+	}
+	return t
+}
+private type Hidden<T> struct { x T }
+private func hidden<T>(x T) T { return x }
+=== constants across modules 1
+--- constant colors.HIDDEN is private
+-- main.cgr --
+import "lib/colors"
+func main() { println(colors.HIDDEN) }
+-- lib/base.cgr --
+const EXTRA = strings.repeat("b", 3)
+-- lib/colors.cgr --
+import "lib/base"
+const ALL = []string{"red", "green", base.EXTRA}
+const BY_NAME = index(ALL)
+private const HIDDEN = []int{1}
+func index(xs []string) map<string, int> {
+m := map<string, int>{}
+for i, x := range xs {
+m[x] = i
+}
+return m
+}
+func count() int { return HIDDEN.len() + BY_NAME.len() }
+=== constants across modules 2
+--- 'colors.ALL' is a constant and cannot change
+-- main.cgr --
+import "lib/colors"
+func main() { colors.ALL[0] = "x" }
+-- lib/base.cgr --
+const EXTRA = strings.repeat("b", 3)
+-- lib/colors.cgr --
+import "lib/base"
+const ALL = []string{"red", "green", base.EXTRA}
+const BY_NAME = index(ALL)
+private const HIDDEN = []int{1}
+func index(xs []string) map<string, int> {
+m := map<string, int>{}
+for i, x := range xs {
+m[x] = i
+}
+return m
+}
+func count() int { return HIDDEN.len() + BY_NAME.len() }
+=== interfaces across modules
+--- type animal.Secret is private
+-- main.cgr --
+import "lib/animal"
+func main() { var g animal.Secret }
+-- lib/animal.cgr --
+type Animal interface {
+	sound() string
+}
+func show(d Animal) string { return "[" + d.sound() + "]" }
+private type Secret interface { x() }
+-- lib/zoo.cgr --
+type Lion struct { weight int }
+func (l Lion) sound() string { return "roar" }
+=== translation table: a line without =
+--- a line of a translation table is "source" = "translation"
+-- main.cgr --
+func main() {}
+-- translations/nl.txt --
+"a" "b"
+=== translation table: a string translated twice
+--- nl.txt:2:1: "a" is already translated on line 1
+-- main.cgr --
+func main() {}
+-- translations/nl.txt --
+"a" = "b"
+"a" = "c"
+=== translation table: the name is not a language code
+--- the name of a translation table is a language code
+-- main.cgr --
+func main() {}
+-- translations/NL.txt --
+"a" = "b"
+=== translation table: an unterminated string
+--- unterminated string
+-- main.cgr --
+func main() {}
+-- translations/nl.txt --
+"a = "b"

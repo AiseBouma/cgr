@@ -1,0 +1,20 @@
+[Hello Ann <a@b>!]
+[0:TEA=2.5 1:CAKE=3 ]
+[2 open]
+[no note x, y ["x","y"]]
+[<tea><cake> Ann <a@b>]
+[a b c false - true cake []]
+[a=1;b=2;]
+[line 1
+
+  tea
+
+  cake
+]
+Ok(<b>Ann &lt;a@b&gt;</b> <i>)
+ERR template: line 2: {{end}} is missing
+ERR template: line 1: {{end}} without {{if}}, {{range}} or {{with}}
+ERR template: line 1: unknown function "frob" (there are len, upper, lower, json, eq, ne, not, and, or, join, raw; a field is .name)
+ERR template: line 1: no template "nope" ({{define "nope"}})
+ERR template: line 1: len takes 1 argument(s), not 0
+ERR template: line 1: a string without its closing quote

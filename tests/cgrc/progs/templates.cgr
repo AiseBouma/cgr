@@ -1,0 +1,45 @@
+type Item struct {
+	name  string
+	price float
+}
+
+type Order struct {
+	customer string
+	items    []Item
+	paid     bool
+	tags     []string
+	note     Option<string>
+}
+
+func show(text string, data json.Value) {
+	switch template.render(text, data) {
+	case Ok(s):
+		println("[" + s + "]")
+	case Err(e):
+		println("ERR " + e)
+	}
+}
+
+func main() {
+	o := Order{customer: "Ann <a@b>", items: []Item{Item{name: "tea", price: 2.5}, Item{name: "cake", price: 3.0}}, tags: []string{"x", "y"}}
+	d := json.toValue(o)
+	show("Hello {{.customer}}!", d)
+	show("{{range .items}}{{$index}}:{{.name | upper}}={{.price}} {{else}}none{{end}}", d)
+	show("{{if .paid}}paid{{else if .items}}{{len .items}} open{{else}}empty{{end}}", d)
+	show("{{with .note}}note {{.}}{{else}}no note{{end}} {{join .tags \", \"}} {{json .tags}}", d)
+	show("{{define \"row\"}}<{{.name}}>{{end}}{{range .items}}{{template \"row\" .}}{{end}} {{$.customer}}", d)
+	show("a  {{- \" b \" -}}  c {{/* note */}}{{eq .customer \"x\"}} {{or .note \"-\"}} {{not .paid}} {{.items.1.name}} [{{.missing}}]", d)
+	show("{{range .}}{{$key}}={{.}};{{end}}", json.parse("{\"b\":2,\"a\":1}").or(json.null()))
+	show("line 1\n{{range .items}}\n  {{.name}}\n{{end}}", d)
+	h := template.parseHTML("<b>{{.customer}}</b> {{raw \"<i>\"}}") else err {
+		println(err)
+		return
+	}
+	println(h.render(d))
+	show("x\n{{if .x}}", d)
+	show("{{end}}", d)
+	show("{{frob .x}}", d)
+	show("{{template \"nope\"}}", d)
+	show("{{len}}", d)
+	show("{{\"open}}", d)
+}

@@ -1,0 +1,38 @@
+// Programs of several modules that must not compile: each case of testdata/modules.txt (several files, each after a
+// line "-- path --", see harness.writeProject) fails with an error that contains its text (cgrc -check).
+
+import "harness"
+
+func testModuleErrors(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	cases := harness.cases("testdata/modules.txt") else e {
+		t.fatal(e)
+		return
+	}
+	dir := t.tempDir()
+	harness.parallel(cases.len(), func(i int) {
+		c := cases[i]
+		d := dir + "/" + strings.itoa(i)
+		os.mkdirAll(d) else e {
+			t.errorf("%s: %s", c.name, e)
+			return
+		}
+		file := harness.writeProject(d, c.src) else e {
+			t.errorf("%s: %s", c.name, e)
+			return
+		}
+		out := os.exec(cgrc, []string{"-check", file}) else e {
+			t.errorf("%s: %s", c.name, e)
+			return
+		}
+		if out.code == 0 {
+			t.errorf("%s: compiles, expected an error with %q", c.name, c.want)
+		} else if !strings.contains(out.stdout + out.stderr, c.want) {
+			t.errorf("%s: expected an error with %q, got\n%s", c.name, c.want, strings.trim(out.stdout + out.stderr))
+		}
+	})
+	t.logf("%d programs", cases.len())
+}

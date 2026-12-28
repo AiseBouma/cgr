@@ -1,0 +1,22 @@
+// A worker waits for input on stdin (which stays open) while the program ends: at the end of main, with os.exit(3),
+// or with a panic, as os.args()[1] says. The waiting read held the lock of stdin, and exit() waited for it to flush
+// stdin: the program hung instead of ending (see cgr_readers_atexit in runtime.h).
+
+func readIn(done link bool) {
+	os.stdin().readLine()
+	done <- true
+}
+
+func main() {
+	done := make(link bool, 1)
+	worker readIn(done)
+	time.sleep(200 * time.MILLISECOND)
+	how := os.args()[1]
+	println("ends:", how)
+	switch how {
+	case "exit":
+		os.exit(3)
+	case "panic":
+		panic("on purpose")
+	}
+}

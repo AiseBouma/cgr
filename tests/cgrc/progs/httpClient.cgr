@@ -1,0 +1,167 @@
+// The HTTP client (http.Client) against a small server written here on net, which writes its answers byte for byte
+// as Go's net/http did in the test this comes from (TestHTTPClient): cookies (two Set-Cookie headers, one removed
+// with Max-Age=0), redirects (302 turns a POST into a GET, 307 keeps the method and the body, a relative Location,
+// another server that gets neither the Authorization header nor the cookies, a loop, redirects = 0), and a chunked
+// answer written in pieces, read line by line and as a whole.
+
+// Req is what the server needs of a request.
+type Req struct {
+	method  string
+	path    string
+	headers map<string, string>
+	body    string
+}
+
+// readReq reads a request (with a body of Content-Length bytes); None when the connection ended.
+func readReq(c net.Conn) Option<Req> {
+	first := c.readLine()?
+	f := strings.fields(first)
+	if f.len() < 2 {
+		return None
+	}
+	r := Req{method: f[0], path: f[1], headers: map<string, string>{}}
+	for {
+		line := c.readLine() else {
+			return None
+		}
+		if line == "" {
+			break
+		}
+		if kv := strings.cut(line, ":") {
+			r.headers[strings.lower(kv[0])] = strings.trim(kv[1])
+		}
+	}
+	n := strings.atoi(r.headers.get("content-length").or("0")).or(0)
+	if n > 0 {
+		b := c.readFull(n) else {
+			return None
+		}
+		r.body = string(b)
+	}
+	return Some(r)
+}
+
+// answer writes a whole answer: the status line, the headers (in order; a name may come twice) and the body.
+func answer(c net.Conn, status string, headers []string, body string) {
+	var b []string
+	b.append("HTTP/1.1 " + status + "\r\n")
+	for _, h := range headers {
+		b.append(h + "\r\n")
+	}
+	b.append("Content-Length: " + strings.itoa(body.size()) + "\r\nConnection: close\r\n\r\n" + body)
+	c.write(b.join("")).or(0)
+}
+
+// q quotes as Go's %q does for these texts.
+func q(s string) string {
+	return "\"" + s + "\""
+}
+
+// other is the second server: it shows what the client sent it.
+func other(l net.Listener) {
+	for {
+		c := l.accept() else {
+			return
+		}
+		if r := readReq(c) {
+			answer(c, "200 OK", []string{"Content-Type: text/plain; charset=utf-8"},
+				"other auth=" + q(r.headers.get("authorization").or("")) + " cookie=" + q(r.headers.get("cookie").or("")))
+		}
+		c.close().or(false)
+	}
+}
+
+// server is the first server, with the paths of the test.
+func server(l net.Listener, otherAddr string) {
+	for {
+		c := l.accept() else {
+			return
+		}
+		r := readReq(c) else {
+			c.close().or(false)
+			continue
+		}
+		switch r.path {
+		case "/login":
+			found := ""
+			if r.method == "GET" || r.method == "HEAD" {
+				found = "<a href=\"/home\">Found</a>.\n\n"
+			}
+			answer(c, "302 Found", []string{"Set-Cookie: sid=abc; Path=/; Expires=Fri, 01 Jan 2100 00:00:00 GMT",
+				"Set-Cookie: theme=dark", "Location: /home", "Content-Type: text/html; charset=utf-8"}, found)
+		case "/home":
+			answer(c, "200 OK", []string{"Content-Type: text/plain; charset=utf-8"},
+				r.method + " home cookie=" + q(r.headers.get("cookie").or("")) + " body=" + q(r.body))
+		case "/keep":
+			answer(c, "307 Temporary Redirect", []string{"Location: home"}, "")
+		case "/logout":
+			answer(c, "200 OK", []string{"Set-Cookie: theme=; Max-Age=0", "Content-Type: text/plain; charset=utf-8"}, "bye")
+		case "/away":
+			answer(c, "302 Found", []string{"Location: http://" + otherAddr + "/"}, "")
+		case "/loop":
+			answer(c, "302 Found", []string{"Location: /loop"}, "")
+		case "/events":
+			c.write("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nTransfer-Encoding: chunked\r\n" +
+				"Connection: close\r\n\r\n").or(0)
+			for i := 1; i <= 3; i++ {
+				line := "data: " + strings.itoa(i) + "\n"
+				c.write(fmt.sprintf("%x\r\n", line.size()) + line + "\r\n").or(0)
+				time.sleep(20 * time.MILLISECOND)
+			}
+			last := "last line without end"
+			c.write(fmt.sprintf("%x\r\n", last.size()) + last + "\r\n0\r\n\r\n").or(0)
+		default:
+			answer(c, "404 Not Found", []string{}, "404 page not found\n")
+		}
+		c.close().or(false)
+	}
+}
+
+func main() {
+	ol := net.listen("127.0.0.1:0") else e {
+		panic(e)
+	}
+	l := net.listen("127.0.0.1:0") else e {
+		panic(e)
+	}
+	run other(ol)
+	run server(l, ol.addr())
+	base := "http://" + l.addr()
+	show := func(r Result<http.Response, string>) {
+		switch r {
+		case Ok(resp):
+			println(resp.status, resp.body, strings.replace(strings.replace(resp.url, base, ""), ol.addr(), "other"))
+		case Err(e):
+			println("ERR", e)
+		}
+	}
+	c := http.newClient()
+	c.headers["authorization"] = "Bearer t"
+	show(c.post(base + "/login", "text/plain", "user=ann"))
+	println(c.cookie(base, "sid"), c.cookie(base, "theme"))
+	show(c.send("PUT", base + "/keep", map<string, string>{}, "kept"))
+	show(c.get(base + "/logout"))
+	println(c.cookie(base, "theme"))
+	show(c.get(base + "/away"))
+	r := c.get(base + "/loop").or(http.Response{})
+	println(r.status)
+	c.redirects = 0
+	show(c.get(base + "/login"))
+	s := http.stream("GET", base + "/events", map<string, string>{}, "", 5000) else e {
+		panic(e)
+	}
+	println(s.status, s.header("transfer-encoding"))
+	for {
+		line := s.readLine() else {
+			break
+		}
+		println("line:", line)
+	}
+	println(s.error())
+	s2 := c.stream("GET", base + "/events", map<string, string>{}, "") else e {
+		panic(e)
+	}
+	println(s2.readAll())
+	l.close().or(false)
+	ol.close().or(false)
+}

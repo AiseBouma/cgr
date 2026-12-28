@@ -1,0 +1,4 @@
+Some({created b.txt})
+Some({changed a.txt})
+Some({removed b.txt})
+None

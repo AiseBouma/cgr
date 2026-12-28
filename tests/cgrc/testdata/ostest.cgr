@@ -1,0 +1,98 @@
+type Upper struct { out os.File }
+func (u Upper) write(s string) Result<int, string> { return u.out.write(strings.upper(s)) }
+
+func opt(o Option<string>) string {
+	switch o {
+	case Some(s):
+		return "Some(" + s + ")"
+	case None:
+	}
+	return "None"
+}
+
+// report writes to any os.Writer: a File, or a type of our own
+func report(w os.Writer, s string) Result<int, string> { return w.write(s + "\n") }
+
+func work(dir string) Result<bool, string> {
+	os.mkdirAll(dir + "/a/b/c")?
+	os.mkdirAll(dir + "/a/b")?
+	println(os.writeFile(dir + "/f.txt", "one\ntwo\r\n\nthree")?, os.appendFile(dir + "/f.txt", "\nfour\n")?)
+	f := os.open(dir + "/f.txt")?
+	defer f.close()
+	n := 0
+	for {
+		switch f.readLine() {
+		case Some(l):
+			n++
+			print("[", l, "]")
+		case None:
+			break
+		}
+	}
+	println(" lines:", n, opt(f.error()))
+	info := os.stat(dir + "/f.txt")?
+	println(info.name, info.size, info.isDir, os.stat(dir + "/a")?.isDir, time.since(info.modified) < time.HOUR)
+	w := os.create(dir + "/g.bin")?
+	w.writeBytes([]byte{0, 255, 10})?
+	w.write("é")?
+	w.close()?
+	b := os.readBytes(dir + "/g.bin")?
+	println(b.len(), b[1], b[4], os.readFile(dir + "/g.bin")?.len())
+	println(os.listDir(dir)?, os.listDir(dir + "/a/b/c")?.len(), os.exists(dir + "/g.bin"), os.isDir(dir + "/g.bin"))
+	os.rename(dir + "/g.bin", dir + "/a/h.bin")?
+	println(os.exists(dir + "/g.bin"), os.exists(dir + "/a/h.bin"))
+	report(os.stdout(), "to stdout")?
+	report(Upper{out: os.stdout()}, "shouting")?
+	println(os.args().len(), os.args()[2], opt(os.getenv("CGR_OS_TEST")), opt(os.getenv("CGR_OS_NOPE")))
+	in := os.stdin()
+	print("name? ")
+	switch in.readLine() {
+	case Some(name):
+		println("hello", name)
+	case None:
+	}
+	println(in.readAll()?.len())
+	return Ok(true)
+}
+
+func show(r Result<bool, string>) {
+	switch r {
+	case Ok(_):
+		println("ok")
+	case Err(e):
+		println("error:", e)
+	}
+}
+
+func remove(path string) Result<bool, string> { return os.remove(path) }
+
+func main() {
+	dir := os.args()[1]
+	show(work(dir))
+	show(remove(dir + "/a"))
+	show(os.mkdir(dir + "/a"))
+	show(remove(dir + "/missing"))
+	f := os.open(dir + "/f.txt")
+	switch f {
+	case Ok(g):
+		g.close()
+		switch g.readAll() {
+		case Ok(_):
+		case Err(e):
+			println("error:", e)
+		}
+	case Err(e):
+	}
+	text.setLanguage(`nl`)
+	switch os.readFile(dir + "/a") {
+	case Ok(_):
+	case Err(e):
+		println(e)
+	}
+	switch os.stat(dir + "/nope") {
+	case Ok(_):
+	case Err(e):
+		println(e)
+	}
+	os.exit(7)
+}

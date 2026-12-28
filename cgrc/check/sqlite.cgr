@@ -1,0 +1,117 @@
+// db.exec(sql, values...), db.insert, db.query, db.queryRow on sqlite.DB and sql.DB (a port of internal/check/sqlite.go).
+//
+// The values of the ? of a statement follow the SQL as arguments of any of the types SQLite can store. cgr has no
+// variadic functions and no reflection, so (as for json.encode) the checker writes a template per combination of
+// argument types, with a function call(db, sql, p0, p1, ...) that converts every argument to a Value and calls
+// execValues, insertValues, queryValues or queryRowValues of the module.
+
+import "ast"
+import "types"
+
+// What the magic methods give (MOD: the module).
+const SQLITE_RESULTS = map<string, string>{
+	"exec":     "Result<int, string>",
+	"insert":   "Result<int, string>",
+	"query":    "Result<[]MOD.Row, string>",
+	"queryRow": "Result<Option<MOD.Row>, string>",
+}
+
+// sqliteValue is the cgr expression that makes a Value of module mod (sqlite or sql) of x (of type t), or "" when t
+// cannot be stored.
+private func (c Checker) sqliteValue(mod string, t types.Type, x string) string {
+	if t.kind == types.INT || t.kind == types.UNTYPED_INT {
+		return mod + ".Value.Int(" + x + ")"
+	} else if t.kind == types.BYTE || t.kind == types.UINT {
+		return mod + ".Value.Int(int(" + x + "))"
+	} else if t.kind == types.FLOAT {
+		return mod + ".Value.Real(" + x + ")"
+	} else if t.kind == types.STRING {
+		return mod + ".Value.Text(" + x + ")"
+	} else if t.kind == types.CHAR {
+		return mod + ".Value.Text(string(" + x + "))"
+	} else if t.kind == types.BOOL {
+		return mod + ".paramBool(" + x + ")"
+	} else if t.is(c.u.tBytes) {
+		return mod + ".Value.Blob(" + x + ")"
+	} else if isNamed(t, "time.Time") {
+		return mod + ".paramTime(" + x + ")"
+	} else if isNamed(t, mod + ".Value") {
+		return x
+	}
+	return ""
+}
+
+// sqliteCall checks db.exec(sql, values...) (and insert, query, queryRow) and makes it a call of the template.
+private func (c Checker) sqliteCall(e ast.Call, sel ast.Selector, mod string) Result<types.Type, Fail> {
+	if e.args.len() == 0 {
+		return Err(fail(e.pos, sel.name + " needs the SQL: db." + sel.name + "(\"...\", values for the ?)"))
+	}
+	markData(e.args[0])
+	c.assignable(c.u.tString, c.valueTo(e.args[0], c.u.tString)?, e.args[0])?
+	aliases := map<string, types.Type>{}
+	var params, values, helpers []string
+	key := mod + "." + sel.name
+	kept := []ast.Expr{sel.x, e.args[0]}
+	for k := 1; k < e.args.len(); k++ {
+		i := k - 1
+		a := e.args[k]
+		if identName(a) == "None" { // a plain None: NULL (its type cannot be inferred)
+			values.append(mod + ".Value.Null")
+			key += ",None"
+			continue
+		}
+		kept.append(a)
+		markData(a)
+		t := c.value(a)?
+		if t.kind == types.UNTYPED_INT {
+			t = c.u.tInt
+		}
+		name := "T" + strings.itoa(i)
+		aliases[name] = t
+		p := "p" + strings.itoa(i)
+		params.append(p + " " + name)
+		key += "," + t.text()
+		v := c.sqliteValue(mod, t, p)
+		if v == "" && t.kind == types.OPTION {
+			inner := c.sqliteValue(mod, t.elem(), "v")
+			if inner != "" && t.elem().kind != types.OPTION && !isNamed(t.elem(), mod + ".Value") {
+				helpers.append("private func opt" + strings.itoa(i) + "(o " + name + ") " + mod +
+					".Value {\n\tswitch o {\n\tcase Some(v):\n\t\treturn " + inner + "\n\tcase None:\n\t\treturn " + mod +
+						".Value.Null\n\t}\n}\n")
+				v = "opt" + strings.itoa(i) + "(" + p + ")"
+			}
+		}
+		if v == "" {
+			where := "SQLite"
+			if mod == "sql" {
+				where = "the database"
+			}
+			return Err(fail(a.pos(), "db." + sel.name + ": a value of type " + t.text() + " cannot be stored in " + where +
+				" (int, float, string, bool, []byte, time.Time, an Option of those, or a " + mod + ".Value)"))
+		}
+		values.append(v)
+	}
+	m := c.inst.sqlite.get(key) else {
+		var ps []string
+		for _, p := range params {
+			ps.append(", " + p)
+		}
+		src := "func call(db " + mod + ".DB, text string" + strings.join(ps, "") + ") " +
+			strings.replace(SQLITE_RESULTS[sel.name], "MOD", mod) + " {\n\treturn db." + sel.name + "Values(text, []" + mod +
+			".Value{" + strings.join(values, ", ") + "})\n}\n\n" + strings.join(helpers, "\n")
+		made := c.instantiate("sqliteparams", src, aliases, false, noBetween)?
+		c.inst.sqlite[key] = made
+		return c.sqliteDone(e, made, kept)
+	}
+	return c.sqliteDone(e, m, kept)
+}
+
+private func (c Checker) sqliteDone(e ast.Call, m ast.Module, kept []ast.Expr) Result<types.Type, Fail> {
+	fn := c.scopeOf(m).funcs.get("call") else {
+		panic("check: a sqliteparams module without call")
+	}
+	e.args = kept
+	e.callee = Some(fn)
+	c.cur().calls.append(fn)
+	return Ok(fn.ret)
+}

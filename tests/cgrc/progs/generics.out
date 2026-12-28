@@ -1,0 +1,15 @@
+2 1 -1
+a ?
+7 x 2 2.5 2.5
+one 1 1
+4 [root a b c]
+3
+[#1 #2 #3] 6 3.5 pq
+int box 1 4
+string box x 9
+1 ann
+{"value":{"name":"ann","age":3},"w":1}
+bob 5 2
+a z
+w 4
+999000

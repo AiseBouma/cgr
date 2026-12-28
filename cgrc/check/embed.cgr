@@ -1,0 +1,191 @@
+// embed.file(path), embed.text(path), embed.dir(path) (a port of internal/check/embed.go).
+//
+// The compiler reads the files and keeps their contents in the main module (embeds); the C code gets them as static
+// arrays, and embed.sysBlob(k) makes a []byte of number k. A call becomes the call of a small function made from a
+// template: embed.sysBlob(k), string(embed.sysBlob(k)), or a map with one entry per file.
+
+import "ast"
+import "types"
+
+private func (c Checker) embedCall(e ast.Call, name string) Result<types.Type, Fail> {
+	if e.args.len() != 1 {
+		return Err(fail(e.pos, "embed." + name + " expects 1 argument (a path), got " + strings.itoa(e.args.len())))
+	}
+	arg := e.args[0]
+	markData(arg)
+	c.assignable(c.u.tString, c.valueTo(arg, c.u.tString)?, arg)?
+	var lit Option<ast.StringLit>
+	switch arg {
+	case StringLit(l):
+		lit = Some(l)
+	case Ident(id):
+		switch id.lit {
+		case StringLit(l):
+			lit = Some(l)
+		default:
+		}
+	default:
+	}
+	l := lit else {
+		return Err(fail(arg.pos(), "embed." + name +
+			": the path must be a string constant (the file is read when the program is compiled)"))
+	}
+	rel := string(l.value)
+	p := rel
+	if !path.isAbs(p) {
+		p = path.join(path.dir(c.files[e.pos.file - 1]), rel)
+	}
+	main := c.inst.mainMod
+	var src string
+	switch name {
+	case "file", "text":
+		data := readEmbedded(p) else err {
+			return Err(fail(arg.pos(), "embed." + name + ": cannot read " + rel + ": " + err))
+		}
+		main.embeds.append(data)
+		k := strings.itoa(main.embeds.len() - 1)
+		if name == "text" {
+			if !validUTF8(data) {
+				return Err(fail(arg.pos(), "embed.text: " + rel + " is not UTF-8 text; use embed.file for other data"))
+			}
+			src = "func get() string {\n\treturn string(embed.sysBlob(" + k + "))\n}\n"
+		} else {
+			src = "func get() []byte {\n\treturn embed.sysBlob(" + k + ")\n}\n"
+		}
+	case "dir":
+		if !os.isDir(p) {
+			return Err(fail(arg.pos(), "embed.dir: " + rel + " is not a directory"))
+		}
+		var names []string
+		embedWalk(p, "", names)
+		names.sort(func(a, b string) bool {
+			return a < b
+		})
+		if names.len() == 0 {
+			return Err(fail(arg.pos(), "embed.dir: " + rel + " contains no files"))
+		}
+		var b []string
+		b.append("func get() map<string, []byte> {\n\tvar m map<string, []byte>\n")
+		for _, n := range names {
+			data := readEmbedded(path.join(p, n)) else err {
+				return Err(fail(arg.pos(), "embed.dir: cannot read " + n + ": " + err))
+			}
+			main.embeds.append(data)
+			b.append("\tm[" + cgrString(n) + "] = embed.sysBlob(" + strings.itoa(main.embeds.len() - 1) + ")\n")
+		}
+		b.append("\treturn m\n}\n")
+		src = strings.join(b, "")
+	}
+	m := c.instantiate("embedded", src, map<string, types.Type>{}, false, noBetween)?
+	fn := c.scopeOf(m).funcs.get("get") else {
+		panic("check: an embedded module without get")
+	}
+	e.args = []ast.Expr{}
+	e.callee = Some(fn)
+	c.cur().calls.append(fn)
+	return Ok(fn.ret)
+}
+
+// readEmbedded reads a file; the message of a file that does not exist is the one of cgrc (Go's).
+private func readEmbedded(p string) Result<[]byte, string> {
+	if !os.exists(p) {
+		return Err("no such file or directory")
+	}
+	return os.readBytes(p)
+}
+
+// embedWalk adds the regular files below dir (by their names relative to the directory of embed.dir, rel), leaving
+// out names that start with a dot (and the directories with such a name).
+private func embedWalk(dir, rel string, names []string) {
+	list := os.listDir(dir) else {
+		return
+	}
+	for _, n := range list {
+		if strings.hasPrefix(n, ".") {
+			continue
+		}
+		p := path.join(dir, n)
+		r := n
+		if rel != "" {
+			r = rel + "/" + n
+		}
+		if os.isLink(p) {
+			continue
+		}
+		if os.isDir(p) {
+			embedWalk(p, r, names)
+		} else {
+			names.append(r)
+		}
+	}
+}
+
+// validUTF8: are the bytes valid UTF-8 (no overlong forms, no surrogates, at most U+10FFFF), as Go's utf8.Valid?
+private func validUTF8(b []byte) bool {
+	n := b.len()
+	i := 0
+	for i < n {
+		x := int(b[i])
+		if x < 0x80 {
+			i++
+			continue
+		}
+		var size, lo, hi int
+		lo = 0x80
+		hi = 0xBF
+		if x >= 0xC2 && x <= 0xDF {
+			size = 2
+		} else if x >= 0xE0 && x <= 0xEF {
+			size = 3
+			if x == 0xE0 {
+				lo = 0xA0
+			} else if x == 0xED {
+				hi = 0x9F
+			}
+		} else if x >= 0xF0 && x <= 0xF4 {
+			size = 4
+			if x == 0xF0 {
+				lo = 0x90
+			} else if x == 0xF4 {
+				hi = 0x8F
+			}
+		} else {
+			return false
+		}
+		if i + size > n {
+			return false
+		}
+		y := int(b[i + 1])
+		if y < lo || y > hi {
+			return false
+		}
+		for k := 2; k < size; k++ {
+			z := int(b[i + k])
+			if z < 0x80 || z > 0xBF {
+				return false
+			}
+		}
+		i += size
+	}
+	return true
+}
+
+// cgrString writes s as a string literal of cgr.
+private func cgrString(s string) string {
+	var b []string
+	b.append("\"")
+	for _, r := range s {
+		switch r {
+		case '"', '\\':
+			b.append("\\" + string(r))
+		case '\n':
+			b.append("\\n")
+		case '\t':
+			b.append("\\t")
+		default:
+			b.append(string(r))
+		}
+	}
+	b.append("\"")
+	return strings.join(b, "")
+}

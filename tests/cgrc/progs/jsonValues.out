@@ -1,0 +1,62 @@
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+error
+ok 0
+ok -0
+ok 0.001
+ok 1000
+ok -15000000000
+ok "😀é/"
+ok []
+ok {}
+ok true
+ok null
+ok 1.2345678901234568e+29
+object 7 [name age size tags admin n big] true false 2 array
+Ann 31 1.75 -1 1000
+y none 7
+false true null not a string
+age 31
+true false {"name":"Ann","age":31,"size":1.75,"admin":false,"n":null,"big":1000}
+{"id":7,"price":9.95,"tags":["a",null],"nested":{"ok":true,"empty":[],"none":{}}}
+{
+  "id": 7,
+  "price": 9.95,
+  "tags": [
+    "a",
+    null
+  ],
+  "nested": {
+    "ok": true,
+    "empty": [],
+    "none": {}
+  }
+}
+["a null value becomes an array"] null "\u0001é\""
+invalid JSON at line 3, column 7: expected ':', found '2'
+invalid JSON at line 1, column 6: expected ',' or ']', found the end of the text
+invalid JSON at line 1, column 5: a control character in a string (write it as \n, \t or \u00..)
+ongeldige JSON op regel 1, kolom 7: onverwachte ']'

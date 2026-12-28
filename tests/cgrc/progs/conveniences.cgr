@@ -1,0 +1,60 @@
+type P struct {
+	x int
+}
+
+type Counter struct {
+	n int
+}
+
+func (c Counter) next() Option<int> {
+	if c.n >= 3 {
+		return None
+	}
+	c.n++
+	return Some(c.n)
+}
+
+func parse(s string) Result<int, string> {
+	return strings.atoi(s)
+}
+
+func show(s string) string {
+	n := parse(s) else err {
+		return "bad"
+	}
+	return strings.itoa(n)
+}
+
+func first(a []string) string {
+	return a.pop() else {
+		return "empty"
+	}
+}
+
+func main() {
+	r := parse("12")
+	bad := parse("x")
+	println(r.isOk(), r.isErr(), bad.isErr(), r.or(0), bad.or(-1), r.ok(), bad.ok(), bad.err().isSome(), r.err())
+	println(r == Ok(12), r != Ok(12), r == Ok(13), bad == r, parse("12") == r)
+	var o Option<string> = Some("a")
+	p := P{x: 1}
+	var op Option<P> = Some(p)
+	println(o == Some("a"), o == None, o != None, op == Some(p), op == Some(P{x: 1}))
+	port := 8080
+	port = strings.atoi("x") else {
+		println("keeping", port)
+	}
+	println(port, show("5"), show("y"), first([]string{}), first([]string{"z"}))
+	s := "\x1b[1m\u{263A}\u{1F642}"
+	println(s.len(), int(s[0]), s[4..], '\u{e9}', "\x41")
+	for x := range Counter{} {
+		print(x, " ")
+	}
+	for x := range Counter{n: 2} {
+		print(x, " ")
+	}
+	if p.x == P{x: 1}.x {
+		println("header literal")
+	}
+	println(math.min(3, 4), math.max(2.5, 1.0), math.min("b", "a"), math.round(2.5), math.round(-2.5), math.round(0.49999999999999994), math.trunc(-2.7))
+}

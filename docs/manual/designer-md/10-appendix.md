@@ -23,5 +23,5 @@ The frontend runs on its own with `cd frontend && npm install && npm run dev`, t
 projects live on disk, so New, Open and Save need the desktop app.
 
 Tests: `cgrc test ./...` in `designer/` runs the tests of the generator and of projects (with `cgrc` on the PATH also
-that a generated project compiles); `go test -run TestDesigner ./cmd/cgrc` in the repository runs them and the
+that a generated project compiles); `cgrc test -run DesignerEndToEnd .` in `tests/cgrc` of the repository runs the
 end-to-end test. `designer/README.md` is a shorter version of this manual for the repository.

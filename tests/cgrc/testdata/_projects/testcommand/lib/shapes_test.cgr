@@ -1,0 +1,11 @@
+func testArea(t testing.T) {
+	if area(2, 3) != 6 {
+		t.errorf("area = %d", area(2, 3))
+	}
+}
+
+func testPrivate(t testing.T) {
+	if mul(4, 5) != 20 {
+		t.error("mul")
+	}
+}

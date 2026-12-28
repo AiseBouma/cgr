@@ -34,9 +34,8 @@ which is built with Node.js.
 
 ## Install the tools {#linux-tools}
 
-The bundle is built for 64-bit Linux on x86-64. `cgrc` runs on any distribution; the designer is built on Ubuntu
-24.04 and needs WebKitGTK 4.1 and a C library (glibc) at least as new as that one: Ubuntu 24.04, Debian 13, Fedora 40
-or newer.
+The bundle is built for 64-bit Linux on x86-64, on Ubuntu 24.04: `cgrc` and the designer need a C library (glibc) at
+least as new as that one, and zlib: Ubuntu 24.04, Debian 13, Fedora 40 or newer. The designer also needs WebKitGTK 4.1.
 
 On **Ubuntu and Debian**:
 

@@ -1,0 +1,23 @@
+
+func main() {
+	all := os.stdin().readAll()
+	switch all {
+	case Ok(s):
+		docs := strings.split(s, "\n=====\n")
+		for i, d := range docs {
+			if i == docs.len() - 1 {
+				break
+			}
+			switch json.parse(d) {
+			case Ok(v):
+				println(v.encode())
+				println(v.pretty())
+				println("=====")
+			case Err(e):
+				println(e)
+			}
+		}
+	case Err(e):
+		println(e)
+	}
+}

@@ -1,0 +1,24 @@
+{"name":"Ann \"A\"","age":-31,"height":1.75,"admin":false,"initial":"é","level":200,"tags":["x","y"],"scores":{"math":9},"byYear":{"2024":"good"},"flags":{"true":"y"},"home":{"city":"Utrecht","zip":"3511"},"moved":[{"city":"Delft","zip":null}],"partner":{"name":"Bob","age":0,"height":0,"admin":false,"initial":"\u0000","level":0,"tags":[],"scores":{},"byYear":{},"flags":{},"home":{"city":"","zip":null},"moved":[],"partner":null,"photo":"","born":"1970-01-01T00:00:00.000000000+00:00","extra":null,"tree":{"name":"","children":[]}},"photo":"AQL/","born":"1995-05-17T08:30:00.000000000+00:00","extra":{"free":true},"tree":{"name":"root","children":[{"name":"a","children":[]},{"name":"b","children":[{"name":"c","children":[]}]}]}}
+true Ann "A" é 200 y 3 1995-05-17 08:30:00 +0000 c
+partner Bob 0
+{
+  "city": "Gouda",
+  "zip": null
+}
+[1,2] 3 "x" {"a":[0.5]} null
+Ede true {"city":"","zip":null}
+3 2 Utrecht Utrecht 42 é
+$.name: expected a string, found a number
+$.tags[1]: expected a string, found a number
+$.byYear: the key "x" is not a whole number
+$.level: expected a whole number from 0 to 255, found a number
+$: expected an object, found an array
+$.born: expected a time (RFC 3339, like "2026-11-19T14:03:05+01:00"), found a string
+$.home.zip: expected a string, found a number
+$.photo: expected base64 text, found a string
+$.initial: expected a string of one character, found a string
+$.flags: the key "maybe" is not true or false
+$.age: expected a whole number, found a number
+$.tree.children[0].children[0].name: expected a string, found true or false
+invalid JSON at line 1, column 2: expected a field name in quotes, found the end of the text
+$.age: een geheel getal verwacht, maar een string gevonden

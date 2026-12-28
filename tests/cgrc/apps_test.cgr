@@ -1,0 +1,389 @@
+// cgrc app: new, build (for Linux when there is WebKitGTK, and for Windows when there is a MinGW-w64 cross compiler,
+// with its version information, manifest, icon and an appicon.ico of its own), doctor, and dev on a virtual display.
+
+import "harness"
+
+// count gives how often pat occurs in b.
+private func count(b, pat []byte) int {
+	n := 0
+	for i := 0; i + pat.len() <= b.len(); i++ {
+		same := true
+		for j := 0; j < pat.len(); j++ {
+			if b[i + j] != pat[j] {
+				same = false
+				break
+			}
+		}
+		if same {
+			n++
+		}
+	}
+	return n
+}
+
+// utf16 is s in UTF-16 (little endian), for ASCII text.
+private func utf16(s string) []byte {
+	var b []byte
+	for _, c := range []byte(s) {
+		b.append(c, 0)
+	}
+	return b
+}
+
+// le32 appends n in four bytes, little endian.
+private func le32(b []byte, n int) {
+	for i := 0; i < 4; i++ {
+		b.append(byte(n >> (8 * i) & 255))
+	}
+}
+
+func testAppNewBuild(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	top := t.tempDir()
+	dir := top + "/testapp"
+	harness.expect(t, "cgrc app new", harness.cgrcIn(cgrc, top, []string{"app", "new", "-title", "Test App", "testapp"}), 0, []string{}, []string{})
+	for _, f := range []string{"main.cgr", "app.json", "appicon.png", ".gitignore", "README.md", "frontend/index.html",
+		"frontend/style.css", "frontend/app.js", "frontend/bindings.js"} {
+		if !os.exists(dir + "/" + f) {
+			t.errorf("app new made no %s", f)
+		}
+	}
+	if !strings.contains(os.readFile(dir + "/frontend/index.html").or(""), "<title>Test App</title>") {
+		t.errorf("the title is not in index.html")
+	}
+	if js := os.readFile(dir + "/frontend/bindings.js").or(""); !strings.contains(js, "App.greet = App.greet || function (name)") {
+		t.errorf("bindings.js:\n%s", js)
+	}
+	if harness.cgrcIn(cgrc, top, []string{"app", "new", "testapp"}).code == 0 {
+		t.errorf("app new over an existing directory worked")
+	}
+	if harness.cgrcIn(cgrc, top, []string{"app", "new", "bad name"}).code == 0 {
+		t.errorf("a name with a space was accepted")
+	}
+	harness.cgrcIn(cgrc, top, []string{"app", "doctor"}) // (only that it runs: what is installed differs)
+
+	if os.exec("pkg-config", []string{"--exists", "webkit2gtk-4.1"}).or(os.Output{code: 1}).code == 0 {
+		harness.expect(t, "cgrc app build", harness.cgrcIn(cgrc, top, []string{"app", "build", "testapp"}), 0, []string{}, []string{})
+		for _, f := range []string{"build/testapp", "build/testapp.desktop", "build/testapp.png"} {
+			if !os.exists(dir + "/" + f) {
+				t.errorf("app build made no %s", f)
+			}
+		}
+	}
+	cc := ""
+	for _, c := range []string{"x86_64-w64-mingw32-gcc-posix", "x86_64-w64-mingw32-gcc"} {
+		if os.lookPath(c).isSome() {
+			cc = c
+			break
+		}
+	}
+	if cc == "" {
+		t.logf("no MinGW-w64 cross compiler: no build for Windows")
+		return
+	}
+	winBuild := func(what string, code int) {
+		harness.expect(t, what, harness.cgrcIn(cgrc, top, []string{"app", "build", "-cc", cc, "testapp"}), code, []string{}, []string{})
+	}
+	winBuild("cgrc app build for Windows", 0)
+	exe := os.readBytes(dir + "/build/testapp.exe").or([]byte{})
+	if count(exe, utf16("Test App")) == 0 || count(exe, []byte("PerMonitorV2")) == 0 || count(exe, []byte{0x89, 0x50, 0x4e, 0x47}) < 4 {
+		t.errorf("the Windows program lacks its version information, manifest or icon")
+	}
+	if dump := os.exec("x86_64-w64-mingw32-objdump", []string{"-p", dir + "/build/testapp.exe"}) {
+		if dump.ok() && !strings.contains(dump.stdout, "(Windows GUI)") {
+			t.errorf("not a GUI program")
+		}
+	}
+	// an appicon.ico next to appicon.png is used as it is (one image of 1x1, with a marker in its data)
+	marker := "cgr-ico-marker-1234567"
+	img := []byte{0x89, 0x50, 0x4e, 0x47}
+	for _, c := range []byte(marker) {
+		img.append(c)
+	}
+	ico := []byte{0, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 0, 32, 0}
+	le32(ico, img.len())
+	le32(ico, 22)
+	for _, c := range img {
+		ico.append(c)
+	}
+	os.writeBytes(dir + "/appicon.ico", ico) else e {
+		t.fatal(e)
+		return
+	}
+	winBuild("cgrc app build with appicon.ico", 0)
+	if count(os.readBytes(dir + "/build/testapp.exe").or([]byte{}), []byte(marker)) == 0 {
+		t.errorf("appicon.ico is not the icon of the program")
+	}
+	os.writeFile(dir + "/appicon.ico", "not an icon").or(0)
+	if harness.cgrcIn(cgrc, top, []string{"app", "build", "-cc", cc, "testapp"}).code == 0 {
+		t.errorf("an invalid appicon.ico was accepted")
+	}
+}
+
+// waitEnd waits at most ms milliseconds for p to end with exit code 0: for the end of its output (lines, read by
+// harness.follow), then for its exit code. (Not p.wait in a coroutine of its own: two coroutines would then wait for
+// the output of p at the same time.)
+private func waitEnd(t testing.T, p os.Process, lines chan string, log []string, ms int) {
+	deadline := harness.after(ms)
+	for {
+		select {
+		case l, ok := <-lines:
+			if ok {
+				log.append(l)
+				continue
+			}
+			if code := p.wait(); code != 0 {
+				t.errorf("exit code %d:\n%s", code, log.join("\n"))
+			}
+			return
+		case <-deadline:
+			p.kill().or(false)
+			t.errorf("cgrc app dev did not end with the app:\n%s", log.join("\n"))
+			return
+		}
+	}
+}
+
+// progress writes a line to stderr at once, so that the log of a test that is stopped (by the time limit of cgrc test)
+// shows how far it came.
+private func progress(what string) {
+	os.stderr().write("[" + time.now().format("HH:mm:ss") + "] " + what + "\n").or(0)
+}
+
+// V1_LOADED and V2_LOADED change main.cgr of a new app: version 1 prints that the page is loaded (the page sends
+// "loaded" with its title), version 2 prints it as well and closes the window, which ends cgrc app dev.
+const LOAD_ASSET = "\tw.loadAsset(\"index.html\")"
+const V1_LOADED = "\tw.on(\"loaded\", func(t json.Value) {\n\t\tprintln(\"v1 loaded:\", t.stringOr(\"\"))\n\t})\n\tw.loadAsset(\"index.html\")"
+const V1_LINE = "\t\tprintln(\"v1 loaded:\", t.stringOr(\"\"))"
+const V2_LINE = "\t\tprintln(\"v2 loaded:\", t.stringOr(\"\"))\n\t\tw.close()"
+
+// replaceIn replaces old by new in the file at path.
+private func replaceIn(path, old, new string) {
+	os.writeFile(path, strings.replace(os.readFile(path).or(""), old, new)).or(0)
+}
+
+// appendTo appends s to the file at path.
+private func appendTo(path, s string) {
+	os.appendFile(path, s).or(0)
+}
+
+// cgrc app dev on a virtual display (Xvfb): the app is built and started, prints that its page loaded (with the
+// title of the page), and is reloaded after a change of the frontend (index.html) and built and started again after a
+// change of main.cgr; when the app closes its window, cgrc app dev ends with exit code 0. Skipped without WebKitGTK or
+// Xvfb.
+func testAppDev(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	display := harness.startXvfb(140, "1024x768x24") else e {
+		t.skip(e)
+		return
+	}
+	defer display.p.kill()
+	top := t.tempDir()
+	dir := top + "/devapp"
+	if harness.cgrcIn(cgrc, top, []string{"app", "new", "devapp"}).code != 0 {
+		t.fatal("app new failed")
+		return
+	}
+	replaceIn(dir + "/main.cgr", LOAD_ASSET, V1_LOADED)
+	appendTo(dir + "/frontend/app.js", "\ncgr.emit('loaded', document.title);\n")
+
+	// the output of cgrc app dev and of the app (which inherits it), line by line
+	p := os.Command{name: cgrc, args: []string{"app", "dev", "devapp"}, dir: top,
+		env: map<string, string>{"DISPLAY": display.name}, unset: []string{"WAYLAND_DISPLAY"}}.start() else e {
+		t.fatal(e)
+		return
+	}
+	defer p.kill()
+	lines := harness.follow(p)
+	var log []string
+	if !harness.waitLine(t, lines, log, "v1 loaded: devapp", 60000) {
+		return
+	}
+	time.sleep(700 * time.MILLISECOND) // (the page has asked for the version of the frontend once)
+	replaceIn(dir + "/frontend/index.html", "<title>devapp</title>", "<title>devapp changed</title>")
+	if !harness.waitLine(t, lines, log, "v1 loaded: devapp changed", 60000) {
+		return
+	}
+	replaceIn(dir + "/main.cgr", V1_LINE, V2_LINE)
+	if !harness.waitLine(t, lines, log, "v2 loaded: devapp changed", 60000) {
+		return
+	}
+	waitEnd(t, p, lines, log, 30000)
+}
+
+// cgrc app new -template vite, dev and build with a Vite frontend: npm install, the dev server, the pages through it
+// (with its hot reload), a new build of the program, the end of the dev server with the app, and the release build of
+// the frontend embedded. Needs npm and the npm registry (otherwise skipped), WebKitGTK and Xvfb.
+func testAppVite(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	if os.lookPath("npm").isNone() {
+		t.skip("no npm")
+		return
+	}
+	display := harness.startXvfb(190, "1024x768x24") else e {
+		t.skip(e)
+		return
+	}
+	defer display.p.kill()
+	top := t.tempDir()
+	dir := top + "/viteapp"
+	if harness.cgrcIn(cgrc, top, []string{"app", "new", "-template", "vite", "viteapp"}).code != 0 {
+		t.fatal("app new -template vite failed")
+		return
+	}
+	for _, f := range []string{"frontend/package.json", "frontend/vite.config.js", "frontend/src/main.js", "frontend/src/bindings.js",
+		"frontend/dist/index.html", ".gitignore"} {
+		if !os.exists(dir + "/" + f) {
+			t.fatalf("app new made no %s", f)
+			return
+		}
+	}
+	progress("vite: npm install")
+	install := os.Command{name: "timeout", args: []string{"600", "npm", "install", "--no-audit", "--no-fund"}, dir: dir + "/frontend"}.output() else e {
+		t.skip("npm install: " + e)
+		return
+	}
+	if !install.ok() {
+		t.skip("npm install does not work here:\n" + install.stdout + install.stderr)
+		return
+	}
+	replaceIn(dir + "/main.cgr", LOAD_ASSET, V1_LOADED)
+	appendTo(dir + "/frontend/src/main.js", "\ncgr.emit('loaded', document.title + ' ' + location.protocol)\n")
+
+	p := os.Command{name: cgrc, args: []string{"app", "dev", "viteapp"}, dir: top,
+		env: map<string, string>{"DISPLAY": display.name}, unset: []string{"WAYLAND_DISPLAY"}}.start() else e {
+		t.fatal(e)
+		return
+	}
+	defer p.kill()
+	lines := harness.follow(p)
+	var log []string
+	progress("vite: cgrc app dev started")
+	if !harness.waitLine(t, lines, log, "cgrc app dev: the frontend is served at http://localhost:5173", 90000) ||
+		!harness.waitLine(t, lines, log, "v1 loaded: viteapp cgr:", 90000) { // (the page has the address of the app, through the proxy)
+		return
+	}
+	time.sleep(2 * time.SECOND) // (until the hot reload of the page has connected to Vite)
+	appendTo(dir + "/frontend/src/style.css", "\nh1 { color: red }\n")
+	progress("vite: style.css changed")
+	if !harness.waitLine(t, lines, log, "hmr update /src/style.css", 90000) { // (Vite has sent it to the page over its websocket)
+		return
+	}
+	time.sleep(time.SECOND)
+	replaceIn(dir + "/frontend/index.html", "<title>viteapp</title>", "<title>viteapp changed</title>")
+	progress("vite: index.html changed")
+	if !harness.waitLine(t, lines, log, "v1 loaded: viteapp changed cgr:", 90000) { // (Vite reloads the page; through the proxy again)
+		return
+	}
+	appendTo(dir + "/frontend/dist/index.html", "<!-- edited -->")
+	if !harness.waitLine(t, lines, log, "cgrc app dev: frontend/dist changed: it is made by the build of the frontend", 90000) {
+		return
+	}
+	replaceIn(dir + "/main.cgr", V1_LINE, V2_LINE)
+	progress("vite: main.cgr changed")
+	if !harness.waitLine(t, lines, log, "v2 loaded: viteapp changed cgr:", 90000) {
+		return
+	}
+	progress("vite: waiting for the end")
+	waitEnd(t, p, lines, log, 30000)
+	if out := os.exec("pgrep", []string{"-f", dir + "/frontend"}) {
+		if out.stdout != "" {
+			t.errorf("the dev server still runs: %s", out.stdout)
+		}
+	}
+
+	// A project fresh from git or a zip has no dist (it is in .gitignore): the build makes it all the same.
+	os.removeAll(dir + "/frontend/dist").or(false)
+	progress("vite: cgrc app build")
+	build := os.Command{name: "timeout", args: []string{"600", cgrc, "app", "build", "viteapp"}, dir: top}.output().or(os.Output{code: -1})
+	harness.expect(t, "cgrc app build", build, 0, []string{}, []string{})
+	if assets := os.listDir(dir + "/frontend/dist/assets").or([]string{}); assets.len() < 2 {
+		t.errorf("vite build made no assets: %v", assets)
+	}
+	if !os.exists(dir + "/build/viteapp") {
+		t.errorf("no build/viteapp")
+	}
+}
+
+// The end-to-end test of the GUI Designer (designer/e2e.cgr) in a copy of designer/ with its frontend built (npm ci
+// and npm run build): the built frontend with its backend opens a project, shows and saves its design, and builds it
+// with cgrc app build. Needs npm and the npm registry, WebKitGTK and Xvfb. (The Designer's own tests are separate
+// steps of the nightly.)
+func testDesignerEndToEnd(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	if os.lookPath("npm").isNone() {
+		t.skip("no npm")
+		return
+	}
+	display := harness.startXvfb(240, "1280x1024x24") else e {
+		t.skip(e)
+		return
+	}
+	defer display.p.kill()
+	// A copy of the designer without what npm and Vite made.
+	from := "../../designer"
+	dir := t.tempDir() + "/designer"
+	os.mkdirAll(dir).or(false)
+	for _, f := range os.walk(from).or([]string{}) {
+		rel := strings.trimPrefix(f, from + "/")
+		if strings.hasPrefix(rel, "frontend/node_modules") || strings.hasPrefix(rel, "frontend/dist") || strings.hasPrefix(rel, "build/") {
+			continue
+		}
+		if os.isDir(f) {
+			os.mkdirAll(dir + "/" + rel).or(false)
+		} else if e := os.copy(f, dir + "/" + rel).err() {
+			t.fatal(e)
+			return
+		}
+	}
+	install := "ci" // (exactly the versions of package-lock.json, when there is one)
+	if !os.exists(dir + "/frontend/package-lock.json") {
+		install = "install"
+	}
+	for _, args := range [][]string{{install, "--no-audit", "--no-fund"}, {"run", "build"}} {
+		progress("designer: npm " + args[0])
+		limited := []string{"600", "npm"}
+		for _, a := range args {
+			limited.append(a)
+		}
+		out := os.Command{name: "timeout", args: limited, dir: dir + "/frontend"}.output().or(os.Output{code: -1})
+		if !out.ok() {
+			t.skip("npm " + args[0] + " does not work here:\n" + out.stdout + out.stderr)
+			return
+		}
+	}
+	exe := dir + "/e2e"
+	harness.expect(t, "cgrc e2e.cgr", harness.cgrcIn(cgrc, dir, []string{"-o", exe, "e2e.cgr"}), 0, []string{}, []string{})
+	// NO_AT_BRIDGE=1: without an accessibility bus (as under Xvfb) GTK prints a warning that it cannot reach one.
+	// CGR_E2E_BUILD=1: the test also builds the project, with the cgrc on the PATH.
+	progress("designer: e2e")
+	out := os.Command{name: "timeout", args: []string{"300", exe}, dir: dir, env: map<string, string>{"DISPLAY": display.name, "CGR_E2E_BUILD": "1",
+		"TMPDIR": t.tempDir(), "NO_AT_BRIDGE": "1", "PATH": path.dir(cgrc) + ":" + os.getenv("PATH").or("")},
+	unset: []string{"WAYLAND_DISPLAY"}}.output() else e {
+		t.fatal(e)
+		return
+	}
+	// Messages of libraries (libEGL, Mesa, and GTK's dbind should NO_AT_BRIDGE not be honoured) are not the output.
+	var got []string
+	for _, l := range strings.split(out.stdout + out.stderr, "\n") {
+		if !strings.hasPrefix(l, "libEGL") && !strings.hasPrefix(l, "MESA-EGL") && !strings.contains(l, "dbind-WARNING") {
+			got.append(l)
+		}
+	}
+	want := "designer: true\nproject shown: true\nitems: 10\nsaved: true\nhandlers.cgr: 5\nbuild: true\nprogram: true\n"
+	if out.code != 0 || got.join("\n") != want {
+		t.errorf("e2e: exit code %d\n%s%s", out.code, out.stdout, out.stderr)
+	}
+}

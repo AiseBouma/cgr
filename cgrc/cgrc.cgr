@@ -1,0 +1,957 @@
+// cgrc.cgr is the compiler command written in cgr: it builds a program as cgrc does, with the parts written in cgr
+// (the loader, the checker and the code generator) and the C compiler (cbuild.cgr). The port of cmd/cgrc:
+//
+//	cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-asan] [-cflags options] [-ldflags options] [-o output] [-cc compiler] file.cgr [arguments with -run]
+//	cgrc test [-v] [-run regexp] [-timeout 10m] [-asan] [-cc compiler] [directory, dir/..., or file_test.cgr ...]
+//	cgrc get [-u] [-C dir] [package[@version] ...]
+//	cgrc version
+//	cgrc -lsp
+//	cgrc doc [-all] [-src] [-u] [-json] [-raw] [what]
+//	cgrc bindings [-o file] [-ts] main.cgr
+//	cgrc fmt [-l] [-w] [-d] [file.cgr or directory ...]
+//	cgrc app new|dev|build|doctor
+//
+// The C file is written next to the program (file.c, or the -o file with -S), compiled in one piece (with the build
+// cache of whole programs) or in parts (codegen.splitC: every part into an object file of the object cache, compiled at
+// the same time, then linked); -run, -g and -incremental build in parts as cgrc does (CGR_PARTS=0: one file). The
+// caches are those of cgrc (CGR_CACHE, or ~/.cache/cgr): a program or part that cgrc compiled is taken from there, and
+// the other way round. The standard library, runtime.h and SQLite come from CGR_ROOT (a checkout), or else from the
+// copy built into the compiler (written once into the cache, see cbuild.findRoot).
+//
+// The packages of cgr.mod (pkgs.cgr) are fetched with git as cgrc does, into the same cache. -translations reports the
+// warnings about the translation tables, -strings writes a table with all translatable strings. -lsp runs the language
+// server (lsp/); fmt, doc and bindings are in tools.cgr (with format.cgr and doc.cgr), app in app.cgr. Not ported: the
+// hints for Windows. With -run the program's output comes through line by line (standard output and error together)
+// and it gets no input.
+
+import "check"
+import "codegen"
+import "lexer"
+import "load"
+import "parser"
+import "ast"
+import "pkgs"
+import "lsp"
+import "tools"
+import "cbuild"
+import "app"
+
+func main() {
+	all := os.args()
+	if all.len() > 1 {
+		// The paths of the subcommands are written with / (as the std modules write them), also on Windows, where
+		// the command line may give them with \.
+		sub := []string{}
+		for _, a := range all[2..] {
+			sub.append(cbuild.toSlash(a))
+		}
+		switch all[1] {
+		case "version", "-version", "--version":
+			println("cgrc for cgr " + pkgs.VERSION + " (" + os.platform() + ", written in cgr)")
+			if f := pkgs.findMod(".") {
+				if m := pkgs.parseMod(f).ok() {
+					if m.lang != "" {
+						println("this project (" + f + ") is written for cgr " + m.lang)
+					}
+				}
+			}
+			return
+		case "get":
+			os.exit(getMain(sub))
+		case "test":
+			os.exit(testMain(sub))
+		case "fmt":
+			os.exit(tools.fmtMain(sub))
+		case "app":
+			os.exit(app.appMain(sub, cbuild.findRoot(all[0])))
+		case "doc":
+			os.exit(tools.docMain(sub, pathJoin(cbuild.findRoot(all[0]), "std")))
+		case "bindings":
+			os.exit(tools.bindingsMain(sub, pathJoin(cbuild.findRoot(all[0]), "std")))
+		case "-lsp", "--lsp": // the language server (-stdio is accepted for editors that add it)
+			for _, a := range sub {
+				if a != "-stdio" && a != "--stdio" {
+					println("usage: cgrc -lsp")
+					os.exit(2)
+				}
+			}
+			lsp.serve(pathJoin(cbuild.findRoot(all[0]), "std"))
+			return
+		}
+	}
+	f := flag.parse(all[1..], []flag.Flag{
+		flag.str("o", "", "name of the output file (with -S: the C file)"),
+		flag.boolean("S", false, "only generate C code, do not compile"),
+		flag.boolean("run", false, "run the program right after compiling"),
+		flag.str("cc", "", "C compiler (default: $CC, otherwise cc)"),
+		flag.boolean("check", false, "only check the program and report the errors, do not compile"),
+		flag.boolean("g", false, "a build for a debugger: -g -O0"),
+		flag.boolean("parts", false, "compile in parts, with -O0, keeping the object files"),
+		flag.boolean("incremental", false, "compile in parts with -O2"),
+		flag.boolean("asan", false, "build with AddressSanitizer and UndefinedBehaviorSanitizer: -O0 -g (in one piece)"),
+		flag.str("cflags", "", "more options for the C compiler, separated by spaces (in one piece), e.g. \"-DCGR_NO_FORK\""),
+		flag.str("ldflags", "", "more options for linking the program, separated by spaces, e.g. an object file with the icon of a Windows program"),
+		flag.boolean("translations", false, "warn about missing translations and about translations of strings the program does not have"),
+		flag.str("strings", "", "print the translation table for this language (e.g. nl) with all translatable strings, do not compile"),
+	}) else err {
+		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-asan] [-cflags options] [-ldflags options] [-o output] [-cc compiler] [-translations] [-strings language] file.cgr [arguments with -run]")
+		println(err)
+		os.exit(2)
+		return
+	}
+	runIt := f.boolean("run")
+	args := f.args()
+	if args.len() != 1 && !(runIt && args.len() > 1) { // with -run: the rest are the program's arguments
+		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-asan] [-cflags options] [-ldflags options] [-o output] [-cc compiler] [-translations] [-strings language] file.cgr [arguments with -run]")
+		os.exit(2)
+	}
+	path := cbuild.toSlash(args[0]) // (the program's own arguments, with -run, are left as they are)
+	output := cbuild.toSlash(f.str("o"))
+	tm := cbuild.newTimer()
+	b := cbuild.Build{root: cbuild.findRoot(path), compiler: cbuild.cCompiler(f.str("cc")), cacheDir: cbuild.cacheDir(), stderr: os.stderr(),
+		ldflags: strings.fields(f.str("ldflags"))}
+	std := pathJoin(b.root, "std")
+	prog := load.load(path, std, true)
+	if prog.errs.len() > 0 {
+		dieErrors(prog.errs, prog.tooMany)
+	}
+	tm.mark("load (read and parse)")
+	r := check.checkProgram(prog.mods, prog.files, std)
+	if r.errs.len() > 0 {
+		dieErrors(r.errs, r.tooMany)
+	}
+	tm.mark("check")
+	if r.checker.nunsup > 0 {
+		die("cgrc: the checker in cgr does not support this program yet")
+	}
+	main := prog.mods[prog.mods.len() - 1]
+	if f.boolean("check") {
+		printAll(main.warnings)
+		finish()
+	}
+	runtimeC := os.readFile(pathJoin(b.root, "runtime/runtime.h")) else e {
+		die("cgrc: " + e)
+		return
+	}
+	base := strings.trimSuffix(path, ".cgr")
+	cpath := base + ".c"
+	if f.boolean("S") && output != "" {
+		cpath = output
+	}
+	cfile := cbuild.absPath(cpath)
+	raw := codegen.generate(r.checker.u, r.checker.program, prog.files, prog.stdPaths, runtimeC)
+	tm.mark("generate C")
+	if strings.contains(raw, "\n/*@UNSUPPORTED ") { // (a marker of its own line, not the text in a string literal)
+		die("cgrc: the code generator in cgr does not support this program yet")
+	}
+	csrc := codegen.lineDirectives(raw, cfile)
+	printAll(main.warnings)
+	if f.boolean("translations") {
+		printAll(main.tableWarnings)
+	}
+	if lang := f.str("strings"); lang != "" {
+		table, missing := stringsTable(main, lang, prog.files)
+		out := os.stdout()
+		out.write(table)
+		out.flush()
+		e := os.stderr()
+		e.write(strings.itoa(main.textLits.len()) + " strings, " + strings.itoa(missing) + " without a translation into " +
+			lang + "\n")
+		e.flush()
+		return
+	}
+	if e := os.writeFile(cpath, csrc).err() {
+		die("cgrc: " + e)
+	}
+	tm.mark("write C (" + strings.itoa(csrc.size() / 1024) + " KB)")
+	if f.boolean("S") {
+		finish()
+	}
+	exe := base
+	if output != "" {
+		exe = output
+	}
+	exe = cbuild.exeName(exe, b.compiler)
+	opt := []string{"-O2"}
+	if f.boolean("g") || f.boolean("parts") {
+		opt = []string{"-O0", "-g"}
+	}
+	if f.boolean("asan") { // (as cgrc test -asan)
+		opt = []string{"-O0", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"}
+	}
+	for _, o := range strings.fields(f.str("cflags")) {
+		opt.append(o)
+	}
+	// -run, -incremental and -g build in parts, at the same optimisation as the single C file; -parts with -O0 -g. With
+	// -asan or -cflags in one piece: the options of the C compiler are then those of the one command.
+	special := f.boolean("asan") || f.str("cflags") != ""
+	inParts := f.boolean("parts") || !special && (runIt || f.boolean("g") || f.boolean("incremental")) && os.getenv("CGR_PARTS").or("") != "0"
+	if inParts {
+		work := os.makeTempDir("cgrc-parts") else e {
+			die("cgrc: " + e)
+			return
+		}
+		res := b.buildParts(opt, exe, raw, csrc, work)
+		if os.getenv("CGR_KEEP_PARTS").or("") == "" {
+			os.removeAll(work)
+		} else {
+			b.stderr.write("parts in " + work + "\n")
+		}
+		if e := res.err() {
+			die(b.ccError(e, csrc))
+		}
+	} else {
+		switch b.build(opt, exe, cpath, csrc) {
+		case Ok(cached):
+			if cached {
+				tm.mark("C compiler: from the build cache")
+			} else {
+				tm.mark("C compiler: " + opt.join(" ") + ", one file")
+			}
+		case Err(e):
+			die(b.ccError(e, csrc))
+		}
+	}
+	if runIt {
+		code := runProgram(cbuild.absPath(exe), args[1..])
+		if code != 0 {
+			os.exit(code)
+		}
+	}
+	finish()
+}
+
+// finish ends cgrc after a build that succeeded. It exits at once, as the Go cgrc does, instead of returning from
+// main: the program and the checker are still in memory, and freeing them object by object at the end of main took a
+// fifth of the time of cgrc -check.
+func finish() {
+	os.exit(0)
+}
+
+// printAll writes the lines to standard error.
+private func printAll(lines []string) {
+	e := os.stderr()
+	for _, l := range lines {
+		e.write(l + "\n")
+	}
+	e.flush()
+}
+
+// stringsTable gives a translation table for language lang (translations/<lang>.txt) with every translatable string of
+// the program, in order of first appearance: existing translations are kept, missing ones are empty (""), and
+// translations of strings that no longer occur are kept as comments at the end. It also gives the number of strings
+// without a translation.
+private func stringsTable(main ast.Module, lang string, files []string) (string, int) {
+	var have map<string, string>
+	for _, t := range main.translations {
+		if t.lang == lang {
+			have[t.source] = t.text
+		}
+	}
+	var b []string
+	b.append("# Translations into " + ast.goQuote(lang) +
+		". Each line is \"source\" = \"translation\"; an empty translation is not used.\n")
+	var used set<string>
+	missing := 0
+	for _, l := range main.textLits {
+		used.add(l.source)
+		tr := have.get(l.source).or("")
+		if tr == "" {
+			missing++
+		}
+		b.append("\n# " + load.posText(files, l.pos) + "\n" + quote(l.source) + " = " + quote(tr) + "\n")
+	}
+	first := true
+	for _, t := range main.translations {
+		if t.lang == lang && !used.has(t.source) {
+			if first {
+				b.append("\n# No longer used as text in the program:\n")
+				first = false
+			}
+			b.append("# " + quote(t.source) + " = " + quote(t.text) + "\n")
+		}
+	}
+	return b.join(""), missing
+}
+
+// quote writes s as a cgr string literal.
+private func quote(s string) string {
+	var b []byte
+	b.append(byte('"'))
+	for _, c := range []byte(s) {
+		switch char(c) {
+		case '\\':
+			b.append([]byte("\\\\"))
+		case '"':
+			b.append([]byte("\\\""))
+		case '\n':
+			b.append([]byte("\\n"))
+		case '\t':
+			b.append([]byte("\\t"))
+		case '\r':
+			b.append([]byte("\\r"))
+		case '\0':
+			b.append([]byte("\\0"))
+		default:
+			b.append(c)
+		}
+	}
+	b.append(byte('"'))
+	return string(b)
+}
+
+private func die(msg string) {
+	e := os.stderr()
+	e.write(msg + "\n")
+	e.flush()
+	os.exit(1)
+}
+
+private func dieErrors(errs []string, tooMany bool) {
+	msg := errs.join("\n")
+	if tooMany {
+		msg += "\ntoo many errors (stopped after 12)"
+	}
+	die(msg)
+}
+
+// runProgram runs the program with the input and output of cgrc (as cgrc does); it gives the exit code.
+private func runProgram(exe string, args []string) int {
+	o := os.Command{name: exe, args: args, inherit: true}.output() else e {
+		die("cgrc: " + e)
+		return 1
+	}
+	return o.code
+}
+
+private func pathJoin(a, b string) string {
+	return path.join(a, b)
+}
+
+// ---------- cgrc get ----------
+
+// getMain is cgrc get: the packages of the project (cgr.mod, cgr.sum; see pkgs.cgr).
+private func getMain(args []string) int {
+	f := flag.parse(args, []flag.Flag{
+		flag.boolean("u", false, "update every package of cgr.mod to its newest version"),
+		flag.str("C", ".", "the project directory"),
+	}) else err {
+		println("usage: cgrc get [-u] [-C dir] [package[@version] ...]")
+		println(err)
+		return 2
+	}
+	out := os.stdout()
+	r := pkgs.runGet(f.str("C"), f.args(), f.boolean("u"), out)
+	out.flush()
+	if e := r.err() {
+		os.stderr().write("cgrc get: " + e + "\n")
+		return 1
+	}
+	return 0
+}
+
+// ---------- cgrc test ----------
+
+// TestOpts are the flags of cgrc test.
+private type TestOpts struct {
+	verbose bool
+	filter  Option<regexp.Regexp>
+	timeout int // in nanoseconds
+	asan    bool
+	cc      string
+}
+
+// testMain is cgrc test [-v] [-run regexp] [-timeout d] [-asan] [path ...], as go test: it runs the tests in the
+// _test.cgr files of the paths (a directory, dir/... for everything below it, or a test file; default .).
+private func testMain(args []string) int {
+	usage := "usage: cgrc test [-v] [-run regexp] [-timeout 10m] [-asan] [directory, dir/..., or file_test.cgr ...]"
+	f := flag.parse(args, []flag.Flag{
+		flag.boolean("v", false, "show every test and what it logs, also when it passes"),
+		flag.str("run", "", "only the tests whose name matches this regular expression"),
+		flag.str("timeout", "10m0s", "stop a test that runs longer than this"),
+		flag.boolean("asan", false, "build with AddressSanitizer (checks the memory use of the program and the runtime)"),
+		flag.str("cc", "", "C compiler (default: $CC, otherwise cc; gcc on Windows)"),
+	}) else err {
+		println(usage)
+		println(err)
+		return 2
+	}
+	timeout := parseDuration(f.str("timeout")) else e {
+		println("invalid value \"" + f.str("timeout") + "\" for flag -timeout: " + e)
+		println(usage)
+		return 2
+	}
+	o := TestOpts{verbose: f.boolean("v"), timeout: timeout, asan: f.boolean("asan"), cc: f.str("cc")}
+	if f.str("run") != "" {
+		re := regexp.compile(f.str("run")) else e {
+			os.stderr().write("-run: " + e + "\n")
+			return 2
+		}
+		o.filter = Some(re)
+	}
+	paths := f.args()
+	if paths.len() == 0 {
+		paths = []string{"."}
+	}
+	var files []string
+	for _, p := range paths {
+		fs := testFiles(p) else e {
+			os.stderr().write(e + "\n")
+			return 2
+		}
+		cbuild.appendAll(files, fs)
+	}
+	if files.len() == 0 {
+		os.stderr().write("no test files (*_test.cgr)\n")
+		return 1
+	}
+	status := 0
+	for _, file := range files {
+		if !testFile(file, o) {
+			status = 1
+		}
+	}
+	return status
+}
+
+// parseDuration reads a duration as Go writes it (10m, 1m30s, 2.5s, 500ms, 1h) into nanoseconds.
+private func parseDuration(s string) Result<int, string> {
+	if s == "0" {
+		return Ok(0)
+	}
+	total := 0.0
+	rest := []byte(s)
+	if rest.len() == 0 {
+		return Err("invalid duration")
+	}
+	for rest.len() > 0 {
+		i := 0
+		for i < rest.len() && (rest[i] >= byte('0') && rest[i] <= byte('9') || rest[i] == byte('.')) {
+			i++
+		}
+		if i == 0 {
+			return Err("invalid duration")
+		}
+		n := strings.atof(string(rest[..i])) else {
+			return Err("invalid duration")
+		}
+		j := i
+		for j < rest.len() && !(rest[j] >= byte('0') && rest[j] <= byte('9') || rest[j] == byte('.')) {
+			j++
+		}
+		unit := 0.0
+		switch string(rest[i..j]) {
+		case "ns":
+			unit = 1.0
+		case "us", "µs":
+			unit = 1000.0
+		case "ms":
+			unit = 1000000.0
+		case "s":
+			unit = 1000000000.0
+		case "m":
+			unit = 60000000000.0
+		case "h":
+			unit = 3600000000000.0
+		default:
+			return Err("invalid duration")
+		}
+		total += n * unit
+		rest = rest[j..]
+	}
+	return Ok(int(total))
+}
+
+// seconds writes a number of nanoseconds as seconds with the given number of decimals (2 or 3), as %.2f and %.3f.
+private func seconds(ns int, decimals int) string {
+	unit := 1000000 // 3 decimals: milliseconds
+	if decimals == 2 {
+		unit = 10000000
+	}
+	n := (ns + unit / 2) / unit
+	frac := strings.itoa(n % (1000000000 / unit))
+	for frac.len() < decimals {
+		frac = "0" + frac
+	}
+	return strings.itoa(n / (1000000000 / unit)) + "." + frac
+}
+
+// testFiles: the _test.cgr files of a path (dir/... includes the subdirectories).
+private func testFiles(p string) Result<[]string, string> {
+	q := p
+	rec := false
+	if strings.hasSuffix(q, "/...") || q == "..." {
+		rec = true
+		q = strings.trimSuffix(strings.trimSuffix(q, "..."), "/")
+		if q == "" {
+			q = "."
+		}
+	}
+	if !os.exists(q) && !os.isLink(q) { // (as Go's os.Stat says it)
+		return Err("stat " + q + ": no such file or directory")
+	}
+	info := os.stat(q)?
+	if !info.isDir {
+		if !strings.hasSuffix(q, "_test.cgr") {
+			return Err(q + ": a test file ends in _test.cgr")
+		}
+		return Ok([]string{q})
+	}
+	var files []string
+	if rec {
+		var all []string
+		cgrFiles(q, true, all)?
+		for _, file := range all {
+			if strings.hasSuffix(file, "_test.cgr") {
+				files.append(file)
+			}
+		}
+	} else {
+		for _, n := range os.listDir(q)? {
+			if strings.hasSuffix(n, "_test.cgr") {
+				files.append(pathJoin(q, n))
+			}
+		}
+	}
+	files.sort(func(a, b string) bool { return a < b })
+	return Ok(files)
+}
+
+// cgrFiles adds the .cgr files in dir and below it to files (except in directories whose name starts with . or _, and
+// node_modules), in the order of filepath.WalkDir.
+private func cgrFiles(dir string, top bool, files []string) Result<bool, string> {
+	names := os.listDir(dir)?
+	names.sort(func(a, b string) bool { return a < b })
+	for _, n := range names {
+		p := joinDir(dir, n)
+		if os.isDir(p) && !os.isLink(p) {
+			if !(strings.hasPrefix(n, ".") || strings.hasPrefix(n, "_") || n == "node_modules") {
+				cgrFiles(p, false, files)?
+			}
+		} else if strings.hasSuffix(n, ".cgr") {
+			files.append(p)
+		}
+	}
+	return Ok(true)
+}
+
+// joinDir is filepath.Join(dir, name): "./x" becomes "x".
+private func joinDir(dir, name string) string {
+	return path.join(dir, name)
+}
+
+// projectRoot is the nearest directory upwards from dir with a main.cgr (where imports are looked up), or dir itself.
+private func projectRoot(dir string) string {
+	abs := cbuild.absPath(dir)
+	d := abs
+	for {
+		if os.exists(pathJoin(d, "main.cgr")) {
+			return d
+		}
+		if path.dir(d) == d {
+			return abs
+		}
+		d = path.dir(d)
+	}
+	return abs
+}
+
+// parseOnly reads a file with the lexer and the parser (no imports); the errors as the loader gives them.
+private func parseOnly(file string) Result<ast.File, string> {
+	src := os.readBytes(file)?
+	toks := lexer.lex(src) else e {
+		return Err(file + ":" + e)
+	}
+	toks.setFile(1)
+	f, errs := parser.parse(toks)
+	if errs.list.len() > 0 {
+		var msgs []string
+		for _, e := range errs.list {
+			msgs.append(file + ":" + e)
+		}
+		msg := msgs.join("\n")
+		if errs.tooMany {
+			msg += "\ntoo many errors (stopped after 12)"
+		}
+		return Err(msg)
+	}
+	return Ok(f)
+}
+
+// testFuncs reads the tests of a test file: functions testXxx(t testing.T) (in source order).
+private func testFuncs(file string) Result<[]string, string> {
+	f := parseOnly(file)?
+	var names []string
+	var errs []string
+	for _, fn := range f.funcs {
+		if fn.method || !isTestName(fn.name) {
+			continue
+		}
+		ok := fn.params.len() == 1 && fn.result.isNone() && fn.typeParams.len() == 0
+		if ok {
+			t := fn.params[0].typ
+			ok = t.name == "T" && t.module == "testing"
+		}
+		if !ok {
+			errs.append(file + ":" + fn.pos.text() + ": test " + fn.name + " must be func " + fn.name + "(t testing.T)")
+			continue
+		}
+		names.append(fn.name)
+	}
+	if errs.len() > 0 {
+		return Err(errs.join("\n"))
+	}
+	return Ok(names)
+}
+
+// isTestName: test followed by a capital (testArea), as Go's TestXxx.
+private func isTestName(n string) bool {
+	if n.len() <= 4 || !strings.hasPrefix(n, "test") {
+		return false
+	}
+	c := []byte(n)[4]
+	return c >= byte('A') && c <= byte('Z')
+}
+
+// hasMain: does the file declare func main (then it is a main program)?
+private func hasMain(file string) bool {
+	f := parseOnly(file).ok() else {
+		return false
+	}
+	for _, fn := range f.funcs {
+		if fn.name == "main" && !fn.method {
+			return true
+		}
+	}
+	return false
+}
+
+// relPath is filepath.Rel(base, target) for absolute paths.
+private func relPath(base, target string) string {
+	return path.rel(base, target).or(target)
+}
+
+// folderModule: is the folder relDir (of the project at root) a module of its own, so that a test file in it belongs to
+// the whole folder? Yes when it has .cgr files and either the file x.cgr next to the test file is missing, or a program
+// of the project imports the folder (rather than its files one by one).
+private func folderModule(root, relDir, target string) bool {
+	if relDir == "." || strings.hasPrefix(relDir, "..") {
+		return false
+	}
+	hasFiles := false
+	for _, n := range os.listDir(pathJoin(root, relDir)).or([]string{}) {
+		if strings.hasSuffix(n, ".cgr") && !strings.hasSuffix(n, "_test.cgr") {
+			hasFiles = true
+		}
+	}
+	if !hasFiles {
+		return false
+	}
+	if !os.exists(target) {
+		return true
+	}
+	return importedAsFolder(root, root, relDir)
+}
+
+// importedAsFolder: does a .cgr file below dir (of the project at root) import the module path p?
+private func importedAsFolder(root, dir, p string) bool {
+	names := os.listDir(dir) else {
+		return false
+	}
+	names.sort(func(a, b string) bool { return a < b })
+	for _, n := range names {
+		f := pathJoin(dir, n)
+		if os.isDir(f) {
+			if strings.hasPrefix(n, ".") || n == "node_modules" || n == "build" || n == "dist" {
+				continue
+			}
+			if importedAsFolder(root, f, p) {
+				return true
+			}
+		} else if strings.hasSuffix(n, ".cgr") {
+			src := os.readFile(f).or("")
+			for _, line := range strings.split(src, "\n") {
+				if importOf(line) == p {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// importOf gives the path of a line `import "p"` or `import name "p"` (^\s*import\s+(?:name\s+)?"([^"]+)"), or "".
+private func importOf(line string) string {
+	s := strings.trim(line)
+	if !strings.hasPrefix(s, "import") {
+		return ""
+	}
+	s = strings.trimPrefix(s, "import")
+	if s == "" || !(strings.hasPrefix(s, " ") || strings.hasPrefix(s, "\t")) {
+		return ""
+	}
+	s = strings.trim(s)
+	if !strings.hasPrefix(s, "\"") { // an alias first
+		parts := strings.fields(s)
+		if parts.len() < 2 {
+			return ""
+		}
+		s = strings.trim(strings.trimPrefix(s, parts[0]))
+	}
+	if !strings.hasPrefix(s, "\"") {
+		return ""
+	}
+	s = strings.trimPrefix(s, "\"")
+	end := strings.index(s, "\"")
+	if end <= 0 {
+		return ""
+	}
+	return strings.substr(s, 0, end)
+}
+
+// testFile builds the tests of one test file and runs them; false if something failed.
+private func testFile(file string, o TestOpts) bool {
+	start := time.now()
+	out := os.stdout()
+	dir := path.dir(file)
+	label := strings.trimSuffix(file, "_test.cgr")
+	names := testFuncs(file) else e {
+		out.write(e + "\nFAIL\t" + label + " [build failed]\n")
+		out.flush()
+		return false
+	}
+	var toRun []string
+	for _, n := range names {
+		if re := o.filter {
+			if !re.matches(n) {
+				continue
+			}
+		}
+		toRun.append(n)
+	}
+	if toRun.len() == 0 {
+		out.write("ok  \t" + label + "\t" + seconds(time.since(start), 3) + "s [no tests to run]\n")
+		out.flush()
+		return true
+	}
+	// the module under test: x.cgr next to x_test.cgr
+	root := projectRoot(dir)
+	absFile := cbuild.absPath(file)
+	target := strings.trimSuffix(absFile, "_test.cgr") + ".cgr"
+	mainFile, module := "", ""
+	if relDir := relPath(root, path.dir(absFile)); folderModule(root, relDir, target) {
+		module = relDir // a test file of a folder module belongs to the whole folder
+	} else if os.exists(target) {
+		rel := relPath(root, target)
+		if rel == "main.cgr" || hasMain(target) {
+			mainFile = target
+		} else {
+			module = strings.trimSuffix(rel, ".cgr")
+		}
+	}
+	// the runner: main calls the test named by the first argument
+	prefix := ""
+	var b []string
+	if module != "" {
+		b.append("import " + ast.goQuote(module) + "\n\n")
+		prefix = path.base(module) + "."
+	}
+	b.append("func main() {\n\targs := os.args()\n\tif args.len() < 2 {\n\t\ttesting.unknown(\"\")\n\t}\n")
+	b.append("\tt := testing.start(args[1])\n\tswitch args[1] {\n")
+	for _, n := range names {
+		b.append("\tcase " + ast.goQuote(n) + ":\n\t\t" + prefix + n + "(t)\n")
+	}
+	b.append("\tdefault:\n\t\ttesting.unknown(args[1])\n\t}\n\ttesting.finish(t)\n}\n")
+	bd := cbuild.Build{root: cbuild.findRoot(file), compiler: cbuild.cCompiler(o.cc), cacheDir: cbuild.cacheDir(), stderr: os.stderr()}
+	exe := buildTest(bd, root, mainFile, module, absFile, []byte(b.join("")), o) else e {
+		out.write(e + "\nFAIL\t" + label + " [build failed]\n")
+		out.flush()
+		return false
+	}
+	failed := false
+	for _, n := range toRun {
+		if o.verbose {
+			out.write("=== RUN   " + n + "\n")
+		}
+		res := runTest(exe, n, dir, o.timeout)
+		result := "PASS"
+		if res.timedOut {
+			result = "FAIL"
+			res.out += "    test timed out after " + showDuration(o.timeout) + "\n"
+		} else if res.code == 3 {
+			result = "SKIP"
+		} else if res.code != 0 {
+			result = "FAIL"
+		}
+		if result == "FAIL" {
+			failed = true
+		}
+		text := trimEnd(res.out, "\n")
+		if o.verbose && text != "" {
+			out.write(text + "\n")
+		}
+		if result == "FAIL" || o.verbose {
+			out.write("--- " + result + ": " + n + " (" + seconds(res.ns, 2) + "s)\n")
+		}
+		if !o.verbose && result == "FAIL" && text != "" {
+			out.write(text + "\n")
+		}
+		out.flush()
+	}
+	os.removeAll(path.dir(exe))
+	if failed {
+		out.write("FAIL\nFAIL\t" + label + "\t" + seconds(time.since(start), 3) + "s\n")
+		out.flush()
+		return false
+	}
+	if o.verbose {
+		out.write("PASS\n")
+	}
+	out.write("ok  \t" + label + "\t" + seconds(time.since(start), 3) + "s\n")
+	out.flush()
+	return true
+}
+
+// showDuration writes a duration as Go does (10m0s, 1.5s, 300ms).
+private func showDuration(ns int) string {
+	if ns == 0 {
+		return "0s"
+	}
+	if ns < 1000000000 {
+		if ns % 1000000 == 0 {
+			return strings.itoa(ns / 1000000) + "ms"
+		}
+		return strings.itoa(ns) + "ns"
+	}
+	h := ns / 3600000000000
+	m := ns / 60000000000 % 60
+	sns := ns % 60000000000
+	s := strings.itoa(sns / 1000000000)
+	if frac := sns % 1000000000; frac != 0 {
+		f := strings.itoa(frac)
+		for f.len() < 9 {
+			f = "0" + f
+		}
+		s += "." + trimEnd(f, "0")
+	}
+	if h > 0 {
+		return strings.itoa(h) + "h" + strings.itoa(m) + "m" + s + "s"
+	}
+	if m > 0 {
+		return strings.itoa(m) + "m" + s + "s"
+	}
+	return s + "s"
+}
+
+// trimEnd is s without the characters c at the end (strings.TrimRight with one character).
+private func trimEnd(s, c string) string {
+	t := s
+	for strings.hasSuffix(t, c) {
+		t = strings.trimSuffix(t, c)
+	}
+	return t
+}
+
+// buildTest loads, checks and compiles the program of a test file; it gives the program, in a temporary folder of its
+// own, or the errors.
+private func buildTest(b cbuild.Build, root, mainFile, module, testFile string, runner []byte, o TestOpts) Result<string, string> {
+	std := pathJoin(b.root, "std")
+	prog := load.tests(root, mainFile, module, testFile, runner, std)
+	if prog.errs.len() > 0 {
+		return Err(errorText(prog.errs, prog.tooMany))
+	}
+	r := check.checkProgram(prog.mods, prog.files, std)
+	if r.errs.len() > 0 {
+		return Err(errorText(r.errs, r.tooMany))
+	}
+	if r.checker.nunsup > 0 {
+		return Err("cgrc: the checker in cgr does not support this program yet")
+	}
+	runtimeC := os.readFile(pathJoin(b.root, "runtime/runtime.h"))?
+	tmp := os.makeTempDir("cgrtest")?
+	cpath := pathJoin(tmp, "test.c")
+	raw := codegen.generate(r.checker.u, r.checker.program, prog.files, prog.stdPaths, runtimeC)
+	if strings.contains(raw, "\n/*@UNSUPPORTED ") {
+		os.removeAll(tmp)
+		return Err("cgrc: the code generator in cgr does not support this program yet")
+	}
+	csrc := codegen.lineDirectives(raw, cpath)
+	os.writeFile(cpath, csrc)?
+	exe := cbuild.exeName(pathJoin(tmp, "test"), b.compiler)
+	flags := []string{"-O1", "-g"}
+	if o.asan {
+		flags = []string{"-O0", "-g", "-fsanitize=address,undefined", "-fno-omit-frame-pointer"}
+	}
+	args := b.commandArgs(flags, exe, cpath, csrc)
+	res := os.exec(b.compiler, args)
+	output := ""
+	err := ""
+	if c := res.ok() {
+		output = c.stdout + c.stderr
+		if !c.ok() {
+			err = "exit status " + strings.itoa(c.code)
+		}
+	} else {
+		err = res.err().or("")
+	}
+	if err != "" {
+		os.removeAll(tmp)
+		return Err(output + "\n" + b.ccError(err, csrc))
+	}
+	return Ok(exe)
+}
+
+private func errorText(errs []string, tooMany bool) string {
+	msg := errs.join("\n")
+	if tooMany {
+		msg += "\ntoo many errors (stopped after 12)"
+	}
+	return msg
+}
+
+// TestRun is the outcome of running one test.
+private type TestRun struct {
+	out      string // its output (standard output and error together)
+	code     int
+	ns       int
+	timedOut bool
+	done     bool // the program has ended (for the watchdog)
+}
+
+// runTest runs test n of the program exe in dir; after timeout nanoseconds the test is stopped.
+private func runTest(exe, n, dir string, timeout int) TestRun {
+	// t.tempDir() makes its folders in a folder of this test, which goes afterwards, also after a panic
+	testTmp := os.makeTempDir("cgrtest-" + n + "-").or(os.tempDir())
+	var env map<string, string>
+	env["CGR_TEST_TMP"] = testTmp
+	t0 := time.now()
+	p := os.Command{name: exe, args: []string{n}, dir: dir, env: env}.start() else e {
+		os.removeAll(testTmp)
+		return TestRun{out: e + "\n", code: -1, ns: time.since(t0)}
+	}
+	r := TestRun{}
+	run watchdog(p, timeout, r)
+	var lines []string
+	for line := range p {
+		lines.append(line + "\n")
+	}
+	r.code = p.wait()
+	r.done = true
+	r.ns = time.since(t0)
+	r.out = lines.join("")
+	os.removeAll(testTmp)
+	return r
+}
+
+// watchdog stops the program of a test that runs longer than timeout nanoseconds (until it has ended).
+private func watchdog(p os.Process, timeout int, r TestRun) {
+	t0 := time.now()
+	for !r.done {
+		if time.since(t0) > timeout {
+			r.timedOut = true
+			p.kill()
+			return
+		}
+		time.sleep(20000000)
+	}
+}

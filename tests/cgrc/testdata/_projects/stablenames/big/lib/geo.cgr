@@ -1,0 +1,10 @@
+type P struct {
+	x, y int
+}
+
+func area(p P) int {
+	if p.x < 0 {
+		panic("negative")
+	}
+	return p.x * p.y
+}
