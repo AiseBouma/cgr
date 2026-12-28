@@ -34,15 +34,13 @@ jobs:
         run: |
           CGR_BOOTSTRAP_DIR="$RUNNER_TEMP/bootstrap" sh selfhost/bootstrap.sh "$PWD/bin/cgrc"
           echo "$PWD/bin" >> "$GITHUB_PATH"
-      - name: go test ./internal/... (the Go code, until it is removed)
-        run: go test -count=1 ./internal/...
       - name: cgrc test tests/cgrc (the command and the runtime)
         if: ${{ !cancelled() }} # (also after a failure above: each step tests something else)
         run: cgrc test -timeout 90m tests/cgrc
-      - name: cgrc test in selfhost (the build cache, builds in parts, the hints for Windows, cgrc app, packages, tables)
+      - name: cgrc test in selfhost (the build cache, builds in parts, the hints for Windows, cgrc app, packages, tables, shapes)
         if: ${{ !cancelled() }} # (also after a failure above: each step tests something else)
         working-directory: selfhost
-        run: cgrc test -timeout 30m cbuild_test.cgr app_test.cgr pkgs_test.cgr load_test.cgr
+        run: cgrc test -timeout 30m cbuild_test.cgr app_test.cgr pkgs_test.cgr load_test.cgr types_test.cgr
       - name: the GUI Designer
         if: ${{ !cancelled() }} # (also after a failure above: each step tests something else)
         run: |

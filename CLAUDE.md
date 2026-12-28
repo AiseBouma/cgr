@@ -14,7 +14,7 @@ the design; this file is about how to work on it.
   templates such as `templates/collections.cgr`, which defines map and set).
 - `tests/lang`, `tests/std`: cgr tests (`*_test.cgr`, run with `cgrc test`); `tests/lang/testdata/errors.txt`: programs
   that must give exactly one compile error.
-- `examples/`: programs with their expected output (`x.cgr` and `x.out`); the Go tests and the Windows kit run them.
+- `examples/`: programs with their expected output (`x.cgr` and `x.out`); `tests/cgrc` and the Windows kit run them.
 - `designer/`: the GUI Designer (a cgr app) and its tests (`designer/codegen`, `designer/project`).
 - `editors/vscode`: the VS Code extension (language client, debug adapter `src/debugAdapter.js`, gdb script
   `debug/cgr_gdb.py`, tests in `test/`).
@@ -30,12 +30,11 @@ go build -o /tmp/cgrc ./cmd/cgrc            # the compiler; put it in PATH for t
 selfhost/bootstrap.sh /tmp/cgrc             # or the compiler in cgr, from the previous release, without Go (as CI)
 gofmt -l cmd internal                       # must print nothing
 go vet ./...
-go test ./internal/...                      # quick: the compiler itself
 (cd tests/lang && cgrc test .)              # the language
 (cd tests/std && cgrc test .)               # the standard library
 (cd designer/codegen && cgrc test .) && (cd designer/project && cgrc test .)
 cgrc test -timeout 90m tests/cgrc          # the command and the runtime: half an hour (examples, webview on Xvfb, ...)
-(cd selfhost && cgrc test cbuild_test.cgr app_test.cgr pkgs_test.cgr load_test.cgr)   # inside the compiler in cgr
+(cd selfhost && cgrc test cbuild_test.cgr app_test.cgr pkgs_test.cgr load_test.cgr types_test.cgr)   # inside the compiler in cgr
 cgrc fmt -l <files>                         # cgr formatting
 ```
 
@@ -64,7 +63,7 @@ cgrc fmt -l <files>                         # cgr formatting
 
 `ci.yml`: `cgrc` is the compiler in cgr, built without Go from the previous release by `selfhost/bootstrap.sh`
 (the release and its checksums are in `selfhost/bootstrap.txt`); Linux quick tests (and, until the Go code is removed,
-gofmt, vet, `go test ./internal/...` and the same C from both compilers), and on Windows the bootstrap and the test
+gofmt, vet and the same C from both compilers; the tests are all in cgr), and on Windows the bootstrap and the test
 kit with three compilers (MSYS2 ucrt64/gcc, mingw64/gcc, clang64/clang). The compiler in `selfhost/` may only use what
 that release understands. `nightly.yml`: everything. When a Windows job fails, the job log and the `results-*` artifact
 (`results.txt` of the kit) say which example or test failed and how; fix it, test what can be tested on Linux, push,

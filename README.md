@@ -2951,7 +2951,7 @@ array with references the runtime walks along all elements (proportional to the 
 ## Tests
 
 **Continuous integration** (GitHub Actions, `.github/workflows`): `ci.yml` runs on every push. On Linux it runs the
-quick tests: the compiler (`go test ./internal/...`), `tests/lang`, `tests/std`, and the formatting. On Windows it
+quick tests: `tests/lang`, `tests/std`, and the formatting (and, until the Go code is removed, gofmt and vet). On Windows it
 runs the test kit (`windows/makekit.sh` builds it, `run-tests.ps1` runs it) with three C compilers of MSYS2: GCC with
 UCRT, GCC with msvcrt, and clang. `nightly.yml` runs everything every night (and on request): `tests/cgrc` with the
 webview on Xvfb, the tests inside the compiler in cgr (`selfhost`), the GUI Designer and the VS Code extension on Linux,
@@ -2959,7 +2959,6 @@ and on Windows also the Designer and the debugger. The results of the test kit (
 
 
 ```sh
-go test ./internal/...               # the unit tests of the Go code, until it is removed
 cgrc test -timeout 90m tests/cgrc    # the command and the runtime, with the cgrc on the PATH
 ```
 
@@ -2994,7 +2993,7 @@ cgrc test -timeout 90m tests/cgrc    # the command and the runtime, with the cgr
   (`?` in the middle of a loop with live heap variables, `Result` with heap values on both sides, nested types) and `unpacking.cgr` (the
   cases in which an unpacked value may NOT borrow; the test was verified by deliberately making borrowing too permissive: then it fails with
   a use-after-free)
-* the time library against Go's `time` package (see Time), and the message tables of the module `text` (`internal/std/std_test.go`:
+* the time library against Go's `time` package (see Time), and the message tables of the module `text` (`selfhost/load_test.cgr`:
   every id of every language exists in English with the same placeholders, and every id the library asks for exists)
 * translating a program: which strings are text and which are data, the warnings, `cgrc -strings`, errors in tables, and
   `examples/i18n/` in the same build variants as the other examples
@@ -3235,7 +3234,7 @@ Computation stayed the same (Collatz 0%, `sieve` +3%; `fib` keeps the separate c
 random access (a tree) that costs a second cache miss per node. With the list (a sequential stream) that does not matter.
 
 The fuzz test was checked again with mutations for the new packing (ignoring the field index, not updating or freeing the hash index, not freeing
-the parent array, ...); all are caught. `go test` also checks the limit of 255 reference fields.
+the parent array, ...); all are caught. `tests/lang/testdata/errors.txt` also checks the limit of 255 reference fields.
 
 ### Cost of moving pointers: what the measurement showed
 

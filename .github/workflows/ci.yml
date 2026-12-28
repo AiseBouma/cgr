@@ -35,11 +35,10 @@ jobs:
       - uses: actions/setup-go@v5 # (the Go code, until it is removed)
         with:
           go-version: stable
-      - name: "Go: format, vet and test"
+      - name: "Go: format and vet"
         run: |
           test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
           go vet ./...
-          go test -count=1 ./internal/...
       - name: "Go: the compiler in cgr writes the same C for itself as the compiler in Go"
         working-directory: selfhost
         run: |
