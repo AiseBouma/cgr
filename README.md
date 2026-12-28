@@ -6,7 +6,8 @@ A Go-like programming language for beginning and seasoned programmers alike: sim
 evenings, complete enough for real programs (files, networking, databases, desktop apps, workers on every core).
 The name is pronounced "cigar": cgr is inspired by **C**, **G**o and **R**ust (C's speed and target, Go's syntax and
 simplicity, Rust's safety without a garbage collector: no nil, `Option`/`Result`, enums with data).
-The compiler (`cgrc`) is written in Go and generates C, which you build into an executable with an ordinary C compiler.
+The compiler (`cgrc`) is written in cgr itself and generates C, which you build into an executable with an ordinary C
+compiler.
 
 ```
 source.cgr → lexer → parser → checker → codegen → source.c → cc → executable
@@ -17,8 +18,11 @@ for every change, and *Compatibility* in the manual for how `cgr 0.9` in `cgr.mo
 
 ## Usage
 
+Take `cgrc` from a release, or build it from this checkout: `selfhost/bootstrap.sh` downloads the previous release
+(once, its checksum checked) and builds the compiler with it (see `selfhost/README.md`; it needs `gcc`, OpenSSL and zlib).
+
 ```sh
-go build -o cgrc ./cmd/cgrc
+selfhost/bootstrap.sh ./cgrc
 
 ./cgrc examples/structs.cgr        # creates structs.c and the executable ./examples/structs
 ./cgrc -run examples/basics.cgr    # compile and run right away
@@ -111,7 +115,7 @@ cgr names and variables as cgr values (`Point{x: 3, name: "ann"}`, `Some(5)`, `{
 extension with `code --install-extension cgr-0.9.1.vsix` and put `cgrc` in your `PATH` (or set `cgr.compilerPath`); see
 `editors/vscode/README.md`.
 
-**Windows.** cgr also runs on Windows (64-bit): `cgrc.exe` (`GOOS=windows go build -o cgrc.exe ./cmd/cgrc`) uses the
+**Windows.** cgr also runs on Windows (64-bit): `cgrc.exe` (from a release, or `selfhost/bootstrap.sh` in the shell of MSYS2) uses the
 `gcc` of MinGW-w64 (for example from MSYS2: `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl
 mingw-w64-ucrt-x86_64-zlib`) and makes a static `.exe` that needs no DLLs. The generated C is the same on every system:
 the runtime chooses with `#ifdef _WIN32`, so `cgrc -cc x86_64-w64-mingw32-gcc-posix -o app main.cgr` on Linux makes
@@ -2951,7 +2955,7 @@ array with references the runtime walks along all elements (proportional to the 
 ## Tests
 
 **Continuous integration** (GitHub Actions, `.github/workflows`): `ci.yml` runs on every push. On Linux it runs the
-quick tests: `tests/lang`, `tests/std`, and the formatting (and, until the Go code is removed, gofmt and vet). On Windows it
+quick tests: `tests/lang`, `tests/std`, and the formatting. On Windows it
 runs the test kit (`windows/makekit.sh` builds it, `run-tests.ps1` runs it) with three C compilers of MSYS2: GCC with
 UCRT, GCC with msvcrt, and clang. `nightly.yml` runs everything every night (and on request): `tests/cgrc` with the
 webview on Xvfb, the tests inside the compiler in cgr (`selfhost`), the GUI Designer and the VS Code extension on Linux,
@@ -3320,23 +3324,20 @@ the return register on a return, makes `TestResultValues` fail (objects that sta
 ## Project layout
 
 ```
-cmd/cgrc/             command-line driver
-internal/diag/        positions and error messages
-internal/lexer/       tokens, automatic semicolon insertion
-internal/ast/         syntax tree
-internal/parser/      recursive descent parser
-internal/types/       type system; shape.go: per kind of type (map, set, tuple, enum, handle, ...) what copy, clone,
-                      workers, map keys, JSON, == and println allow (the checker reads that table)
-internal/check/       name resolution and type checking
-internal/codegen/     C generation + runtime.h (embedded with go:embed)
-internal/load/        finding and loading modules
-internal/lsp/         the language server (cgrc -lsp): errors while you type, hover, definition, references, rename, completion, outline, formatting, test lenses
-internal/format/      the formatter (cgrc fmt)
-cmd/cgrc/tools.go     cgrc test and cgrc fmt
+selfhost/             the compiler cgrc, written in cgr (see selfhost/README.md): cgrc.cgr (the command), lexer, parser,
+                      ast, types (per kind of type what copy, clone, workers, map keys, JSON, == and println allow),
+                      load (modules), pkgs (cgr.mod, packages), check/ (name resolution and type checking), codegen/
+                      (C generation, building in parts), cbuild (the C compiler and the build cache), lsp/ (cgrc -lsp),
+                      format (cgrc fmt), doc, tools (fmt, doc, bindings), app (cgrc app); bootstrap.sh builds it from
+                      the previous release
+internal/codegen/     runtime.h, the runtime in C (embedded in cgrc)
 internal/std/         the standard library: lib/*.cgr (modules), templates/ (map, set and sort in cgr), lang/*.txt (message tables)
+internal/sqlite3/     SQLite (the amalgamation, compressed)
+cmd/cgrc/apptemplate*  the templates of cgrc app new
 bench/                benchmark templates (a, b, d, t), runner and ab.sh (alternating A/B comparison of two compiler versions)
 bench/vsgo/           comparison with Go (the same algorithms in both languages)
-tests/                fuzz test of the runtime (in C) and the ThreadSanitizer program
+tests/                lang, std (cgrc test), cgrc (the command and the runtime), sql; the fuzz test of the runtime (in C)
+                      and the ThreadSanitizer program
 editors/vscode/       the Visual Studio Code extension (grammar, snippets, client for cgrc -lsp; npm test, npm run package)
 examples/             example programs, each with the expected output (.out); modules/ and i18n/ are projects with a directory of their own
 designer/             cgr GUI Designer: a drag-and-drop GUI designer for cgr apps, itself a cgr app (see designer/README.md)

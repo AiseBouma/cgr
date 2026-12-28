@@ -7,8 +7,8 @@
 #   release/makebundle.sh windows <docs directory> <directory> cgr-<version>-windows-x86_64.zip (in the MSYS2 UCRT64
 #                                                              shell on Windows)
 #
-# The version is that of the language (internal/lang), or that of the tag in a release. cgrc is the compiler in cgr,
-# built without Go from the previous release by selfhost/bootstrap.sh (which downloads it; CGRC=<path of a cgrc> uses
+# The version is that of the language (VERSION in selfhost/pkgs.cgr), or that of the tag in a release. cgrc is the compiler in cgr,
+# built from the previous release by selfhost/bootstrap.sh (which downloads it; CGRC=<path of a cgrc> uses
 # that compiler instead, for a bundle built by hand). docs needs Python with markdown, pypdf, pillow and playwright
 # (CHROMIUM may name the Chromium to use), pdftotext, and Node.js with npm; the bundles need a C compiler with what
 # desktop apps need (cgrc app doctor), and Node.js with npm for the designer's frontend.
@@ -19,8 +19,8 @@ usage() {
 	exit 2
 }
 R=$(cd "$(dirname "$0")/.." && pwd)
-V=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' "$R/internal/lang/lang.go")
-[ -n "$V" ] || { echo "makebundle.sh: no version in internal/lang/lang.go" >&2; exit 1; }
+V=$(sed -n 's/^const VERSION = "\(.*\)"$/\1/p' "$R/selfhost/pkgs.cgr")
+[ -n "$V" ] || { echo "makebundle.sh: no version in selfhost/pkgs.cgr" >&2; exit 1; }
 # For a tag v<version> (in release.yml) the bundles have the version of the tag, as the release does: v0.9.1 gives
 # cgr-0.9.1-..., and v0.9.0 gives cgr-0.9-... (a release of the language version itself).
 if [ "${GITHUB_REF_TYPE:-}" = tag ]; then

@@ -1,8 +1,9 @@
 # selfhost: `cgrc` written in cgr
 
-An experiment in writing `cgrc` in cgr itself, one part at a time. Every part is a port of the Go code that gives
-exactly the same result, checked against the Go version on the whole repository and on many thousands of broken
-files. A program can now be built from start to end with the cgr parts alone (`cgrc.cgr`, see 6), with its packages
+The compiler `cgrc`, written in cgr. It began as an experiment in porting the compiler in Go one part at a time; every
+part gave exactly the same result, checked against the Go version on the whole repository and on many thousands of
+broken files. Since then it has replaced the compiler in Go, which is removed (the tables below still name the Go
+files each part was ported from; they are in the history of the repository). A program can now be built from start to end with the cgr parts alone (`cgrc.cgr`, see 6), with its packages
 and tests (see 7), and that compiler compiles itself; it also serves an editor (see 8) and has the other commands of
 `cgrc` (see 9 and 10). So far:
 
@@ -131,7 +132,7 @@ cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./sc
 ## Building without Go
 
 The port needs no checkout of the repository: the standard library, `runtime.h`, SQLite and the templates of `cgrc
-app` are embedded in it (the files that `cmd/cgrc` embeds with `go:embed`) and written once into the cache, in
+app` are embedded in it (the files that the compiler in Go embedded with `go:embed`) and written once into the cache, in
 `root/<hash>` (`CGR_ROOT` still takes them from a checkout, to work on them without building the compiler again).
 
 `bootstrap.sh` builds it without Go, from the release named in `bootstrap.txt` (now 0.9.1), as Go and Rust build
@@ -150,8 +151,7 @@ selfhost/bootstrap.sh [output]       # default: selfhost/cgrc; CGRC0=<cgrc> inst
 
 With `-incremental` it takes 2.5 minutes on 4 cores. CI (`ci.yml`) builds its `cgrc` this way on every push: on Linux
 for the tests of the language and the standard library, and on Windows with each of the three compilers for the test
-kit (`windows/makekit.sh` with `CGRC=`). Go is still used there for its own code (gofmt, vet, its unit tests) and to
-check that the compiler in cgr writes the same C for itself as the compiler in Go, until the Go code is removed.
+kit (`windows/makekit.sh` with `CGRC=`).
 
 **The rule this brings:** the compiler (`selfhost/`) may only use what the release in `bootstrap.txt` understands. A
 new feature of the language, a new function of the standard library or a fix in the compiler can be used in the

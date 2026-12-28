@@ -1,7 +1,6 @@
-# CI: on every push and pull request. cgrc is the compiler written in cgr (selfhost/), built without Go from the
-# previous release by selfhost/bootstrap.sh. Linux: the quick tests (the language and the standard library), and,
-# until the Go code is removed, its checks (gofmt and vet). Windows: the
-# bootstrap and the test kit (every example with its expected output, the runtime parts that differ on Windows, cgrc
+# CI: on every push and pull request. cgrc is the compiler, written in cgr (selfhost/), built from the previous release
+# by selfhost/bootstrap.sh. Linux: the formatting and the quick tests (the language and the standard library). Windows:
+# the bootstrap and the test kit (every example with its expected output, the runtime parts that differ on Windows, cgrc
 # test, C libraries, cgrc fmt and doc, the GUI Designer's tests) with three C compilers: GCC with the UCRT runtime
 # (what MSYS2 installs by default), GCC with the old msvcrt runtime, and clang. The complete suites run every night
 # (nightly.yml).
@@ -32,13 +31,6 @@ jobs:
         run: cgrc version && gcc --version | head -1
       - name: format
         run: cgrc fmt -l examples selfhost/*.cgr $(ls -d selfhost/*/ | grep -v testdata)
-      - uses: actions/setup-go@v5 # (the Go code, until it is removed)
-        with:
-          go-version: stable
-      - name: "Go: format and vet"
-        run: |
-          test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
-          go vet ./...
       - name: cgrc test (the language)
         working-directory: tests/lang
         run: cgrc test .

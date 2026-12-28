@@ -66,7 +66,7 @@ func findRoot(prog string) string {
 }
 
 // rootFiles gives the files of the repository that the compiler reads, by their path in the repository: those that
-// cmd/cgrc embeds with go:embed (embed.dir leaves out names that start with a dot, as go:embed does).
+// the compiler in Go embedded with go:embed (embed.dir leaves out names that start with a dot, as go:embed did).
 private func rootFiles() map<string, []byte> {
 	var files map<string, []byte>
 	addFiles(files, "internal/std/lib", embed.dir("../internal/std/lib"))

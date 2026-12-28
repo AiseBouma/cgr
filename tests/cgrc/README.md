@@ -3,7 +3,7 @@
 These tests build programs with the `cgrc` under test (`$CGRC`, or `cgrc` on the `PATH`; skipped without one) and run
 them: the panics of the runtime, the examples and other programs under AddressSanitizer and in the stress modes of
 the memory manager.
-They replaced the tests of the Go command (`cmd/cgrc/*_test.go`). They take a while: run them with a longer time
+They replaced the tests of the compiler in Go (`cmd/cgrc/*_test.go`, since removed). They take a while: run them with a longer time
 limit.
 
 ```sh

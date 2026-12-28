@@ -1,9 +1,8 @@
 # Every night (and on request: Actions > nightly > Run workflow): the complete test suites, which take too long for
-# every push. cgrc is the compiler in cgr, built without Go from the previous release (selfhost/bootstrap.sh), as in
+# every push. cgrc is the compiler in cgr, built from the previous release (selfhost/bootstrap.sh), as in
 # ci.yml. Linux: the tests in cgr of the command and the runtime with cgrc (tests/cgrc: every example, the webview on a
 # virtual display, cgrc app and the GUI Designer, packages, Windows programs built with MinGW), those inside the
-# compiler (selfhost), the Designer's own tests, the VS Code extension (grammar and debugger), and the unit tests of the
-# Go code until it is removed. Windows: as ci.yml, and also the Designer's tests and the debugger of the
+# compiler (selfhost), the Designer's own tests and the VS Code extension (grammar and debugger). Windows: as ci.yml, and also the Designer's tests and the debugger of the
 # VS Code extension with gdb.
 name: nightly
 
@@ -18,9 +17,6 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
       - uses: actions/setup-node@v4
         with:
           node-version: 22

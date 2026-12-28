@@ -1,19 +1,23 @@
 # cgr: notes for Claude
 
-cgr is a Go-like language that compiles to C. The compiler `cgrc` is written in Go; the runtime is C (in
-`internal/codegen/runtime.h`); the standard library is cgr (`internal/std/lib`). Read `README.md` for the language and
-the design; this file is about how to work on it.
+cgr is a Go-like language that compiles to C. The compiler `cgrc` is written in cgr (`selfhost/`) and built from the
+previous release (`selfhost/bootstrap.sh`); the runtime is C (in `internal/codegen/runtime.h`); the standard library is
+cgr (`internal/std/lib`). Read `README.md` for the language and the design; this file is about how to work on it.
 
 ## Layout
 
-- `cmd/cgrc`: the command (build, `test`, `fmt`, `doc`, `get`, `app`, `-lsp`, `version`), building in parts
-  (`cbuild.go`); its tests are in cgr, in `tests/cgrc`.
-- `internal/`: `lexer`, `parser`, `ast`, `check` (the checker, by far the largest), `codegen` (C generation and
-  `runtime.h`), `load` (modules, packages, the language version per module), `lang` (language version, reserved
-  words), `pkgs` (`cgr.mod`, `cgr.sum`, packages), `lsp`, `format`, `doc`, `std` (embedded standard library and
-  templates such as `templates/collections.cgr`, which defines map and set).
+- `selfhost/`: the compiler. `cgrc.cgr` is the command (build, `test`, `get`, `-lsp`, `version`; the others in
+  `tools.cgr` (`fmt`, `doc`, `bindings`) and `app.cgr`), `cbuild.cgr` builds the C (cache, parts, hints for Windows);
+  `lexer`, `parser`, `ast`, `types`, `load` (modules, the language version per module, reserved words in `RESERVED`),
+  `pkgs` (`cgr.mod`, `cgr.sum`, packages, `VERSION`), `check/` (the checker, by far the largest), `codegen/` (C
+  generation, `split.cgr`: building in parts), `lsp/`, `format`, `doc`. Its tests are in `tests/cgrc` and the
+  `*_test.cgr` files in `selfhost/`. `selfhost/README.md` tells how it was ported from the compiler in Go (removed).
+- Files the compiler embeds, by their old paths: `internal/codegen/runtime.h`, `internal/std` (the standard library
+  `lib/`, templates such as `templates/collections.cgr`, which defines map and set, and the message tables `lang/`),
+  `internal/sqlite3/sqlite3.c.gz`, and the templates of `cgrc app` in `cmd/cgrc/apptemplate*`.
 - `tests/lang`, `tests/std`: cgr tests (`*_test.cgr`, run with `cgrc test`); `tests/lang/testdata/errors.txt`: programs
-  that must give exactly one compile error.
+  that must give exactly one compile error. `tests/lang/gen` and `tests/std/gen` are Go programs that make test vectors
+  from Go's packages (`go run ./gen`), and `bench/vsgo` compares speed with Go (`go.mod`); not part of the compiler.
 - `examples/`: programs with their expected output (`x.cgr` and `x.out`); `tests/cgrc` and the Windows kit run them.
 - `designer/`: the GUI Designer (a cgr app) and its tests (`designer/codegen`, `designer/project`).
 - `editors/vscode`: the VS Code extension (language client, debug adapter `src/debugAdapter.js`, gdb script
@@ -26,10 +30,8 @@ the design; this file is about how to work on it.
 ## Build and test
 
 ```sh
-go build -o /tmp/cgrc ./cmd/cgrc            # the compiler; put it in PATH for the cgr tests
-selfhost/bootstrap.sh /tmp/cgrc             # or the compiler in cgr, from the previous release, without Go (as CI)
-gofmt -l cmd internal                       # must print nothing
-go vet ./...
+selfhost/bootstrap.sh /tmp/cgrc             # the compiler, from the previous release (as CI); put it in PATH
+(cd selfhost && cgrc -incremental -o /tmp/cgrc2 cgrc.cgr)   # then: the compiler of the checkout, built by that one
 (cd tests/lang && cgrc test .)              # the language
 (cd tests/std && cgrc test .)               # the standard library
 (cd designer/codegen && cgrc test .) && (cd designer/project && cgrc test .)
@@ -48,11 +50,11 @@ cgrc fmt -l <files>                         # cgr formatting
 
 - One commit per step, with a message that says what and why. Run the relevant tests before committing; run the
   whole suite for changes to the checker, codegen or runtime.
-- A bug fix gets a regression test: a cgr test in `tests/`, an entry in `errors.txt`, or a Go test.
+- A bug fix gets a regression test: a cgr test in `tests/` or `selfhost/`, or an entry in `errors.txt`.
 - Comments and messages are in English, in full sentences, in the style of the surrounding code.
-- The language is versioned (`internal/lang`, `cgr 0.9` in `cgr.mod`). A change that can break existing code is
+- The language is versioned (`VERSION` in `selfhost/pkgs.cgr`, `cgr 0.9` in `cgr.mod`). A change that can break existing code is
   marked **Breaking** in `CHANGELOG.md`; where possible it applies only to modules of the version that introduced it
-  (see `lang.Since`). Reserved words are in `lang.ReservedWords`.
+  (see `since` in `selfhost/pkgs.cgr`). Reserved words are in `RESERVED` in `selfhost/load.cgr`.
 - Keep the manual in step: a change to the language, the standard library or `cgrc` usually needs `docs/manual/md`
   (the API reference is generated from the doc comments in `internal/std/lib`).
 - The runtime has Windows-only code (`#ifdef _WIN32`): MinGW-w64 with GCC (UCRT and msvcrt) and clang. GCC 16
@@ -61,9 +63,8 @@ cgrc fmt -l <files>                         # cgr formatting
 
 ## CI
 
-`ci.yml`: `cgrc` is the compiler in cgr, built without Go from the previous release by `selfhost/bootstrap.sh`
-(the release and its checksums are in `selfhost/bootstrap.txt`); Linux quick tests (and, until the Go code is removed,
-gofmt, vet and the same C from both compilers; the tests are all in cgr), and on Windows the bootstrap and the test
+`ci.yml`: `cgrc` is the compiler in cgr, built from the previous release by `selfhost/bootstrap.sh` (the release and
+its checksums are in `selfhost/bootstrap.txt`); Linux formatting and quick tests, and on Windows the bootstrap and the test
 kit with three compilers (MSYS2 ucrt64/gcc, mingw64/gcc, clang64/clang). The compiler in `selfhost/` may only use what
 that release understands. `nightly.yml`: everything. When a Windows job fails, the job log and the `results-*` artifact
 (`results.txt` of the kit) say which example or test failed and how; fix it, test what can be tested on Linux, push,
