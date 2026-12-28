@@ -34,6 +34,13 @@ if [ -d "$out" ]; then # (a folder: the compiler goes into it)
 fi
 work=${CGR_BOOTSTRAP_DIR:-${TMPDIR:-/tmp}/cgr-bootstrap-$version}
 mkdir -p "$work" "$(dirname "$out")"
+# On Windows the paths are given in the form of Windows (D:/a/...), which the native cgrc.exe and the tools of MSYS2
+# read alike: a path of MSYS2 such as /tmp/... (of mktemp in release/makebundle.sh) is translated for cgrc.exe only
+# where MSYS2 recognises it as one, and the C of the check below was not found afterwards.
+if [ -n "$exe" ] && command -v cygpath >/dev/null 2>&1; then
+	work=$(cygpath -m "$work")
+	out=$(cygpath -m "$out")
+fi
 unset CGR_ROOT # the compilers use the files embedded in them
 
 if [ -n "${CGRC0:-}" ]; then
@@ -82,6 +89,7 @@ mv "$work/cgrc.c" "$work/cgrc1.c"
 "$out" -S -o "$work/cgrc.c" cgrc.cgr
 if ! cmp -s "$work/cgrc1.c" "$work/cgrc.c"; then
 	echo "bootstrap: stage 1 and stage 2 write different C for cgrc.cgr (compare $work/cgrc1.c and $work/cgrc.c)" >&2
+	ls -l "$work" >&2 || true
 	diff "$work/cgrc1.c" "$work/cgrc.c" | head -60 >&2 || true
 	exit 1
 fi
