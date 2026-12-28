@@ -112,6 +112,23 @@ private func windows(w Webview, title string) []string {
 	return strings.fields(xdo(w, []string{"search", "--name", "^" + title + "$"}))
 }
 
+// keycode gives the keycode of a key of the display (FK05: F5), for xdotool, or else name. xdotool with the name of a
+// key chooses one of the levels that give it: F5 has five in the keymap of Xvfb (F5 four times, then XF86Switch_VT_5
+// for Ctrl+Alt), and in the CI (the package of xdotool for x86-64-v3) "xdotool key F5" pressed Alt with it. A keycode
+// is pressed without a modifier.
+private func keycode(w Webview, key, name string) string {
+	keymap := os.Command{name: "xkbcomp", args: []string{"-xkb", w.display.name, "-"}}.output().or(os.Output{}).stdout
+	for _, l := range strings.split(keymap, "\n") {
+		if parts := strings.cut(strings.trim(l), "<" + key + "> = ") {
+			code := strings.trimSuffix(parts[1], ";")
+			if strings.atoi(code).isOk() {
+				return code
+			}
+		}
+	}
+	return name
+}
+
 // focus gives the focus to the windows (the first may be one that cannot get it).
 private func focus(w Webview, ids []string) {
 	for _, id := range ids {
@@ -261,7 +278,7 @@ func testWebviewKeys(t testing.T) {
 	time.sleep(time.SECOND)
 	// Each step: the keys and the line they give (none for Ctrl+D of the disabled item). A step that gives nothing
 	// within 3 seconds (a slow machine) is tried again, with the focus set again and an open menu closed first.
-	steps := [][]string{{"open", "ctrl+o"}, {"F5", "F5"}, {"open", "alt+f", "Return"}, {"", "ctrl+d"}, {"quit", "ctrl+q"}}
+	steps := [][]string{{"open", "ctrl+o"}, {"F5", keycode(w, "FK05", "F5")}, {"open", "alt+f", "Return"}, {"", "ctrl+d"}, {"quit", "ctrl+q"}}
 	for _, st := range steps {
 		for attempt := 0; attempt < 3; attempt++ {
 			from := r.out.len()
@@ -269,14 +286,6 @@ func testWebviewKeys(t testing.T) {
 				xdo(w, []string{"key", "Escape"})
 				ids = windows(w, "keys") // (the windows as they are now)
 				os.stderr().write("keys: no answer to " + st[1] + ", again\n").or(0)
-				if attempt == 1 { // (what the keymap of the X server has for the key)
-					keymap := os.Command{name: "xkbcomp", args: []string{"-xkb", w.display.name, "-"}}.output().or(os.Output{}).stdout
-					for _, l := range strings.split(keymap, "\n") {
-						if strings.contains(l, "<FK05>") || strings.contains(l, "F5") {
-							os.stderr().write("keys: keymap: " + strings.trim(l) + "\n").or(0)
-						}
-					}
-				}
 			}
 			focus(w, ids)
 			time.sleep(300 * time.MILLISECOND)
