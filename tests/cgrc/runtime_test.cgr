@@ -178,3 +178,72 @@ func testAsanServerBusyAtEnd(t testing.T) {
 	out := harness.cgrcIn(cgrc, dir, []string{"test", "-asan", "."})
 	harness.expect(t, "cgrc test -asan", out, 0, []string{"ok"}, []string{"Sanitizer"})
 }
+
+// fuzzBuild compiles tests/runtime_fuzz.c with the C compiler (CC, or cc) into dir/name, with -O1 and the sanitizers
+// if sanitize is set; "" (with an error) when that fails.
+private func fuzzBuild(t testing.T, dir, name string, sanitize bool, flags []string) string {
+	cc := os.getenv("CC").or("cc")
+	exe := dir + "/" + name
+	args := []string{"-g", "-fno-strict-aliasing"}
+	if sanitize {
+		args.append("-O1", "-fsanitize=address,undefined")
+	}
+	for _, f := range flags {
+		args.append(f)
+	}
+	args.append("-o", exe, "../runtime_fuzz.c", "-lm")
+	out := os.exec(cc, args).or(os.Output{code: -1, stderr: "cannot run " + cc})
+	if !out.ok() {
+		t.errorf("%s: compilation failed:\n%s%s", name, out.stdout, out.stderr)
+		return ""
+	}
+	return exe
+}
+
+// fuzzRun runs a fuzz test with the arguments (rounds and steps) and the environment variables: it must say "ok:".
+private func fuzzRun(t testing.T, what, exe string, vars map<string, string>, args []string) {
+	if exe == "" {
+		return
+	}
+	out := os.Command{name: exe, args: args, env: vars}.output().or(os.Output{code: -1})
+	if out.code != 0 || !strings.contains(out.stdout + out.stderr, "ok:") {
+		t.errorf("%s failed: exit code %d\n%s%s", what, out.code, out.stdout, out.stderr)
+	}
+}
+
+// The fuzz test of the support forest of the runtime (tests/runtime_fuzz.c) against a naive reachability oracle,
+// with AddressSanitizer and UBSan, without direct freeing, with many slots and a hub object with dozens of parents
+// (the hash index for parents), with arrays full of the hub (duplicate parent entries removed in mixed order), and
+// with the object pool (without a sanitizer: the logic of the pool itself).
+func testRuntimeFuzz(t testing.T) {
+	if os.lookPath(os.getenv("CC").or("cc")).isNone() {
+		t.skip("no C compiler")
+		return
+	}
+	dir := t.tempDir()
+	exe := fuzzBuild(t, dir, "fuzz", true, []string{})
+	fuzzRun(t, "fuzz test", exe, map<string, string>{}, []string{"400", "600"})
+	fuzzRun(t, "fuzz test without the fast path", exe, map<string, string>{"CGR_FASTFREE": "0"}, []string{"400", "600"})
+	fuzzRun(t, "fuzz test with hub", fuzzBuild(t, dir, "fuzz_hub", true, []string{"-DNSLOT=48", "-DHUBBIAS"}),
+		map<string, string>{}, []string{"60", "1500"})
+	fuzzRun(t, "fuzz test with arrays and hub", fuzzBuild(t, dir, "fuzz_arrhub", true, []string{"-DNSLOT=24", "-DHUBBIAS", "-DARRHUB"}),
+		map<string, string>{}, []string{"60", "1500"})
+	fuzzRun(t, "fuzz test with pool", fuzzBuild(t, dir, "fuzz_pool", false, []string{"-O2"}), map<string, string>{}, []string{"400", "600"})
+}
+
+// The runtime is ASCII (also its comments), so that the C that cgrc writes is ASCII as long as the program is: the
+// compiler in cgr goes through that C with s[i], which is direct only for a string without other characters.
+func testRuntimeASCII(t testing.T) {
+	src := os.readBytes("../../internal/codegen/runtime.h") else e {
+		t.fatal(e)
+		return
+	}
+	line := 1
+	for _, b := range src {
+		if b == 10 {
+			line++
+		} else if b > 127 {
+			t.errorf("runtime.h:%d: a byte outside ASCII (%d)", line, int(b))
+		}
+	}
+}
