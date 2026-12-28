@@ -431,6 +431,10 @@ __attribute__((naked, noreturn, noinline, ms_abi)) static void cgr_w_longjmp(cgr
 #define CGR_LONGJMP(b, v) cgr_w_longjmp(b, v)
 #endif
 #include <stdatomic.h>
+#if defined(__linux__)
+#include <stdio_ext.h>   /* __fsetlocking: see cgr_readers_atexit */
+#endif
+static atomic_int cgr_exit_code;   /* the exit code of os.exit and of a panic, for cgr_readers_atexit */
 #include <time.h>
 
 /* Every worker (an OS thread) has its own heap: all state of the memory manager and the scheduler is
@@ -761,6 +765,7 @@ static void cgr_panic(const char *msg, int line) {
     fprintf(stderr, "panic: %s%s%s\n", msg, loc, where);
     funlockfile(stderr);
     if (who) cgr_panic_stop();
+    atomic_store(&cgr_exit_code, 2);
     exit(2);
 }
 
@@ -1844,7 +1849,48 @@ static void cgr_ptime(const char *step) {
     cgr_timelast = now;
 }
 
+/* ---- reads that wait, and the end of the program ----
+   A thread that waits in a read of a stream (stdin, a pipe) holds the lock of that stream all the while. exit() flushes
+   every stream before the program ends, and takes the lock of each for that: the program hung at the end of main, and
+   in os.exit, while a worker waited for input (as the reader of the language server does). The reads note their
+   stream in cgr_readers while they wait. cgr_readers_atexit, registered first and so run last of the functions of
+   atexit, lets the flush pass those streams by: on Linux by turning off the locking of the stream (the program ends,
+   so the reader no longer counts); elsewhere, where that is not possible, by ending the program at once after
+   flushing stdout and stderr (with the exit code that the program ends with). */
+#define CGR_NREADERS 64
+static FILE *_Atomic cgr_readers[CGR_NREADERS];
+static int cgr_read_begin(FILE *f) {
+    for (int i = 0; i < CGR_NREADERS; i++) {
+        FILE *none = NULL;
+        if (atomic_compare_exchange_strong(&cgr_readers[i], &none, f)) return i;
+    }
+    return -1;
+}
+static void cgr_read_end(int i) {
+    if (i >= 0) atomic_store(&cgr_readers[i], NULL);
+}
+#ifdef _WIN32
+static void cgr_w_restore_cp(void);
+#endif
+static void cgr_readers_atexit(void) {
+    for (int i = 0; i < CGR_NREADERS; i++) {
+        FILE *f = atomic_load(&cgr_readers[i]);
+        if (!f) continue;
+#if defined(__linux__)
+        __fsetlocking(f, FSETLOCKING_BYCALLER);
+#else
+        if (f != stdout) fflush(stdout);
+        if (f != stderr) fflush(stderr);
+#ifdef _WIN32
+        cgr_w_restore_cp();
+#endif
+        _exit(atomic_load(&cgr_exit_code));
+#endif
+    }
+}
+
 static void cgr_init(void) {
+    atexit(cgr_readers_atexit);
     cgr_ptime("main starts");
 #ifdef _WIN32
     if (cgr_timing) {   /* the process itself: from its creation (DLLs loaded, constructors) to main */
@@ -2369,6 +2415,7 @@ static void cgr_deadlock(void) __attribute__((noreturn));
 static void cgr_deadlock(void) {
     fflush(stdout);
     fprintf(stderr, "panic: all coroutines are waiting: deadlock\n");
+    atomic_store(&cgr_exit_code, 2);
     exit(2);
 }
 
@@ -5171,7 +5218,9 @@ static cgr_str *cgr_ext_os_sysReadLine(int64_t h) {
     char *line = NULL;
     size_t cap = 0;
     errno = 0;
+    int r = cgr_read_begin(o->f);
     ssize_t n = getline(&line, &cap, o->f);
+    cgr_read_end(r);
     if (n < 0) {
         cgr_os_err = ferror(o->f) ? (errno ? errno : EIO) : -2;
         clearerr(o->f);
@@ -5197,7 +5246,9 @@ static cgr_str *cgr_ext_os_sysReadAll(int64_t h) {
             buf = (char *)realloc(buf, cap);
             if (!buf) cgr_panic("out of memory", 0);
         }
+        int r = cgr_read_begin(o->f);
         size_t k = fread(buf + n, 1, cap - n, o->f);
+        cgr_read_end(r);
         n += k;
         if (k == 0) break;
     }
@@ -5212,7 +5263,9 @@ static cgr_arr *cgr_ext_os_sysRead(int64_t h, int64_t n) {
     if (o->f == stdin) fflush(stdout);
     if (n < 0) n = 0;
     cgr_arr *b = cgr_bytes_new(n, 0);
+    int r = cgr_read_begin(o->f);
     size_t k = n ? fread(b->data, 1, (size_t)n, o->f) : 0;
+    cgr_read_end(r);
     b->len = (int64_t)k;
     cgr_os_err = ferror(o->f) ? (errno ? errno : EIO) : 0;
     clearerr(o->f);
@@ -5512,6 +5565,7 @@ static cgr_str *cgr_ext_os_sysPlatform(void) {
 #endif
 }
 static void cgr_ext_os_exit(int64_t code) {
+    atomic_store(&cgr_exit_code, (int)code);
     fflush(stdout);
     fflush(stderr);
     exit((int)code);
