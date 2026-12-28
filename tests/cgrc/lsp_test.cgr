@@ -1,4 +1,4 @@
-// The language server (cgrc -lsp; the tests of internal/lsp): diagnostics while typing, hover, definition,
+// The language server (cgrc -lsp): diagnostics while typing, hover, definition,
 // references, highlights, rename, completion, the outline, formatting and the lenses of tests. The server runs between
 // two named pipes (mkfifo): the test writes the messages of an editor into one, and a worker reads the answers from
 // the other and passes them on over a link, so that the test can wait for them with a time limit.

@@ -1,15 +1,15 @@
-// The bodies of functions: scopes, statements and the type rules (a port of the second half of internal/check/check.go).
+// The bodies of functions: scopes, statements and the type rules.
 //
-// The port is not complete yet. What is missing (type switches, the operators of bigint, the methods of interfaces,
-// the conversions the compiler writes for printing, JSON and fmt, ...) fails with an unsupported
-// Fail: the trace of the function then says "unsupported", and the comparison with Go skips it.
+// A construct the checker does not handle fails with an unsupported Fail, and cgrc then stops with an internal error
+// instead of writing wrong C. None should reach it: the parser turns let-else into a switch (nestLetElse), and the
+// cases of a type switch are checked in switch.cgr.
 
 import "ast"
 import "diag"
 import "lexer"
 import "types"
 
-// unsupported makes the Fail for a construct that is not ported yet.
+// unsupported makes the Fail for a construct the checker does not handle (see above).
 private func unsupported(pos diag.Pos, what string) Fail {
 	return Fail{pos: pos, msg: what, unsup: true}
 }

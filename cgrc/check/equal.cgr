@@ -1,4 +1,4 @@
-// == on structs, arrays, maps, sets and interfaces: the content (a port of internal/check/equal.go).
+// == on structs, arrays, maps, sets and interfaces: the content.
 //
 // cgr has no pointers, so == asks whether two values are the same value, not whether two names refer to the same
 // object: two structs are equal when all their fields are, two arrays when they have the same length and equal

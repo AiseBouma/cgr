@@ -1,4 +1,4 @@
-// tools: the commands cgrc fmt, cgrc doc and cgrc bindings (a port of cmd/cgrc/tools.go, doc.go and bindings.go). The
+// tools: the commands cgrc fmt, cgrc doc and cgrc bindings. The
 // standard library comes from the repository (stdDir: std), as for the build.
 
 import "doc"

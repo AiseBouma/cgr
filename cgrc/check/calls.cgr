@@ -1,5 +1,4 @@
-// Calls: of functions, methods and builtins (a port of call, callFunc, methodCall and builtinMethod of
-// internal/check/check.go).
+// Calls: of functions, methods and builtins (call, callFunc, methodCall and builtinMethod).
 
 import "ast"
 import "diag"
@@ -31,7 +30,7 @@ private func (c Checker) call(e ast.Call, hint Option<types.Type>) Result<types.
 			return Ok(en.si.typ)
 		}
 	case Ident(id):
-		if id.name == "#unwrap" { // the field of a variant (see enum.go)
+		if id.name == "#unwrap" { // the field of a variant (see expr.cgr)
 			t := c.value(e.args[0])?
 			e.builtin = "#unwrap"
 			return Ok(t.elem())
@@ -171,7 +170,7 @@ private func (c Checker) namedCall(e ast.Call, id ast.Ident, hint Option<types.T
 		if c.mod.std {
 			return c.keyCopyCall(e)
 		}
-	case "eqEnter", "eqLeave": // (only in the generated == functions, see equal.go: a pair of objects being compared)
+	case "eqEnter", "eqLeave": // (only in the generated == functions, see equal.cgr: a pair of objects being compared)
 		if c.mod.std {
 			nargs(e, name, 2)?
 			c.value(e.args[0])?

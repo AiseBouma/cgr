@@ -1,10 +1,10 @@
-// json.encode(x), json.decode<T>(s) (a port of internal/check/jsoncodec.go).
+// json.encode(x), json.decode<T>(s).
 //
 // cgr has no reflection: at run time a program does not know the fields of its structs. Instead, the checker writes
 // the conversion: for json.encode(x) with x of type T it makes a module (in cgr, like the map and sort templates) with
 // a function enc<i> and dec<i> for T and for every type T contains (fields, elements, map values, Options). Those
 // functions build or read a json.Value; encode, pretty, toValue, decode and fromValue of the module are what the
-// call becomes. See jsoncodec.go for the conversion per type.
+// call becomes.
 
 import "ast"
 import "diag"

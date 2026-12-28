@@ -1,4 +1,4 @@
-// The translation of the strings of a program (see internal/check/translate.go): every string literal of the program
+// The translation of the strings of a program: every string literal of the program
 // that is text and that has a translation in some table (translations/<language>.txt, read by load into the main
 // module) is replaced by a call of text.literal(i, s), which gives the translation in the current language, or s
 // itself. A literal used as data (see markData) is not translated. After checking, textWarnings reports translations

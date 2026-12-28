@@ -9,7 +9,7 @@
 //
 // A key is hashed with hashOf(k), compared with == and kept as keyCopy(k): a copy that is not changed with the
 // original (the key itself for a number or a string, a copy of the fields for a simple struct, otherwise a clone; see
-// check/hash.go). For keys of the simple kinds these are short and the C compiler inlines them.
+// cgrc/check/hash.cgr). For keys of the simple kinds these are short and the C compiler inlines them.
 
 type Map<K, V> struct {
 	ks    []K

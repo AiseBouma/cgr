@@ -1,5 +1,4 @@
-// The methods of Result and == on Option and Result (a port of results.go), function values (funcvalues.go), and
-// channels, select, run and defer (from internal/check/check.go).
+// The methods of Result and == on Option and Result, function values, and channels, select, run and defer.
 
 import "ast"
 import "diag"

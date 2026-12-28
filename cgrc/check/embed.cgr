@@ -1,4 +1,4 @@
-// embed.file(path), embed.text(path), embed.dir(path) (a port of internal/check/embed.go).
+// embed.file(path), embed.text(path), embed.dir(path).
 //
 // The compiler reads the files and keeps their contents in the main module (embeds); the C code gets them as static
 // arrays, and embed.sysBlob(k) makes a []byte of number k. A call becomes the call of a small function made from a
@@ -86,7 +86,7 @@ private func (c Checker) embedCall(e ast.Call, name string) Result<types.Type, F
 	return Ok(fn.ret)
 }
 
-// readEmbedded reads a file; the message of a file that does not exist is the one of cgrc (Go's).
+// readEmbedded reads a file; the message of a file that does not exist is the one Go gave, which cgrc keeps.
 private func readEmbedded(p string) Result<[]byte, string> {
 	if !os.exists(p) {
 		return Err("no such file or directory")

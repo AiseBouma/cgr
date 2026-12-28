@@ -1,9 +1,9 @@
-// Generic functions and structs (a port of generics.go): `func max<T>(a, b T) T` and `type Stack<T> struct { items []T }`
+// Generic functions and structs: `func max<T>(a, b T) T` and `type Stack<T> struct { items []T }`
 // with methods `func (s Stack<T>) push(x T)`. A generic declaration is not checked itself: for every combination of
 // type arguments that is used the checker makes an instance, a copy of the declaration in which T stands for the type
 // argument, in the module of the declaration.
 //
-// Go keys the instances by the pointers of the type arguments; here by their numbers (typesKey).
+// The instances are kept by the numbers of their type arguments (typesKey).
 
 import "ast"
 import "diag"
@@ -360,7 +360,7 @@ private func cloneBody(body Option<ast.Block>) Option<ast.Block> {
 	return None
 }
 
-// ---------- map<K, V>, set<T> and tuples (maps.go, tuples.go) ----------
+// ---------- map<K, V>, set<T> and tuples ----------
 
 // mapType gives map<k, v>: the instance of Map<K, V> of std/templates/collections.cgr.
 func (c Checker) mapType(pos diag.Pos, k, v types.Type) Result<types.Type, Fail> {

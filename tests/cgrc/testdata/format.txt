@@ -1,5 +1,4 @@
 # Cases of cgrc fmt: "=== " and what the case is about, the source, "--- want", and what cgrc fmt makes of it.
-# (From TestCases of internal/format.)
 
 === spaces around operators, after commas and keywords; none inside brackets
 func main(){x:=-1+2*3;y:=x<<2|1

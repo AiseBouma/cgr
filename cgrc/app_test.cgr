@@ -1,5 +1,5 @@
-// Tests of cgrc app (app.cgr) that look inside: what cgrc app dev counts as a change (TestDevScanSkipsOtherApps of
-// the Go compiler). The commands themselves are tested from outside, in tests/cgrc.
+// Tests of cgrc app (app.cgr) that look inside: what cgrc app dev counts as a change (the files of
+// other apps are not). The commands themselves are tested from outside, in tests/cgrc.
 
 // write writes a file in dir, with its folders.
 private func write(t testing.T, dir, name, content string) {

@@ -1,4 +1,4 @@
-// Closures (a port of internal/check/closures.go).
+// Closures.
 //
 // An anonymous function `func(x int) int { return x + n }` is a closure: it can use the variables of the functions
 // around it. A function value is a heap object: a struct with in field #call the C function and, for a closure, one

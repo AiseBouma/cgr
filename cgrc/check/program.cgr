@@ -91,7 +91,7 @@ private func (c Checker) finishDispatch() Option<ast.Module> {
 		seenS := set<int>{}
 		var stack []types.IfaceInfo
 		stack.append(c.inst.dispatchOf[k])
-		// (depth first, in the order of the recursive walk of the Go checker)
+		// (depth first, as a recursive walk would go)
 		for {
 			i := stack.pop() else {
 				break

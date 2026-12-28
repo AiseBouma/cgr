@@ -369,7 +369,7 @@ func (a Money) cmp(b Money) int { ... }  // a < b, <=, >, >=
   `a += b`, `a++` and friends assign the result. The method's parameter decides what may stand on the right, its
   result the type of the expression. `==`/`!=` stay equality (`equals` decides, as everywhere).
 * An int on either side becomes a value of the type when its module has `func of(n int) T`; that is all `bigint.Int`
-  needed: its operators are no special case in the compiler any more (`internal/check/bigops.go`).
+  needed: its operators are no special case in the compiler any more (`cgrc/check/bigops.cgr`).
 * `Ordered`, `Number` and `Integer` accept types with these methods, so generic code with `<` and `+` works on them.
 
 ### Function values
@@ -437,7 +437,7 @@ per captured variable (`examples/closures.cgr`). A named function as a value is 
 `call` is a small wrapper. A call through a value passes the object as an extra first argument; a closure copies its
 fields into local variables (rooted when they are references) when it starts. The checker checks the body of a literal
 as a function of its own; a name from outside becomes a captured variable. Copying is only correct for a variable that
-never changes after the closure is made, so before checking, a syntactic pass (`check/closures.go`) moves every
+never changes after the closure is made, so before checking, a syntactic pass (`cgrc/check/closures.cgr`) moves every
 variable that is captured and also assigned into a **cell**, a small heap object with one field: `n := 0` becomes a cell
 and every use of `n` the field of the cell, so the closure copies the reference to the cell and both sides share it.
 A loop variable gets a cell per round, whose value goes back to the loop variable at the end of the round and before
@@ -722,8 +722,8 @@ A struct or enum with a method `equals(o T) bool` compares itself: `==` calls it
 field, an element, a map value); `==` on its own type inside that `equals` is a compile error.
 
 * **How**: `x == y` on such a type becomes a call of a function the checker generates per type
-  (`internal/check/equal.go`, as `show.go` does for `println` and `jsoncodec.go` for JSON; the three share the walk
-  over the types a value contains, `internal/check/derive.go`). A struct type that can reach itself through its fields
+  (`cgrc/check/equal.cgr`, as `show.cgr` does for `println` and `json.cgr` for JSON; the three share the walk
+  over the types a value contains, in `cgrc/check/show.cgr`). A struct type that can reach itself through its fields
   (a tree with a parent link) can form cycles; its function records the pair it is comparing in a small per-thread
   hash table (`cgr_eq_enter`/`cgr_eq_leave` in the runtime) and counts a pair it meets again as equal, so the
   comparison of cyclic values ends (bisimulation). Other types need no table.
@@ -839,7 +839,7 @@ for name, y := range age {           // in insertion order
 * **Keys can also be arrays, `Option`s, tuples and enums** (with data), and structs that contain those:
   `map<[]int, string>`, `set<(string, []int)>`. Not a key: `float`, maps and sets, interfaces, channels, functions,
   links, and a struct that contains itself (the compiler says which field). Simple keys (numbers, strings, structs of
-  those) are hashed by code inline in the map; the others by `hashOf`, `==` and `clone()` (`internal/check/hash.go`,
+  those) are hashed by code inline in the map; the others by `hashOf`, `==` and `clone()` (`cgrc/check/hash.cgr`,
   on the same walk as `==` and `println`).
 * **Your own `hash() int` and `equals(o T) bool`** make any struct or enum a key, also with fields that could not be
   part of one (a cache, text compared without case). Both are needed; `hashOf(x)` gives the hash of any value that can
@@ -1879,7 +1879,7 @@ rewritten in cgr. `cd designer && cgrc app dev` runs it; see `designer/README.md
 ### Showing values, and helpers for arrays
 
 **`println` and `%v` show every value**, as Go's `%v`; for types the runtime does not know itself the compiler writes
-the conversion (`internal/check/show.go`, as for `json.encode`):
+the conversion (`cgrc/check/show.cgr`, as for `json.encode`):
 
 ```go
 println(p)                          // {ann 31 [a b] {1 2} Some({bob 0 [] {0 0} None})}
@@ -1929,7 +1929,7 @@ fmt.printf("%x %#x %08b %q %v %T\n", 255, 255, 5, "a\"b", []int{1, 2}, 2.5)   //
   output. `%v` shows every value (see above), `%+v` with the names of struct fields.
 * Differences from Go: `%v` of a `char` shows the character (Go shows the number), and `%v`/`%g` of a `float` give the
   shortest form that `println` writes.
-* How it works: the compiler splits the format into text and verbs (`internal/check/format.go`); each verb becomes a call
+* How it works: the compiler splits the format into text and verbs (`cgrc/check/format.cgr`); each verb becomes a call
   of a `cgr_fmt_*` function in the runtime that writes into a byte buffer, and the parts are joined with `+`.
 
 ### Reading values from text: sscanf and scanf
@@ -2100,7 +2100,7 @@ n := '7'.digit()                                   // 7 ('a'..'z' give 10..35, o
 * **`bigint`**: an `Int` never changes; `div`/`rem` round towards zero as with `int`; `mod` is the remainder after rounding down, with the sign of `b` (as `math.mod`).
   **Operators**: `+ - * / %`, unary `-`, `< <= > >= == !=` (by value, not identity), `+=` etc. and `++`/`--`; an `int`
   (or a constant, or a `byte`) on one side becomes `bigint.of(n)`: `f *= i`, `a == 0`, `1 - a`. The checker turns the
-  operator into a call of the method (`a + b` is `a.add(b)`, `a < b` is `a.cmp(b) < 0`; `internal/check/bigops.go`). The digits are
+  operator into a call of the method (`a + b` is `a.add(b)`, `a < b` is `a.cmp(b) < 0`; `cgrc/check/bigops.cgr`). The digits are
   stored in base 10^9 (`std/lib/bigint.cgr`); division is long division with a binary search per digit.
 * **Dividing whole numbers**: `a / b` and `a % b` round towards zero, as in Go. `math.divFloor(a, b)`,
   `math.divCeil(a, b)` and `math.divRound(a, b)` (halves away from zero) round down, up and to the nearest, exactly (no
@@ -2318,7 +2318,7 @@ notes := sql.scan<Note>(db.query("SELECT * FROM note")?)?
 ```
 
 * The same methods as `sqlite` (`script`, `exec`, `insert`, `query`, `queryRow`, `transaction`, the `Row` getters plus
-  `getTime`, `scan<T>`), with the same compile-time check of the values: `internal/check/sqlite.go` handles both
+  `getTime`, `scan<T>`), with the same compile-time check of the values: `cgrc/check/sqlite.cgr` handles both
   modules. Named `sql` rather than `db` because `db` is what every program calls the connection.
 * **No client library**: both wire protocols are written in cgr (`std/lib/sql.cgr`), on top of `net`.
   PostgreSQL: protocol 3, SSLRequest and TLS, sign-in with SCRAM-SHA-256 (PBKDF2 and HMAC from `hash`), md5 or a
@@ -2776,7 +2776,7 @@ println(s, area(s))           // Circle(1.5) 6.75
 * How it works: the parser turns an enum into a struct with a hidden tag and a field per field of a variant; the
   fields of the first variant hold values, those of the other variants are `Option`s (`None` while unused, so no
   objects and recursion is possible). The checker turns `Shape.Circle(...)` into a literal of that struct and a switch
-  into a switch on the tag (`internal/check/enum.go`). See `examples/enums.cgr`.
+  into a switch on the tag (`cgrc/check/switch.cgr`). See `examples/enums.cgr`.
 
 ### Every variable has a default value right away
 
@@ -2822,7 +2822,7 @@ The default value of structs and `Result` is created by generated
 is hung on a field.
 
 **Unpacking without rooting.** A `case Some(x):` does not need to put `x` on the shadow stack separately if the branch cannot do anything that would
-release the object. The checker decides that per branch (see `internal/check/borrow.go`): no reference field is overwritten, no impure function
+release the object. The checker decides that per branch (see `cgrc/check/borrow.cgr`): no reference field is overwritten, no impure function
 is called, `x` itself is not reassigned, and the variable that was switched on is only assigned again as the last action, without using `x`
 afterwards (like `cur = n.next` at the end of a list walk). If the subject is a function result, it is
 rooted for the duration of the `switch`. `examples/unpacking.cgr` forces the cases in which borrowing is not allowed.
@@ -2976,7 +2976,7 @@ cgrc test -timeout 90m tests/cgrc    # the command and the runtime, with the cgr
   language server's formatting and test lenses
 * the code the checker generates (`==`, `println`, JSON, maps, sets, ...): `CGR_DUMP_INST=file cgrc -check x.cgr`
   appends the source of every generated module to `file`; running that over all programs before and after a change
-  of the checker shows what changed (the shared walk of `derive.go` was checked that way: 2746 modules, identical)
+  of the checker shows what changed (the shared walk of the derived functions was checked that way: 2746 modules, identical)
 * a fuzz test of the runtime (`tests/runtime_fuzz.c`) performs random operations on a small graph (new
   objects, assignments, field stores, arrays with append and element stores, function returns, local variables that are pushed and
   popped). Cleaning up is

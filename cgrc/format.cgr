@@ -1,4 +1,4 @@
-// The formatter of cgr, written in cgr: a port of internal/format (format.go), which formats cgr source code in one
+// The formatter of cgr, which formats cgr source code in one
 // fixed style, as gofmt does for Go. It works on the tokens (with the comments), not on the syntax tree: the line
 // breaks of the source stay where they are, and so do the comments. What it decides:
 //

@@ -1,14 +1,14 @@
-// The package manager, written in cgr: a port of internal/pkgs (pkgs.go) and of the language versions of
-// internal/lang. A project lists the packages it uses in cgr.mod (require path version, replace path => target); cgr.sum
-// records the commit and a hash of the files of every package of the build. Packages are fetched with git into the
-// cache (CGR_CACHE, or cgr in the cache directory of the user), under pkg/<path>@<version>; when packages require other
-// packages, the highest version that anything requires is used (minimal version selection).
+// The package manager, and the language versions. A project lists the packages it uses in cgr.mod (require path
+// version, replace path => target); cgr.sum records the commit and a hash of the files of every package of the build.
+// Packages are fetched with git into the cache (CGR_CACHE, or cgr in the cache directory of the user), under
+// pkg/<path>@<version>; when packages require other packages, the highest version that anything requires is used
+// (minimal version selection).
 //
 // The errors are those of cgrc, word for word: a function that fails gives the message as its Err.
 
 import "ast"
 
-// ---------- language versions (internal/lang) ----------
+// ---------- language versions ----------
 
 // VERSION is the version of the language that this compiler implements (lang.Version).
 const VERSION = "0.9"

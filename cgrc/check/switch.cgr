@@ -1,5 +1,5 @@
-// The switch statement (a port of switchStmt, pattern, patternSwitch and valueSwitch of internal/check/check.go, and
-// of enumSwitch of enum.go). A switch on an enum is lowered to a switch on its tag (see enumSwitch).
+// The switch statement (switchStmt, pattern, patternSwitch, valueSwitch and enumSwitch). A switch on an enum is lowered
+// to a switch on its tag (see enumSwitch).
 
 import "ast"
 import "diag"
@@ -459,7 +459,7 @@ private func (c Checker) enumSwitch(s ast.Switch, tt types.Type) Result<bool, Fa
 	return Ok(true)
 }
 
-// ---------- Type switches and type assertions (a port of internal/check/interfaces.go) ----------
+// ---------- Type switches and type assertions ----------
 
 // typeAssert checks x.(T): Option<T>, or internally (mode 1/2) a test or conversion.
 private func (c Checker) typeAssert(e ast.TypeAssert) Result<types.Type, Fail> {

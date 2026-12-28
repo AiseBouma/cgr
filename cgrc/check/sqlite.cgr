@@ -1,4 +1,4 @@
-// db.exec(sql, values...), db.insert, db.query, db.queryRow on sqlite.DB and sql.DB (a port of internal/check/sqlite.go).
+// db.exec(sql, values...), db.insert, db.query, db.queryRow on sqlite.DB and sql.DB.
 //
 // The values of the ? of a statement follow the SQL as arguments of any of the types SQLite can store. cgr has no
 // variadic functions and no reflection, so (as for json.encode) the checker writes a template per combination of

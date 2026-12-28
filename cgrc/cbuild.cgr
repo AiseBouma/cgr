@@ -1,6 +1,6 @@
-// cbuild: the build of a program from its C code with the C compiler (a port of cmd/cgrc/cbuild.go and of
-// internal/sqlite3.Object): in one piece with the build cache of whole programs, or in parts (codegen.splitC) with the
-// object cache, and SQLite compiled once into the cache. The caches are those of cgrc (CGR_CACHE, or ~/.cache/cgr).
+// cbuild: the build of a program from its C code with the C compiler: in one piece with the build cache of whole
+// programs, or in parts (codegen.splitC) with the object cache, and SQLite compiled once into the cache. The caches are
+// those of cgrc (CGR_CACHE, or ~/.cache/cgr).
 
 import "codegen"
 import "pkgs"
@@ -18,7 +18,7 @@ type Build struct {
 }
 
 // A Timer reports the steps of a build on standard error when the environment variable CGR_TIME is set (to anything
-// but 0), as cgrc does (timing.go): how long each step took and the time since the start.
+// but 0): how long each step took and the time since the start.
 type Timer struct {
 	on    bool
 	start int // (nanoseconds)
@@ -67,7 +67,7 @@ func findRoot(prog string) string {
 }
 
 // rootFiles gives the files of the repository that the compiler reads, by their path in the repository: those that
-// the compiler in Go embedded with go:embed (embed.dir leaves out names that start with a dot, as go:embed did).
+// cgrc embeds (embed.dir leaves out names that start with a dot).
 private func rootFiles() map<string, []byte> {
 	var files map<string, []byte>
 	addFiles(files, "std/lib", embed.dir("../std/lib"))
@@ -571,7 +571,7 @@ func cores() int {
 
 const SQLITE_VERSION = "3.54.1"
 
-// The options SQLite is compiled with (those the compiler in Go used, so the object was the one it made).
+// The options SQLite is compiled with.
 const SQLITE_DEFINES = "SQLITE_DEFAULT_CACHE_SIZE=-16000 SQLITE_DEFAULT_FOREIGN_KEYS=1 SQLITE_DEFAULT_MEMSTATUS=0 " +
 	"SQLITE_DEFAULT_WAL_SYNCHRONOUS=1 SQLITE_DQS=0 SQLITE_ENABLE_COLUMN_METADATA SQLITE_ENABLE_DBSTAT_VTAB " +
 	"SQLITE_ENABLE_DESERIALIZE SQLITE_ENABLE_FTS3 SQLITE_ENABLE_FTS3_PARENTHESIS SQLITE_ENABLE_FTS4 " +
@@ -640,12 +640,12 @@ func compileProgram(file, root, cfile string) Result<(string, string, ast.Module
 		return Err(errorText(r.errs, r.tooMany))
 	}
 	if r.checker.nunsup > 0 {
-		return Err("cgrc: the checker in cgr does not support this program yet")
+		return Err("cgrc: internal error: the checker met a construct it does not handle")
 	}
 	runtimeC := os.readFile(pathJoin(root, "runtime/runtime.h"))?
 	raw := codegen.generate(r.checker.u, r.checker.program, prog.files, prog.stdPaths, runtimeC)
 	if strings.contains(raw, "\n/*@UNSUPPORTED ") {
-		return Err("cgrc: the code generator in cgr does not support this program yet")
+		return Err("cgrc: internal error: the code generator met a construct it does not handle")
 	}
 	return Ok((raw, codegen.lineDirectives(raw, absPath(cfile)), prog.mods[prog.mods.len() - 1]))
 }
@@ -734,7 +734,7 @@ private func (h Host) msysRoots() []string {
 			roots.append(path.dir(path.dir(d)))
 		}
 	}
-	roots.reverse() // (Go puts each one found first)
+	roots.reverse() // (each one found goes first)
 	roots.append("C:/msys64", "C:/msys2", "C:/tools/msys64")
 	return roots
 }

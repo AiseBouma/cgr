@@ -1,4 +1,4 @@
-// The documentation of a module, read from its source (a port of internal/doc): the comment at the top of the file, and
+// The documentation of a module, read from its source: the comment at the top of the file, and
 // the comment right above every declaration (as Go does). cgrc doc shows it (see tools.cgr), and the manual takes its
 // API reference from it (cgrc doc -json).
 

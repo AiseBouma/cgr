@@ -1,11 +1,11 @@
-// The language server of cgr (cgrc -lsp) written in cgr: a port of internal/lsp. An editor starts it and talks
+// The language server of cgr (cgrc -lsp) An editor starts it and talks
 // JSON-RPC with it over stdin and stdout. It checks the program while you type (with the text of open files that have
 // not been saved yet) and reports the errors (textDocument/publishDiagnostics), and answers hover, go to definition,
 // references, highlights, rename, completion, the outline, formatting and the code lenses of tests.
 //
 // Reading stdin blocks the thread, so a worker reads the messages and passes them on over a link; the main loop takes
 // them one at a time, together with the timers that start the checks (a check waits a moment after a change, as typing
-// goes on). A check runs in the main loop, so requests wait for it (the Go server answers them meanwhile).
+// goes on). A check runs in the main loop, so requests wait for it.
 
 import "check"
 
@@ -106,7 +106,7 @@ func reader(out link Option<string>) {
 	}
 }
 
-// logf writes a line to the log (stderr), as the Go server does.
+// logf writes a line to the log (stderr).
 func logf(msg string) {
 	os.stderr().write("cgr-lsp: " + msg + "\n") else {
 	}
