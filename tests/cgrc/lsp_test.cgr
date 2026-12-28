@@ -1,0 +1,711 @@
+// The language server (cgrc -lsp; the tests of internal/lsp): diagnostics while typing, hover, definition,
+// references, highlights, rename, completion, the outline, formatting and the lenses of tests. The server runs between
+// two named pipes (mkfifo): the test writes the messages of an editor into one, and a worker reads the answers from
+// the other and passes them on over a link, so that the test can wait for them with a time limit.
+
+import "harness"
+
+// Client is the editor side of a session with the server.
+private type Client struct {
+	p    os.Process
+	in   os.File
+	msgs link Option<string>
+	id   int
+	dead bool // a message did not come in time: wait no more
+}
+
+// lspReader reads the messages of the server from the pipe at path (headers, an empty line, the JSON) and sends
+// them on; None at the end.
+private func lspReader(path string, out link Option<string>) {
+	f := os.open(path) else {
+		out <- None
+		return
+	}
+	for {
+		n := -1
+		for {
+			line := f.readLine() else {
+				out <- None
+				return
+			}
+			if line == "" {
+				break
+			}
+			if kv := strings.cut(line, ":") {
+				if strings.lower(kv[0]) == "content-length" {
+					n = strings.atoi(strings.trim(kv[1])).or(-1)
+				}
+			}
+		}
+		var body []byte
+		for n > 0 && body.len() < n {
+			part := f.read(n - body.len()).or([]byte{})
+			if part.len() == 0 {
+				out <- None
+				return
+			}
+			for _, b := range part {
+				body.append(b)
+			}
+		}
+		out <- Some(string(body))
+	}
+}
+
+// startServer starts cgrc -lsp in dir between two named pipes.
+private func startServer(t testing.T, dir string) Option<Client> {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return None
+	}
+	pipes := t.tempDir()
+	if !os.exec("mkfifo", []string{pipes + "/in", pipes + "/out"}).or(os.Output{code: 1}).ok() {
+		t.skip("no mkfifo")
+		return None
+	}
+	p := os.Command{name: "sh", args: []string{"-c", "exec \"$0\" -lsp < \"$1\" > \"$2\"", cgrc, pipes + "/in", pipes + "/out"},
+		dir: dir}.start() else e {
+		t.fatal(e)
+		return None
+	}
+	msgs := make(link Option<string>, 100)
+	worker lspReader(pipes + "/out", msgs)
+	in := os.openAppend(pipes + "/in") else e {
+		p.kill().or(false)
+		t.fatal(e)
+		return None
+	}
+	return Some(Client{p: p, in: in, msgs: msgs})
+}
+
+// uri is the URI of a file.
+private func uri(path string) string {
+	return "file://" + path
+}
+
+// send sends a notification, or a request (with the next id).
+private func (c Client) send(method string, params json.Value, request bool) {
+	m := json.object().set("jsonrpc", json.str("2.0")).set("method", json.str(method)).set("params", params)
+	if request {
+		c.id++
+		m.set("id", json.integer(c.id))
+	}
+	b := m.encode()
+	c.in.write("Content-Length: " + strings.itoa(b.size()) + "\r\n\r\n" + b).or(0)
+	c.in.flush().or(false)
+}
+
+// next waits (at most 10 seconds) for a message for which ok holds; others are skipped. null, with an error, when
+// none comes (or the server stopped).
+private func (c Client) next(t testing.T, ok func(json.Value) bool) json.Value {
+	if c.dead {
+		return json.null()
+	}
+	deadline := harness.after(10000)
+	for {
+		select {
+		case m := <-c.msgs:
+			body := m else {
+				t.errorf("the server stopped")
+				c.dead = true
+				return json.null()
+			}
+			v := json.parse(body) else e {
+				t.errorf("invalid JSON from the server: %s", e)
+				continue
+			}
+			if ok(v) {
+				return v
+			}
+		case <-deadline:
+			t.errorf("no answer from the server")
+			c.dead = true
+			return json.null()
+		}
+	}
+}
+
+// answer waits for the answer to the last request.
+private func (c Client) answer(t testing.T) json.Value {
+	id := c.id
+	return c.next(t, func(m json.Value) bool {
+		return m.has("id") && m.get("id").intOr(-1) == id && !m.has("method")
+	})
+}
+
+// initialize starts the session (with the folder dir as root, if there is one) and gives the capabilities.
+private func (c Client) initialize(t testing.T, dir string) json.Value {
+	params := json.object().set("processId", json.null()).set("capabilities", json.object())
+	if dir != "" {
+		params.set("rootUri", json.str(uri(dir)))
+	}
+	c.send("initialize", params, true)
+	caps := c.answer(t).get("result").get("capabilities")
+	c.send("initialized", json.object(), false)
+	return caps
+}
+
+// stop ends the session: shutdown and exit, and the server must end.
+private func (c Client) stop(t testing.T) {
+	if !c.dead {
+		c.send("shutdown", json.null(), true)
+		c.answer(t)
+		c.send("exit", json.null(), false)
+	} else {
+		c.in.close().or(false) // (the end of its input stops it as well)
+	}
+	done := make(chan int, 1)
+	run func() {
+		done <- c.p.wait()
+	}()
+	select {
+	case <-done:
+	case <-harness.after(5000):
+		t.errorf("the server did not stop")
+		c.p.kill().or(false)
+	}
+	c.in.close().or(false)
+}
+
+// open and change tell the server the text of a file.
+private func (c Client) open(path, text string) {
+	c.send("textDocument/didOpen", json.object().set("textDocument", json.object().set("uri", json.str(uri(path))).set("languageId",
+		json.str("cgr")).set("version", json.integer(1)).set("text", json.str(text))), false)
+}
+
+private func (c Client) change(path string, version int, text string) {
+	c.send("textDocument/didChange", json.object().set("textDocument", json.object().set("uri", json.str(uri(path))).set("version",
+		json.integer(version))).set("contentChanges", json.array().add(json.object().set("text", json.str(text)))), false)
+}
+
+// diagnostics waits for the diagnostics of path, as "line:col-line:col message" lines.
+private func (c Client) diagnostics(t testing.T, path string) []string {
+	m := c.next(t, func(m json.Value) bool {
+		return m.get("method").stringOr("") == "textDocument/publishDiagnostics" && m.get("params").get("uri").stringOr("") == uri(path)
+	})
+	var out []string
+	for _, d := range m.get("params").get("diagnostics").items() {
+		s := d.get("range").get("start")
+		e := d.get("range").get("end")
+		out.append(fmt.sprintf("%d:%d-%d:%d %s", s.get("line").intOr(-1), s.get("character").intOr(-1), e.get("line").intOr(-1),
+			e.get("character").intOr(-1), d.get("message").stringOr("")))
+	}
+	return out
+}
+
+// at sends a request about the place just after the start of the n-th occurrence of word in text (the file path),
+// with the parameters of extra, and gives the answer. (The lines are ASCII: a column of UTF-16 is the byte.)
+private func (c Client) at(t testing.T, method, path, text, word string, n int, extra json.Value) json.Value {
+	lines := strings.split(text, "\n")
+	for i, l := range lines {
+		off := 0
+		for {
+			k := strings.index(l[off..], word)
+			if k < 0 {
+				break
+			}
+			n--
+			if n == 0 {
+				p := json.object().set("textDocument", json.object().set("uri", json.str(uri(path)))).set("position",
+					json.object().set("line", json.integer(i)).set("character", json.integer(off + k + 1)))
+				if extra.kind() == "object" {
+					for _, key := range extra.keys() {
+						p.set(key, extra.get(key))
+					}
+				}
+				c.send(method, p, true)
+				return c.answer(t)
+			}
+			off += k + 1
+		}
+	}
+	t.errorf("%q not found", word)
+	return json.null()
+}
+
+// complete asks for completion at line and character and gives the labels, separated by spaces.
+private func (c Client) complete(t testing.T, path string, line, char int) string {
+	c.send("textDocument/completion", json.object().set("textDocument", json.object().set("uri", json.str(uri(path)))).set("position",
+		json.object().set("line", json.integer(line)).set("character", json.integer(char))), true)
+	var names []string
+	for _, it := range c.answer(t).get("result").items() {
+		names.append(it.get("label").stringOr(""))
+	}
+	return names.join(" ")
+}
+
+// symbols gives the outline of path.
+private func (c Client) symbols(t testing.T, path string) []json.Value {
+	c.send("textDocument/documentSymbol", json.object().set("textDocument", json.object().set("uri", json.str(uri(path)))), true)
+	return c.answer(t).get("result").items()
+}
+
+// hoverText is the text of a hover answer ("" for none).
+private func hoverText(m json.Value) string {
+	return m.get("result").get("contents").get("value").stringOr("")
+}
+
+// edits gives the number of edits of a rename answer in the file path.
+private func edits(m json.Value, path string) int {
+	return m.get("result").get("changes").get(uri(path)).len()
+}
+
+// write writes a file below dir (with its folders) and gives its path.
+private func write(dir, rel, text string) string {
+	p := dir + "/" + rel
+	os.mkdirAll(path.dir(p)).or(false)
+	os.writeFile(p, text).or(0)
+	return p
+}
+
+// newName is the parameter of a rename.
+private func newName(name string) json.Value {
+	return json.object().set("newName", json.str(name))
+}
+
+// Diagnostics while typing: an open file with errors (columns in UTF-16, the length of the name), fixed, a reserved
+// word, an error in a module through the program that imports it, a module that no program imports (also a syntax
+// error), closing, an unknown request, and shutdown.
+func testLSPServer(t testing.T) {
+	dir := t.tempDir()
+	main := write(dir, "main.cgr", "import \"lib/calc\"\nfunc main() {\n\tprintln(calc.double(2))\n}\n")
+	lib := write(dir, "lib/calc.cgr", "func double(x int) int {\n\treturn x * 2\n}\n")
+	alone := dir + "/lib/extra.cgr"
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	if c.initialize(t, dir).kind() != "object" {
+		t.fatal("initialize: no capabilities")
+		return
+	}
+	good := "import \"lib/calc\"\nfunc main() {\n\tprintln(calc.double(2))\n}\n"
+	c.open(main, "func main() {\n\ts := \"é\" + ondefined\n\tx := missing(1)\n\tprintln(x)\n}\n")
+	if got := c.diagnostics(t, main).join("\n"); got != "1:12-1:21 unknown name 'ondefined'\n2:6-2:13 unknown function 'missing'" {
+		t.errorf("open: got\n%s", got)
+	}
+	c.change(main, 2, good)
+	if got := c.diagnostics(t, main); got.len() != 0 {
+		t.errorf("fixed: got %v", got)
+	}
+	// a word that is reserved for a later version of the language, as a name (after a dot it may be used)
+	c.change(main, 3, "func main() {\n\tasync := 1\n\tprintln(async)\n}\n")
+	reserved := c.diagnostics(t, main)
+	for i := 0; i < 3 && reserved.len() == 0 && !c.dead; i++ { // (a check of the version before may still come first)
+		reserved = c.diagnostics(t, main)
+	}
+	if reserved.len() != 1 || !strings.hasPrefix(reserved[0], "1:1-1:6 'async' is reserved") {
+		t.errorf("reserved word: got %v", reserved)
+	}
+	c.change(main, 4, good)
+	if got := c.diagnostics(t, main); got.len() != 0 {
+		t.errorf("fixed again: got %v", got)
+	}
+	// a module with an error (open, not saved) is reported in the module, through the program that imports it
+	c.open(lib, "func double(x int) int {\n\treturn x * \"2\"\n}\n")
+	if got := c.diagnostics(t, lib); got.len() != 1 || !strings.contains(got[0], "1:10-1:11") {
+		t.errorf("module: got %v", got)
+	}
+	// a module that no program imports: checked on its own (without main), syntax errors too
+	c.open(alone, "func triple(x int) int {\n\treturn x * 3\n}\nfunc bad( {\n}\n")
+	if got := c.diagnostics(t, alone); got.len() != 1 || !strings.contains(got[0], "3:10-3:11 expected 'name', got '{'") {
+		t.errorf("alone: got %v", got)
+	}
+	c.change(alone, 2, "func triple(x int) int {\n\treturn x * 3\n}\n")
+	if got := c.diagnostics(t, alone); got.len() != 0 {
+		t.errorf("alone fixed: got %v", got)
+	}
+	// closing clears the diagnostics; a request without its parameters gets an error
+	c.send("textDocument/didClose", json.object().set("textDocument", json.object().set("uri", json.str(uri(lib)))), false)
+	if got := c.diagnostics(t, lib); got.len() != 0 {
+		t.errorf("close: got %v", got)
+	}
+	c.send("textDocument/formatting", json.object(), true)
+	if m := c.answer(t); !m.has("error") {
+		t.errorf("formatting without a document: expected an error, got %s", m.encode())
+	}
+}
+
+// LSP_MAIN and LSP_SHAPES are a program with a module for testLSPFeatures.
+const LSP_MAIN = """
+    import "lib/shapes"
+
+    // MAX is the largest size.
+    const MAX = 10
+
+    type Box struct {
+    	w, h int
+    	tags []string
+    }
+
+    // area gives the area of b.
+    func (b Box) area() int {
+    	return b.w * b.h
+    }
+
+    func grow(b Box, by int) Box {
+    	return Box{w: b.w + by, h: b.h}
+    }
+
+    func main() {
+    	b := Box{w: 2, h: 3}
+    	b = grow(b, MAX)
+    	println(b.area(), b.tags.len(), shapes.circle(2.0), math.PI)
+    	var c shapes.Circle = shapes.Circle{r: 1.0}
+    	println(c.r)
+    }
+
+    """
+
+const LSP_SHAPES = "type Circle struct {\n\tr float\n}\n\n// circle is the area of a circle with radius r.\nfunc circle(r float) float {\n\treturn math.PI * r * r\n}\n"
+
+// HoverCase is a word to hover over in LSP_MAIN (its n-th occurrence) and what the text must contain.
+private type HoverCase struct {
+	word string
+	n    int
+	want []string
+}
+
+// withLine is LSP_MAIN with the line "\t" + s before the last "}", and the number of that line.
+private func withLine(s string) (string, int) {
+	lines := strings.split(LSP_MAIN, "\n")
+	at := lines.len() - 3
+	var out []string
+	for i, l := range lines {
+		out.append(l)
+		if i == at {
+			out.append("\t" + s)
+		}
+	}
+	return out.join("\n"), at + 1
+}
+
+// Hover, definition, references, highlights, rename, completion and the outline, in a program with a module.
+func testLSPFeatures(t testing.T) {
+	dir := t.tempDir()
+	main := write(dir, "main.cgr", LSP_MAIN)
+	lib := write(dir, "lib/shapes.cgr", LSP_SHAPES)
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	caps := c.initialize(t, "")
+	for _, k := range []string{"hoverProvider", "definitionProvider", "referencesProvider", "renameProvider", "completionProvider",
+		"documentSymbolProvider"} {
+		if !caps.has(k) {
+			t.errorf("capability %s is missing", k)
+		}
+	}
+	c.open(main, LSP_MAIN)
+	if got := c.diagnostics(t, main); got.len() != 0 {
+		t.fatalf("errors: %v", got)
+		return
+	}
+	at := func(method, word string, n int, extra json.Value) json.Value {
+		return c.at(t, method, main, LSP_MAIN, word, n, extra)
+	}
+	hovers := []HoverCase{
+		{word: "grow(b, MAX)", n: 1, want: []string{"func grow(b Box, by int) Box"}},
+		{word: "MAX)", n: 1, want: []string{"const MAX = 10", "MAX is the largest size."}},
+		{word: "area()", n: 1, want: []string{"func (b Box) area() int", "area gives the area of b."}},
+		{word: "circle(2.0)", n: 1, want: []string{"func circle(r float) float", "circle is the area of a circle with radius r."}},
+		{word: "PI", n: 1, want: []string{"const PI = 3.141592653589793"}},
+		{word: "tags.len", n: 1, want: []string{"tags []string (field of Box)"}},
+		{word: "len()", n: 1, want: []string{"[]string.len() int"}},
+		{word: "shapes.circle", n: 1, want: []string{"module shapes (\"lib/shapes\", the project)"}},
+		{word: "b := Box", n: 1, want: []string{"b Box"}},
+		{word: "Circle{", n: 1, want: []string{"type Circle struct {\n\tr float\n}"}},
+	}
+	for _, h := range hovers {
+		got := hoverText(at("textDocument/hover", h.word, h.n, json.null()))
+		for _, w := range h.want {
+			if !strings.contains(got, w) {
+				t.errorf("hover %q: got %q, want %q", h.word, got, w)
+			}
+		}
+	}
+	// definition: in the same file, in a module, in the standard library (written to a file of its own)
+	def := func(word string) (string, int) {
+		loc := at("textDocument/definition", word, 1, json.null()).get("result")
+		return strings.trimPrefix(loc.get("uri").stringOr(""), "file://"), loc.get("range").get("start").get("line").intOr(-1)
+	}
+	p, l := def("grow(b, MAX)")
+	if p != main || l != 15 {
+		t.errorf("definition grow: %s %d", p, l)
+	}
+	p, l = def("circle(2.0)")
+	if p != lib || l != 5 {
+		t.errorf("definition circle: %s %d", p, l)
+	}
+	p, _ = def("PI")
+	if !strings.hasSuffix(p, "std/math.cgr") || !strings.contains(os.readFile(p).or(""), "const PI") {
+		t.errorf("definition PI: %s", p)
+	}
+	// references and rename: the field w (also in the literal Box{w: ...}), the variable b of main
+	refs := at("textDocument/references", "w: 2", 1, json.object().set("context", json.object().set("includeDeclaration", json.boolean(true))))
+	if n := refs.get("result").len(); n != 5 { // the declaration, b.w (area), Box{w:, b.w (grow), Box{w: (main)
+		t.errorf("references of w: %d: %s", n, refs.encode())
+	}
+	if n := edits(at("textDocument/rename", "b := Box", 1, newName("box")), main); n != 5 { // b :=, b =, grow(b, b.area, b.tags
+		t.errorf("rename b: %d edits", n)
+	}
+	r := at("textDocument/rename", "r: 1.0", 1, newName("radius"))
+	if edits(r, main) != 2 || edits(r, lib) != 1 {
+		t.errorf("rename r: %s", r.encode())
+	}
+	if !at("textDocument/rename", "PI", 1, newName("X")).has("error") {
+		t.errorf("renaming PI should not be possible")
+	}
+	if !at("textDocument/rename", "grow(b, MAX)", 1, newName("for")).has("error") {
+		t.errorf("renaming to a keyword should not be possible")
+	}
+	if n := at("textDocument/documentHighlight", "MAX)", 1, json.null()).get("result").len(); n != 2 {
+		t.errorf("highlights of MAX: %d", n)
+	}
+	// completion: after "b." (fields and methods), after "shapes." (what the module offers), and a name on its own
+	complete := func(s string, char int) string {
+		text, line := withLine(s)
+		c.change(main, 2, text)
+		return c.complete(t, main, line, char)
+	}
+	if got := complete("b.", 3); got != "area clone copy h tags w" {
+		t.errorf("complete b.: %s", got)
+	}
+	if got := complete("b.ta", 5); got != "area clone copy h tags w" {
+		t.errorf("complete b.ta: %s", got)
+	}
+	if got := complete("shapes.", 8); got != "Circle circle" {
+		t.errorf("complete shapes.: %s", got)
+	}
+	if got := complete("b.tags.", 8); got !=
+		"append clone contains copy count equals index join len max min pop reverse shuffle size sort sum toSet truncate unique" {
+		t.errorf("complete b.tags.: %s", got)
+	}
+	names := " " + complete("gr", 3) + " "
+	for _, w := range []string{"b", "c", "grow", "MAX", "Box", "shapes", "math", "println", "for"} {
+		if !strings.contains(names, " " + w + " ") {
+			t.errorf("complete a name: %s is missing in%s", w, names)
+		}
+	}
+	// the outline
+	var syms []string
+	for _, s := range c.symbols(t, main) {
+		syms.append(s.get("name").stringOr(""))
+	}
+	if syms.join(" ") != "MAX Box Box.area grow main" {
+		t.errorf("symbols: %v", syms)
+	}
+}
+
+const LSP_LETS = """
+    type P struct {
+    	x, y int
+    }
+
+    func find(ps map<string, P>, k string) Result<P, string> {
+    	p := ps.get(k) else {
+    		return Err("no " + k)
+    	}
+    	return Ok(p)
+    }
+
+    func main() {
+    	ps := map<string, P>{"a": P{x: 1}}
+    	if found := ps.get("a") {
+    		println(found.x)
+    	} else {
+    		println("none")
+    	}
+    	if q := find(ps, "b") {
+    		println(q.y)
+    	} else problem {
+    		println(problem)
+    	}
+    	for item := ps.get("a") {
+    		println(item.x)
+    		break
+    	}
+    }
+
+    """
+
+// Hover and rename on the names of `if x := e {`, `x := e else {` and `for x := e {`.
+func testLSPLetForms(t testing.T) {
+	dir := t.tempDir()
+	main := write(dir, "main.cgr", LSP_LETS)
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	c.initialize(t, "")
+	c.open(main, LSP_LETS)
+	if got := c.diagnostics(t, main); got.len() != 0 {
+		t.fatalf("errors: %v", got)
+		return
+	}
+	for word, want := range map<string, string>{"p := ps": "p P", "found := ": "found P", "found.x": "found P", "q := find": "q P",
+		"problem {": "problem string", "item := ": "item P", "item.x": "item P", "problem)": "problem string"} {
+		if got := hoverText(c.at(t, "textDocument/hover", main, LSP_LETS, word, 1, json.null())); !strings.contains(got, want) {
+			t.errorf("hover %q: got %q, want %q", word, got, want)
+		}
+	}
+	if n := edits(c.at(t, "textDocument/rename", main, LSP_LETS, "found := ", 1, newName("hit")), main); n != 2 {
+		t.errorf("rename found: %d edits", n)
+	}
+	if n := edits(c.at(t, "textDocument/rename", main, LSP_LETS, "p := ps", 1, newName("pt")), main); n != 2 {
+		t.errorf("rename p: %d edits", n)
+	}
+}
+
+// Format Document (the same as cgrc fmt) and the "run test" lenses of a _test.cgr file.
+func testLSPFormattingAndLenses(t testing.T) {
+	dir := t.tempDir()
+	file := dir + "/calc_test.cgr"
+	text := "func add(a,b int) int {\nreturn a+b\n}\n\nfunc testAdd(t testing.T) {\nif add(1,2)!=3 {\nt.error(\"bad\")\n}\n}\n\nfunc testOther(t testing.T) {\n}\n"
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	caps := c.initialize(t, "")
+	if !caps.get("documentFormattingProvider").boolOr(false) || !caps.has("codeLensProvider") {
+		t.fatalf("capabilities: %s", caps.encode())
+		return
+	}
+	c.open(file, text)
+	req := func(method string) json.Value {
+		c.send(method, json.object().set("textDocument", json.object().set("uri", json.str(uri(file)))).set("options",
+			json.object().set("tabSize", json.integer(4)).set("insertSpaces", json.boolean(false))), true)
+		return c.answer(t).get("result")
+	}
+	formatted := req("textDocument/formatting")
+	want := "func add(a, b int) int {\n\treturn a + b\n}\n\nfunc testAdd(t testing.T) {\n\tif add(1, 2) != 3 {\n\t\tt.error(\"bad\")\n\t}\n}\n\nfunc testOther(t testing.T) {\n}\n"
+	if formatted.len() != 1 || formatted.at(0).get("newText").stringOr("") != want {
+		t.errorf("formatting: %s", formatted.encode())
+	}
+	var titles []string
+	for _, l := range req("textDocument/codeLens").items() {
+		cmd := l.get("command")
+		titles.append(cmd.get("title").stringOr("") + " " + cmd.get("arguments").at(1).stringOr(""))
+	}
+	if titles.join("|") != "▶ run all tests in calc_test.cgr |▶ run test testAdd|▶ run test testOther" {
+		t.errorf("lenses: %v", titles)
+	}
+	// a file with a syntax error is not changed
+	c.change(file, 2, "func main() { x := }\n")
+	if es := req("textDocument/formatting"); es.len() != 0 {
+		t.errorf("formatting a syntax error: %s", es.encode())
+	}
+}
+
+const LSP_ENUMS = """
+    type Shape enum {
+    	Circle(r float)
+    	Empty
+    }
+
+    func area(s Shape) float {
+    	switch s {
+    	case Circle(r):
+    		return r * r
+    	case Empty:
+    		return 0.0
+    	}
+    }
+
+    func main() {
+    	println(area(Shape.Circle(2.0)), area(Shape.Empty))
+    }
+
+    """
+
+// Enums: hover on a variant, definition, rename (of the variant in the declaration, the values and the cases), and the
+// outline.
+func testLSPEnums(t testing.T) {
+	dir := t.tempDir()
+	main := write(dir, "main.cgr", LSP_ENUMS)
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	c.initialize(t, "")
+	c.open(main, LSP_ENUMS)
+	if got := c.diagnostics(t, main); got.len() != 0 {
+		t.fatalf("errors: %v", got)
+		return
+	}
+	if h := hoverText(c.at(t, "textDocument/hover", main, LSP_ENUMS, "Circle(2.0)", 1, json.null())); !strings.contains(h,
+		"Shape.Circle(r float)") {
+		t.errorf("hover: %q", h)
+	}
+	loc := c.at(t, "textDocument/definition", main, LSP_ENUMS, "Circle(2.0)", 1, json.null()).get("result")
+	if line := loc.get("range").get("start").get("line").intOr(-1); line != 1 {
+		t.errorf("definition: line %d", line)
+	}
+	if n := edits(c.at(t, "textDocument/rename", main, LSP_ENUMS, "Circle(2.0)", 1, newName("Round")), main); n != 3 {
+		t.errorf("rename Circle: %d edits", n)
+	}
+	syms := c.symbols(t, main)
+	if syms.len() == 0 || syms[0].get("name").stringOr("") != "Shape" || syms[0].get("children").len() != 2 {
+		t.errorf("outline: %v", syms)
+	}
+}
+
+// A file of a folder module that uses what another file of the folder declares (as gui/handlers.cgr uses GUI of
+// gui/gui.cgr) is checked as part of the program, not on its own; an error in it is still reported in it.
+func testLSPFolderModuleFile(t testing.T) {
+	dir := t.tempDir()
+	write(dir, "main.cgr", "import \"gui\"\nfunc main() {\n\tg := gui.new()\n\tprintln(g.click())\n}\n")
+	write(dir, "gui/gui.cgr", "type GUI struct {\n\tn int\n}\n\nfunc new() GUI {\n\treturn GUI{n: 1}\n}\n")
+	handlers := write(dir, "gui/handlers.cgr", "func (g GUI) click() int {\n\treturn g.n + 1\n}\n")
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	c.initialize(t, dir)
+	c.open(handlers, "func (g GUI) click() int {\n\treturn g.n + 1\n}\n")
+	if got := c.diagnostics(t, handlers); got.len() != 0 {
+		t.errorf("handlers.cgr: %v", got)
+	}
+	c.change(handlers, 2, "func (g GUI) click() int {\n\treturn g.missing\n}\n")
+	if got := c.diagnostics(t, handlers); got.len() != 1 || !strings.contains(got[0], "missing") {
+		t.errorf("error in handlers.cgr: %v", got)
+	}
+}
+
+// Completion leaves out the names of code generated by cgr GUI Designer (wgd_...), unless they are being typed.
+func testLSPCompletionHidesGenerated(t testing.T) {
+	dir := t.tempDir()
+	text := "type Item struct {\n\twgd_name string\n\tsize     int\n}\n\nfunc (i Item) wgd_raw() int {\n\treturn 1\n}\n\nfunc main() {\n\ti := Item{}\n\ti.\n}\n"
+	main := write(dir, "main.cgr", text)
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	c.initialize(t, dir)
+	c.open(main, text)
+	c.change(main, 2, text)
+	if got := c.complete(t, main, 11, 3); got != "clone copy size" {
+		t.errorf("i.: %s", got)
+	}
+	c.change(main, 3, strings.replace(text, "\ti.\n", "\ti.wgd\n"))
+	if got := c.complete(t, main, 11, 6); got != "clone copy size wgd_name wgd_raw" { // (the editor keeps those that match)
+		t.errorf("i.wgd: %s", got)
+	}
+}
+
+// The members of a set: its methods (also sorted and sort from the module slices), not the fields of the template.
+func testLSPCompletionSet(t testing.T) {
+	dir := t.tempDir()
+	text := "func main() {\n\ts := set<int>{1, 2}\n\ts.\n}\n"
+	main := write(dir, "main.cgr", text)
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	c.initialize(t, dir)
+	c.open(main, text)
+	want := "add addAll clear clone copy delete difference equals has intersect isSubset len sort sorted union values"
+	if got := c.complete(t, main, 2, 3); got != want {
+		t.errorf("s.: %s", got)
+	}
+}
