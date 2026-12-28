@@ -39,8 +39,8 @@ Support for the cgr language:
 1. Get the compiler from a release (or build it from a checkout with `cgrc/bootstrap.sh bin/cgrc`) and put it in
    your `PATH` (or remember where it is).
 
-2. Install the extension: in VS Code *Extensions* → `...` → *Install from VSIX...* and choose `cgr-0.9.1.vsix`, or
-   on the command line `code --install-extension cgr-0.9.1.vsix`.
+2. Install the extension: in VS Code *Extensions* → `...` → *Install from VSIX...* and choose `cgr-0.9.2.vsix`, or
+   on the command line `code --install-extension cgr-0.9.2.vsix`.
 3. If `cgrc` is not in your `PATH`: set **cgr.compilerPath** (Settings → search for "cgr") to the full path of
    `cgrc`. The language server restarts by itself.
 
@@ -108,7 +108,7 @@ cd editors/vscode
 npm install
 npm test          # the grammar against examples of every kind of token and all examples/*.cgr; the debug
                   # adapter against gdb (test/debug.test.js, with cgrc in the PATH or as its argument)
-npm run package   # makes cgr-0.9.1.vsix
+npm run package   # makes cgr-0.9.2.vsix
 ```
 
 `src/extension.js` is bundled with esbuild into `dist/extension.js`. The extension contains no knowledge of the
