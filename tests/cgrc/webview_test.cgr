@@ -92,12 +92,23 @@ private func xdo(w Webview, args []string) string {
 // first, which cannot get the focus, comes a little earlier, so find looks again 300 ms after it.
 private func find(w Webview, title string, tries int) []string {
 	for i := 0; i < tries; i++ {
-		if strings.fields(xdo(w, []string{"search", "--name", "^" + title + "$"})).len() > 0 {
+		if windows(w, title).len() > 0 {
 			break
 		}
 		time.sleep(100 * time.MILLISECOND)
 	}
 	time.sleep(300 * time.MILLISECOND)
+	return windows(w, title)
+}
+
+// windows gives the visible windows with the title, or else all of them. GTK also makes a window that is never shown
+// (not realized): a key sent there is lost ("gtk_widget_event: assertion 'WIDGET_REALIZED_FOR_EVENT' failed"), and
+// when it got the focus last the keys of the test went nowhere.
+private func windows(w Webview, title string) []string {
+	visible := strings.fields(xdo(w, []string{"search", "--onlyvisible", "--name", "^" + title + "$"}))
+	if visible.len() > 0 {
+		return visible
+	}
 	return strings.fields(xdo(w, []string{"search", "--name", "^" + title + "$"}))
 }
 
@@ -246,11 +257,7 @@ func testWebviewKeys(t testing.T) {
 		r.p.kill().or(false)
 		return
 	}
-	var ids []string
-	for i := 0; i < 50 && ids.len() < 2; i++ {
-		ids = strings.fields(xdo(w, []string{"search", "--name", "^keys$"}))
-		time.sleep(200 * time.MILLISECOND)
-	}
+	ids := find(w, "keys", 100)
 	time.sleep(time.SECOND)
 	// Each step: the keys and the line they give (none for Ctrl+D of the disabled item). A step that gives nothing
 	// within 3 seconds (a slow machine) is tried again, with the focus set again and an open menu closed first.
@@ -260,6 +267,8 @@ func testWebviewKeys(t testing.T) {
 			from := r.out.len()
 			if attempt > 0 {
 				xdo(w, []string{"key", "Escape"})
+				ids = windows(w, "keys") // (the windows as they are now)
+				os.stderr().write("keys: no answer to " + st[1] + ", again\n").or(0)
 			}
 			focus(w, ids)
 			time.sleep(300 * time.MILLISECOND)
