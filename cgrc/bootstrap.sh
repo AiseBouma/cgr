@@ -82,6 +82,7 @@ mv "$work/cgrc.c" "$work/cgrc1.c"
 "$out" -S -o "$work/cgrc.c" cgrc.cgr
 if ! cmp -s "$work/cgrc1.c" "$work/cgrc.c"; then
 	echo "bootstrap: stage 1 and stage 2 write different C for cgrc.cgr (compare $work/cgrc1.c and $work/cgrc.c)" >&2
+	diff "$work/cgrc1.c" "$work/cgrc.c" | head -60 >&2 || true
 	exit 1
 fi
 rm -f "$work/cgrc1.c" "$work/cgrc.c"
