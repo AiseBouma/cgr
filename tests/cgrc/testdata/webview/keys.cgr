@@ -29,7 +29,15 @@ func main() {
 	w.shortcut("F5", func() {
 		got <- "F5"
 	})
-	w.setHtml("<title>keys</title><input id=i autofocus>")
+	// The keys that reach the page (none of the test but Ctrl+D and Escape, which are left out) go to stderr: when a
+	// shortcut does not work, they show what GTK made of the key.
+	w.on("key", func(v json.Value) {
+		os.stderr().write("page key: " + v.encode() + "\n").or(0)
+	})
+	w.setHtml("<title>keys</title><input id=i autofocus><script>addEventListener('keydown', function (e) {" +
+		"if (e.key == 'Escape' || e.key == 'Control' || e.ctrlKey && e.key == 'd') return;" +
+			"cgr.emit('key', {key: e.key, code: e.code, keyCode: e.keyCode, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey," +
+			" meta: e.metaKey})}, true)</script>")
 	say("ready")
 	for i := 0; i < 4; i++ {
 		say(<-got)
