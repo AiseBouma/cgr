@@ -4,13 +4,13 @@
 #
 #   CGRC=<path of cgrc.exe> windows/makekit.sh <kit directory>     the kit in that directory (made empty first)
 #
-# CGRC is the compiler the kit gets: cgrc.exe built on Windows by selfhost/bootstrap.sh (as the CI does).
+# CGRC is the compiler the kit gets: cgrc.exe built on Windows by cgrc/bootstrap.sh (as the CI does).
 #
 # run-tests.cmd (or run-tests.ps1) in the kit then runs everything on Windows.
 set -e
 if [ -z "$1" ] || [ -z "${CGRC:-}" ]; then
 	echo "usage: CGRC=<path of cgrc.exe> windows/makekit.sh <kit directory>" >&2
-	echo "(cgrc.exe: sh selfhost/bootstrap.sh <path of cgrc.exe>, on Windows in the MSYS2 shell)" >&2
+	echo "(cgrc.exe: sh cgrc/bootstrap.sh <path of cgrc.exe>, on Windows in the MSYS2 shell)" >&2
 	exit 2
 fi
 R=$(cd "$(dirname "$0")/.." && pwd)

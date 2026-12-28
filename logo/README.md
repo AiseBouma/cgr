@@ -1,7 +1,7 @@
 # The cgr logo
 
 * `cgr.png` (1024×1024), `cgr-512.png`, `cgr-256.png`, `cgr-128.png`: the logo with transparent corners.
-* `cgr.ico`: 16 to 256 pixels, for Windows. `cgrc.rc` puts it into `cgrc.exe`: `selfhost/bootstrap.sh` compiles it
+* `cgr.ico`: 16 to 256 pixels, for Windows. `cgrc.rc` puts it into `cgrc.exe`: `cgrc/bootstrap.sh` compiles it
   with `windres` on Windows and links it into the compiler (`cgrc -ldflags`).
 
 `designer.png`, `designer-256.png` and `designer.ico` are the logo of the GUI designer (the cigar with a pen); copies

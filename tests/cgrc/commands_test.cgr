@@ -211,7 +211,7 @@ func testTempDirs(t testing.T) {
 }
 
 // The build cache from outside: with CGR_TIME=1, cgrc says that the second build of the same program came from the
-// build cache, and with CGR_NOCACHE=1 it compiles again. (The cache itself is tested in selfhost/cbuild_test.cgr.)
+// build cache, and with CGR_NOCACHE=1 it compiles again. (The cache itself is tested in cgrc/cbuild_test.cgr.)
 func testBuildCacheCommand(t testing.T) {
 	cgrc := harness.compiler() else {
 		t.skip("no cgrc: set CGRC or put cgrc on the PATH")

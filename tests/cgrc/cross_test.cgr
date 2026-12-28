@@ -120,7 +120,7 @@ func testWindowsCross(t testing.T) {
 }
 
 // cgrc -ldflags links an object file into the program, in one piece and in parts (-incremental): the icon of cgrc.exe
-// (logo/cgrc.rc, compiled with windres, as selfhost/bootstrap.sh does on Windows) gives a Windows program its resource
+// (logo/cgrc.rc, compiled with windres, as cgrc/bootstrap.sh does on Windows) gives a Windows program its resource
 // section, and a program built without it has none.
 func testWindowsIcon(t testing.T) {
 	cgrc := harness.compiler() else {

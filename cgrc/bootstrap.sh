@@ -1,7 +1,7 @@
 #!/bin/sh
 # bootstrap.sh builds the compiler written in cgr (cgrc.cgr) without Go, from the release in bootstrap.txt:
 #
-#	selfhost/bootstrap.sh [output]       # default: selfhost/cgrc (cgrc.exe on Windows)
+#	cgrc/bootstrap.sh [output]       # default: cgrc/cgrc (cgrc.exe on Windows)
 #
 # 1. cgrc of that release (downloaded once into the work folder, its SHA-256 checked) builds cgrc.cgr: stage 1.
 # 2. Stage 1 builds cgrc.cgr again: stage 2, the result. Stage 2 has the standard library of this checkout embedded
@@ -15,6 +15,11 @@
 # as macOS, or offline). CGR_BOOTSTRAP_DIR is the work folder (default: cgr-bootstrap-<version> in $TMPDIR or /tmp).
 # On Windows it runs in the bash of MSYS2 (or Git for Windows) with the C compiler in PATH.
 set -eu
+# A relative output is relative to the folder this is run from (the script works in its own folder).
+case "${1:-}" in
+"" | /* | [A-Za-z]:*) ;;
+*) set -- "$(pwd)/$1" ;;
+esac
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here"
 version=$(awk '$1 == "version" { print $2 }' bootstrap.txt)
@@ -24,6 +29,9 @@ MINGW* | MSYS* | CYGWIN*) sys=windows-x86_64 ext=zip exe=.exe ;;
 *) sys= ext= exe= ;;
 esac
 out=${1:-$here/cgrc$exe}
+if [ -d "$out" ]; then # (a folder: the compiler goes into it)
+	out=$out/cgrc$exe
+fi
 work=${CGR_BOOTSTRAP_DIR:-${TMPDIR:-/tmp}/cgr-bootstrap-$version}
 mkdir -p "$work" "$(dirname "$out")"
 unset CGR_ROOT # the compilers use the files embedded in them

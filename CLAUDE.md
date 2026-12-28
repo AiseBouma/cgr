@@ -1,17 +1,17 @@
 # cgr: notes for Claude
 
-cgr is a Go-like language that compiles to C. The compiler `cgrc` is written in cgr (`selfhost/`) and built from the
-previous release (`selfhost/bootstrap.sh`); the runtime is C (in `runtime/runtime.h`); the standard library is
+cgr is a Go-like language that compiles to C. The compiler `cgrc` is written in cgr (`cgrc/`) and built from the
+previous release (`cgrc/bootstrap.sh`); the runtime is C (in `runtime/runtime.h`); the standard library is
 cgr (`std/lib`). Read `README.md` for the language and the design; this file is about how to work on it.
 
 ## Layout
 
-- `selfhost/`: the compiler. `cgrc.cgr` is the command (build, `test`, `get`, `-lsp`, `version`; the others in
+- `cgrc/`: the compiler. `cgrc.cgr` is the command (build, `test`, `get`, `-lsp`, `version`; the others in
   `tools.cgr` (`fmt`, `doc`, `bindings`) and `app.cgr`), `cbuild.cgr` builds the C (cache, parts, hints for Windows);
   `lexer`, `parser`, `ast`, `types`, `load` (modules, the language version per module, reserved words in `RESERVED`),
   `pkgs` (`cgr.mod`, `cgr.sum`, packages, `VERSION`), `check/` (the checker, by far the largest), `codegen/` (C
   generation, `split.cgr`: building in parts), `lsp/`, `format`, `doc`. Its tests are in `tests/cgrc` and the
-  `*_test.cgr` files in `selfhost/`. `selfhost/README.md` tells how it was ported from the compiler in Go (removed).
+  `*_test.cgr` files in `cgrc/`. `cgrc/README.md` tells how it was ported from the compiler in Go (removed).
 - Files the compiler embeds: `runtime/runtime.h` (the runtime) and `runtime/sqlite3/sqlite3.c.gz`, `std` (the
   standard library `lib/`, templates such as `templates/collections.cgr`, which defines map and set, and the message
   tables `lang/`), and the templates of `cgrc app` in `apptemplates/` (`default`, `vite`).
@@ -30,13 +30,13 @@ cgr (`std/lib`). Read `README.md` for the language and the design; this file is 
 ## Build and test
 
 ```sh
-selfhost/bootstrap.sh /tmp/cgrc             # the compiler, from the previous release (as CI); put it in PATH
-(cd selfhost && cgrc -incremental -o /tmp/cgrc2 cgrc.cgr)   # then: the compiler of the checkout, built by that one
+cgrc/bootstrap.sh /tmp/cgrc             # the compiler, from the previous release (as CI); put it in PATH
+(cd cgrc && cgrc -incremental -o /tmp/cgrc2 cgrc.cgr)   # then: the compiler of the checkout, built by that one
 (cd tests/lang && cgrc test .)              # the language
 (cd tests/std && cgrc test .)               # the standard library
 (cd designer/codegen && cgrc test .) && (cd designer/project && cgrc test .)
 cgrc test -timeout 90m tests/cgrc          # the command and the runtime: half an hour (examples, webview on Xvfb, ...)
-(cd selfhost && cgrc test cbuild_test.cgr app_test.cgr pkgs_test.cgr load_test.cgr types_test.cgr)   # inside the compiler in cgr
+(cd cgrc && cgrc test cbuild_test.cgr app_test.cgr pkgs_test.cgr load_test.cgr types_test.cgr)   # inside the compiler in cgr
 cgrc fmt -l <files>                         # cgr formatting
 ```
 
@@ -50,11 +50,11 @@ cgrc fmt -l <files>                         # cgr formatting
 
 - One commit per step, with a message that says what and why. Run the relevant tests before committing; run the
   whole suite for changes to the checker, codegen or runtime.
-- A bug fix gets a regression test: a cgr test in `tests/` or `selfhost/`, or an entry in `errors.txt`.
+- A bug fix gets a regression test: a cgr test in `tests/` or `cgrc/`, or an entry in `errors.txt`.
 - Comments and messages are in English, in full sentences, in the style of the surrounding code.
-- The language is versioned (`VERSION` in `selfhost/pkgs.cgr`, `cgr 0.9` in `cgr.mod`). A change that can break existing code is
+- The language is versioned (`VERSION` in `cgrc/pkgs.cgr`, `cgr 0.9` in `cgr.mod`). A change that can break existing code is
   marked **Breaking** in `CHANGELOG.md`; where possible it applies only to modules of the version that introduced it
-  (see `since` in `selfhost/pkgs.cgr`). Reserved words are in `RESERVED` in `selfhost/load.cgr`.
+  (see `since` in `cgrc/pkgs.cgr`). Reserved words are in `RESERVED` in `cgrc/load.cgr`.
 - Keep the manual in step: a change to the language, the standard library or `cgrc` usually needs `docs/manual/md`
   (the API reference is generated from the doc comments in `std/lib`).
 - The runtime has Windows-only code (`#ifdef _WIN32`): MinGW-w64 with GCC (UCRT and msvcrt) and clang. GCC 16
@@ -63,9 +63,9 @@ cgrc fmt -l <files>                         # cgr formatting
 
 ## CI
 
-`ci.yml`: `cgrc` is the compiler in cgr, built from the previous release by `selfhost/bootstrap.sh` (the release and
-its checksums are in `selfhost/bootstrap.txt`); Linux formatting and quick tests, and on Windows the bootstrap and the test
-kit with three compilers (MSYS2 ucrt64/gcc, mingw64/gcc, clang64/clang). The compiler in `selfhost/` may only use what
+`ci.yml`: `cgrc` is the compiler in cgr, built from the previous release by `cgrc/bootstrap.sh` (the release and
+its checksums are in `cgrc/bootstrap.txt`); Linux formatting and quick tests, and on Windows the bootstrap and the test
+kit with three compilers (MSYS2 ucrt64/gcc, mingw64/gcc, clang64/clang). The compiler in `cgrc/` may only use what
 that release understands. `nightly.yml`: everything. When a Windows job fails, the job log and the `results-*` artifact
 (`results.txt` of the kit) say which example or test failed and how; fix it, test what can be tested on Linux, push,
 and check the next run.

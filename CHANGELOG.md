@@ -9,8 +9,8 @@ or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatib
 
 Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 
-* The compiler `cgrc` is the one written in cgr (`selfhost/`); the compiler in Go is removed. To build `cgrc` from a
-  checkout, `selfhost/bootstrap.sh` builds it with the `cgrc` of the previous release (downloaded once, its checksum
+* The compiler `cgrc` is the one written in cgr (`cgrc/`); the compiler in Go is removed. To build `cgrc` from a
+  checkout, `cgrc/bootstrap.sh` builds it with the `cgrc` of the previous release (downloaded once, its checksum
   checked) instead of `go build ./cmd/cgrc`; Go is no longer needed. On Windows it links the icon of cgr into
   `cgrc.exe`, with the new option below.
 * The files the compiler embeds left `internal/` and `cmd/`: the standard library is in `std/`, the runtime and SQLite

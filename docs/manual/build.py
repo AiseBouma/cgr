@@ -13,7 +13,7 @@ from pypdf import PdfReader, PdfWriter
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-VERSION = '0.9'  # the version of the language (VERSION in selfhost/pkgs.cgr), also that of the release
+VERSION = '0.9'  # the version of the language (VERSION in cgrc/pkgs.cgr), also that of the release
 DATE = 'December 2026'
 
 # ---------------------------------------------------------------- highlighter

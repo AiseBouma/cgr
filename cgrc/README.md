@@ -1,4 +1,4 @@
-# selfhost: `cgrc` written in cgr
+# cgrc: the compiler, written in cgr
 
 The compiler `cgrc`, written in cgr. It began as an experiment in porting the compiler in Go one part at a time; every
 part gave exactly the same result, checked against the Go version on the whole repository and on many thousands of
@@ -139,7 +139,7 @@ the templates of `cgrc app` (`apptemplates/`) are embedded in it and written onc
 themselves with their previous release:
 
 ```sh
-selfhost/bootstrap.sh [output]       # default: selfhost/cgrc; CGRC0=<cgrc> instead of the download
+cgrc/bootstrap.sh [output]       # default: cgrc/cgrc; CGRC0=<cgrc> instead of the download
 ```
 
 1. It downloads that release once (the bundle for Linux or Windows), checks its SHA-256 against `bootstrap.txt`, and
@@ -153,7 +153,7 @@ With `-incremental` it takes 2.5 minutes on 4 cores. CI (`ci.yml`) builds its `c
 for the tests of the language and the standard library, and on Windows with each of the three compilers for the test
 kit (`windows/makekit.sh` with `CGRC=`).
 
-**The rule this brings:** the compiler (`selfhost/`) may only use what the release in `bootstrap.txt` understands. A
+**The rule this brings:** the compiler (`cgrc/`) may only use what the release in `bootstrap.txt` understands. A
 new feature of the language, a new function of the standard library or a fix in the compiler can be used in the
 compiler itself only after a release has it and `bootstrap.txt` names that release. (A program from the build cache
 gets the right to run with the command `chmod`, because 0.9.1 has no `os.chmod`.) The rest of the repository, the

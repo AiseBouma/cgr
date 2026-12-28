@@ -1,8 +1,8 @@
 # Every night (and on request: Actions > nightly > Run workflow): the complete test suites, which take too long for
-# every push. cgrc is the compiler in cgr, built from the previous release (selfhost/bootstrap.sh), as in
+# every push. cgrc is the compiler in cgr, built from the previous release (cgrc/bootstrap.sh), as in
 # ci.yml. Linux: the tests in cgr of the command and the runtime with cgrc (tests/cgrc: every example, the webview on a
 # virtual display, cgrc app and the GUI Designer, packages, Windows programs built with MinGW), those inside the
-# compiler (selfhost), the Designer's own tests and the VS Code extension (grammar and debugger). Windows: as ci.yml, and also the Designer's tests and the debugger of the
+# compiler (cgrc/), the Designer's own tests and the VS Code extension (grammar and debugger). Windows: as ci.yml, and also the Designer's tests and the debugger of the
 # VS Code extension with gdb.
 name: nightly
 
@@ -26,16 +26,16 @@ jobs:
           sudo apt-get install -y gcc gdb pkg-config libssl-dev zlib1g-dev libwebkit2gtk-4.1-dev \
             xvfb xdotool dbus dbus-x11 gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 tzdata
           npm install -g typescript
-      - name: build cgrc from the previous release (selfhost/bootstrap.sh)
+      - name: build cgrc from the previous release (cgrc/bootstrap.sh)
         run: |
-          CGR_BOOTSTRAP_DIR="$RUNNER_TEMP/bootstrap" sh selfhost/bootstrap.sh "$PWD/bin/cgrc"
+          CGR_BOOTSTRAP_DIR="$RUNNER_TEMP/bootstrap" sh cgrc/bootstrap.sh "$PWD/bin/cgrc"
           echo "$PWD/bin" >> "$GITHUB_PATH"
       - name: cgrc test tests/cgrc (the command and the runtime)
         if: ${{ !cancelled() }} # (also after a failure above: each step tests something else)
         run: cgrc test -timeout 90m tests/cgrc
-      - name: cgrc test in selfhost (the build cache, builds in parts, the hints for Windows, cgrc app, packages, tables, shapes)
+      - name: cgrc test in cgrc/ (the build cache, builds in parts, the hints for Windows, cgrc app, packages, tables, shapes)
         if: ${{ !cancelled() }} # (also after a failure above: each step tests something else)
-        working-directory: selfhost
+        working-directory: cgrc
         run: cgrc test -timeout 30m cbuild_test.cgr app_test.cgr pkgs_test.cgr load_test.cgr types_test.cgr
       - name: the GUI Designer
         if: ${{ !cancelled() }} # (also after a failure above: each step tests something else)
@@ -82,10 +82,10 @@ jobs:
         run: |
           "$CC" --version | head -1
           gdb --version | head -1
-      - name: build cgrc from the previous release (selfhost/bootstrap.sh)
+      - name: build cgrc from the previous release (cgrc/bootstrap.sh)
         run: |
           T="$(cygpath -u "$RUNNER_TEMP")"
-          CGR_BOOTSTRAP_DIR="$T/bootstrap" sh selfhost/bootstrap.sh "$T/bin/cgrc.exe"
+          CGR_BOOTSTRAP_DIR="$T/bootstrap" sh cgrc/bootstrap.sh "$T/bin/cgrc.exe"
           echo "CGRC=$T/bin/cgrc.exe" >> "$GITHUB_ENV"
       - name: build the test kit
         run: |

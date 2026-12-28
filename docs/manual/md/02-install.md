@@ -14,7 +14,7 @@ themselves. You need a C11 compiler (gcc or clang) with POSIX threads, OpenSSL a
 programs it generates. In the directory of the project:
 
 ```sh
-selfhost/bootstrap.sh cgrc
+cgrc/bootstrap.sh bin/cgrc
 ```
 
 It downloads the `cgrc` of the previous release once (and checks its checksum), builds the compiler with it, and then
@@ -57,7 +57,7 @@ pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl mingw
 ```
 
 Add `C:\msys64\ucrt64\bin` to the `PATH`, and use the `cgrc.exe` of a release (or build it in the UCRT64 shell
-with `selfhost/bootstrap.sh cgrc.exe`). Then everything works as on Linux: `cgrc -run hello.cgr` makes `hello.exe` and runs it,
+with `cgrc/bootstrap.sh bin/cgrc.exe`). Then everything works as on Linux: `cgrc -run hello.cgr` makes `hello.exe` and runs it,
 `cgrc test`, `cgrc fmt` and `cgrc doc` work the same, and the VS Code extension finds `cgrc.exe` in the `PATH`. The
 programs are linked statically, so they run on other Windows machines without MinGW's DLLs. OpenSSL is needed for
 programs that use TLS (every program that imports `http`), zlib for `gzip` and `zip`.

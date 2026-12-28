@@ -18,28 +18,28 @@ for every change, and *Compatibility* in the manual for how `cgr 0.9` in `cgr.mo
 
 ## Usage
 
-Take `cgrc` from a release, or build it from this checkout: `selfhost/bootstrap.sh` downloads the previous release
-(once, its checksum checked) and builds the compiler with it (see `selfhost/README.md`; it needs `gcc`, OpenSSL and zlib).
+Take `cgrc` from a release, or build it from this checkout: `cgrc/bootstrap.sh` downloads the previous release
+(once, its checksum checked) and builds the compiler with it (see `cgrc/README.md`; it needs `gcc`, OpenSSL and zlib).
 
 ```sh
-selfhost/bootstrap.sh ./cgrc
+cgrc/bootstrap.sh bin/cgrc            # then put bin in your PATH
 
-./cgrc examples/structs.cgr        # creates structs.c and the executable ./examples/structs
-./cgrc -run examples/basics.cgr    # compile and run right away
-./cgrc -S examples/basics.cgr      # only generate the C code
-./cgrc -run examples/modules/main.cgr   # a program with its own modules (searched from the directory of main.cgr)
+cgrc examples/structs.cgr        # creates structs.c and the executable ./examples/structs
+cgrc -run examples/basics.cgr    # compile and run right away
+cgrc -S examples/basics.cgr      # only generate the C code
+cgrc -run examples/modules/main.cgr   # a program with its own modules (searched from the directory of main.cgr)
 CGR_TRACE=1 ./examples/structs      # reports at the end how many heap objects are still alive
-./cgrc -strings nl examples/i18n/main.cgr   # the translation table for Dutch, with every translatable string
-./cgrc -translations examples/i18n/main.cgr # also warn about missing and unused translations
-./cgrc -check examples/basics.cgr  # only check: report the errors, do not compile
-./cgrc -g examples/basics.cgr      # a build for a debugger (-g -O0)
-./cgrc test ./...                  # run the tests in every *_test.cgr file (see Tests)
-./cgrc fmt -w examples             # format the source code (see Formatting)
-./cgrc doc strings.split           # documentation, as go doc (see Documentation)
-./cgrc bindings main.cgr           # bindings.js for the structs bound with w.bindAll (see the module webview)
-./cgrc app new myapp               # a desktop app; also cgrc app dev, cgrc app build, cgrc app doctor
-./cgrc get github.com/ann/geom     # use a package of another project (see Packages)
-./cgrc -lsp                        # the language server, for an editor (see Editor support)
+cgrc -strings nl examples/i18n/main.cgr   # the translation table for Dutch, with every translatable string
+cgrc -translations examples/i18n/main.cgr # also warn about missing and unused translations
+cgrc -check examples/basics.cgr  # only check: report the errors, do not compile
+cgrc -g examples/basics.cgr      # a build for a debugger (-g -O0)
+cgrc test ./...                  # run the tests in every *_test.cgr file (see Tests)
+cgrc fmt -w examples             # format the source code (see Formatting)
+cgrc doc strings.split           # documentation, as go doc (see Documentation)
+cgrc bindings main.cgr           # bindings.js for the structs bound with w.bindAll (see the module webview)
+cgrc app new myapp               # a desktop app; also cgrc app dev, cgrc app build, cgrc app doctor
+cgrc get github.com/ann/geom     # use a package of another project (see Packages)
+cgrc -lsp                        # the language server, for an editor (see Editor support)
 ```
 
 The generated C file is self-contained (the runtime is included) and needs a C11 compiler (gcc/clang) with pthreads; `cgrc` compiles
@@ -65,7 +65,7 @@ time, and then linked. Login example: 3.8 s from scratch, 0.7 s after a change i
 module, 0.4 s unchanged (single file at `-O0 -g`: 4.7 s). `cgrc -run` (with `-O2`) and `cgrc -g` (`-O0 -g`, so also
 the debugger of VS Code) build in parts as well; `CGR_PARTS=0` turns it off. A small puzzle program: 2 s the first
 time (the parts of the standard library at `-O2`), then 0.1–0.3 s per change. `testBuildParts` and
-`testExamplesInParts` (every example, with AddressSanitizer) in `selfhost/cbuild_test.cgr` check it.
+`testExamplesInParts` (every example, with AddressSanitizer) in `cgrc/cbuild_test.cgr` check it.
 
 **Build cache.** Most of a build is the C compiler. `cgrc` keeps the last 12 programs it built (`builds` in the cache
 directory: `CGR_CACHE`, or `cgr/builds` in that of the system), keyed by a hash of the C code, the compiler (path,
@@ -90,7 +90,7 @@ would mostly give follow-up errors.
 
 **Editor support.** `editors/vscode` is an extension for Visual Studio Code: colours, editor behaviour, snippets, and
 everything the compiler knows, through the compiler as a language server (`cgrc -lsp`, the Language Server Protocol over
-stdin/stdout, in `selfhost/lsp`):
+stdin/stdout, in `cgrc/lsp`):
 
 * **errors while you type**, a moment after every change, also with files that have not been saved yet;
 * **hover**: the type of a variable, the signature of a function or method, the fields of a struct, the value of a
@@ -115,7 +115,7 @@ cgr names and variables as cgr values (`Point{x: 3, name: "ann"}`, `Some(5)`, `{
 extension with `code --install-extension cgr-0.9.1.vsix` and put `cgrc` in your `PATH` (or set `cgr.compilerPath`); see
 `editors/vscode/README.md`.
 
-**Windows.** cgr also runs on Windows (64-bit): `cgrc.exe` (from a release, or `selfhost/bootstrap.sh` in the shell of MSYS2) uses the
+**Windows.** cgr also runs on Windows (64-bit): `cgrc.exe` (from a release, or `cgrc/bootstrap.sh` in the shell of MSYS2) uses the
 `gcc` of MinGW-w64 (for example from MSYS2: `pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl
 mingw-w64-ucrt-x86_64-zlib`) and makes a static `.exe` that needs no DLLs. The generated C is the same on every system:
 the runtime chooses with `#ifdef _WIN32`, so `cgrc -cc x86_64-w64-mingw32-gcc-posix -o app main.cgr` on Linux makes
@@ -998,7 +998,7 @@ cgrc fmt -d file.cgr       # show the changes as a diff
   lines (`"key": value`), the bodies of consecutive one-line functions and comments at the end of consecutive lines.
 * At most one empty line in a row, none at the start or end of a block; no `;` at the end of a line.
 * The line breaks and comments stay where they are. A file with a syntax error is not formatted. The formatter works
-  on the tokens (`selfhost/format.cgr`) and checks that the result has exactly the same tokens.
+  on the tokens (`cgrc/format.cgr`) and checks that the result has exactly the same tokens.
 * In VS Code formatting happens on save (and with Format Document); see Editor support.
 
 ### Modules and the standard library
@@ -2958,7 +2958,7 @@ array with references the runtime walks along all elements (proportional to the 
 quick tests: `tests/lang`, `tests/std`, and the formatting. On Windows it
 runs the test kit (`windows/makekit.sh` builds it, `run-tests.ps1` runs it) with three C compilers of MSYS2: GCC with
 UCRT, GCC with msvcrt, and clang. `nightly.yml` runs everything every night (and on request): `tests/cgrc` with the
-webview on Xvfb, the tests inside the compiler in cgr (`selfhost`), the GUI Designer and the VS Code extension on Linux,
+webview on Xvfb, the tests inside the compiler in cgr (`cgrc/`), the GUI Designer and the VS Code extension on Linux,
 and on Windows also the Designer and the debugger. The results of the test kit (`results.txt`) are kept with each run.
 
 
@@ -2997,7 +2997,7 @@ cgrc test -timeout 90m tests/cgrc    # the command and the runtime, with the cgr
   (`?` in the middle of a loop with live heap variables, `Result` with heap values on both sides, nested types) and `unpacking.cgr` (the
   cases in which an unpacked value may NOT borrow; the test was verified by deliberately making borrowing too permissive: then it fails with
   a use-after-free)
-* the time library against Go's `time` package (see Time), and the message tables of the module `text` (`selfhost/load_test.cgr`:
+* the time library against Go's `time` package (see Time), and the message tables of the module `text` (`cgrc/load_test.cgr`:
   every id of every language exists in English with the same placeholders, and every id the library asks for exists)
 * translating a program: which strings are text and which are data, the warnings, `cgrc -strings`, errors in tables, and
   `examples/i18n/` in the same build variants as the other examples
@@ -3324,7 +3324,7 @@ the return register on a return, makes `TestResultValues` fail (objects that sta
 ## Project layout
 
 ```
-selfhost/             the compiler cgrc, written in cgr (see selfhost/README.md): cgrc.cgr (the command), lexer, parser,
+cgrc/             the compiler cgrc, written in cgr (see cgrc/README.md): cgrc.cgr (the command), lexer, parser,
                       ast, types (per kind of type what copy, clone, workers, map keys, JSON, == and println allow),
                       load (modules), pkgs (cgr.mod, packages), check/ (name resolution and type checking), codegen/
                       (C generation, building in parts), cbuild (the C compiler and the build cache), lsp/ (cgrc -lsp),

@@ -1,5 +1,5 @@
-# CI: on every push and pull request. cgrc is the compiler, written in cgr (selfhost/), built from the previous release
-# by selfhost/bootstrap.sh. Linux: the formatting and the quick tests (the language and the standard library). Windows:
+# CI: on every push and pull request. cgrc is the compiler, written in cgr (cgrc/), built from the previous release
+# by cgrc/bootstrap.sh. Linux: the formatting and the quick tests (the language and the standard library). Windows:
 # the bootstrap and the test kit (every example with its expected output, the runtime parts that differ on Windows, cgrc
 # test, C libraries, cgrc fmt and doc, the GUI Designer's tests) with three C compilers: GCC with the UCRT runtime
 # (what MSYS2 installs by default), GCC with the old msvcrt runtime, and clang. The complete suites run every night
@@ -23,14 +23,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: install the C tools
         run: sudo apt-get update && sudo apt-get install -y gcc gdb pkg-config libssl-dev zlib1g-dev
-      - name: build cgrc from the previous release (selfhost/bootstrap.sh)
+      - name: build cgrc from the previous release (cgrc/bootstrap.sh)
         run: |
-          CGR_BOOTSTRAP_DIR="$RUNNER_TEMP/bootstrap" sh selfhost/bootstrap.sh "$PWD/bin/cgrc"
+          CGR_BOOTSTRAP_DIR="$RUNNER_TEMP/bootstrap" sh cgrc/bootstrap.sh "$PWD/bin/cgrc"
           echo "$PWD/bin" >> "$GITHUB_PATH"
       - name: version
         run: cgrc version && gcc --version | head -1
       - name: format
-        run: cgrc fmt -l examples selfhost/*.cgr $(ls -d selfhost/*/ | grep -v testdata)
+        run: cgrc fmt -l examples cgrc/*.cgr $(ls -d cgrc/*/ | grep -v testdata)
       - name: cgrc test (the language)
         working-directory: tests/lang
         run: cgrc test .
@@ -68,10 +68,10 @@ jobs:
         run: |
           "$CC" --version | head -1
           gdb --version | head -1
-      - name: build cgrc from the previous release (selfhost/bootstrap.sh)
+      - name: build cgrc from the previous release (cgrc/bootstrap.sh)
         run: |
           T="$(cygpath -u "$RUNNER_TEMP")"
-          CGR_BOOTSTRAP_DIR="$T/bootstrap" sh selfhost/bootstrap.sh "$T/bin/cgrc.exe"
+          CGR_BOOTSTRAP_DIR="$T/bootstrap" sh cgrc/bootstrap.sh "$T/bin/cgrc.exe"
           echo "CGRC=$T/bin/cgrc.exe" >> "$GITHUB_ENV"
       - name: build the test kit
         run: |

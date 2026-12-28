@@ -1,11 +1,11 @@
 # Release: builds the bundles for Linux and Windows with release/makebundle.sh and puts them in a GitHub release. Each
 # bundle has cgrc, the cgr GUI Designer, the VS Code extension and the PDFs: the cgr Programmer's Manual, the cgr GUI
 # Designer Manual and cgr Getting Started. cgrc is the compiler in cgr, built from the previous release
-# (selfhost/bootstrap.sh, in makebundle.sh). The Windows bundle is built natively in MSYS2 UCRT64, as the CI tests it.
+# (cgrc/bootstrap.sh, in makebundle.sh). The Windows bundle is built natively in MSYS2 UCRT64, as the CI tests it.
 #
 # - a tag v<version> (pushed): the release of that tag;
 # - Run workflow (workflow_dispatch) on a branch: the release v<version>.0 of the version of the language
-#   (VERSION in selfhost/pkgs.cgr), with a new tag on the commit of the run if there is none yet;
+#   (VERSION in cgrc/pkgs.cgr), with a new tag on the commit of the run if there is none yet;
 # - a pull request that changes what goes into the bundles: only the bundles (artifacts of the run), no release.
 name: release
 
@@ -108,7 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: selfhost # (VERSION in selfhost/pkgs.cgr)
+          sparse-checkout: cgrc # (VERSION in cgrc/pkgs.cgr)
       - uses: actions/download-artifact@v4
         with:
           pattern: bundle-*
@@ -121,7 +121,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             TAG=$GITHUB_REF_NAME
           else
-            TAG=v$(sed -n 's/^const VERSION = "\(.*\)"$/\1/p' selfhost/pkgs.cgr).0
+            TAG=v$(sed -n 's/^const VERSION = "\(.*\)"$/\1/p' cgrc/pkgs.cgr).0
           fi
           V=${TAG#v}
           cat > notes.md <<EOF
