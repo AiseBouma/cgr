@@ -23,6 +23,9 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
   taken for the folder `"."` itself. Only the part below the folder counts now, as for other folders.
 * `_` may be used again in a block: `_, _, z := t`, or `x, _ := a` and then `y, _ := b`, gave "'_' is already
   declared in this block".
+* A program no longer hangs at its end while a worker waits for input on stdin (or another stream that stays open):
+  at the end of `main`, in `os.exit` and after a panic. The waiting read held the lock of the stream, and the C
+  library waited for that lock to flush the streams before the program ended.
 
 ## 0.9.1
 
