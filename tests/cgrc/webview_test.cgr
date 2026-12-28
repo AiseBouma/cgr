@@ -54,14 +54,33 @@ private func runIn(w Webview, exe, dir string, args []string, vars map<string, s
 	}
 }
 
-// start runs exe in a coroutine; the channel gets its output, stdout and stderr together.
-private func start(w Webview, exe, dir string) chan string {
-	done := make(chan string, 1)
+// Running is a program started with start: its output comes in line by line (stdout and stderr together).
+private type Running struct {
+	p    os.Process
+	out  []string
+	done chan bool
+}
+
+// start starts exe in dir on the display, and reads its output in a coroutine.
+private func start(w Webview, exe, dir string) Running {
+	env := map<string, string>{"CGR_TRACE": "1", "LC_ALL": "", "LC_MESSAGES": "", "LANG": "C", "DISPLAY": w.display.name}
+	r := Running{done: make(chan bool, 1)}
+	r.p = os.Command{name: exe, dir: dir, env: env, unset: []string{"WAYLAND_DISPLAY"}}.start() else e {
+		r.out.append("cannot start " + exe + ": " + e)
+		r.done <- true
+		return r
+	}
 	run func() {
-		out := runIn(w, exe, dir, []string{}, map<string, string>{})
-		done <- out.stdout + "\n" + out.stderr + "\nexit code " + strings.itoa(out.code)
+		for {
+			line := r.p.readLine() else {
+				r.out.append("exit code " + strings.itoa(r.p.wait()))
+				r.done <- true
+				return
+			}
+			r.out.append(line)
+		}
 	}()
-	return done
+	return r
 }
 
 // xdo runs xdotool on the display and gives what it wrote.
@@ -89,13 +108,15 @@ private func focus(w Webview, ids []string) {
 	}
 }
 
-// waitOutput waits at most ms milliseconds for the output of a program started with start.
-private func waitOutput(t testing.T, done chan string, ms int, what string) Option<string> {
+// waitOutput waits at most ms milliseconds for a program started with start to end, and gives its output. When it
+// does not end: an error with the output so far (how far it came), and the program is stopped.
+private func waitOutput(t testing.T, r Running, ms int, what string) Option<string> {
 	select {
-	case out := <-done:
-		return Some(out)
+	case <-r.done:
+		return Some(r.out.join("\n") + "\n")
 	case <-harness.after(ms):
-		t.errorf("%s did not finish", what)
+		t.errorf("%s did not finish; the output so far:\n%s", what, r.out.join("\n"))
+		r.p.kill().or(false)
 		return None
 	}
 }
@@ -170,7 +191,7 @@ func testWebviewDialogs(t testing.T) {
 		}
 		time.sleep(400 * time.MILLISECOND)
 	}
-	done := start(w, exe, files)
+	r := start(w, exe, files)
 	typePath := func(keys string, file string) [][]string {
 		return [][]string{{"key", keys}, {"type", "--delay", "20", files + "/" + file}, {"key", "Return"}}
 	}
@@ -181,7 +202,7 @@ func testWebviewDialogs(t testing.T) {
 	answer("Save as", typePath("ctrl+a", "saved.txt"))
 	answer("Pick", [][]string{{"key", "Escape"}})
 	answer("Open several", typePath("ctrl+l", "note.txt"))
-	out := waitOutput(t, done, 60000, "the dialogs") else {
+	out := waitOutput(t, r, 60000, "the dialogs") else {
 		return
 	}
 	for _, want := range []string{"confirm: true", "confirm: false", "open: Some(" + files + "/note.txt)",
@@ -206,7 +227,7 @@ func testWebviewKeys(t testing.T) {
 	if exe == "" {
 		return
 	}
-	done := start(w, exe, ".")
+	r := start(w, exe, ".")
 	var ids []string
 	for i := 0; i < 50 && ids.len() < 2; i++ {
 		ids = strings.fields(xdo(w, []string{"search", "--name", "^keys$"}))
@@ -219,10 +240,10 @@ func testWebviewKeys(t testing.T) {
 		xdo(w, []string{"key", k})
 		time.sleep(600 * time.MILLISECOND)
 	}
-	out := waitOutput(t, done, 30000, "the keys") else {
+	out := waitOutput(t, r, 30000, "the keys") else {
 		return
 	}
-	if !strings.hasPrefix(out, "ready\nopen\nF5\nopen\nquit\n") {
+	if !strings.contains(out, "ready\nopen\nF5\nopen\nquit\n") {
 		t.errorf("got:\n%s", out)
 	}
 }
@@ -242,7 +263,7 @@ func testWebviewAsk(t testing.T) {
 	if exe == "" {
 		return
 	}
-	done := start(w, exe, ".")
+	r := start(w, exe, ".")
 	answer := func(title, key string) {
 		time.sleep(700 * time.MILLISECOND)
 		focus(w, find(w, title, 50))
@@ -264,10 +285,10 @@ func testWebviewAsk(t testing.T) {
 	xdo(w, []string{"key", "Return"})
 	want := "Ok(&Save)\nOk(Cancel)\nOk()\nErr(ask: at most 3 buttons)\n" +
 		"Err(ask: kind is \"info\", \"question\", \"warning\" or \"error\", not \"odd\")\nmenu now\nmenu for note:7\ncopy note:7\n"
-	out := waitOutput(t, done, 40000, "the dialogs or the menu") else {
+	out := waitOutput(t, r, 40000, "the dialogs or the menu") else {
 		return
 	}
-	if !strings.hasPrefix(out, want) {
+	if !strings.contains(out, want) {
 		t.errorf("got:\n%s", out)
 	}
 }

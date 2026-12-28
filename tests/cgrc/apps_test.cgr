@@ -123,21 +123,34 @@ func testAppNewBuild(t testing.T) {
 	}
 }
 
-// waitEnd waits at most ms milliseconds for p to end with exit code 0.
-private func waitEnd(t testing.T, p os.Process, log []string, ms int) {
-	done := make(chan int, 1)
-	run func() {
-		done <- p.wait()
-	}()
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.errorf("exit code %d:\n%s", code, log.join("\n"))
+// waitEnd waits at most ms milliseconds for p to end with exit code 0: for the end of its output (lines, read by
+// harness.follow), then for its exit code. (Not p.wait in a coroutine of its own: two coroutines would then wait for
+// the output of p at the same time.)
+private func waitEnd(t testing.T, p os.Process, lines chan string, log []string, ms int) {
+	deadline := harness.after(ms)
+	for {
+		select {
+		case l, ok := <-lines:
+			if ok {
+				log.append(l)
+				continue
+			}
+			if code := p.wait(); code != 0 {
+				t.errorf("exit code %d:\n%s", code, log.join("\n"))
+			}
+			return
+		case <-deadline:
+			p.kill().or(false)
+			t.errorf("cgrc app dev did not end with the app:\n%s", log.join("\n"))
+			return
 		}
-	case <-harness.after(ms):
-		p.kill().or(false)
-		t.errorf("cgrc app dev did not end with the app:\n%s", log.join("\n"))
 	}
+}
+
+// progress writes a line to stderr at once, so that the log of a test that is stopped (by the time limit of cgrc test)
+// shows how far it came.
+private func progress(what string) {
+	os.stderr().write("[" + time.now().format("HH:mm:ss") + "] " + what + "\n").or(0)
 }
 
 // V1_LOADED and V2_LOADED change main.cgr of a new app: version 1 prints that the page is loaded (the page sends
@@ -201,7 +214,7 @@ func testAppDev(t testing.T) {
 	if !harness.waitLine(t, lines, log, "v2 loaded: devapp changed", 60000) {
 		return
 	}
-	waitEnd(t, p, log, 30000)
+	waitEnd(t, p, lines, log, 30000)
 }
 
 // cgrc app new -template vite, dev and build with a Vite frontend: npm install, the dev server, the pages through it
@@ -234,7 +247,8 @@ func testAppVite(t testing.T) {
 			return
 		}
 	}
-	install := os.Command{name: "npm", args: []string{"install", "--no-audit", "--no-fund"}, dir: dir + "/frontend"}.output() else e {
+	progress("vite: npm install")
+	install := os.Command{name: "timeout", args: []string{"600", "npm", "install", "--no-audit", "--no-fund"}, dir: dir + "/frontend"}.output() else e {
 		t.skip("npm install: " + e)
 		return
 	}
@@ -253,17 +267,20 @@ func testAppVite(t testing.T) {
 	defer p.kill()
 	lines := harness.follow(p)
 	var log []string
+	progress("vite: cgrc app dev started")
 	if !harness.waitLine(t, lines, log, "cgrc app dev: the frontend is served at http://localhost:5173", 90000) ||
 		!harness.waitLine(t, lines, log, "v1 loaded: viteapp cgr:", 90000) { // (the page has the address of the app, through the proxy)
 		return
 	}
 	time.sleep(2 * time.SECOND) // (until the hot reload of the page has connected to Vite)
 	appendTo(dir + "/frontend/src/style.css", "\nh1 { color: red }\n")
+	progress("vite: style.css changed")
 	if !harness.waitLine(t, lines, log, "hmr update /src/style.css", 90000) { // (Vite has sent it to the page over its websocket)
 		return
 	}
 	time.sleep(time.SECOND)
 	replaceIn(dir + "/frontend/index.html", "<title>viteapp</title>", "<title>viteapp changed</title>")
+	progress("vite: index.html changed")
 	if !harness.waitLine(t, lines, log, "v1 loaded: viteapp changed cgr:", 90000) { // (Vite reloads the page; through the proxy again)
 		return
 	}
@@ -272,10 +289,12 @@ func testAppVite(t testing.T) {
 		return
 	}
 	replaceIn(dir + "/main.cgr", V1_LINE, V2_LINE)
+	progress("vite: main.cgr changed")
 	if !harness.waitLine(t, lines, log, "v2 loaded: viteapp changed cgr:", 90000) {
 		return
 	}
-	waitEnd(t, p, log, 30000)
+	progress("vite: waiting for the end")
+	waitEnd(t, p, lines, log, 30000)
 	if out := os.exec("pgrep", []string{"-f", dir + "/frontend"}) {
 		if out.stdout != "" {
 			t.errorf("the dev server still runs: %s", out.stdout)
@@ -284,7 +303,9 @@ func testAppVite(t testing.T) {
 
 	// A project fresh from git or a zip has no dist (it is in .gitignore): the build makes it all the same.
 	os.removeAll(dir + "/frontend/dist").or(false)
-	harness.expect(t, "cgrc app build", harness.cgrcIn(cgrc, top, []string{"app", "build", "viteapp"}), 0, []string{}, []string{})
+	progress("vite: cgrc app build")
+	build := os.Command{name: "timeout", args: []string{"600", cgrc, "app", "build", "viteapp"}, dir: top}.output().or(os.Output{code: -1})
+	harness.expect(t, "cgrc app build", build, 0, []string{}, []string{})
 	if assets := os.listDir(dir + "/frontend/dist/assets").or([]string{}); assets.len() < 2 {
 		t.errorf("vite build made no assets: %v", assets)
 	}
@@ -332,7 +353,12 @@ func testDesignerEndToEnd(t testing.T) {
 		install = "install"
 	}
 	for _, args := range [][]string{{install, "--no-audit", "--no-fund"}, {"run", "build"}} {
-		out := os.Command{name: "npm", args: args, dir: dir + "/frontend"}.output().or(os.Output{code: -1})
+		progress("designer: npm " + args[0])
+		limited := []string{"600", "npm"}
+		for _, a := range args {
+			limited.append(a)
+		}
+		out := os.Command{name: "timeout", args: limited, dir: dir + "/frontend"}.output().or(os.Output{code: -1})
 		if !out.ok() {
 			t.skip("npm " + args[0] + " does not work here:\n" + out.stdout + out.stderr)
 			return
@@ -342,7 +368,8 @@ func testDesignerEndToEnd(t testing.T) {
 	harness.expect(t, "cgrc e2e.cgr", harness.cgrcIn(cgrc, dir, []string{"-o", exe, "e2e.cgr"}), 0, []string{}, []string{})
 	// NO_AT_BRIDGE=1: without an accessibility bus (as under Xvfb) GTK prints a warning that it cannot reach one.
 	// CGR_E2E_BUILD=1: the test also builds the project, with the cgrc on the PATH.
-	out := os.Command{name: exe, dir: dir, env: map<string, string>{"DISPLAY": display.name, "CGR_E2E_BUILD": "1",
+	progress("designer: e2e")
+	out := os.Command{name: "timeout", args: []string{"300", exe}, dir: dir, env: map<string, string>{"DISPLAY": display.name, "CGR_E2E_BUILD": "1",
 		"TMPDIR": t.tempDir(), "NO_AT_BRIDGE": "1", "PATH": path.dir(cgrc) + ":" + os.getenv("PATH").or("")},
 	unset: []string{"WAYLAND_DISPLAY"}}.output() else e {
 		t.fatal(e)
