@@ -1,0 +1,304 @@
+# Cases of cgrc fmt: "=== " and what the case is about, the source, "--- want", and what cgrc fmt makes of it.
+# (From TestCases of internal/format.)
+
+=== spaces around operators, after commas and keywords; none inside brackets
+func main(){x:=-1+2*3;y:=x<<2|1
+println( x,y ,!true)}
+--- want
+func main() { x := -1 + 2 * 3; y := x << 2 | 1
+	println(x, y, !true) }
+=== indentation by blocks; case at the level of switch; no ; at the end of a line
+func f(o Option<int>) int {
+switch o {
+case Some(v):
+return v;
+case None:
+}
+return 0
+}
+--- want
+func f(o Option<int>) int {
+	switch o {
+	case Some(v):
+		return v
+	case None:
+	}
+	return 0
+}
+=== generics, composite literals, slices, receive and send
+type Box<T> struct {
+v T
+}
+func main() {
+b := Box<int>{v:1}
+m := map<string,[]int>{"a":[]int{1,2}}
+a := []int{1,2,3}
+println(a[1..], a[..2], b.v, m.len())
+c := make(chan int,1)
+c<-1
+println(<-c)
+}
+--- want
+type Box<T> struct {
+	v T
+}
+func main() {
+	b := Box<int>{v: 1}
+	m := map<string, []int>{"a": []int{1, 2}}
+	a := []int{1, 2, 3}
+	println(a[1..], a[..2], b.v, m.len())
+	c := make(chan int, 1)
+	c <- 1
+	println(<-c)
+}
+=== constraints of type parameters; a call used as a statement with else
+func f<T:Ordered,U:int|float>(x T,u U) T {
+fmt.sscanf("1","%d",x)else err{
+return x
+}
+return x
+}
+type N interface {
+int|float
+}
+--- want
+func f<T: Ordered, U: int | float>(x T, u U) T {
+	fmt.sscanf("1", "%d", x) else err {
+		return x
+	}
+	return x
+}
+type N interface {
+	int | float
+}
+=== a function literal in the header of a switch: the cases stay at the level of the switch
+func f() {
+switch testing.catch(func() { g() }) {
+case Some(m):
+println(m)
+case None:
+}
+}
+--- want
+func f() {
+	switch testing.catch(func() { g() }) {
+	case Some(m):
+		println(m)
+	case None:
+	}
+}
+=== tuples: results, parameters, fields, variables, channels and literals; keywords as method names
+type S struct {
+pos (int,int)
+name string
+}
+type I interface {
+run() (int,bool)
+}
+func (w W) run() (int,string) {
+var v (int,string)
+c := make(chan (int,bool), 1)
+f := func(p (int,int)) (int,int) { return p }
+return w.select((1,2)),"a"
+}
+--- want
+type S struct {
+	pos  (int, int)
+	name string
+}
+type I interface {
+	run() (int, bool)
+}
+func (w W) run() (int, string) {
+	var v (int, string)
+	c := make(chan (int, bool), 1)
+	f := func(p (int, int)) (int, int) { return p }
+	return w.select((1, 2)), "a"
+}
+=== a literal after private const; private types and functions keep their blocks
+private const A = []string{"a","b"}
+private type P struct {
+x int
+}
+private func f() {
+println(A)
+}
+--- want
+private const A = []string{"a", "b"}
+private type P struct {
+	x int
+}
+private func f() {
+	println(A)
+}
+=== a literal of an array of functions
+func f() {
+fs := []func(int){}
+println(fs.len())
+}
+--- want
+func f() {
+	fs := []func(int){}
+	println(fs.len())
+}
+=== alignment of struct fields, constants and comments
+type P struct {
+x int // across
+name string // the name
+next Option<P>
+}
+const (
+A = 1
+LONG = 2
+)
+--- want
+type P struct {
+	x    int    // across
+	name string // the name
+	next Option<P>
+}
+const (
+	A    = 1
+	LONG = 2
+)
+=== a continued line, a literal over several lines, empty lines
+func main() {
+
+
+  x := 1 +
+2
+  p := map<string, int>{
+"a": 1,
+"long": 2,
+}
+
+
+
+ println(x, p)
+
+}
+--- want
+func main() {
+	x := 1 +
+		2
+	p := map<string, int>{
+		"a":    1,
+		"long": 2,
+	}
+
+	println(x, p)
+}
+=== the header of if/for/switch: the { is the block, also after a name; []T{...} there is a literal
+func main() {
+for _, w := range []string{"a"}{
+if w=="a"{
+println(w)
+}else{
+println(1)
+}
+}
+}
+--- want
+func main() {
+	for _, w := range []string{"a"} {
+		if w == "a" {
+			println(w)
+		} else {
+			println(1)
+		}
+	}
+}
+=== the short forms; one-line functions line up
+func a() int { return 1 }
+func longer() int { return 2 }
+func main() {
+x := strings.atoi("1") else err{
+return
+}
+for ; x < 3; x++ {
+}
+}
+--- want
+func a() int      { return 1 }
+func longer() int { return 2 }
+func main() {
+	x := strings.atoi("1") else err {
+		return
+	}
+	for ; x < 3; x++ {
+	}
+}
+=== a condition over two lines: the } of its block is at the level of the if, and a function literal on a continued line indents from that line
+func main() {
+if a ||
+b {
+println(2)
+} else if c ||
+d {
+println(3)
+}
+x := a +
+f(func() {
+println(1)
+})
+}
+--- want
+func main() {
+	if a ||
+		b {
+		println(2)
+	} else if c ||
+		d {
+		println(3)
+	}
+	x := a +
+		f(func() {
+			println(1)
+		})
+}
+=== a function literal called at the start of a statement after a literal; a literal of an array of tuples
+func main() {
+log := []string{}
+func() {
+for i := 0; i < 3; i++ {
+log.append("")
+}
+}()
+t := [](string, int){("a", 1)}
+}
+--- want
+func main() {
+	log := []string{}
+	func() {
+		for i := 0; i < 3; i++ {
+			log.append("")
+		}
+	}()
+	t := [](string, int){("a", 1)}
+}
+=== a """ string moves along with its code; its text stays the same
+func main() {
+if true {
+        x := """
+            a
+              b
+
+            """
+    println(x, """
+      c
+      """)
+}
+}
+--- want
+func main() {
+	if true {
+		x := """
+		    a
+		      b
+
+		    """
+		println(x, """
+		  c
+		  """)
+	}
+}

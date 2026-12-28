@@ -2968,8 +2968,8 @@ cgrc test -timeout 90m tests/cgrc    # the command and the runtime, with the cgr
   `examples/*.out` and no objects may be alive at the end. The programs run with `LANG=C`, so the standard library speaks English
 * the tools: `cgrc test` on a project with a module and a main program (passing, failing, fatal, skipped and panicking
   tests, `-v`, `-run`, a wrong signature, `t.errorf` checked as `fmt.sprintf`), `cgrc fmt -l/-w`, and the `#line`
-  directives (every directive back to the C file names the right line); the formatter (`internal/format`) on cases and
-  on every example and module of the standard library (the same tokens, and formatting twice changes nothing); the
+  directives (every directive back to the C file names the right line); `cgrc fmt` on the cases of `tests/cgrc/testdata/format.txt`
+  and on every example and module of the standard library (formatting twice changes nothing); the
   language server's formatting and test lenses
 * the code the checker generates (`==`, `println`, JSON, maps, sets, ...): `CGR_DUMP_INST=file cgrc -check x.cgr`
   appends the source of every generated module to `file`; running that over all programs before and after a change

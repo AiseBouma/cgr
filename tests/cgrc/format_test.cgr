@@ -1,0 +1,106 @@
+// cgrc fmt (TestCases and TestIdempotent of internal/format): the cases of testdata/format.txt, a syntax error, and
+// every example and module of the standard library, which formatting a second time does not change.
+
+import "harness"
+
+// FmtCase is a case of testdata/format.txt.
+private type FmtCase struct {
+	name string
+	src  string
+	want string
+}
+
+// fmtCases reads testdata/format.txt: "=== name", the source, "--- want", the formatted source, each source with
+// its last newline (lines before the first case are comments).
+private func fmtCases() Result<[]FmtCase, string> {
+	text := os.readFile("testdata/format.txt")?
+	var all []FmtCase
+	for _, part := range strings.split(text, "\n=== ")[1..] {
+		head := strings.cut(part, "\n") else {
+			return Err("a case without a source: " + part)
+		}
+		halves := strings.cut(head[1], "--- want\n") else {
+			return Err(head[0] + ": no --- want")
+		}
+		want := halves[1]
+		if !strings.hasSuffix(want, "\n") { // (the newline before the next "=== ")
+			want += "\n"
+		}
+		all.append(FmtCase{name: head[0], src: halves[0], want: want})
+	}
+	return Ok(all)
+}
+
+// format formats src with cgrc fmt (from stdin to stdout).
+private func format(cgrc, src string) os.Output {
+	return os.Command{name: cgrc, args: []string{"fmt"}, input: src}.output() else e {
+		return os.Output{code: -1, stderr: e}
+	}
+}
+
+func testFormatCases(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	cases := fmtCases() else e {
+		t.fatal(e)
+		return
+	}
+	if cases.len() < 10 {
+		t.fatalf("only %d cases", cases.len())
+		return
+	}
+	for _, c := range cases {
+		out := format(cgrc, c.src)
+		if out.code != 0 || out.stdout != c.want {
+			t.errorf("%s: exit code %d\n%s\ngot:\n%s\nwant:\n%s%s", c.name, out.code, c.src, out.stdout, c.want, out.stderr)
+		}
+	}
+	if format(cgrc, "func main() { x := (1 + }\n").code == 0 {
+		t.errorf("a syntax error must not be formatted")
+	}
+}
+
+// Every example and every module of the standard library: cgrc fmt -w on a copy, then cgrc fmt -l on it must list
+// nothing (formatting the result again changes nothing).
+func testFormatIdempotent(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	var files []string
+	for _, f := range os.walk("../../examples").or([]string{}) {
+		if strings.hasSuffix(f, ".cgr") && strings.count(strings.trimPrefix(f, "../../examples/"), "/") <= 1 {
+			files.append(f)
+		}
+	}
+	for _, f := range os.listDir("../../internal/std/lib").or([]string{}) {
+		if strings.hasSuffix(f, ".cgr") {
+			files.append("../../internal/std/lib/" + f)
+		}
+	}
+	if files.len() < 20 {
+		t.fatalf("only %d files", files.len())
+		return
+	}
+	dir := t.tempDir()
+	var copies []string
+	for i, f := range files {
+		c := dir + "/" + strings.itoa(i) + ".cgr"
+		os.copy(f, c).or(false)
+		copies.append(c)
+	}
+	w := []string{"fmt", "-w"}
+	l := []string{"fmt", "-l"}
+	for _, c := range copies {
+		w.append(c)
+		l.append(c)
+	}
+	harness.expect(t, "cgrc fmt -w", harness.cgrcIn(cgrc, ".", w), 0, []string{}, []string{})
+	out := os.exec(cgrc, l).or(os.Output{code: -1})
+	if out.code != 0 || out.stdout != "" {
+		t.errorf("formatting twice gives something else: exit code %d\n%s%s", out.code, out.stdout, out.stderr)
+	}
+	t.logf("%d files", files.len())
+}
