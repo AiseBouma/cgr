@@ -269,6 +269,14 @@ func testWebviewKeys(t testing.T) {
 				xdo(w, []string{"key", "Escape"})
 				ids = windows(w, "keys") // (the windows as they are now)
 				os.stderr().write("keys: no answer to " + st[1] + ", again\n").or(0)
+				if attempt == 1 { // (what the keymap of the X server has for the key)
+					keymap := os.Command{name: "xkbcomp", args: []string{"-xkb", w.display.name, "-"}}.output().or(os.Output{}).stdout
+					for _, l := range strings.split(keymap, "\n") {
+						if strings.contains(l, "<FK05>") || strings.contains(l, "F5") {
+							os.stderr().write("keys: keymap: " + strings.trim(l) + "\n").or(0)
+						}
+					}
+				}
 			}
 			focus(w, ids)
 			time.sleep(300 * time.MILLISECOND)
@@ -284,7 +292,13 @@ func testWebviewKeys(t testing.T) {
 	out := waitOutput(t, r, 30000, "the keys") else {
 		return
 	}
-	if !strings.contains(out, "ready\nopen\nF5\nopen\nquit\n") {
+	var kept []string // (without the keys that reached the page, on stderr)
+	for _, l := range strings.split(out, "\n") {
+		if !strings.hasPrefix(l, "page key: ") {
+			kept.append(l)
+		}
+	}
+	if !strings.contains(kept.join("\n"), "ready\nopen\nF5\nopen\nquit\n") {
 		t.errorf("got:\n%s", out)
 	}
 }
