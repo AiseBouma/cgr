@@ -2953,13 +2953,14 @@ array with references the runtime walks along all elements (proportional to the 
 **Continuous integration** (GitHub Actions, `.github/workflows`): `ci.yml` runs on every push. On Linux it runs the
 quick tests: the compiler (`go test ./internal/...`), `tests/lang`, `tests/std`, and the formatting. On Windows it
 runs the test kit (`windows/makekit.sh` builds it, `run-tests.ps1` runs it) with three C compilers of MSYS2: GCC with
-UCRT, GCC with msvcrt, and clang. `nightly.yml` runs everything every night (and on request): `go test ./...` with the
-webview on Xvfb, the GUI Designer and the VS Code extension on Linux, and on Windows also the Designer and the
-debugger. The results of the test kit (`results.txt`) are kept with each run.
+UCRT, GCC with msvcrt, and clang. `nightly.yml` runs everything every night (and on request): `tests/cgrc` with the
+webview on Xvfb, the tests inside the compiler in cgr (`selfhost`), the GUI Designer and the VS Code extension on Linux,
+and on Windows also the Designer and the debugger. The results of the test kit (`results.txt`) are kept with each run.
 
 
 ```sh
-go test ./...
+go test ./internal/...               # the unit tests of the Go code, until it is removed
+cgrc test -timeout 90m tests/cgrc    # the command and the runtime, with the cgrc on the PATH
 ```
 
 * all `examples/*.cgr` are compiled and run under AddressSanitizer/UBSan (pool off), optimized with the object pool on,
@@ -3023,7 +3024,7 @@ they are caught.
 
 ### On request: extensive suites and fuzzers
 
-These do not run with `go test ./...` (they take minutes, or need servers); each folder has a README.
+These do not run with `tests/cgrc` (they take minutes, or need servers); each folder has a README.
 
 ```sh
 cgrc test tests/lang                 # the language, the compiler and the runtime (about 60 tests)

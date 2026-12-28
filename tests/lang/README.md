@@ -1,6 +1,6 @@
 # Tests of the language, the compiler and the runtime
 
-These tests run only on request (`go test ./...` does not run them):
+These tests run only on request (`cgrc test tests/cgrc` does not run them):
 
 ```sh
 cgrc test tests/lang                          # all, about a minute

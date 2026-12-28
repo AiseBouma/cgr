@@ -1,8 +1,8 @@
 #!/bin/sh
-# compare-pkgs.sh runs the package scenario of TestPackages (cmd/cgrc/pkgs_test.go) with cgrc and with the cgrc written
-# in cgr, and compares what they print, their exit codes, cgr.mod and cgr.sum. Git repositories on disk stand in for
-# https://example.com/... (git's insteadOf), with fixed commit dates, so that both runs get the same commits. cgrc must
-# be in PATH; SCGRC names a cgrc built from cgrc.cgr (otherwise it is built).
+# compare-pkgs.sh runs the package scenario of testPackages (tests/cgrc/packages_test.cgr) with cgrc and with the cgrc
+# written in cgr, and compares what they print, their exit codes, cgr.mod and cgr.sum. Git repositories on disk stand in
+# for https://example.com/... (git's insteadOf), with fixed commit dates, so that both runs get the same commits. cgrc
+# must be in PATH; SCGRC names a cgrc built from cgrc.cgr (otherwise it is built).
 set -e
 dir=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)

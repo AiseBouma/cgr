@@ -7,7 +7,7 @@ the design; this file is about how to work on it.
 ## Layout
 
 - `cmd/cgrc`: the command (build, `test`, `fmt`, `doc`, `get`, `app`, `-lsp`, `version`), building in parts
-  (`cbuild.go`), the Go tests that are left (`main_test.go`, ...).
+  (`cbuild.go`); its tests are in cgr, in `tests/cgrc`.
 - `internal/`: `lexer`, `parser`, `ast`, `check` (the checker, by far the largest), `codegen` (C generation and
   `runtime.h`), `load` (modules, packages, the language version per module), `lang` (language version, reserved
   words), `pkgs` (`cgr.mod`, `cgr.sum`, packages), `lsp`, `format`, `doc`, `std` (embedded standard library and
@@ -34,11 +34,12 @@ go test ./internal/...                      # quick: the compiler itself
 (cd tests/lang && cgrc test .)              # the language
 (cd tests/std && cgrc test .)               # the standard library
 (cd designer/codegen && cgrc test .) && (cd designer/project && cgrc test .)
-go test -timeout 100m ./...                 # everything: more than an hour (webview on Xvfb, MinGW builds, ...)
+cgrc test -timeout 90m tests/cgrc          # the command and the runtime: half an hour (examples, webview on Xvfb, ...)
+(cd selfhost && cgrc test cbuild_test.cgr app_test.cgr)    # inside the compiler in cgr
 cgrc fmt -l <files>                         # cgr formatting
 ```
 
-- Always run `go test` with `-timeout 100m` for the whole tree; the default 10 minutes is too short.
+- Always run `cgrc test tests/cgrc` with a longer `-timeout`; the default is too short.
 - The tests with xdotool in `tests/cgrc/webview_test.cgr` depend on timing: if one fails once under load, run it again
   on its own before you look for a bug.
 - `CGR_DUMP_INST=<file>` appends the source of every generated module (to compare the C before and after a checker

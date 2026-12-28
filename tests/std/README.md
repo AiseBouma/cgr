@@ -1,6 +1,6 @@
 # Tests of the standard library
 
-These tests run only on request (`go test ./...` does not run them):
+These tests run only on request (`cgrc test tests/cgrc` does not run them):
 
 ```sh
 cgrc test tests/std                      # all, a few minutes (fmtgen_test compiles for about a minute)
