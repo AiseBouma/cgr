@@ -131,8 +131,8 @@ cgrc -o scgrc cgrc.cgr                         # the compiler in cgr; then: ./sc
 
 ## Building without Go
 
-The port needs no checkout of the repository: the standard library, `runtime.h`, SQLite and the templates of `cgrc
-app` are embedded in it (the files that the compiler in Go embedded with `go:embed`) and written once into the cache, in
+The port needs no checkout of the repository: the standard library (`std/`), the runtime and SQLite (`runtime/`) and
+the templates of `cgrc app` (`apptemplates/`) are embedded in it and written once into the cache, in
 `root/<hash>` (`CGR_ROOT` still takes them from a checkout, to work on them without building the compiler again).
 
 `bootstrap.sh` builds it without Go, from the release named in `bootstrap.txt` (now 0.9.1), as Go and Rust build

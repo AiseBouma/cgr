@@ -1,8 +1,8 @@
 # cgr: notes for Claude
 
 cgr is a Go-like language that compiles to C. The compiler `cgrc` is written in cgr (`selfhost/`) and built from the
-previous release (`selfhost/bootstrap.sh`); the runtime is C (in `internal/codegen/runtime.h`); the standard library is
-cgr (`internal/std/lib`). Read `README.md` for the language and the design; this file is about how to work on it.
+previous release (`selfhost/bootstrap.sh`); the runtime is C (in `runtime/runtime.h`); the standard library is
+cgr (`std/lib`). Read `README.md` for the language and the design; this file is about how to work on it.
 
 ## Layout
 
@@ -12,9 +12,9 @@ cgr (`internal/std/lib`). Read `README.md` for the language and the design; this
   `pkgs` (`cgr.mod`, `cgr.sum`, packages, `VERSION`), `check/` (the checker, by far the largest), `codegen/` (C
   generation, `split.cgr`: building in parts), `lsp/`, `format`, `doc`. Its tests are in `tests/cgrc` and the
   `*_test.cgr` files in `selfhost/`. `selfhost/README.md` tells how it was ported from the compiler in Go (removed).
-- Files the compiler embeds, by their old paths: `internal/codegen/runtime.h`, `internal/std` (the standard library
-  `lib/`, templates such as `templates/collections.cgr`, which defines map and set, and the message tables `lang/`),
-  `internal/sqlite3/sqlite3.c.gz`, and the templates of `cgrc app` in `cmd/cgrc/apptemplate*`.
+- Files the compiler embeds: `runtime/runtime.h` (the runtime) and `runtime/sqlite3/sqlite3.c.gz`, `std` (the
+  standard library `lib/`, templates such as `templates/collections.cgr`, which defines map and set, and the message
+  tables `lang/`), and the templates of `cgrc app` in `apptemplates/` (`default`, `vite`).
 - `tests/lang`, `tests/std`: cgr tests (`*_test.cgr`, run with `cgrc test`); `tests/lang/testdata/errors.txt`: programs
   that must give exactly one compile error. `tests/lang/gen` and `tests/std/gen` are Go programs that make test vectors
   from Go's packages (`go run ./gen`), and `bench/vsgo` compares speed with Go (`go.mod`); not part of the compiler.
@@ -56,7 +56,7 @@ cgrc fmt -l <files>                         # cgr formatting
   marked **Breaking** in `CHANGELOG.md`; where possible it applies only to modules of the version that introduced it
   (see `since` in `selfhost/pkgs.cgr`). Reserved words are in `RESERVED` in `selfhost/load.cgr`.
 - Keep the manual in step: a change to the language, the standard library or `cgrc` usually needs `docs/manual/md`
-  (the API reference is generated from the doc comments in `internal/std/lib`).
+  (the API reference is generated from the doc comments in `std/lib`).
 - The runtime has Windows-only code (`#ifdef _WIN32`): MinGW-w64 with GCC (UCRT and msvcrt) and clang. GCC 16
   uses native TLS; top-level `__asm__` must not leave the assembler in another section (that put thread-locals
   outside the TLS block once). Windows can only be tested in CI (the `windows` jobs): read their `results.txt`.

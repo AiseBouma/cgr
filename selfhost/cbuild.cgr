@@ -10,7 +10,7 @@ import "ast"
 
 // Build is what a build needs from the command line and the repository.
 type Build struct {
-	root     string // the repository: internal/std, internal/codegen/runtime.h, internal/sqlite3
+	root     string // the files the compiler reads: std, runtime/runtime.h, runtime/sqlite3
 	compiler string
 	cacheDir string
 	stderr   os.File
@@ -54,7 +54,7 @@ func die(msg string) {
 
 // ---------- the repository and the caches ----------
 
-// findRoot gives the folder with the files of the repository that the compiler reads (internal/std, runtime.h,
+// findRoot gives the folder with the files of the repository that the compiler reads (std, runtime.h,
 // SQLite and the templates of cgrc app): CGR_ROOT, to work on them without building the compiler again, or else the
 // copy embedded in the compiler (see embeddedRoot). prog is not used any more: the compiler needs no repository.
 func findRoot(prog string) string {
@@ -70,13 +70,13 @@ func findRoot(prog string) string {
 // the compiler in Go embedded with go:embed (embed.dir leaves out names that start with a dot, as go:embed did).
 private func rootFiles() map<string, []byte> {
 	var files map<string, []byte>
-	addFiles(files, "internal/std/lib", embed.dir("../internal/std/lib"))
-	addFiles(files, "internal/std/templates", embed.dir("../internal/std/templates"))
-	addFiles(files, "internal/std/lang", embed.dir("../internal/std/lang"))
-	addFiles(files, "cmd/cgrc/apptemplate", embed.dir("../cmd/cgrc/apptemplate"))
-	addFiles(files, "cmd/cgrc/apptemplate_vite", embed.dir("../cmd/cgrc/apptemplate_vite"))
-	files["internal/codegen/runtime.h"] = embed.file("../internal/codegen/runtime.h")
-	files["internal/sqlite3/sqlite3.c.gz"] = embed.file("../internal/sqlite3/sqlite3.c.gz")
+	addFiles(files, "std/lib", embed.dir("../std/lib"))
+	addFiles(files, "std/templates", embed.dir("../std/templates"))
+	addFiles(files, "std/lang", embed.dir("../std/lang"))
+	addFiles(files, "apptemplates/default", embed.dir("../apptemplates/default"))
+	addFiles(files, "apptemplates/vite", embed.dir("../apptemplates/vite"))
+	files["runtime/runtime.h"] = embed.file("../runtime/runtime.h")
+	files["runtime/sqlite3/sqlite3.c.gz"] = embed.file("../runtime/sqlite3/sqlite3.c.gz")
 	return files
 }
 
@@ -571,7 +571,7 @@ func cores() int {
 
 const SQLITE_VERSION = "3.54.1"
 
-// The options SQLite is compiled with (those of internal/sqlite3, so the object is the one cgrc makes).
+// The options SQLite is compiled with (those the compiler in Go used, so the object was the one it made).
 const SQLITE_DEFINES = "SQLITE_DEFAULT_CACHE_SIZE=-16000 SQLITE_DEFAULT_FOREIGN_KEYS=1 SQLITE_DEFAULT_MEMSTATUS=0 " +
 	"SQLITE_DEFAULT_WAL_SYNCHRONOUS=1 SQLITE_DQS=0 SQLITE_ENABLE_COLUMN_METADATA SQLITE_ENABLE_DBSTAT_VTAB " +
 	"SQLITE_ENABLE_DESERIALIZE SQLITE_ENABLE_FTS3 SQLITE_ENABLE_FTS3_PARENTHESIS SQLITE_ENABLE_FTS4 " +
@@ -582,7 +582,7 @@ const SQLITE_DEFINES = "SQLITE_DEFAULT_CACHE_SIZE=-16000 SQLITE_DEFAULT_FOREIGN_
 	"SQLITE_TRACE_SIZE_LIMIT=32 SQLITE_USE_URI=0 SQLITE_OMIT_LOAD_EXTENSION"
 
 // sqliteObject gives the path of SQLite compiled by the compiler, compiling it the first time (from
-// internal/sqlite3/sqlite3.c.gz). The objects are kept in the cache, under sqlite, one per version, compiler and
+// runtime/sqlite3/sqlite3.c.gz). The objects are kept in the cache, under sqlite, one per version, compiler and
 // options: the same as cgrc's.
 func (b Build) sqliteObject() Result<string, string> {
 	cpath := os.lookPath(b.compiler) else {
@@ -599,7 +599,7 @@ func (b Build) sqliteObject() Result<string, string> {
 		return Ok(obj)
 	}
 	os.mkdirAll(dir)?
-	gz := os.readBytes(pathJoin(b.root, "internal/sqlite3/sqlite3.c.gz"))?
+	gz := os.readBytes(pathJoin(b.root, "runtime/sqlite3/sqlite3.c.gz"))?
 	src := gzip.decompress(gz)?
 	tmp := pathJoin(dir, "build" + strings.itoa(time.now().unixNano()))
 	os.mkdirAll(tmp)?
@@ -630,7 +630,7 @@ func (b Build) sqliteObject() Result<string, string> {
 // compileProgram loads, checks and generates the program in file: the C code before lineDirectives (for a build in
 // parts), after it (with cfile as the name of the C file) and the main module. An error is the text of the errors.
 func compileProgram(file, root, cfile string) Result<(string, string, ast.Module), string> {
-	std := pathJoin(root, "internal/std")
+	std := pathJoin(root, "std")
 	prog := load.load(file, std, true)
 	if prog.errs.len() > 0 {
 		return Err(errorText(prog.errs, prog.tooMany))
@@ -642,7 +642,7 @@ func compileProgram(file, root, cfile string) Result<(string, string, ast.Module
 	if r.checker.nunsup > 0 {
 		return Err("cgrc: the checker in cgr does not support this program yet")
 	}
-	runtimeC := os.readFile(pathJoin(root, "internal/codegen/runtime.h"))?
+	runtimeC := os.readFile(pathJoin(root, "runtime/runtime.h"))?
 	raw := codegen.generate(r.checker.u, r.checker.program, prog.files, prog.stdPaths, runtimeC)
 	if strings.contains(raw, "\n/*@UNSUPPORTED ") {
 		return Err("cgrc: the code generator in cgr does not support this program yet")

@@ -75,9 +75,9 @@ func testFormatIdempotent(t testing.T) {
 			files.append(f)
 		}
 	}
-	for _, f := range os.listDir("../../internal/std/lib").or([]string{}) {
+	for _, f := range os.listDir("../../std/lib").or([]string{}) {
 		if strings.hasSuffix(f, ".cgr") {
-			files.append("../../internal/std/lib/" + f)
+			files.append("../../std/lib/" + f)
 		}
 	}
 	if files.len() < 20 {

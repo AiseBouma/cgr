@@ -90,7 +90,7 @@ would mostly give follow-up errors.
 
 **Editor support.** `editors/vscode` is an extension for Visual Studio Code: colours, editor behaviour, snippets, and
 everything the compiler knows, through the compiler as a language server (`cgrc -lsp`, the Language Server Protocol over
-stdin/stdout, in `internal/lsp`):
+stdin/stdout, in `selfhost/lsp`):
 
 * **errors while you type**, a moment after every change, also with files that have not been saved yet;
 * **hover**: the type of a variable, the signature of a function or method, the fields of a struct, the value of a
@@ -683,7 +683,7 @@ keys.sort()                           // the keys of a map in order
 * **Case**: `strings.lessFold(a, b)` compares case-insensitively, character by character and without creating new strings
   (`"Ape"` and `"ape"` are then equal, so with `true` their order stays); `strings.equalFold(a, b)` is the equality. Like
   `upper`/`lower` and `a.sort()` they only fold A-Z (not `É`/`é`). The operators `<` and `==` on strings stay by code point.
-* The sorting code is written in cgr itself (`internal/std/templates/sort.cgr`); the compiler makes a version of it for each element type, with the
+* The sorting code is written in cgr itself (`std/templates/sort.cgr`); the compiler makes a version of it for each element type, with the
   comparison inlined (no call through a function pointer with `a.sort()`). Sorting 2 million ints (unstable and stable) plus
   300 000 strings takes 0.6 s; in Go 1.15 s (`sort.Ints`, `sort.SliceStable`, `sort.Strings`).
 
@@ -854,7 +854,7 @@ for name, y := range age {           // in insertion order
 * **The map may change during `range`**: the loop goes over the keys of the start; a key that has been deleted in the meantime
   is skipped, a new one is not visited, and a changed value is seen.
 * **How it works**: `map<K, V>` is the generic struct `Map<K, V>`, written in cgr itself with ordinary methods
-  (`internal/std/templates/collections.cgr`); the compiler makes an instance per `K` and `V`, as for any generic struct.
+  (`std/templates/collections.cgr`); the compiler makes an instance per `K` and `V`, as for any generic struct.
   Keys and values are in arrays in insertion order, with a hash table (open addressing) next to them; a key is hashed
   with `hashOf`, compared with `==` and kept as a copy, which for simple keys are short functions the C compiler inlines. Memory management, workers and the checks therefore work without anything special. Adding, looking up and deleting cost
   O(1) on average; adding and looking up 2 million int keys and deleting half of them, plus 300 000 string keys, takes about as
@@ -887,7 +887,7 @@ words := []string{"b", "a", "b"}.toSet() // set[b a]
 | `for x := range s` | the elements, in insertion order |
 
 * **Elements** are what a map key can be, structs by content (the set keeps a copy).
-* It is the map without values: the generic struct `Set<K>` in `internal/std/templates/collections.cgr`. Adding, looking up and deleting cost O(1) on
+* It is the map without values: the generic struct `Set<K>` in `std/templates/collections.cgr`. Adding, looking up and deleting cost O(1) on
   average; the order is the insertion order, as with maps.
 * `s[x]` is not possible (use `s.has(x)`). `println(s)` shows `set[1 2 3]`; JSON writes a set as an array.
 * `set` is a reserved name (a method may still be called `set`, as `m.set(k, v)`).
@@ -998,7 +998,7 @@ cgrc fmt -d file.cgr       # show the changes as a diff
   lines (`"key": value`), the bodies of consecutive one-line functions and comments at the end of consecutive lines.
 * At most one empty line in a row, none at the start or end of a block; no `;` at the end of a line.
 * The line breaks and comments stay where they are. A file with a syntax error is not formatted. The formatter works
-  on the tokens (`internal/format`) and checks that the result has exactly the same tokens.
+  on the tokens (`selfhost/format.cgr`) and checks that the result has exactly the same tokens.
 * In VS Code formatting happens on save (and with Format Document); see Editor support.
 
 ### Modules and the standard library
@@ -1050,7 +1050,7 @@ func main() {
 * Everything becomes one C file, with only the functions that are reachable from `main`: an unused function from a module or
   the standard library does not end up in it.
 
-**The standard library** is part of the compiler (`internal/std/lib/*.cgr`, one file per module) and is mostly written in cgr
+**The standard library** is part of the compiler (`std/lib/*.cgr`, one file per module) and is mostly written in cgr
 itself. What needs C (`math.sqrt`, `strings.ftoa`, ...) is a function without a body there: `func sqrt(x float) float`. The
 compiler connects it to the runtime; in your own code a function without a body gives the error "function f has no body".
 Besides that, `print`, `println`, `make`, the conversions (`int(x)`, `string(x)`, ...), `Some`/`None`/`Ok`/`Err` and `yield` work everywhere.
@@ -1174,7 +1174,7 @@ println(time.formatDuration(time.since(now)))      // "250.3ms"
   in the order of their wake times. A worker in which only sleeping is going on waits without using the processor, and does not count
   as stuck (sleeping is not a deadlock). Because something else can happen during the sleep, `sleep` counts as
   waiting for the compiler (like a channel operation): arguments from fields are kept alive.
-* The library is written in cgr (`internal/std/lib/time.cgr`); only the clock, the local time zone (`localtime_r`, `mktime`) and
+* The library is written in cgr (`std/lib/time.cgr`); only the clock, the local time zone (`localtime_r`, `mktime`) and
   sleeping are C. A test compares 400 random moments (layout, weekday, day of the year, parsing back; UTC and
   Europe/Amsterdam with daylight saving time) and `addDate` with Go's `time` package.
 
@@ -1194,7 +1194,7 @@ case Err(e): println(e)                      // geen geheel getal: "12x"
 }
 ```
 
-* **The tables** are text files in the compiler, one per language: `internal/std/lang/en.txt`, `nl.txt`. Each line is
+* **The tables** are text files in the compiler, one per language: `std/lang/en.txt`, `nl.txt`. Each line is
   `id = text`, with `{name}` placeholders and `#` comments:
 
   ```
@@ -1339,7 +1339,7 @@ switch os.stdin().readLine() { ... }           // stdin: what was printed appear
 * **Waiting**: reading and writing block the thread, so the other coroutines of that worker wait too (they are cooperative, see
   Coroutines). A program that must keep working while it waits for input can read in a worker of its own and send the lines over a
   link. A `File` belongs to one worker: do not use the same file from two workers.
-* The module is written in cgr (`internal/std/lib/os.cgr`); the system calls (`fopen`, `getline`, `stat`, `opendir`, ...) are C.
+* The module is written in cgr (`std/lib/os.cgr`); the system calls (`fopen`, `getline`, `stat`, `opendir`, ...) are C.
   See `examples/files.cgr`.
 
 ### Networking (the modules net and http)
@@ -1982,7 +1982,7 @@ title := regexp.mustCompile(`\b\w`).replaceFunc(s, func(m string) string { retur
 * `groups` gives the match and its groups (`""` for a group that did not take part), `groupsAll` that of every match,
   `named` the named groups. `replace` knows `$1`, `${1}`, `${name}`, `$0` and `$$`. Positions (`findIndex`) count in
   characters. A wrong pattern is an `Err` with the place: ``regexp: missing ) at position 4 in `(a|b` ``.
-* **Linear time**: the module is written in cgr itself (`internal/std/lib/regexp.cgr`): the pattern becomes a small
+* **Linear time**: the module is written in cgr itself (`std/lib/regexp.cgr`): the pattern becomes a small
   program that a Pike VM runs for every possibility at the same time, with the priorities of Perl (leftmost match;
   greedy or lazy; the first alternative first). There is no exponential backtracking: `(a*)*b` on 5000 a's takes 2 ms.
   A test compares the matches, groups, `split` and `replace` with Go's `regexp` on 62 patterns. It is not as fast as a
@@ -2094,14 +2094,14 @@ stack.truncate(0)
 n := '7'.digit()                                   // 7 ('a'..'z' give 10..35, others -1)
 ```
 
-* **`grid`**: `Grid<T>` is a generic struct (written in cgr, `internal/std/lib/grid.cgr`); `get`/`set` outside the grid
+* **`grid`**: `Grid<T>` is a generic struct (written in cgr, `std/lib/grid.cgr`); `get`/`set` outside the grid
   are a panic with the point and the size, `at` gives an `Option`. A `Point` is a struct: compare with `p.equals(q)`
   (`==` compares the coordinates too); as a map key it is compared by content. `y` grows downwards, so `grid.up()` is (0, -1).
 * **`bigint`**: an `Int` never changes; `div`/`rem` round towards zero as with `int`; `mod` is the remainder after rounding down, with the sign of `b` (as `math.mod`).
   **Operators**: `+ - * / %`, unary `-`, `< <= > >= == !=` (by value, not identity), `+=` etc. and `++`/`--`; an `int`
   (or a constant, or a `byte`) on one side becomes `bigint.of(n)`: `f *= i`, `a == 0`, `1 - a`. The checker turns the
   operator into a call of the method (`a + b` is `a.add(b)`, `a < b` is `a.cmp(b) < 0`; `internal/check/bigops.go`). The digits are
-  stored in base 10^9 (`internal/std/lib/bigint.cgr`); division is long division with a binary search per digit.
+  stored in base 10^9 (`std/lib/bigint.cgr`); division is long division with a binary search per digit.
 * **Dividing whole numbers**: `a / b` and `a % b` round towards zero, as in Go. `math.divFloor(a, b)`,
   `math.divCeil(a, b)` and `math.divRound(a, b)` (halves away from zero) round down, up and to the nearest, exactly (no
   float in between); `math.mod(a, b)` is the remainder of `divFloor`, with the sign of `b`: `math.mod(-1, n)` is
@@ -2147,7 +2147,7 @@ for !q.isEmpty() {
   Constants). JSON writes and reads it exactly (above 2^53 many other JSON readers, such as JavaScript, round it).
 * **`heap.of(less)`** makes an empty priority queue `Heap<T>`; `less(a, b)` says whether `a` must come out before `b` (for
   the largest first, compare the other way round). `push(x)` and `pop()` take O(log n); `pop()` and `peek()` give an
-  `Option<T>` (`None` when empty). It is written in cgr itself, as a generic struct (`internal/std/lib/heap.cgr`).
+  `Option<T>` (`None` when empty). It is written in cgr itself, as a generic struct (`std/lib/heap.cgr`).
 * **`strings.lines(s)`** splits at `"\n"` (a `"\r"` before it goes too) without an empty last line; **`strings.fields(s)`**
   splits at runs of white space; **`strings.ints(s)`** gives all whole numbers in `s`. In `ints` a `-` directly before the
   digits is a minus sign unless a letter or digit comes before it: `"x=-3"` gives -3, `"1-3"` gives 1 and 3.
@@ -2254,7 +2254,7 @@ println(doc.pretty())     // over several lines, indented with two spaces
   adding the same value in two places shares it. A value that contains itself cannot be written (a panic after 1000 levels).
 * **Strict parsing** (RFC 8259): no comments, no trailing commas, no single quotes, no leading zeros. `\uXXXX` escapes and surrogate
   pairs are read, a lone surrogate becomes U+FFFD. The error gives the line and column, in the language of the user.
-* The module is written in cgr (`internal/std/lib/json.cgr`). A test sends 300 random documents (escapes, non-ASCII, all kinds of
+* The module is written in cgr (`std/lib/json.cgr`). A test sends 300 random documents (escapes, non-ASCII, all kinds of
   numbers) through `parse` and `encode`/`pretty` and compares the result with Go's `encoding/json`. Parsing 2 MB of JSON takes
   about 85 ms (Go: 40 ms); see "Reading JSON: why it was slow" under Speedups. See `examples/config.cgr`.
 
@@ -2295,7 +2295,7 @@ db.transaction(func() Result<bool, string> { ... })?                      // COM
   JSON fills an array or struct field, a time field reads the text that a `time.Time` value was stored as.
 * `script` runs several statements (a schema); `exec`, `insert` and `query` take exactly one (more is an error that
   says to use `script`). Errors are `Err("sqlite: ...")` with SQLite's message (`UNIQUE constraint failed: ...`).
-* **Inside**: the amalgamation of SQLite 3.54.1 (public domain) is in cgrc, gzipped (`internal/sqlite3`, 2.4 MB). The
+* **Inside**: the amalgamation of SQLite 3.54.1 (public domain) is in cgrc, gzipped (`runtime/sqlite3`, 2.4 MB). The
   first build of a program that uses `sqlite` compiles it with that C compiler into the cache (about 30 seconds,
   `~/.cache/cgr/sqlite/...`); after that it is only linked. The runtime declares the few SQLite functions it calls
   itself, so no `sqlite3.h` is needed. Options: foreign keys on, FTS5, JSON, R-tree and math functions, thread-safe
@@ -2320,7 +2320,7 @@ notes := sql.scan<Note>(db.query("SELECT * FROM note")?)?
 * The same methods as `sqlite` (`script`, `exec`, `insert`, `query`, `queryRow`, `transaction`, the `Row` getters plus
   `getTime`, `scan<T>`), with the same compile-time check of the values: `internal/check/sqlite.go` handles both
   modules. Named `sql` rather than `db` because `db` is what every program calls the connection.
-* **No client library**: both wire protocols are written in cgr (`internal/std/lib/sql.cgr`), on top of `net`.
+* **No client library**: both wire protocols are written in cgr (`std/lib/sql.cgr`), on top of `net`.
   PostgreSQL: protocol 3, SSLRequest and TLS, sign-in with SCRAM-SHA-256 (PBKDF2 and HMAC from `hash`), md5 or a
   clear-text password, the extended protocol (Parse/Bind/Describe/Execute/Sync) for statements with values (text
   parameters, `[]byte` binary as `bytea`), the simple protocol for `script`; the `?` become `$1`, `$2`, ... (not in
@@ -3330,10 +3330,9 @@ selfhost/             the compiler cgrc, written in cgr (see selfhost/README.md)
                       (C generation, building in parts), cbuild (the C compiler and the build cache), lsp/ (cgrc -lsp),
                       format (cgrc fmt), doc, tools (fmt, doc, bindings), app (cgrc app); bootstrap.sh builds it from
                       the previous release
-internal/codegen/     runtime.h, the runtime in C (embedded in cgrc)
-internal/std/         the standard library: lib/*.cgr (modules), templates/ (map, set and sort in cgr), lang/*.txt (message tables)
-internal/sqlite3/     SQLite (the amalgamation, compressed)
-cmd/cgrc/apptemplate*  the templates of cgrc app new
+runtime/              runtime.h, the runtime in C, and sqlite3/ (SQLite, the amalgamation, compressed): embedded in cgrc
+std/                  the standard library: lib/*.cgr (modules), templates/ (map, set and sort in cgr), lang/*.txt (message tables)
+apptemplates/         the templates of cgrc app new: default/ and vite/
 bench/                benchmark templates (a, b, d, t), runner and ab.sh (alternating A/B comparison of two compiler versions)
 bench/vsgo/           comparison with Go (the same algorithms in both languages)
 tests/                lang, std (cgrc test), cgrc (the command and the runtime), sql; the fuzz test of the runtime (in C)

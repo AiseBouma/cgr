@@ -112,5 +112,5 @@ npm run package   # makes cgr-0.9.1.vsix
 ```
 
 `src/extension.js` is bundled with esbuild into `dist/extension.js`. The extension contains no knowledge of the
-language beyond the colours: everything else comes from the language server in the compiler (`internal/lsp`), so
+language beyond the colours: everything else comes from the language server in the compiler (`selfhost/lsp`), so
 features such as hover, go to definition and completion only need to be added there.

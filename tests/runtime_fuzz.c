@@ -9,7 +9,7 @@
  * reading elements. The same object can be in an array several times (duplicate parent entries: a chain in the hash index).
  * Meant to run under AddressSanitizer.
  *   cc -g -fsanitize=address,undefined -fno-strict-aliasing -o fuzz tests/runtime_fuzz.c && ./fuzz [seeds] [steps] */
-#include "../internal/codegen/runtime.h"
+#include "../runtime/runtime.h"
 
 typedef struct N N;
 struct N { cgr_header h; N *f_a; N *f_b; };

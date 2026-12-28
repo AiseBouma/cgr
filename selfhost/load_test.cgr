@@ -2,7 +2,7 @@
 // of internal/std) and the language version of a project (TestLanguageVersion of internal/load).
 
 // STD is the standard library of this repository.
-const STD = "../internal/std"
+const STD = "../std"
 
 // placeholders gives the placeholders ({name}) of a text, sorted, separated by spaces.
 private func placeholders(s string) string {

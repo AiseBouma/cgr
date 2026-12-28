@@ -1,7 +1,7 @@
 // vsgo compares cgr with Go: the same algorithms in both languages; it builds them, checks that the
 // output is equal and then runs them several times. Usage (from the project directory):
 //
-//	go build -o cgrc ./cmd/cgrc
+//	selfhost/bootstrap.sh ./cgrc
 //	go run ./bench/vsgo [-runs 5] [-only fib,list] [-cgrc ./cgrc]
 package main
 

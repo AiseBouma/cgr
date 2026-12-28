@@ -1,4 +1,4 @@
-// e2e: an end-to-end test of the designer (run by TestDesigner in cmd/cgrc, on a virtual display): the page of the
+// e2e: an end-to-end test of the designer (run by testDesignerEndToEnd in tests/cgrc/apps_test.cgr, on a virtual display): the page of the
 // designer with its backend opens a project with the login design, shows it, saves it with Ctrl+S, and with
 // CGR_E2E_BUILD=1 builds the project with Ctrl+B (cgrc app build, which needs cgrc on the PATH and npm).
 //

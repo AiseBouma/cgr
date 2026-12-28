@@ -6,7 +6,7 @@
 //	cgrc app build [dir]   the release build in build/ (for Windows with icon, version information and manifest)
 //	cgrc app doctor        check what is needed to build apps
 //
-// The templates come from the repository (cmd/cgrc/apptemplate and apptemplate_vite), as the standard library does.
+// The templates come from the repository (apptemplates/default and apptemplates/vite), as the standard library does.
 // Ctrl+C (and a request to end) stops the app and the dev server of the frontend, as in cgrc (os.stopSignals). The app
 // has the input and output of cgrc app dev (Command.inherit), as in cgrc; the dev server does not get Ctrl+C itself (on
 // Unix it has a process group of its own, on Windows no console), and on Unix it runs under a small shell that also
@@ -191,11 +191,11 @@ private func (a App) create(args []string) int {
 		return 2
 	}
 	tmpl := fl.str("template")
-	troot := path.join(a.root, "cmd/cgrc/apptemplate")
+	troot := path.join(a.root, "apptemplates/default")
 	switch tmpl {
 	case "plain":
 	case "vite":
-		troot = path.join(a.root, "cmd/cgrc/apptemplate_vite")
+		troot = path.join(a.root, "apptemplates/vite")
 	default:
 		a.fail("cgrc app new: no template " + ast.goQuote(tmpl) + " (there are plain and vite)")
 		return 2
@@ -278,7 +278,7 @@ private func (a App) writeTemplate(troot, dir, name, title string) Result<bool, 
 // writeBindings writes bindings.js for the program in dir if it binds structs (and the file changed), and
 // bindings.d.ts when the project has one; it reports whether it wrote a file.
 private func (a App) writeBindings(dir string, quiet bool) Result<bool, string> {
-	std := path.join(a.root, "internal/std")
+	std := path.join(a.root, "std")
 	prog := load.load(path.join(dir, "main.cgr"), std, true)
 	if prog.errs.len() > 0 {
 		return Err(cbuild.errorText(prog.errs, prog.tooMany))

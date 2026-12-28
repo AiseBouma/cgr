@@ -31,7 +31,7 @@ title := regexp.mustCompile(`\b\w`).replaceFunc(s, func(m string) string { retur
 match and `$$` a dollar sign. Matches do not overlap; positions count in characters. A wrong pattern is an error with
 its place: ``regexp: missing ) at position 4 in `(a|b` ``.
 
-The module is written in cgr (`internal/std/lib/regexp.cgr`). Matching takes time linear in the length of the text: the
+The module is written in cgr (`std/lib/regexp.cgr`). Matching takes time linear in the length of the text: the
 pattern becomes a small program that runs every possibility side by side (a Pike VM), so there is no exponential
 backtracking, with the same leftmost-first results as Go and Perl.
 

@@ -11192,7 +11192,7 @@ static cgr_str *cgr_ext_webview_lastResult(void) { return cgr_os_cstr(cgr_wv_las
 #endif
 
 /* ---- embed: the files of embed.file / embed.text / embed.dir, as static arrays written by the compiler ---- */
-/* ---- sqlite: SQLite, bundled with cgrc (internal/sqlite3): compiled once into sqlite3.o, which a program that uses
+/* ---- sqlite: SQLite, bundled with cgrc (runtime/sqlite3): compiled once into sqlite3.o, which a program that uses
    the module is linked with (CGR_SQLITE). Only the functions used here are declared, so no sqlite3.h is needed. ---- */
 #ifdef CGR_SQLITE
 #include <ctype.h>

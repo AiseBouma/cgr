@@ -5,7 +5,7 @@
 #
 # - a tag v<version> (pushed): the release of that tag;
 # - Run workflow (workflow_dispatch) on a branch: the release v<version>.0 of the version of the language
-#   (internal/lang), with a new tag on the commit of the run if there is none yet;
+#   (VERSION in selfhost/pkgs.cgr), with a new tag on the commit of the run if there is none yet;
 # - a pull request that changes what goes into the bundles: only the bundles (artifacts of the run), no release.
 name: release
 
@@ -108,7 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: internal/lang
+          sparse-checkout: selfhost # (VERSION in selfhost/pkgs.cgr)
       - uses: actions/download-artifact@v4
         with:
           pattern: bundle-*

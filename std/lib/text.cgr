@@ -1,7 +1,7 @@
 // text: messages in the language of the user of the program.
 //
 // The standard library takes the messages it returns (errors in a Result, month and day names) from tables per
-// language: internal/std/lang/<language>.txt, built into the compiler. English is the default; the language is taken
+// language: std/lang/<language>.txt, built into the compiler. English is the default; the language is taken
 // from the environment (CGR_LANG, which only cgr programs read, else LC_ALL, LC_MESSAGES or LANG, e.g. nl_NL.UTF-8) and
 // can be changed with text.setLanguage("nl").
 // A language without a table, or an id that is missing from a table, falls back to English.

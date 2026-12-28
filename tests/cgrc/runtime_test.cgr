@@ -234,7 +234,7 @@ func testRuntimeFuzz(t testing.T) {
 // The runtime is ASCII (also its comments), so that the C that cgrc writes is ASCII as long as the program is: the
 // compiler in cgr goes through that C with s[i], which is direct only for a string without other characters.
 func testRuntimeASCII(t testing.T) {
-	src := os.readBytes("../../internal/codegen/runtime.h") else e {
+	src := os.readBytes("../../runtime/runtime.h") else e {
 		t.fatal(e)
 		return
 	}

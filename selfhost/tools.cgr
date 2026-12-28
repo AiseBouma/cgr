@@ -1,5 +1,5 @@
 // tools: the commands cgrc fmt, cgrc doc and cgrc bindings (a port of cmd/cgrc/tools.go, doc.go and bindings.go). The
-// standard library comes from the repository (stdDir: internal/std), as for the build.
+// standard library comes from the repository (stdDir: std), as for the build.
 
 import "doc"
 import "load"

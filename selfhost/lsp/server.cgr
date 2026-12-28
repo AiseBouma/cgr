@@ -36,7 +36,7 @@ type Tick struct {
 // DELAY: the time between the last change and checking, in nanoseconds (typing goes on, so we wait a moment).
 const DELAY = 250000000
 
-// serve serves an editor on stdin and stdout until it says exit (or closes the connection). stdDir is internal/std of
+// serve serves an editor on stdin and stdout until it says exit (or closes the connection). stdDir is std of
 // the repository.
 func serve(stdDir string) {
 	s := Server{stdDir: stdDir, ticks: make(chan Tick, 64)}

@@ -15,8 +15,8 @@
 // cache of whole programs) or in parts (codegen.splitC: every part into an object file of the object cache, compiled at
 // the same time, then linked); -run, -g and -incremental build in parts as cgrc does (CGR_PARTS=0: one file). The
 // caches are those of cgrc (CGR_CACHE, or ~/.cache/cgr): a program or part that cgrc compiled is taken from there, and
-// the other way round. The standard library, runtime.h and SQLite come from the repository: CGR_ROOT, or the first
-// folder upwards from the working directory or from the program that has internal/std.
+// the other way round. The standard library, runtime.h and SQLite come from CGR_ROOT (a checkout), or else from the
+// copy built into the compiler (written once into the cache, see cbuild.findRoot).
 //
 // The packages of cgr.mod (pkgs.cgr) are fetched with git as cgrc does, into the same cache. -translations reports the
 // warnings about the translation tables, -strings writes a table with all translatable strings. -lsp runs the language
@@ -65,9 +65,9 @@ func main() {
 		case "app":
 			os.exit(app.appMain(sub, cbuild.findRoot(all[0])))
 		case "doc":
-			os.exit(tools.docMain(sub, pathJoin(cbuild.findRoot(all[0]), "internal/std")))
+			os.exit(tools.docMain(sub, pathJoin(cbuild.findRoot(all[0]), "std")))
 		case "bindings":
-			os.exit(tools.bindingsMain(sub, pathJoin(cbuild.findRoot(all[0]), "internal/std")))
+			os.exit(tools.bindingsMain(sub, pathJoin(cbuild.findRoot(all[0]), "std")))
 		case "-lsp", "--lsp": // the language server (-stdio is accepted for editors that add it)
 			for _, a := range sub {
 				if a != "-stdio" && a != "--stdio" {
@@ -75,7 +75,7 @@ func main() {
 					os.exit(2)
 				}
 			}
-			lsp.serve(pathJoin(cbuild.findRoot(all[0]), "internal/std"))
+			lsp.serve(pathJoin(cbuild.findRoot(all[0]), "std"))
 			return
 		}
 	}
@@ -110,7 +110,7 @@ func main() {
 	tm := cbuild.newTimer()
 	b := cbuild.Build{root: cbuild.findRoot(path), compiler: cbuild.cCompiler(f.str("cc")), cacheDir: cbuild.cacheDir(), stderr: os.stderr(),
 		ldflags: strings.fields(f.str("ldflags"))}
-	std := pathJoin(b.root, "internal/std")
+	std := pathJoin(b.root, "std")
 	prog := load.load(path, std, true)
 	if prog.errs.len() > 0 {
 		dieErrors(prog.errs, prog.tooMany)
@@ -129,7 +129,7 @@ func main() {
 		printAll(main.warnings)
 		finish()
 	}
-	runtimeC := os.readFile(pathJoin(b.root, "internal/codegen/runtime.h")) else e {
+	runtimeC := os.readFile(pathJoin(b.root, "runtime/runtime.h")) else e {
 		die("cgrc: " + e)
 		return
 	}
@@ -855,7 +855,7 @@ private func trimEnd(s, c string) string {
 // buildTest loads, checks and compiles the program of a test file; it gives the program, in a temporary folder of its
 // own, or the errors.
 private func buildTest(b cbuild.Build, root, mainFile, module, testFile string, runner []byte, o TestOpts) Result<string, string> {
-	std := pathJoin(b.root, "internal/std")
+	std := pathJoin(b.root, "std")
 	prog := load.tests(root, mainFile, module, testFile, runner, std)
 	if prog.errs.len() > 0 {
 		return Err(errorText(prog.errs, prog.tooMany))
@@ -867,7 +867,7 @@ private func buildTest(b cbuild.Build, root, mainFile, module, testFile string, 
 	if r.checker.nunsup > 0 {
 		return Err("cgrc: the checker in cgr does not support this program yet")
 	}
-	runtimeC := os.readFile(pathJoin(b.root, "internal/codegen/runtime.h"))?
+	runtimeC := os.readFile(pathJoin(b.root, "runtime/runtime.h"))?
 	tmp := os.makeTempDir("cgrtest")?
 	cpath := pathJoin(tmp, "test.c")
 	raw := codegen.generate(r.checker.u, r.checker.program, prog.files, prog.stdPaths, runtimeC)
