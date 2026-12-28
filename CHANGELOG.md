@@ -11,7 +11,10 @@ Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
 
 * The compiler `cgrc` is the one written in cgr (`selfhost/`); the compiler in Go is removed. To build `cgrc` from a
   checkout, `selfhost/bootstrap.sh` builds it with the `cgrc` of the previous release (downloaded once, its checksum
-  checked) instead of `go build ./cmd/cgrc`; Go is no longer needed. `cgrc.exe` has no icon of its own for now.
+  checked) instead of `go build ./cmd/cgrc`; Go is no longer needed. On Windows it links the icon of cgr into
+  `cgrc.exe`, with the new option below.
+* `cgrc -ldflags "..."`: more options for linking the program, such as an object file with the icon of a Windows
+  program (made with `windres`), also when the program is built in parts (`-incremental`, `-run`).
 * A generic struct can be used with type arguments that one of its method signatures does not allow, as its method
   bodies already could: `grid.Grid<Option<grid.Point>>` was refused because of `at(p Point) Option<T>`, with an error
   at that line of the standard library (`std/grid.cgr:232:30: Option<Option<T>> is not supported`) instead of in the

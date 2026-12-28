@@ -9,6 +9,8 @@
 # 3. Stage 1 and stage 2 must write the same C for cgrc.cgr (the fixed point): a stage 2 that does not means a
 #    compiler that does not compile itself right.
 #
+# On Windows stage 2 is linked with the icon of cgr (logo/cgrc.rc, compiled with windres).
+#
 # CGRC0=<path of a cgrc> uses that compiler for stage 1 instead of the release (for a system without a release, such
 # as macOS, or offline). CGR_BOOTSTRAP_DIR is the work folder (default: cgr-bootstrap-<version> in $TMPDIR or /tmp).
 # On Windows it runs in the bash of MSYS2 (or Git for Windows) with the C compiler in PATH.
@@ -54,8 +56,18 @@ fi
 
 echo "bootstrap: stage 1 (cgrc.cgr built by $("$stage0" version | head -1))"
 "$stage0" -incremental -o "$work/stage1$exe" cgrc.cgr
+# On Windows cgrc.exe gets the icon of cgr (logo/cgrc.rc), compiled by windres and linked into stage 2.
+icon=
+if [ -n "$exe" ]; then
+	if command -v windres >/dev/null 2>&1; then
+		(cd ../logo && windres -O coff -i cgrc.rc -o "$work/cgrc_res.o")
+		icon="-ldflags $work/cgrc_res.o"
+	else
+		echo "bootstrap: windres not found (it comes with MinGW-w64, next to gcc): cgrc.exe gets no icon" >&2
+	fi
+fi
 echo "bootstrap: stage 2 (cgrc.cgr built by stage 1)"
-"$work/stage1$exe" -incremental -o "$out" cgrc.cgr
+"$work/stage1$exe" -incremental $icon -o "$out" cgrc.cgr
 echo "bootstrap: checking that stage 1 and stage 2 write the same C for cgrc.cgr"
 "$work/stage1$exe" -S -o "$work/cgrc.c" cgrc.cgr
 mv "$work/cgrc.c" "$work/cgrc1.c"
