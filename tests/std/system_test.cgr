@@ -572,6 +572,30 @@ func testStopSignals(t testing.T) {
 	}
 }
 
+// watch.paths with the folder "." leaves out hidden folders below it (progs/watching.cgr, run in an empty folder): the
+// dot of ".hidden/x" was once taken for the folder "." itself. Needs cgrc on the PATH.
+func testWatchDot(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	exe := t.tempDir() + "/watching"
+	b := os.exec(cgrc, []string{"-o", exe, "progs/watching.cgr"}).or(os.Output{code: 1})
+	os.remove("progs/watching.c").or(false) // (cgrc writes the C file next to the program)
+	if !b.ok() {
+		t.fatal(b.stderr)
+	}
+	out := os.Command{name: exe, dir: dir}.output() else e {
+		t.fatal(e)
+		return
+	}
+	want := "Some({created b.txt})\nSome({changed a.txt})\nSome({removed b.txt})\nNone\n"
+	if out.code != 0 || out.stdout != want {
+		t.errorf("exit code %d, got\n%s\nexpected\n%s\n%s", out.code, out.stdout, want, out.stderr)
+	}
+}
+
 // os.Command.inherit: the program gets the input and output of this one (progs/inherit.cgr), and kill stops it alone
 // (it is in the process group of this program). Needs cgrc on the PATH; on Unix (sh, sleep).
 func testCommandInherit(t testing.T) {
