@@ -23,7 +23,12 @@ private func crossCompiler() Option<string> {
 // crossBuild builds file into exe with cc: Err with the reason when it fails or the C compiler warns; Ok(false) when
 // the OpenSSL or zlib of MinGW-w64 is missing (not this test's business).
 private func crossBuild(cgrc, cc, file, exe string) Result<bool, string> {
+	cfile := strings.trimSuffix(file, ".cgr") + ".c" // (cgrc writes the C file next to the source: removed again)
+	had := os.exists(cfile)
 	out := os.Command{name: cgrc, args: []string{"-cc", cc, "-cflags", CROSS_FLAGS, "-o", exe, file}}.output()?
+	if !had {
+		os.remove(cfile).or(false)
+	}
 	text := out.stdout + out.stderr
 	if out.code != 0 {
 		if strings.contains(text, "openssl/ssl.h") || strings.contains(text, "zlib.h") {
