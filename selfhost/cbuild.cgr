@@ -14,6 +14,7 @@ type Build struct {
 	compiler string
 	cacheDir string
 	stderr   os.File
+	ldflags  []string // more options for the link (cgrc -ldflags), after the objects of the program
 }
 
 // A Timer reports the steps of a build on standard error when the environment variable CGR_TIME is set (to anything
@@ -218,6 +219,7 @@ func (b Build) commandArgs(opts []string, exe, cpath, csrc string) []string {
 		appendAll(g, libs)
 		libs = g
 	}
+	appendAll(args, b.ldflags)
 	appendAll(args, libs)
 	return args
 }
@@ -499,6 +501,7 @@ func (b Build) buildPartsCount(opts []string, exe, raw, csrc, work string) Resul
 	if codegen.usesSQLite(csrc) {
 		args.append(b.sqliteObject()?)
 	}
+	appendAll(args, b.ldflags)
 	appendAll(args, gtkL)
 	appendAll(args, ffiL)
 	appendAll(args, codegen.libsFor(csrc, windowsTarget(b.compiler)))

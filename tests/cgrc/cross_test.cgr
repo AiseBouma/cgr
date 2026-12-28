@@ -118,3 +118,55 @@ func testWindowsCross(t testing.T) {
 		}
 	}
 }
+
+// cgrc -ldflags links an object file into the program, in one piece and in parts (-incremental): the icon of cgrc.exe
+// (logo/cgrc.rc, compiled with windres, as selfhost/bootstrap.sh does on Windows) gives a Windows program its resource
+// section, and a program built without it has none.
+func testWindowsIcon(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	cc := crossCompiler() else {
+		t.skip("no MinGW-w64 cross compiler")
+		return
+	}
+	windres := "x86_64-w64-mingw32-windres"
+	objdump := "x86_64-w64-mingw32-objdump"
+	if os.lookPath(windres).isNone() || os.lookPath(objdump).isNone() {
+		t.skip("no windres or objdump of MinGW-w64")
+		return
+	}
+	dir := t.tempDir()
+	res := dir + "/cgrc_res.o"
+	o := os.Command{name: windres, args: []string{"-O", "coff", "-i", "cgrc.rc", "-o", res}, dir: "../../logo"}.output() else e {
+		t.fatal(e)
+		return
+	}
+	if o.code != 0 {
+		t.fatalf("windres: %s%s", o.stdout, o.stderr)
+		return
+	}
+	os.writeFile(dir + "/hello.cgr", "func main() {\n\tprintln(\"hi\")\n}\n")
+	for _, c := range [][]string{{"one piece", ""}, {"in parts", "-incremental"}, {"without", ""}} {
+		exe := dir + "/hello.exe"
+		var args []string
+		if c[1] != "" {
+			args.append(c[1])
+		}
+		if c[0] != "without" {
+			args.append("-ldflags", res)
+		}
+		args.append("-cc", cc, "-o", exe, dir + "/hello.cgr")
+		b := os.Command{name: cgrc, args: args}.output().or(os.Output{code: -1})
+		if b.code != 0 {
+			t.errorf("%s: cgrc: %s%s", c[0], b.stdout, b.stderr)
+			continue
+		}
+		h := os.exec(objdump, []string{"-h", exe}).or(os.Output{})
+		if has := strings.contains(h.stdout, ".rsrc"); has != (c[0] != "without") {
+			t.errorf("%s: .rsrc in the program: %v\n%s", c[0], has, h.stdout)
+		}
+		os.remove(exe).or(false)
+	}
+}

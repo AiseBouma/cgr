@@ -1,7 +1,7 @@
 // cgrc.cgr is the compiler command written in cgr: it builds a program as cgrc does, with the parts written in cgr
 // (the loader, the checker and the code generator) and the C compiler (cbuild.cgr). The port of cmd/cgrc:
 //
-//	cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-asan] [-cflags options] [-o output] [-cc compiler] file.cgr [arguments with -run]
+//	cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-asan] [-cflags options] [-ldflags options] [-o output] [-cc compiler] file.cgr [arguments with -run]
 //	cgrc test [-v] [-run regexp] [-timeout 10m] [-asan] [-cc compiler] [directory, dir/..., or file_test.cgr ...]
 //	cgrc get [-u] [-C dir] [package[@version] ...]
 //	cgrc version
@@ -90,10 +90,11 @@ func main() {
 		flag.boolean("incremental", false, "compile in parts with -O2"),
 		flag.boolean("asan", false, "build with AddressSanitizer and UndefinedBehaviorSanitizer: -O0 -g (in one piece)"),
 		flag.str("cflags", "", "more options for the C compiler, separated by spaces (in one piece), e.g. \"-DCGR_NO_FORK\""),
+		flag.str("ldflags", "", "more options for linking the program, separated by spaces, e.g. an object file with the icon of a Windows program"),
 		flag.boolean("translations", false, "warn about missing translations and about translations of strings the program does not have"),
 		flag.str("strings", "", "print the translation table for this language (e.g. nl) with all translatable strings, do not compile"),
 	}) else err {
-		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-asan] [-cflags options] [-o output] [-cc compiler] [-translations] [-strings language] file.cgr [arguments with -run]")
+		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-asan] [-cflags options] [-ldflags options] [-o output] [-cc compiler] [-translations] [-strings language] file.cgr [arguments with -run]")
 		println(err)
 		os.exit(2)
 		return
@@ -101,13 +102,14 @@ func main() {
 	runIt := f.boolean("run")
 	args := f.args()
 	if args.len() != 1 && !(runIt && args.len() > 1) { // with -run: the rest are the program's arguments
-		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-asan] [-cflags options] [-o output] [-cc compiler] [-translations] [-strings language] file.cgr [arguments with -run]")
+		println("usage: cgrc [-S] [-run] [-check] [-g] [-parts] [-incremental] [-asan] [-cflags options] [-ldflags options] [-o output] [-cc compiler] [-translations] [-strings language] file.cgr [arguments with -run]")
 		os.exit(2)
 	}
 	path := cbuild.toSlash(args[0]) // (the program's own arguments, with -run, are left as they are)
 	output := cbuild.toSlash(f.str("o"))
 	tm := cbuild.newTimer()
-	b := cbuild.Build{root: cbuild.findRoot(path), compiler: cbuild.cCompiler(f.str("cc")), cacheDir: cbuild.cacheDir(), stderr: os.stderr()}
+	b := cbuild.Build{root: cbuild.findRoot(path), compiler: cbuild.cCompiler(f.str("cc")), cacheDir: cbuild.cacheDir(), stderr: os.stderr(),
+		ldflags: strings.fields(f.str("ldflags"))}
 	std := pathJoin(b.root, "internal/std")
 	prog := load.load(path, std, true)
 	if prog.errs.len() > 0 {
