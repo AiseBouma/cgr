@@ -1817,10 +1817,10 @@ cgrc app doctor               # is everything there: C compiler, WebKitGTK or wi
   `-cc x86_64-w64-mingw32-gcc-posix` builds the Windows version on Linux (with `x86_64-w64-mingw32-windres`).
 * The VS Code extension has *cgr: Run the app in development mode* and *cgr: Build the app for release*.
 
-`TestAppVite` makes a Vite project, runs `npm install` (skipped without npm or the registry), and runs `cgrc app dev`
-under Xvfb: the page comes through the proxy with the address `cgr:`, a CSS change goes to the page over Vite's hot
-reload, a change in `main.cgr` restarts the app, and the dev server is gone when the app ends; then `cgrc app build`
-builds the frontend and embeds it.
+`testAppVite` (`tests/cgrc/apps_test.cgr`) makes a Vite project, runs `npm install` (skipped without npm or the
+registry), and runs `cgrc app dev` under Xvfb: the page comes through the proxy with the address `cgr:`, a CSS change
+goes to the page over Vite's hot reload, a change in `main.cgr` restarts the app, and the dev server is gone when the
+app ends; then `cgrc app build` builds the frontend and embeds it.
 
 `examples/notes` is a small app with all of it: the frontend embedded with `embed.dir`, a struct `App` bound with
 `bindAll` (`frontend/bindings.js`), events for the text, the numbers and a clock, and opening and saving with the file
@@ -1866,8 +1866,8 @@ rewritten in cgr. `cd designer && cgrc app dev` runs it; see `designer/README.md
   events, the page reports changes as `gui:changed`.
 * The generator gives the same `gui.js` and `gui.css` as the Go generator of the Wails version (checked on a set of
   designs with every item type, border, flexbox, grid and theme property). `cgrc test ./...` in `designer/` runs its
-  tests; `TestDesigner` runs them and `designer/e2e.cgr`, which drives the designer in a window: it opens a project,
-  saves it with Ctrl+S and builds it with Ctrl+B.
+  tests; `testDesignerEndToEnd` in `tests/cgrc/apps_test.cgr` runs `designer/e2e.cgr`, which drives the designer in a
+  window: it opens a project, saves it with Ctrl+S and builds it with Ctrl+B.
 * It needed four things from cgr that are now in the standard library: `os.Command.start` (output as lines while
   the program runs, and `kill` of the whole process tree), `os.lookPath`, the module `zip`, and `vscode://` links in
   `webview.openURL`.

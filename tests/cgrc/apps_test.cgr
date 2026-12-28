@@ -133,57 +133,35 @@ private func after(ms int) chan bool {
 	return c
 }
 
-// cgrc app dev on a virtual display (Xvfb): the app is built and started, prints that its page loaded (with the
-// title of the page), and is reloaded after a change of the frontend (index.html) and built and started again after a
-// change of main.cgr; when the app closes its window, cgrc app dev ends with exit code 0. Skipped without WebKitGTK or
-// Xvfb.
-func testAppDev(t testing.T) {
-	cgrc := harness.compiler() else {
-		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
-		return
-	}
+// Display is an X server of Xvfb started by a test.
+private type Display struct {
+	name string
+	p    os.Process
+}
+
+// startXvfb starts Xvfb on the first free display from first on, or gives why it cannot (no WebKitGTK, no Xvfb).
+private func startXvfb(first int, screen string) Result<Display, string> {
 	if os.exec("pkg-config", []string{"--exists", "webkit2gtk-4.1"}).or(os.Output{code: 1}).code != 0 {
-		t.skip("no WebKitGTK")
-		return
+		return Err("no WebKitGTK")
 	}
 	if os.lookPath("Xvfb").isNone() {
-		t.skip("no Xvfb")
-		return
+		return Err("no Xvfb")
 	}
-	display := ""
-	for n := 140; n < 190; n++ {
+	name := ""
+	for n := first; n < first + 50; n++ {
 		if !os.exists("/tmp/.X11-unix/X" + strings.itoa(n)) {
-			display = ":" + strings.itoa(n)
+			name = ":" + strings.itoa(n)
 			break
 		}
 	}
-	xvfb := os.Command{name: "Xvfb", args: []string{display, "-screen", "0", "1024x768x24", "-nolisten", "tcp"}}.start() else e {
-		t.skip("Xvfb: " + e)
-		return
-	}
-	defer xvfb.kill()
+	p := os.Command{name: "Xvfb", args: []string{name, "-screen", "0", screen, "-nolisten", "tcp"}}.start()?
 	time.sleep(time.SECOND)
+	return Ok(Display{name: name, p: p})
+}
 
-	top := t.tempDir()
-	dir := top + "/devapp"
-	if harness.cgrcIn(cgrc, top, []string{"app", "new", "devapp"}).code != 0 {
-		t.fatal("app new failed")
-		return
-	}
-	main := dir + "/main.cgr"
-	v1 := strings.replace(os.readFile(main).or(""), "\tw.loadAsset(\"index.html\")",
-		"\tw.on(\"loaded\", func(t json.Value) {\n\t\tprintln(\"v1 loaded:\", t.stringOr(\"\"))\n\t})\n\tw.loadAsset(\"index.html\")")
-	os.writeFile(main, v1).or(0)
-	appjs := dir + "/frontend/app.js"
-	os.writeFile(appjs, os.readFile(appjs).or("") + "\ncgr.emit('loaded', document.title);\n").or(0)
-
-	// the output of cgrc app dev and of the app (which inherits it), line by line
-	p := os.Command{name: cgrc, args: []string{"app", "dev", "devapp"}, dir: top,
-		env: map<string, string>{"DISPLAY": display}, unset: []string{"WAYLAND_DISPLAY"}}.start() else e {
-		t.fatal(e)
-		return
-	}
-	lines := make(chan string, 100)
+// follow sends the lines of p to the channel it gives, which is closed at the end of its output.
+private func follow(p os.Process) chan string {
+	lines := make(chan string, 200)
 	run func() {
 		for {
 			line := p.readLine() else {
@@ -193,41 +171,33 @@ func testAppDev(t testing.T) {
 			lines <- line
 		}
 	}()
-	var log []string
-	waitFor := func(want string) bool {
-		deadline := after(60000)
-		for {
-			select {
-			case l, ok := <-lines:
-				if !ok {
-					t.errorf("cgrc app dev ended before %q:\n%s", want, log.join("\n"))
-					return false
-				}
-				log.append(l)
-				if strings.contains(l, want) {
-					return true
-				}
-			case <-deadline:
-				t.errorf("no %q in:\n%s", want, log.join("\n"))
-				p.kill().or(false)
+	return lines
+}
+
+// waitLine reads lines (and appends them to log) until one contains want: false, with an error, when that does not
+// come within ms milliseconds or the output ends first.
+private func waitLine(t testing.T, lines chan string, log []string, want string, ms int) bool {
+	deadline := after(ms)
+	for {
+		select {
+		case l, ok := <-lines:
+			if !ok {
+				t.errorf("the output ended before %q:\n%s", want, log.join("\n"))
 				return false
 			}
+			log.append(l)
+			if strings.contains(l, want) {
+				return true
+			}
+		case <-deadline:
+			t.errorf("no %q in:\n%s", want, log.join("\n"))
+			return false
 		}
 	}
-	if !waitFor("v1 loaded: devapp") {
-		return
-	}
-	time.sleep(700 * time.MILLISECOND) // (the page has asked for the version of the frontend once)
-	html := dir + "/frontend/index.html"
-	os.writeFile(html, strings.replace(os.readFile(html).or(""), "<title>devapp</title>", "<title>devapp changed</title>")).or(0)
-	if !waitFor("v1 loaded: devapp changed") {
-		return
-	}
-	os.writeFile(main, strings.replace(v1, "\t\tprintln(\"v1 loaded:\", t.stringOr(\"\"))",
-		"\t\tprintln(\"v2 loaded:\", t.stringOr(\"\"))\n\t\tw.close()")).or(0)
-	if !waitFor("v2 loaded: devapp changed") {
-		return
-	}
+}
+
+// waitEnd waits at most ms milliseconds for p to end with exit code 0.
+private func waitEnd(t testing.T, p os.Process, log []string, ms int) {
 	done := make(chan int, 1)
 	run func() {
 		done <- p.wait()
@@ -237,8 +207,229 @@ func testAppDev(t testing.T) {
 		if code != 0 {
 			t.errorf("exit code %d:\n%s", code, log.join("\n"))
 		}
-	case <-after(30000):
+	case <-after(ms):
 		p.kill().or(false)
 		t.errorf("cgrc app dev did not end with the app:\n%s", log.join("\n"))
+	}
+}
+
+// V1_LOADED and V2_LOADED change main.cgr of a new app: version 1 prints that the page is loaded (the page sends
+// "loaded" with its title), version 2 prints it as well and closes the window, which ends cgrc app dev.
+const LOAD_ASSET = "\tw.loadAsset(\"index.html\")"
+const V1_LOADED = "\tw.on(\"loaded\", func(t json.Value) {\n\t\tprintln(\"v1 loaded:\", t.stringOr(\"\"))\n\t})\n\tw.loadAsset(\"index.html\")"
+const V1_LINE = "\t\tprintln(\"v1 loaded:\", t.stringOr(\"\"))"
+const V2_LINE = "\t\tprintln(\"v2 loaded:\", t.stringOr(\"\"))\n\t\tw.close()"
+
+// replaceIn replaces old by new in the file at path.
+private func replaceIn(path, old, new string) {
+	os.writeFile(path, strings.replace(os.readFile(path).or(""), old, new)).or(0)
+}
+
+// appendTo appends s to the file at path.
+private func appendTo(path, s string) {
+	os.appendFile(path, s).or(0)
+}
+
+// cgrc app dev on a virtual display (Xvfb): the app is built and started, prints that its page loaded (with the
+// title of the page), and is reloaded after a change of the frontend (index.html) and built and started again after a
+// change of main.cgr; when the app closes its window, cgrc app dev ends with exit code 0. Skipped without WebKitGTK or
+// Xvfb.
+func testAppDev(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	display := startXvfb(140, "1024x768x24") else e {
+		t.skip(e)
+		return
+	}
+	defer display.p.kill()
+	top := t.tempDir()
+	dir := top + "/devapp"
+	if harness.cgrcIn(cgrc, top, []string{"app", "new", "devapp"}).code != 0 {
+		t.fatal("app new failed")
+		return
+	}
+	replaceIn(dir + "/main.cgr", LOAD_ASSET, V1_LOADED)
+	appendTo(dir + "/frontend/app.js", "\ncgr.emit('loaded', document.title);\n")
+
+	// the output of cgrc app dev and of the app (which inherits it), line by line
+	p := os.Command{name: cgrc, args: []string{"app", "dev", "devapp"}, dir: top,
+		env: map<string, string>{"DISPLAY": display.name}, unset: []string{"WAYLAND_DISPLAY"}}.start() else e {
+		t.fatal(e)
+		return
+	}
+	defer p.kill()
+	lines := follow(p)
+	var log []string
+	if !waitLine(t, lines, log, "v1 loaded: devapp", 60000) {
+		return
+	}
+	time.sleep(700 * time.MILLISECOND) // (the page has asked for the version of the frontend once)
+	replaceIn(dir + "/frontend/index.html", "<title>devapp</title>", "<title>devapp changed</title>")
+	if !waitLine(t, lines, log, "v1 loaded: devapp changed", 60000) {
+		return
+	}
+	replaceIn(dir + "/main.cgr", V1_LINE, V2_LINE)
+	if !waitLine(t, lines, log, "v2 loaded: devapp changed", 60000) {
+		return
+	}
+	waitEnd(t, p, log, 30000)
+}
+
+// cgrc app new -template vite, dev and build with a Vite frontend: npm install, the dev server, the pages through it
+// (with its hot reload), a new build of the program, the end of the dev server with the app, and the release build of
+// the frontend embedded. Needs npm and the npm registry (otherwise skipped), WebKitGTK and Xvfb.
+func testAppVite(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	if os.lookPath("npm").isNone() {
+		t.skip("no npm")
+		return
+	}
+	display := startXvfb(190, "1024x768x24") else e {
+		t.skip(e)
+		return
+	}
+	defer display.p.kill()
+	top := t.tempDir()
+	dir := top + "/viteapp"
+	if harness.cgrcIn(cgrc, top, []string{"app", "new", "-template", "vite", "viteapp"}).code != 0 {
+		t.fatal("app new -template vite failed")
+		return
+	}
+	for _, f := range []string{"frontend/package.json", "frontend/vite.config.js", "frontend/src/main.js", "frontend/src/bindings.js",
+		"frontend/dist/index.html", ".gitignore"} {
+		if !os.exists(dir + "/" + f) {
+			t.fatalf("app new made no %s", f)
+			return
+		}
+	}
+	install := os.Command{name: "npm", args: []string{"install", "--no-audit", "--no-fund"}, dir: dir + "/frontend"}.output() else e {
+		t.skip("npm install: " + e)
+		return
+	}
+	if !install.ok() {
+		t.skip("npm install does not work here:\n" + install.stdout + install.stderr)
+		return
+	}
+	replaceIn(dir + "/main.cgr", LOAD_ASSET, V1_LOADED)
+	appendTo(dir + "/frontend/src/main.js", "\ncgr.emit('loaded', document.title + ' ' + location.protocol)\n")
+
+	p := os.Command{name: cgrc, args: []string{"app", "dev", "viteapp"}, dir: top,
+		env: map<string, string>{"DISPLAY": display.name}, unset: []string{"WAYLAND_DISPLAY"}}.start() else e {
+		t.fatal(e)
+		return
+	}
+	defer p.kill()
+	lines := follow(p)
+	var log []string
+	if !waitLine(t, lines, log, "cgrc app dev: the frontend is served at http://localhost:5173", 90000) ||
+		!waitLine(t, lines, log, "v1 loaded: viteapp cgr:", 90000) { // (the page has the address of the app, through the proxy)
+		return
+	}
+	time.sleep(2 * time.SECOND) // (until the hot reload of the page has connected to Vite)
+	appendTo(dir + "/frontend/src/style.css", "\nh1 { color: red }\n")
+	if !waitLine(t, lines, log, "hmr update /src/style.css", 90000) { // (Vite has sent it to the page over its websocket)
+		return
+	}
+	time.sleep(time.SECOND)
+	replaceIn(dir + "/frontend/index.html", "<title>viteapp</title>", "<title>viteapp changed</title>")
+	if !waitLine(t, lines, log, "v1 loaded: viteapp changed cgr:", 90000) { // (Vite reloads the page; through the proxy again)
+		return
+	}
+	appendTo(dir + "/frontend/dist/index.html", "<!-- edited -->")
+	if !waitLine(t, lines, log, "cgrc app dev: frontend/dist changed: it is made by the build of the frontend", 90000) {
+		return
+	}
+	replaceIn(dir + "/main.cgr", V1_LINE, V2_LINE)
+	if !waitLine(t, lines, log, "v2 loaded: viteapp changed cgr:", 90000) {
+		return
+	}
+	waitEnd(t, p, log, 30000)
+	if out := os.exec("pgrep", []string{"-f", dir + "/frontend"}) {
+		if out.stdout != "" {
+			t.errorf("the dev server still runs: %s", out.stdout)
+		}
+	}
+
+	// A project fresh from git or a zip has no dist (it is in .gitignore): the build makes it all the same.
+	os.removeAll(dir + "/frontend/dist").or(false)
+	harness.expect(t, "cgrc app build", harness.cgrcIn(cgrc, top, []string{"app", "build", "viteapp"}), 0, []string{}, []string{})
+	if assets := os.listDir(dir + "/frontend/dist/assets").or([]string{}); assets.len() < 2 {
+		t.errorf("vite build made no assets: %v", assets)
+	}
+	if !os.exists(dir + "/build/viteapp") {
+		t.errorf("no build/viteapp")
+	}
+}
+
+// The end-to-end test of the GUI Designer (designer/e2e.cgr) in a copy of designer/ with its frontend built (npm ci
+// and npm run build): the built frontend with its backend opens a project, shows and saves its design, and builds it
+// with cgrc app build. Needs npm and the npm registry, WebKitGTK and Xvfb. (The Designer's own tests are separate
+// steps of the nightly.)
+func testDesignerEndToEnd(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	if os.lookPath("npm").isNone() {
+		t.skip("no npm")
+		return
+	}
+	display := startXvfb(240, "1280x1024x24") else e {
+		t.skip(e)
+		return
+	}
+	defer display.p.kill()
+	// A copy of the designer without what npm and Vite made.
+	from := "../../designer"
+	dir := t.tempDir() + "/designer"
+	os.mkdirAll(dir).or(false)
+	for _, f := range os.walk(from).or([]string{}) {
+		rel := strings.trimPrefix(f, from + "/")
+		if strings.hasPrefix(rel, "frontend/node_modules") || strings.hasPrefix(rel, "frontend/dist") || strings.hasPrefix(rel, "build/") {
+			continue
+		}
+		if os.isDir(f) {
+			os.mkdirAll(dir + "/" + rel).or(false)
+		} else if e := os.copy(f, dir + "/" + rel).err() {
+			t.fatal(e)
+			return
+		}
+	}
+	install := "ci" // (exactly the versions of package-lock.json, when there is one)
+	if !os.exists(dir + "/frontend/package-lock.json") {
+		install = "install"
+	}
+	for _, args := range [][]string{{install, "--no-audit", "--no-fund"}, {"run", "build"}} {
+		out := os.Command{name: "npm", args: args, dir: dir + "/frontend"}.output().or(os.Output{code: -1})
+		if !out.ok() {
+			t.skip("npm " + args[0] + " does not work here:\n" + out.stdout + out.stderr)
+			return
+		}
+	}
+	exe := dir + "/e2e"
+	harness.expect(t, "cgrc e2e.cgr", harness.cgrcIn(cgrc, dir, []string{"-o", exe, "e2e.cgr"}), 0, []string{}, []string{})
+	// NO_AT_BRIDGE=1: without an accessibility bus (as under Xvfb) GTK prints a warning that it cannot reach one.
+	// CGR_E2E_BUILD=1: the test also builds the project, with the cgrc on the PATH.
+	out := os.Command{name: exe, dir: dir, env: map<string, string>{"DISPLAY": display.name, "CGR_E2E_BUILD": "1",
+		"TMPDIR": t.tempDir(), "NO_AT_BRIDGE": "1", "PATH": path.dir(cgrc) + ":" + os.getenv("PATH").or("")},
+	unset: []string{"WAYLAND_DISPLAY"}}.output() else e {
+		t.fatal(e)
+		return
+	}
+	// Messages of libraries (libEGL, Mesa, and GTK's dbind should NO_AT_BRIDGE not be honoured) are not the output.
+	var got []string
+	for _, l := range strings.split(out.stdout + out.stderr, "\n") {
+		if !strings.hasPrefix(l, "libEGL") && !strings.hasPrefix(l, "MESA-EGL") && !strings.contains(l, "dbind-WARNING") {
+			got.append(l)
+		}
+	}
+	want := "designer: true\nproject shown: true\nitems: 10\nsaved: true\nhandlers.cgr: 5\nbuild: true\nprogram: true\n"
+	if out.code != 0 || got.join("\n") != want {
+		t.errorf("e2e: exit code %d\n%s%s", out.code, out.stdout, out.stderr)
 	}
 }
