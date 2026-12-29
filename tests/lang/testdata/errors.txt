@@ -290,6 +290,23 @@ func main() {
 	var s set<float>
 	println(s)
 }
+=== a variable named set compared with <
+--- main.cgr:3:5: 'set <' is read as the start of the type set<...>; if set is a variable here, rename it (map and set are names of types)
+func main() {
+	set := 3
+	if set < 1 {
+		println(set)
+	}
+}
+=== a variable named map compared with < and a name
+--- main.cgr:4:13: expected '>', got '{'; 'map <' is read as the start of the type map<...>; if map is a variable here, rename it (map and set are names of types)
+func main() {
+	map := 3
+	n := 4
+	if map < n {
+		println(map)
+	}
+}
 === an element twice in a set literal
 --- main.cgr:2:24: "a" occurs twice in this set literal
 func main() {

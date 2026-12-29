@@ -1,0 +1,88 @@
+// Advent of Code 2025, day 2: Gift Shop. The input is a list of ranges of IDs, such as 11-22,95-115. An ID is invalid
+// in part 1 if it is a block of digits written twice (6464), in part 2 if it is a block written two or more times
+// (111, 121212). Each part adds up the invalid IDs in the ranges.
+//
+// The ranges are long, so the program does not look at every ID: an ID of l digits that repeats a block of p digits is
+// block * (10^l - 1) / (10^p - 1), so it counts the blocks that put the ID in the range.
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day02.cgr input.txt` solves your input.
+
+const EXAMPLE = `11-22,95-115,998-1012,1188511880-1188511890,222220-222224,
+1698522-1698528,446443-446449,38593856-38593862,565653-565659,
+824824821-824824827,2121212118-2121212124
+`
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	twice := 0
+	repeated := 0
+	for _, part := range strings.split(text, ",") {
+		r := strings.trim(part)
+		if r == "" {
+			continue
+		}
+		dash := strings.index(r, "-")
+		first := strings.atoi(strings.substr(r, 0, dash)) else err {
+			println("bad range", r, ":", err)
+			return
+		}
+		last := strings.atoi(strings.substr(r, dash + 1, r.len())) else err {
+			println("bad range", r, ":", err)
+			return
+		}
+		var ids set<int> // an ID such as 222222 repeats blocks of 1, 2 and 3 digits: count it once
+		for l := digits(first); l <= digits(last); l++ {
+			for p := 1; p < l; p++ {
+				if l % p != 0 {
+					continue
+				}
+				factor := (pow10(l) - 1) / (pow10(p) - 1)
+				lo := math.max(pow10(p - 1), (first + factor - 1) / factor)
+				hi := math.min(pow10(p) - 1, last / factor)
+				for block := lo; block <= hi; block++ {
+					id := block * factor
+					if l == 2 * p {
+						twice += id
+					}
+					ids.add(id)
+				}
+			}
+		}
+		for id := range ids {
+			repeated += id
+		}
+	}
+	println("part 1:", twice)
+	println("part 2:", repeated)
+}
+
+// digits is the number of decimal digits of n > 0.
+func digits(n int) int {
+	d := 1
+	for n >= 10 {
+		n /= 10
+		d++
+	}
+	return d
+}
+
+// pow10 is 10 to the power n.
+func pow10(n int) int {
+	r := 1
+	for i := 0; i < n; i++ {
+		r *= 10
+	}
+	return r
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}

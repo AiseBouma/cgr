@@ -1,0 +1,69 @@
+// Advent of Code 2025, day 1: Secret Entrance. A dial with 0 to 99 starts at 50; each line turns it left (L) or right
+// (R) a number of clicks. Part 1 counts the rotations that leave it at 0, part 2 every click that reaches 0.
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day01.cgr input.txt` solves your input.
+
+const EXAMPLE = `L68
+L30
+R48
+L5
+R60
+L55
+L1
+L99
+R14
+L82
+`
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	pos := 50
+	atZero := 0 // part 1: rotations that end at 0
+	passes := 0 // part 2: clicks that reach 0, during or at the end of a rotation
+	for _, line := range strings.lines(text) {
+		if line == "" {
+			continue
+		}
+		n := strings.atoi(strings.substr(line, 1, line.len())) else err {
+			println("bad line", line, ":", err)
+			return
+		}
+		if line[0] == 'R' {
+			passes += (pos + n) / 100 // 0 is reached at pos + k = 100, 200, ...
+			pos = math.mod(pos + n, 100)
+		} else {
+			passes += zerosLeft(pos, n)
+			pos = math.mod(pos - n, 100)
+		}
+		if pos == 0 {
+			atZero++
+		}
+	}
+	println("part 1:", atZero)
+	println("part 2:", passes)
+}
+
+// zerosLeft is how many of the n clicks to the left from pos reach 0: the first after pos clicks (a full turn when pos
+// is 0), then one every 100.
+func zerosLeft(pos, n int) int {
+	first := pos
+	if first == 0 {
+		first = 100
+	}
+	if n < first {
+		return 0
+	}
+	return (n - first) / 100 + 1
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}

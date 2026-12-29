@@ -515,6 +515,23 @@ private func (p Parser) typeRef() Result<ast.TypeRef, string> {
 	return Ok(tr)
 }
 
+// literalType reads the type of a map or set literal, map<K, V> or set<T>. A variable may be named map or set, but the
+// parser always takes `map <` and `set <` for the start of the type, so a comparison like `set < 1` cannot be written;
+// the error says so instead of only complaining about the token after the <.
+private func (p Parser) literalType() Result<ast.TypeRef, string> {
+	name := p.text(p.tok())
+	hint := "'" + name + " <' is read as the start of the type " + name + "<...>; if " + name +
+		" is a variable here, rename it (map and set are names of types)"
+	k := p.peekKind(2)
+	if k != lexer.IDENT && k != lexer.LBRACK && k != lexer.LPAREN && k != lexer.FUNC {
+		return Err(p.here(hint))
+	}
+	typ := p.typeRef() else err {
+		return Err(err + "; " + hint)
+	}
+	return Ok(typ)
+}
+
 // closeAngle reads the > at the end of Option<...>. The lexer makes >> a single token (shift); at the end of
 // Option<Option<int>> it is two >: the first is used here and one > remains.
 private func (p Parser) closeAngle() Result<bool, string> {
@@ -1742,7 +1759,7 @@ private func (p Parser) primary() Result<ast.Expr, string> {
 		return Ok(ast.Expr.BoolLit(ast.BoolLit{t: types.NO_TYPE, pos: tp, value: t.kind == lexer.TRUE}))
 	case lexer.IDENT:
 		if p.text(t) == "map" && p.peekKind(1) == lexer.LSS { // map<K, V>{k: v, ...}
-			typ := p.typeRef()?
+			typ := p.literalType()?
 			if p.kind() != lexer.LBRACE {
 				return Err(p.here("a type cannot be used as a value; did you mean a map literal map<K, V>{k: v, ...}?"))
 			}
@@ -1755,7 +1772,7 @@ private func (p Parser) primary() Result<ast.Expr, string> {
 			return Ok(ast.Expr.MapLit(ast.MapLit{t: types.NO_TYPE, pos: tp, target: Some(typ), keys: body.keys, vals: body.vals}))
 		}
 		if p.text(t) == "set" && p.peekKind(1) == lexer.LSS { // set<T>{a, b, ...}
-			typ := p.typeRef()?
+			typ := p.literalType()?
 			if p.kind() != lexer.LBRACE {
 				return Err(p.here("a type cannot be used as a value; did you mean a set literal set<T>{a, b, ...}?"))
 			}

@@ -1,0 +1,114 @@
+// Advent of Code 2025, day 4: Printing Department. The input is a grid with rolls of paper (@). A forklift can reach a
+// roll that has fewer than four rolls among its eight neighbours; part 1 counts those rolls. In part 2 the reachable
+// rolls are taken away, which can make more rolls reachable, until none is left; it counts the rolls taken away.
+//
+// Part 2 keeps, for every roll, the number of rolls around it, and a list of rolls to take away: at first the reachable
+// ones, then each roll whose count drops from 4 to 3 when a neighbour goes (so each roll joins the list once). Taking a
+// roll away never makes another one harder to reach, so the order does not change the answer.
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day04.cgr input.txt` solves your input.
+
+const EXAMPLE = `..@@.@@@@.
+@@@.@.@.@@
+@@@@@.@.@@
+@.@@@@..@.
+@@.@@@@.@@
+.@@@@@@@.@
+.@.@.@.@@@
+@.@@@.@@@@
+.@@@@@@@@.
+@.@.@@@.@.
+`
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	var grid []string
+	for _, line := range strings.lines(text) {
+		if line != "" {
+			grid.append(line)
+		}
+	}
+	reachable := 0
+	for y := 0; y < grid.len(); y++ {
+		for x := 0; x < grid[y].len(); x++ {
+			if grid[y][x] == '@' && neighbours(grid, x, y) < 4 {
+				reachable++
+			}
+		}
+	}
+	println("part 1:", reachable)
+	println("part 2:", removable(grid))
+}
+
+// removable is the number of rolls that can be taken away, one reachable roll after another.
+func removable(grid []string) int {
+	h := grid.len()
+	w := grid[0].len()
+	var count []int // the rolls around each roll, at y * w + x; -1 where there is no roll
+	var todo []int
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			if grid[y][x] != '@' {
+				count.append(-1)
+				continue
+			}
+			n := neighbours(grid, x, y)
+			count.append(n)
+			if n < 4 {
+				todo.append(y * w + x)
+			}
+		}
+	}
+	for i := 0; i < todo.len(); i++ {
+		y := todo[i] / w
+		x := todo[i] % w
+		for dy := -1; dy <= 1; dy++ {
+			for dx := -1; dx <= 1; dx++ {
+				ny := y + dy
+				nx := x + dx
+				if dx == 0 && dy == 0 || ny < 0 || ny >= h || nx < 0 || nx >= w {
+					continue
+				}
+				c := ny * w + nx
+				if count[c] < 0 {
+					continue
+				}
+				count[c]--
+				if count[c] == 3 {
+					todo.append(c)
+				}
+			}
+		}
+	}
+	return todo.len()
+}
+
+// neighbours is the number of rolls among the eight cells around (x, y).
+func neighbours(grid []string, x, y int) int {
+	n := 0
+	for dy := -1; dy <= 1; dy++ {
+		for dx := -1; dx <= 1; dx++ {
+			if dx == 0 && dy == 0 {
+				continue
+			}
+			ny := y + dy
+			nx := x + dx
+			if ny >= 0 && ny < grid.len() && nx >= 0 && nx < grid[ny].len() && grid[ny][nx] == '@' {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}

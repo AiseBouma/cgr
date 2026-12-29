@@ -1,0 +1,180 @@
+// Advent of Code 2025, day 8: Playground. The input is a list of junction boxes in 3D (x,y,z). Taking the pairs of
+// boxes from the closest to the farthest, each pair is connected; connected boxes form a circuit. Part 1 connects the
+// closest 1000 pairs (10 in the example), even when the two boxes are in a circuit already, and multiplies the sizes of
+// the three largest circuits. Part 2 goes on until all boxes are in one circuit, and multiplies the x coordinates of
+// the two boxes of the last connection that was needed.
+//
+// The program sorts all pairs by their squared distance (an integer, which orders them as the distance does) and keeps
+// the circuits in a union-find structure.
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day08.cgr input.txt` solves your input,
+// and `cgrc -run day08.cgr input.txt n` connects n pairs in part 1.
+
+const EXAMPLE = `162,817,812
+57,618,57
+906,360,560
+592,479,940
+352,342,300
+466,668,158
+542,29,236
+431,825,988
+739,650,466
+52,470,668
+216,146,977
+819,987,18
+117,168,530
+805,96,715
+346,949,466
+970,615,88
+941,993,340
+862,61,35
+984,92,344
+425,690,689
+`
+
+type Box struct {
+	x int
+	y int
+	z int
+}
+
+type Pair struct {
+	dist int // the square of the distance
+	a    int
+	b    int
+}
+
+func (p Pair) less(o Pair) bool {
+	return p.dist < o.dist
+}
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	connections := 1000
+	args := os.args()
+	if args.len() < 2 {
+		connections = 10
+	} else if args.len() > 2 {
+		connections = number(args[2])
+	}
+	var boxes []Box
+	for _, line := range strings.lines(text) {
+		if line == "" {
+			continue
+		}
+		xyz := strings.split(line, ",")
+		boxes.append(Box{x: number(xyz[0]), y: number(xyz[1]), z: number(xyz[2])})
+	}
+	var pairs []Pair
+	for a := 0; a < boxes.len(); a++ {
+		for b := a + 1; b < boxes.len(); b++ {
+			dx := boxes[a].x - boxes[b].x
+			dy := boxes[a].y - boxes[b].y
+			dz := boxes[a].z - boxes[b].z
+			pairs.append(Pair{dist: dx * dx + dy * dy + dz * dz, a: a, b: b})
+		}
+	}
+	pairs.sort()
+
+	var parent []int // the union-find structure: parent[i] == i for the box that stands for its circuit
+	var size []int   // the size of the circuit, for such a box
+	for i := 0; i < boxes.len(); i++ {
+		parent.append(i)
+		size.append(1)
+	}
+	circuits := boxes.len()
+	next := 0 // the next pair to connect
+	for ; next < connections && next < pairs.len(); next++ {
+		if join(parent, size, pairs[next].a, pairs[next].b) {
+			circuits--
+		}
+	}
+	var sizes []int
+	for i := 0; i < boxes.len(); i++ {
+		if parent[i] == i {
+			sizes.append(size[i])
+		}
+	}
+	sizes.sort().reverse()
+	product := 1
+	for i := 0; i < 3 && i < sizes.len(); i++ {
+		product *= sizes[i]
+	}
+	println("part 1:", product)
+
+	last := Pair{}
+	if circuits == 1 && connections > 0 {
+		// Part 1 joined everything already: find the connection that did it.
+		last = lastNeeded(boxes.len(), pairs, connections)
+	}
+	for ; circuits > 1 && next < pairs.len(); next++ {
+		if join(parent, size, pairs[next].a, pairs[next].b) {
+			circuits--
+			last = pairs[next]
+		}
+	}
+	println("part 2:", boxes[last.a].x * boxes[last.b].x)
+}
+
+// lastNeeded is the connection among the first n pairs that puts the last two circuits of count boxes together.
+func lastNeeded(count int, pairs []Pair, n int) Pair {
+	var parent []int
+	var size []int
+	for i := 0; i < count; i++ {
+		parent.append(i)
+		size.append(1)
+	}
+	circuits := count
+	for i := 0; i < n; i++ {
+		if join(parent, size, pairs[i].a, pairs[i].b) {
+			circuits--
+			if circuits == 1 {
+				return pairs[i]
+			}
+		}
+	}
+	return Pair{}
+}
+
+// root is the box that stands for the circuit of box i.
+func root(parent []int, i int) int {
+	for parent[i] != i {
+		parent[i] = parent[parent[i]] // halve the path on the way
+		i = parent[i]
+	}
+	return i
+}
+
+// join puts the circuits of boxes a and b together; it reports whether they were different circuits.
+func join(parent []int, size []int, a, b int) bool {
+	ra := root(parent, a)
+	rb := root(parent, b)
+	if ra == rb {
+		return false
+	}
+	if size[ra] < size[rb] {
+		ra, rb = rb, ra
+	}
+	parent[rb] = ra
+	size[ra] += size[rb]
+	return true
+}
+
+// number is the integer in s; the puzzle input has only valid numbers.
+func number(s string) int {
+	return strings.atoi(strings.trim(s)) else {
+		panic("not a number: " + s)
+	}
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}

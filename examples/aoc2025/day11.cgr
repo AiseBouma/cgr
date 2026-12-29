@@ -1,0 +1,99 @@
+// Advent of Code 2025, day 11: Reactor. Each line is a device and the devices its outputs lead to (bbb: ddd eee);
+// data only flows along the outputs. Part 1 counts the paths from the device "you" to "out", part 2 those from "svr"
+// to "out" that pass both "dac" and "fft".
+//
+// There are no cycles (or else the number of paths would be infinite), so the paths from a device are the sum of the
+// paths from the devices its outputs lead to; the counts are remembered per device. For part 2, a path passes dac and
+// fft in one of two orders, and the paths of an order are the product of the paths between the devices on the way.
+//
+// Without arguments the program solves the examples of the puzzle (one for each part); `cgrc -run day11.cgr input.txt`
+// solves your input.
+
+const EXAMPLE = `aaa: you hhh
+you: bbb ccc
+bbb: ddd eee
+ccc: ddd eee fff
+ddd: ggg
+eee: out
+fff: out
+ggg: out
+hhh: ccc fff iii
+iii: out
+`
+
+const EXAMPLE2 = `svr: aaa bbb
+aaa: fft
+fft: ccc
+bbb: tty
+tty: ccc
+ccc: ddd eee
+ddd: hub
+hub: fff
+eee: dac
+dac: fff
+fff: ggg hhh
+ggg: out
+hhh: out
+`
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	text2 := input(EXAMPLE2) else err {
+		println(err)
+		return
+	}
+	println("part 1:", count(parse(text), "you", "out"))
+	outputs := parse(text2)
+	both := count(outputs, "svr", "dac") * count(outputs, "dac", "fft") * count(outputs, "fft", "out") +
+		count(outputs, "svr", "fft") * count(outputs, "fft", "dac") * count(outputs, "dac", "out")
+	println("part 2:", both)
+}
+
+// parse reads the outputs of each device.
+func parse(text string) map<string, []string> {
+	var outputs map<string, []string>
+	for _, line := range strings.lines(text) {
+		if strings.trim(line) == "" {
+			continue
+		}
+		parts := strings.split(line, ":")
+		outputs[strings.trim(parts[0])] = strings.fields(parts[1])
+	}
+	return outputs
+}
+
+// count is the number of paths from the device from to the device to.
+func count(outputs map<string, []string>, from, to string) int {
+	var memo map<string, int>
+	return paths(outputs, from, to, memo)
+}
+
+// paths is the number of paths from the device from to the device to; memo holds the counts known so far, for this to.
+func paths(outputs map<string, []string>, from, to string, memo map<string, int>) int {
+	if from == to {
+		return 1
+	}
+	if n := memo.get(from) {
+		return n
+	}
+	n := 0
+	if next := outputs.get(from) {
+		for _, d := range next {
+			n += paths(outputs, d, to, memo)
+		}
+	}
+	memo[from] = n
+	return n
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}

@@ -1,0 +1,210 @@
+// Advent of Code 2025, day 10: Factory. Each line is a machine: a pattern of lights ([.##.], all off at first),
+// buttons that each toggle some of the lights ((1,3) toggles lights 1 and 3), and joltages ({3,5,4,7}). Part 1 adds up,
+// over the machines, the fewest button presses that give the pattern. In part 2 each button adds 1 to its counters
+// instead (all 0 at first), and the sum is of the fewest presses that make the counters equal to the joltages.
+//
+// Part 1 is a breadth-first search over the patterns of lights, as bit masks: there are only 2^lights of them.
+//
+// Part 2 builds on the parity of part 1. In a solution, let S be the buttons pressed an odd number of times: pressing
+// each of S once gives the counters the parities of the joltages, and the rest of the presses come in pairs, so they
+// are a solution, doubled, for the joltages that remain after S, halved. So the fewest presses for joltages b are the
+// least, over the sets S of buttons with the parities of b that do not go over b, of |S| + 2 * fewest((b - S) / 2),
+// with 0 for b = 0. The joltages halve at each step, and the results are remembered.
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day10.cgr input.txt` solves your input.
+
+const EXAMPLE = `[.##.] (3) (1,3) (2) (2,3) (0,2) (0,1) {3,5,4,7}
+[...#.] (0,2,3,4) (2,3) (0,4) (0,1,2) (1,2,3,4) {7,5,12,7,2}
+[.###.#] (0,1,2,3,4) (0,3,4) (0,1,2,4,5) (1,2) {10,11,11,5,10,5}
+`
+
+type Machine struct {
+	lights   int     // the number of lights
+	target   int     // the pattern to make, a bit for each light
+	buttons  [][]int // the lights each button toggles
+	joltages []int
+}
+
+// Combo is a set of buttons, each pressed once.
+type Combo struct {
+	parity  int   // the parities of the counters it gives, a bit for each counter
+	adds    []int // what it adds to each counter
+	presses int   // the number of buttons in it
+}
+
+func (c Combo) less(o Combo) bool {
+	return c.parity < o.parity
+}
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	presses := 0
+	joltagePresses := 0
+	for _, line := range strings.lines(text) {
+		if strings.trim(line) == "" {
+			continue
+		}
+		m := parse(line)
+		presses += fewestForLights(m)
+		joltagePresses += fewestForJoltages(m)
+	}
+	println("part 1:", presses)
+	println("part 2:", joltagePresses)
+}
+
+// fewestForJoltages is the fewest presses that take the counters of m from 0 to its joltages.
+func fewestForJoltages(m Machine) int {
+	// All sets of buttons, sorted by parity, with the first of each parity in first.
+	var combos []Combo
+	for mask := 0; mask < 1 << m.buttons.len(); mask++ {
+		var c Combo
+		for i := 0; i < m.joltages.len(); i++ {
+			c.adds.append(0)
+		}
+		for b := 0; b < m.buttons.len(); b++ {
+			if mask & (1 << b) != 0 {
+				c.presses++
+				for _, counter := range m.buttons[b] {
+					c.adds[counter]++
+				}
+			}
+		}
+		for i := 0; i < c.adds.len(); i++ {
+			c.parity |= (c.adds[i] % 2) << i
+		}
+		combos.append(c)
+	}
+	combos.sort()
+	var first map<int, int>
+	for i := combos.len() - 1; i >= 0; i-- {
+		first[combos[i].parity] = i
+	}
+	var memo map<string, int>
+	n := fewest(m.joltages, combos, first, memo)
+	if n < 0 {
+		panic("the joltages cannot be made")
+	}
+	return n
+}
+
+// fewest is the fewest presses for the joltages b, or -1 if they cannot be made; see the comment at the top.
+func fewest(b []int, combos []Combo, first map<int, int>, memo map<string, int>) int {
+	parity := 0
+	zero := true
+	var key []string
+	for i := 0; i < b.len(); i++ {
+		parity |= (b[i] % 2) << i
+		zero = zero && b[i] == 0
+		key.append(strings.itoa(b[i]))
+	}
+	if zero {
+		return 0
+	}
+	k := key.join(",")
+	if known := memo.get(k) {
+		return known
+	}
+	best := -1
+	start := -1 // no set of buttons has this parity
+	if i := first.get(parity) {
+		start = i
+	}
+	for i := start; i >= 0 && i < combos.len() && combos[i].parity == parity; i++ {
+		c := combos[i]
+		if best >= 0 && c.presses >= best {
+			continue
+		}
+		var rest []int
+		for j := 0; j < b.len() && rest.len() == j; j++ {
+			if c.adds[j] <= b[j] {
+				rest.append((b[j] - c.adds[j]) / 2)
+			}
+		}
+		if rest.len() < b.len() {
+			continue // c goes over a joltage
+		}
+		r := fewest(rest, combos, first, memo)
+		if r >= 0 && (best < 0 || c.presses + 2 * r < best) {
+			best = c.presses + 2 * r
+		}
+	}
+	memo[k] = best
+	return best
+}
+
+// parse reads the line of a machine.
+func parse(line string) Machine {
+	var m Machine
+	for _, part := range strings.fields(line) {
+		inner := strings.substr(part, 1, part.len() - 1)
+		if part[0] == '[' {
+			m.lights = inner.len()
+			for i := 0; i < inner.len(); i++ {
+				if inner[i] == '#' {
+					m.target |= 1 << i
+				}
+			}
+		} else if part[0] == '(' {
+			m.buttons.append(numbers(inner))
+		} else if part[0] == '{' {
+			m.joltages = numbers(inner)
+		}
+	}
+	return m
+}
+
+// fewestForLights is the fewest presses that turn the lights of m from all off into its pattern.
+func fewestForLights(m Machine) int {
+	var masks []int // the lights each button toggles, as a bit mask
+	for _, b := range m.buttons {
+		mask := 0
+		for _, light := range b {
+			mask |= 1 << light
+		}
+		masks.append(mask)
+	}
+	var dist []int // the fewest presses to reach each pattern; -1 if not reached yet
+	for i := 0; i < 1 << m.lights; i++ {
+		dist.append(-1)
+	}
+	dist[0] = 0
+	queue := []int{0}
+	for i := 0; i < queue.len(); i++ {
+		p := queue[i]
+		if p == m.target {
+			return dist[p]
+		}
+		for _, mask := range masks {
+			q := p ^ mask
+			if dist[q] < 0 {
+				dist[q] = dist[p] + 1
+				queue.append(q)
+			}
+		}
+	}
+	panic("the pattern cannot be made")
+}
+
+// numbers reads a list of integers separated by commas.
+func numbers(s string) []int {
+	var r []int
+	for _, f := range strings.split(s, ",") {
+		n := strings.atoi(strings.trim(f)) else {
+			panic("not a number: " + f)
+		}
+		r.append(n)
+	}
+	return r
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}

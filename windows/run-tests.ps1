@@ -234,11 +234,17 @@ Say ""
 Say "== examples (output compared with the .out file)"
 $skip = @{ "programs" = "runs Linux commands (echo, sh, tr, wc); wintest checks running programs on Windows" }
 $t0 = Get-Date
-Get-ChildItem (Join-Path $work "examples") -Filter *.cgr | Sort-Object Name | ForEach-Object {
+# (and the solutions of Advent of Code in examples\aoc<year>, named aoc<year>/dayNN)
+$examples = @(Get-ChildItem (Join-Path $work "examples") -Filter *.cgr | Sort-Object Name)
+$examples += @(Get-ChildItem (Join-Path $work "examples") -Directory -Filter "aoc*" | Sort-Object Name | ForEach-Object {
+    Get-ChildItem $_.FullName -Filter *.cgr | Sort-Object Name })
+$examples | ForEach-Object {
     $name = $_.BaseName
+    $exeName = $name
+    if ($_.Directory.Name -like "aoc*") { $name = $_.Directory.Name + "/" + $_.BaseName; $exeName = $_.Directory.Name + "-" + $_.BaseName }
     if ($Only -and -not $name.Contains($Only)) { return }
     if ($skip.ContainsKey($name)) { Say ("  skip " + $name + " (" + $skip[$name] + ")"); return }
-    $exe = [System.IO.Path]::Combine($work, "bin", "$name.exe")
+    $exe = [System.IO.Path]::Combine($work, "bin", "$exeName.exe")
     $msgs = Build $_.FullName $exe
     if ($msgs) {
         $lib = NeedsLibrary $msgs
