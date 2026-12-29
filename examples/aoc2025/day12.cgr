@@ -1,0 +1,264 @@
+// Advent of Code 2025, day 12: Christmas Tree Farm. The input lists shapes of presents (# is part of the shape) and
+// regions (12x5: 1 0 1 0 2 2 is a region 12 wide and 5 long with one present of shape 0, none of shape 1, and so on).
+// Presents may be rotated and flipped but must lie on the grid without overlapping. Part 1 counts the regions their
+// presents fit in.
+//
+// Two checks decide most regions: the presents cannot fit if they have more cells than the region, and they do fit if
+// the region has a square of the size of the largest shape for each of them. Other regions need a search: the first
+// cell that is not decided yet, in reading order, is either covered by a present whose first cell goes there, or stays
+// empty, which can happen only as often as the region has cells to spare.
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day12.cgr input.txt` solves your input.
+
+const EXAMPLE = `0:
+###
+##.
+##.
+
+1:
+###
+##.
+.##
+
+2:
+.##
+###
+##.
+
+3:
+##.
+###
+##.
+
+4:
+###
+#..
+###
+
+5:
+###
+.#.
+###
+
+4x4: 0 0 0 0 2 0
+12x5: 1 0 1 0 2 2
+12x5: 1 0 1 0 3 2
+`
+
+type Cell struct {
+	r int
+	c int
+}
+
+func (a Cell) less(b Cell) bool {
+	return a.r < b.r || a.r == b.r && a.c < b.c
+}
+
+type Shape struct {
+	cells        int
+	side         int      // the size of the square the shape fits in
+	orientations [][]Cell // each sorted in reading order, so its first cell comes first
+}
+
+// Region is a region and what must fit in it.
+type Region struct {
+	w     int
+	h     int
+	count []int // the number of presents of each shape
+}
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	var shapes []Shape
+	var regions []Region
+	for _, block := range strings.split(strings.replace(text, "\r", ""), "\n\n") {
+		lines := strings.lines(strings.trim(block))
+		if lines.len() == 0 {
+			continue
+		}
+		if strings.contains(lines[0], "x") {
+			for _, line := range lines {
+				regions.append(parseRegion(line))
+			}
+		} else {
+			shapes.append(parseShape(lines))
+		}
+	}
+	fit := 0
+	for _, r := range regions {
+		if fits(r, shapes) {
+			fit++
+		}
+	}
+	println("part 1:", fit)
+}
+
+// fits is whether the presents of r fit in it.
+func fits(r Region, shapes []Shape) bool {
+	cells := 0
+	presents := 0
+	side := 1
+	for i, n := range r.count {
+		cells += n * shapes[i].cells
+		presents += n
+		if n > 0 {
+			side = math.max(side, shapes[i].side)
+		}
+	}
+	if cells > r.w * r.h {
+		return false
+	}
+	if (r.w / side) * (r.h / side) >= presents {
+		return true
+	}
+	var grid []bool // taken: by a present, or decided to stay empty
+	for i := 0; i < r.w * r.h; i++ {
+		grid.append(false)
+	}
+	return place(grid, r.w, r.h, 0, r.count.clone(), presents, shapes, r.w * r.h - cells)
+}
+
+// place is whether the presents in left (count per shape, presents in all) fit in the cells of the grid from pos on;
+// spare is the number of cells that may stay empty.
+func place(grid []bool, w, h, pos int, left []int, presents int, shapes []Shape, spare int) bool {
+	if presents == 0 {
+		return true
+	}
+	for pos < w * h && grid[pos] {
+		pos++
+	}
+	if pos == w * h {
+		return false
+	}
+	r := pos / w
+	c := pos % w
+	for s := 0; s < shapes.len(); s++ {
+		if left[s] == 0 {
+			continue
+		}
+		for _, o := range shapes[s].orientations {
+			if !free(grid, w, h, r - o[0].r, c - o[0].c, o) {
+				continue
+			}
+			mark(grid, w, r - o[0].r, c - o[0].c, o, true)
+			left[s]--
+			ok := place(grid, w, h, pos + 1, left, presents - 1, shapes, spare)
+			left[s]++
+			mark(grid, w, r - o[0].r, c - o[0].c, o, false)
+			if ok {
+				return true
+			}
+		}
+	}
+	if spare == 0 {
+		return false
+	}
+	grid[pos] = true // the cell stays empty
+	ok := place(grid, w, h, pos + 1, left, presents, shapes, spare - 1)
+	grid[pos] = false
+	return ok
+}
+
+// free is whether the cells of o, moved by (dr, dc), are in the grid and not taken.
+func free(grid []bool, w, h, dr, dc int, o []Cell) bool {
+	for _, cell := range o {
+		r := cell.r + dr
+		c := cell.c + dc
+		if r < 0 || r >= h || c < 0 || c >= w || grid[r * w + c] {
+			return false
+		}
+	}
+	return true
+}
+
+// mark sets the cells of o, moved by (dr, dc), to taken.
+func mark(grid []bool, w, dr, dc int, o []Cell, taken bool) {
+	for _, cell := range o {
+		grid[(cell.r + dr) * w + cell.c + dc] = taken
+	}
+}
+
+// parseShape reads a shape: its number with a colon, then its rows.
+func parseShape(lines []string) Shape {
+	var cells []Cell
+	for r := 1; r < lines.len(); r++ {
+		row := strings.trim(lines[r])
+		for c := 0; c < row.len(); c++ {
+			if row[c] == '#' {
+				cells.append(Cell{r: r - 1, c: c})
+			}
+		}
+	}
+	var s Shape
+	s.cells = cells.len()
+	var seen set<string>
+	for flip := 0; flip < 2; flip++ {
+		for turn := 0; turn < 4; turn++ {
+			o := normalize(cells)
+			key := ""
+			for _, cell := range o {
+				key += strings.itoa(cell.r) + "," + strings.itoa(cell.c) + ";"
+				s.side = math.max(s.side, math.max(cell.r, cell.c) + 1)
+			}
+			if !seen.has(key) {
+				seen.add(key)
+				s.orientations.append(o)
+			}
+			for i := 0; i < cells.len(); i++ { // a quarter turn
+				cells[i] = Cell{r: cells[i].c, c: -cells[i].r}
+			}
+		}
+		for i := 0; i < cells.len(); i++ { // a mirror image
+			cells[i] = Cell{r: cells[i].r, c: -cells[i].c}
+		}
+	}
+	return s
+}
+
+// normalize moves the cells to the top left and sorts them in reading order.
+func normalize(cells []Cell) []Cell {
+	minR := cells[0].r
+	minC := cells[0].c
+	for _, cell := range cells {
+		minR = math.min(minR, cell.r)
+		minC = math.min(minC, cell.c)
+	}
+	var o []Cell
+	for _, cell := range cells {
+		o.append(Cell{r: cell.r - minR, c: cell.c - minC})
+	}
+	o.sort()
+	return o
+}
+
+// parseRegion reads a line like 12x5: 1 0 1 0 2 2.
+func parseRegion(line string) Region {
+	parts := strings.split(line, ":")
+	size := strings.split(parts[0], "x")
+	var r Region
+	r.w = number(size[0])
+	r.h = number(size[1])
+	for _, f := range strings.fields(parts[1]) {
+		r.count.append(number(f))
+	}
+	return r
+}
+
+// number is the integer in s; the puzzle input has only valid numbers.
+func number(s string) int {
+	return strings.atoi(strings.trim(s)) else {
+		panic("not a number: " + s)
+	}
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}
