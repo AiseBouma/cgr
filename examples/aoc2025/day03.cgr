@@ -1,0 +1,58 @@
+// Advent of Code 2025, day 3: Lobby. Each line is a bank of batteries, one digit each. Turning on k of them, in their
+// order, gives the number of their digits; part 1 adds up the largest number of each bank with k = 2, part 2 with
+// k = 12.
+//
+// The largest number is found greedily: its first digit is the largest that still leaves k - 1 batteries after it
+// (the first such, which leaves the most choice), and so on.
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day03.cgr input.txt` solves your input.
+
+const EXAMPLE = `987654321111111
+811111111111119
+234234234234278
+818181911112111
+`
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	two := 0
+	twelve := 0
+	for _, bank := range strings.lines(text) {
+		if bank == "" {
+			continue
+		}
+		two += largest(bank, 2)
+		twelve += largest(bank, 12)
+	}
+	println("part 1:", two)
+	println("part 2:", twelve)
+}
+
+// largest is the largest number made of k digits of bank, in their order.
+func largest(bank string, k int) int {
+	r := 0
+	start := 0
+	for i := 0; i < k; i++ {
+		best := start
+		for j := start + 1; j <= bank.len() - (k - i); j++ {
+			if bank[j] > bank[best] {
+				best = j
+			}
+		}
+		r = r * 10 + int(bank[best]) - int('0')
+		start = best + 1
+	}
+	return r
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}
