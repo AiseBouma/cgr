@@ -107,6 +107,9 @@ private func (c Checker) expr0(e ast.Expr, hint Option<types.Type>) Result<types
 			return Err(fail(n.pos, "indexing only works on an array or string, not on " + xt.text()))
 		}
 		c.index(n.index)?
+		if c.rangeValues.len() > 0 {
+			c.rangeIndexWarning(n)?
+		}
 		return Ok(xt.elem())
 	case Slice(n): // a[i..j]: a copy of a part of an array or string
 		xt := c.value(n.x)?

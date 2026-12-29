@@ -58,18 +58,21 @@ type Checker struct {
 	allowUnion bool     // a constraint interface may be used (in a constraint)
 	mod        ast.Module
 	sc         ModScope // the names of mod
-	aliases    map<string, types.Type>
-	scopes     map<int, ModScope> // the scope of every module, by its number
-	inst       Instances
-	std        map<string, ast.Module>             // the modules of the standard library: usable in every module without an import
-	methods    map<int, map<string, ast.FuncDecl>> // the methods of every struct, by the number of its type
-	errs       []string
-	errSet     set<string>
-	tooMany    bool
-	errCtx     string   // added to an error: for which instance of a generic, and where it is used
-	errAt      diag.Pos // if set: the place of such an error (a method of a map or set: where the program calls it)
-	errIn      string   // ... and the method the program calls there
-	library    bool     // the last module needs no main
+	// The loops for x := range a over an array of integers of the main program that are being checked (see
+	// rangeIndexWarning).
+	rangeValues []RangeValue
+	aliases     map<string, types.Type>
+	scopes      map<int, ModScope> // the scope of every module, by its number
+	inst        Instances
+	std         map<string, ast.Module>             // the modules of the standard library: usable in every module without an import
+	methods     map<int, map<string, ast.FuncDecl>> // the methods of every struct, by the number of its type
+	errs        []string
+	errSet      set<string>
+	tooMany     bool
+	errCtx      string   // added to an error: for which instance of a generic, and where it is used
+	errAt       diag.Pos // if set: the place of such an error (a method of a map or set: where the program calls it)
+	errIn       string   // ... and the method the program calls there
+	library     bool     // the last module needs no main
 	// Checking a body (see body.cgr): the blocks of the function (innermost last), the number of variables so far (for
 	// their C names), the function, the number of enclosing loops, the expected type of the expression being checked
 	// (expr takes it), and in a constant (inConst) the value of iota.

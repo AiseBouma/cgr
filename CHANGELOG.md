@@ -16,6 +16,8 @@ or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatib
 * Hints for habits from Go and other languages: a slice written `a[i:j]` (cgr writes `a[i..j]`), arithmetic on a
   `char` (convert it with `int(c)`), a default value as the last line of `x := e else { v }` (write `e.or(v)`), a
   declaration `struct P {` (write `type P struct {`) and `contains` on a map or set (it is `has`).
+* `cgrc` warns about `a[x]` in `for x := range a` over an array of integers: with one name, `range` gives the elements,
+  not the positions as in Go, so `a[x]` indexes the array with its own elements.
 
 ## 0.9.2
 
