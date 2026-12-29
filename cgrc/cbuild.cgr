@@ -262,8 +262,8 @@ func (b Build) build(opts []string, exe, cpath, csrc string) Result<bool, string
 }
 
 // makeExecutable gives the copy of a program from the cache the right to run, which os.copy does not give it (cgrc
-// makes the copy with mode 0755). The standard library of 0.9.1, which must build the compiler, has no os.chmod: the
-// command chmod does it. Windows has no such right.
+// makes the copy with mode 0755). The standard library of the release that builds the compiler (bootstrap.txt) has no
+// os.chmod: the command chmod does it. Windows has no such right.
 private func makeExecutable(exe string) bool {
 	if os.platform() == "windows" {
 		return true
