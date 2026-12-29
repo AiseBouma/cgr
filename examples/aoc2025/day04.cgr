@@ -1,0 +1,65 @@
+// Advent of Code 2025, day 4: Printing Department. The input is a grid with rolls of paper (@). A forklift can reach a
+// roll that has fewer than four rolls among its eight neighbours; part 1 counts those rolls.
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day04.cgr input.txt` solves your input.
+
+const EXAMPLE = `..@@.@@@@.
+@@@.@.@.@@
+@@@@@.@.@@
+@.@@@@..@.
+@@.@@@@.@@
+.@@@@@@@.@
+.@.@.@.@@@
+@.@@@.@@@@
+.@@@@@@@@.
+@.@.@@@.@.
+`
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	var grid []string
+	for _, line := range strings.lines(text) {
+		if line != "" {
+			grid.append(line)
+		}
+	}
+	reachable := 0
+	for y := 0; y < grid.len(); y++ {
+		for x := 0; x < grid[y].len(); x++ {
+			if grid[y][x] == '@' && neighbours(grid, x, y) < 4 {
+				reachable++
+			}
+		}
+	}
+	println("part 1:", reachable)
+}
+
+// neighbours is the number of rolls among the eight cells around (x, y).
+func neighbours(grid []string, x, y int) int {
+	n := 0
+	for dy := -1; dy <= 1; dy++ {
+		for dx := -1; dx <= 1; dx++ {
+			if dx == 0 && dy == 0 {
+				continue
+			}
+			ny := y + dy
+			nx := x + dx
+			if ny >= 0 && ny < grid.len() && nx >= 0 && nx < grid[ny].len() && grid[ny][nx] == '@' {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}
