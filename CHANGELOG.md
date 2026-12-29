@@ -9,6 +9,8 @@ or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatib
 
 * `cgrc/bootstrap.sh` builds the compiler with the `cgrc` of release 0.9.2 (was 0.9.1), the first release whose
   `cgrc` is itself written in cgr; the compiler may use what 0.9.2 understands.
+* `examples/aoc2025`: solutions of Advent of Code 2025 in cgr, one program per day, tested with the example of each
+  puzzle (the inputs are not included).
 
 ## 0.9.2
 

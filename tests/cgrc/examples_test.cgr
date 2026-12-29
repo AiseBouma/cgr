@@ -1,11 +1,15 @@
 // The examples: each examples/*.cgr gives the output of its .out file, and the examples of several modules in
 // FOLDERS give that of main.out, run in their folder (tls reads its certificate there); see harness.checkProgram:
 // with AddressSanitizer, optimized, and in the stress modes of the memory manager. (clib uses the C math library and a
-// C file of its own. The other folders need more: invoice and notes SQLite or a window, webview a display.)
+// C file of its own. The other folders need more: invoice and notes SQLite or a window, webview a display.) The
+// solutions of Advent of Code in PUZZLES are examples too: each x.cgr in such a folder gives x.out, for the example of
+// its puzzle.
 
 import "harness"
 
 const FOLDERS = []string{"modules", "i18n", "tls", "folders", "clib"}
+
+const PUZZLES = []string{"aoc2025"}
 
 func testExamples(t testing.T) {
 	cgrc := harness.compiler() else {
@@ -39,6 +43,20 @@ func testExamples(t testing.T) {
 			continue
 		}
 		progs.append(harness.Program{name: name, file: folder + "/main.cgr", want: want, dir: folder})
+	}
+	for _, name := range PUZZLES {
+		folder := "../../examples/" + name
+		days := harness.programs(folder) else e {
+			t.errorf("%s: %s", name, e)
+			continue
+		}
+		for _, day := range days {
+			want := os.readFile(folder + "/" + day + ".out") else e {
+				t.errorf("%s/%s: %s", name, day, e)
+				continue
+			}
+			progs.append(harness.Program{name: name + "-" + day, file: folder + "/" + day + ".cgr", want: want})
+		}
 	}
 	dir := t.tempDir()
 	harness.parallel(progs.len(), func(i int) {
