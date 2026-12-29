@@ -5,6 +5,11 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
+## 0.9.3 (not released yet)
+
+* `cgrc/bootstrap.sh` builds the compiler with the `cgrc` of release 0.9.2 (was 0.9.1), the first release whose
+  `cgrc` is itself written in cgr; the compiler may use what 0.9.2 understands.
+
 ## 0.9.2
 
 Bug fixes; the language is that of 0.9 (`cgr 0.9` in `cgr.mod`).
