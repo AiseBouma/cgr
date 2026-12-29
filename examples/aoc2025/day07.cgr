@@ -1,0 +1,81 @@
+// Advent of Code 2025, day 7: Laboratories. A beam enters a grid at S and moves down; a splitter (^) stops it and sends
+// new beams down from the cells left and right of it. Part 1 counts the splitters that a beam reaches.
+//
+// The program goes down the grid row by row and keeps, for every column, how many beams come down it (beams that meet
+// in a column go on as one).
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day07.cgr input.txt` solves your input.
+
+const EXAMPLE = `.......S.......
+...............
+.......^.......
+...............
+......^.^......
+...............
+.....^.^.^.....
+...............
+....^.^...^....
+...............
+...^.^...^.^...
+...............
+..^...^.....^..
+...............
+.^.^.^.^.^...^.
+...............
+`
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	var grid []string
+	for _, line := range strings.lines(text) {
+		if line != "" {
+			grid.append(line)
+		}
+	}
+	width := grid[0].len()
+	var beams []int // the beams coming down each column
+	for x := 0; x < width; x++ {
+		if grid[0][x] == 'S' {
+			beams.append(1)
+		} else {
+			beams.append(0)
+		}
+	}
+	splits := 0
+	for y := 1; y < grid.len(); y++ {
+		var next []int
+		for x := 0; x < width; x++ {
+			next.append(0)
+		}
+		for x := 0; x < width; x++ {
+			if beams[x] == 0 {
+				continue
+			}
+			if grid[y][x] != '^' {
+				next[x] += beams[x]
+				continue
+			}
+			splits++
+			if x > 0 {
+				next[x - 1] += beams[x]
+			}
+			if x + 1 < width {
+				next[x + 1] += beams[x]
+			}
+		}
+		beams = next
+	}
+	println("part 1:", splits)
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}
