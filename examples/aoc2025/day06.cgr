@@ -1,0 +1,82 @@
+// Advent of Code 2025, day 6: Trash Compactor. The input is a worksheet of problems written side by side: each problem
+// is a few columns wide, with its numbers one below the other and + or * on the last line, and a column of spaces
+// between two problems. Part 1 adds up the answers of the problems.
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day06.cgr input.txt` solves your input.
+
+const EXAMPLE = `123 328  51 64
+ 45 64  387 23
+  6 98  215 314
+*   +   *   +
+`
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	var rows []string
+	width := 0
+	for _, line := range strings.lines(text) {
+		if strings.trim(line) != "" {
+			rows.append(line)
+			width = math.max(width, line.len())
+		}
+	}
+	for i := 0; i < rows.len(); i++ {
+		rows[i] = rows[i] + strings.repeat(" ", width - rows[i].len())
+	}
+	total := 0
+	start := 0 // the first column of the current problem
+	for col := 0; col <= width; col++ {
+		if col < width && !blank(rows, col) {
+			continue
+		}
+		if col > start {
+			total += solve(rows, start, col)
+		}
+		start = col + 1
+	}
+	println("part 1:", total)
+}
+
+// solve is the answer of the problem in the columns first to end (not included): each row but the last holds a number,
+// and the last row holds the operator.
+func solve(rows []string, first, end int) int {
+	ops := rows[rows.len() - 1]
+	product := strings.contains(strings.substr(ops, first, end), "*")
+	r := 0
+	if product {
+		r = 1
+	}
+	for i := 0; i < rows.len() - 1; i++ {
+		n := strings.atoi(strings.trim(strings.substr(rows[i], first, end))) else {
+			panic("not a number in: " + rows[i])
+		}
+		if product {
+			r *= n
+		} else {
+			r += n
+		}
+	}
+	return r
+}
+
+// blank reports whether column col holds only spaces.
+func blank(rows []string, col int) bool {
+	for _, row := range rows {
+		if row[col] != ' ' {
+			return false
+		}
+	}
+	return true
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}
