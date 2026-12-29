@@ -1,5 +1,12 @@
 // Advent of Code 2025, day 9: Movie Theater. The input is a list of red tiles (x,y) on a grid. Part 1 finds the
 // largest rectangle with red tiles at two opposite corners; its area counts tiles, so it is (|dx| + 1) * (|dy| + 1).
+// In part 2 the red tiles, in their order (and the last back to the first), are the corners of a loop of horizontal
+// and vertical lines; the rectangle may only have tiles on the loop or inside it.
+//
+// The coordinates are large, so part 2 works on a compressed grid: every x of a red tile is a column of its own, and so
+// is every gap between two such x's that holds tiles; the same for y, with a border all round. A flood fill from the
+// border, which stops at the loop, finds the cells outside the loop; with prefix sums of those cells, a rectangle is
+// checked in constant time.
 //
 // Without arguments the program solves the example of the puzzle; `cgrc -run day09.cgr input.txt` solves your input.
 
@@ -16,6 +23,13 @@ const EXAMPLE = `7,1
 type Tile struct {
 	x int
 	y int
+}
+
+// Axis is one axis of the compressed grid.
+type Axis struct {
+	values []int // the coordinates of red tiles on this axis, sorted, each once
+	cell   []int // the cell of each value; the cells between them are gaps
+	size   int   // the number of cells, the border included
 }
 
 func main() {
@@ -38,6 +52,126 @@ func main() {
 		}
 	}
 	println("part 1:", largest)
+	println("part 2:", largestInside(tiles))
+}
+
+// largestInside is the largest rectangle with red tiles at two opposite corners and only tiles on or inside the loop.
+func largestInside(tiles []Tile) int {
+	var xs []int
+	var ys []int
+	for _, t := range tiles {
+		xs.append(t.x)
+		ys.append(t.y)
+	}
+	ax := axis(xs)
+	ay := axis(ys)
+	w := ax.size
+	h := ay.size
+	var cells []int // 0: not known yet, 1: on the loop, 2: outside; at y * w + x
+	for i := 0; i < w * h; i++ {
+		cells.append(0)
+	}
+	for i := 0; i < tiles.len(); i++ {
+		a := tiles[i]
+		b := tiles[(i + 1) % tiles.len()]
+		x1 := ax.at(math.min(a.x, b.x))
+		x2 := ax.at(math.max(a.x, b.x))
+		y1 := ay.at(math.min(a.y, b.y))
+		y2 := ay.at(math.max(a.y, b.y))
+		for y := y1; y <= y2; y++ {
+			for x := x1; x <= x2; x++ {
+				cells[y * w + x] = 1
+			}
+		}
+	}
+	// The flood fill starts in a corner, which is border and so outside.
+	todo := []int{0}
+	cells[0] = 2
+	for c := todo.pop() {
+		x := c % w
+		y := c / w
+		for _, n := range []int{c - 1, c + 1, c - w, c + w} {
+			if n == c - 1 && x == 0 || n == c + 1 && x == w - 1 || n == c - w && y == 0 || n == c + w && y == h - 1 {
+				continue // off the grid
+			}
+			if cells[n] == 0 {
+				cells[n] = 2
+				todo.append(n)
+			}
+		}
+	}
+	// outside[y * (w + 1) + x] is the number of outside cells with a smaller x and y.
+	var outside []int
+	for i := 0; i < (w + 1) * (h + 1); i++ {
+		outside.append(0)
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			n := 0
+			if cells[y * w + x] == 2 {
+				n = 1
+			}
+			outside[(y + 1) * (w + 1) + x + 1] = n + outside[y * (w + 1) + x + 1] + outside[(y + 1) * (w + 1) + x] -
+				outside[y * (w + 1) + x]
+		}
+	}
+	largest := 0
+	for i := 0; i < tiles.len(); i++ {
+		for j := i + 1; j < tiles.len(); j++ {
+			a := tiles[i]
+			b := tiles[j]
+			size := area(a, b)
+			if size <= largest {
+				continue
+			}
+			x1 := ax.at(math.min(a.x, b.x))
+			x2 := ax.at(math.max(a.x, b.x)) + 1
+			y1 := ay.at(math.min(a.y, b.y))
+			y2 := ay.at(math.max(a.y, b.y)) + 1
+			n := outside[y2 * (w + 1) + x2] - outside[y1 * (w + 1) + x2] - outside[y2 * (w + 1) + x1] +
+				outside[y1 * (w + 1) + x1]
+			if n == 0 {
+				largest = size
+			}
+		}
+	}
+	return largest
+}
+
+// axis compresses the coordinates vs: cell 0 is the border, then come the values, each in a cell, with a cell between
+// two values that are more than 1 apart, and at the end another border cell.
+func axis(vs []int) Axis {
+	vs.sort()
+	var a Axis
+	a.size = 1
+	for _, v := range vs {
+		if a.values.len() > 0 && a.values[a.values.len() - 1] == v {
+			continue
+		}
+		if a.values.len() > 0 && v > a.values[a.values.len() - 1] + 1 {
+			a.size++
+		}
+		a.values.append(v)
+		a.cell.append(a.size)
+		a.size++
+	}
+	a.size++
+	return a
+}
+
+// at is the cell of the coordinate v, which must be one of the values.
+func (a Axis) at(v int) int {
+	lo := 0
+	hi := a.values.len()
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if a.values[mid] < v {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return a.cell[lo]
 }
 
 // area is the number of tiles in the rectangle with corners a and b.
