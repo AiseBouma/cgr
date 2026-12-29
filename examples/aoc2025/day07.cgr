@@ -1,8 +1,10 @@
 // Advent of Code 2025, day 7: Laboratories. A beam enters a grid at S and moves down; a splitter (^) stops it and sends
-// new beams down from the cells left and right of it. Part 1 counts the splitters that a beam reaches.
+// new beams down from the cells left and right of it. Part 1 counts the splitters that a beam reaches. In part 2 one
+// particle takes both ways at every splitter, each in a timeline of its own; it counts the timelines at the bottom.
 //
-// The program goes down the grid row by row and keeps, for every column, how many beams come down it (beams that meet
-// in a column go on as one).
+// The program goes down the grid row by row and keeps, for every column, the number of timelines in which the particle
+// comes down it. For part 1 beams that meet in a column go on as one, and a column is lit if that number is not 0; part
+// 2 adds up the numbers at the bottom.
 //
 // Without arguments the program solves the example of the puzzle; `cgrc -run day07.cgr input.txt` solves your input.
 
@@ -36,7 +38,7 @@ func main() {
 		}
 	}
 	width := grid[0].len()
-	var beams []int // the beams coming down each column
+	var beams []int // the timelines in which the particle comes down each column
 	for x := 0; x < width; x++ {
 		if grid[0][x] == 'S' {
 			beams.append(1)
@@ -69,6 +71,11 @@ func main() {
 		beams = next
 	}
 	println("part 1:", splits)
+	timelines := 0
+	for _, n := range beams {
+		timelines += n
+	}
+	println("part 2:", timelines)
 }
 
 // input is the text of the file named on the command line, or else example.
