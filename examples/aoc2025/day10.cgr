@@ -1,0 +1,108 @@
+// Advent of Code 2025, day 10: Factory. Each line is a machine: a pattern of lights ([.##.], all off at first),
+// buttons that each toggle some of the lights ((1,3) toggles lights 1 and 3), and joltages ({3,5,4,7}). Part 1 adds up,
+// over the machines, the fewest button presses that give the pattern.
+//
+// Part 1 is a breadth-first search over the patterns of lights, as bit masks: there are only 2^lights of them.
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day10.cgr input.txt` solves your input.
+
+const EXAMPLE = `[.##.] (3) (1,3) (2) (2,3) (0,2) (0,1) {3,5,4,7}
+[...#.] (0,2,3,4) (2,3) (0,4) (0,1,2) (1,2,3,4) {7,5,12,7,2}
+[.###.#] (0,1,2,3,4) (0,3,4) (0,1,2,4,5) (1,2) {10,11,11,5,10,5}
+`
+
+type Machine struct {
+	lights   int     // the number of lights
+	target   int     // the pattern to make, a bit for each light
+	buttons  [][]int // the lights each button toggles
+	joltages []int
+}
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	presses := 0
+	for _, line := range strings.lines(text) {
+		if strings.trim(line) == "" {
+			continue
+		}
+		presses += fewestForLights(parse(line))
+	}
+	println("part 1:", presses)
+}
+
+// parse reads the line of a machine.
+func parse(line string) Machine {
+	var m Machine
+	for _, part := range strings.fields(line) {
+		inner := strings.substr(part, 1, part.len() - 1)
+		if part[0] == '[' {
+			m.lights = inner.len()
+			for i := 0; i < inner.len(); i++ {
+				if inner[i] == '#' {
+					m.target |= 1 << i
+				}
+			}
+		} else if part[0] == '(' {
+			m.buttons.append(numbers(inner))
+		} else if part[0] == '{' {
+			m.joltages = numbers(inner)
+		}
+	}
+	return m
+}
+
+// fewestForLights is the fewest presses that turn the lights of m from all off into its pattern.
+func fewestForLights(m Machine) int {
+	var masks []int // the lights each button toggles, as a bit mask
+	for _, b := range m.buttons {
+		mask := 0
+		for _, light := range b {
+			mask |= 1 << light
+		}
+		masks.append(mask)
+	}
+	var dist []int // the fewest presses to reach each pattern; -1 if not reached yet
+	for i := 0; i < 1 << m.lights; i++ {
+		dist.append(-1)
+	}
+	dist[0] = 0
+	queue := []int{0}
+	for i := 0; i < queue.len(); i++ {
+		p := queue[i]
+		if p == m.target {
+			return dist[p]
+		}
+		for _, mask := range masks {
+			q := p ^ mask
+			if dist[q] < 0 {
+				dist[q] = dist[p] + 1
+				queue.append(q)
+			}
+		}
+	}
+	panic("the pattern cannot be made")
+}
+
+// numbers reads a list of integers separated by commas.
+func numbers(s string) []int {
+	var r []int
+	for _, f := range strings.split(s, ",") {
+		n := strings.atoi(strings.trim(f)) else {
+			panic("not a number: " + f)
+		}
+		r.append(n)
+	}
+	return r
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}
