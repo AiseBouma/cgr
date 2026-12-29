@@ -171,7 +171,7 @@ func main() {
 	println(x)
 }
 === char arithmetic
---- main.cgr:1:27: operator + cannot be applied to char and constant
+--- main.cgr:1:27: operator + cannot be applied to char and constant; a char is no number: convert it with int(c) (the value of a digit is int(c) - int('0'))
 func main() { println('a' + 1) }
 === compare structs order
 --- main.cgr:2:27: operator < cannot be applied to P and P
@@ -289,6 +289,49 @@ func main() {
 func main() {
 	var s set<float>
 	println(s)
+}
+=== a slice written as in Go
+--- main.cgr:3:12: a part of an array or string is written a[i..j] (or a[i..], a[..j]), not with ':'
+func main() {
+	a := []int{1, 2, 3}
+	println(a[:2])
+}
+=== a slice written as in Go, with a start
+--- main.cgr:3:13: a part of an array or string is written a[i..j] (or a[i..], a[..j]), not with ':'
+func main() {
+	a := []int{1, 2, 3}
+	println(a[1:])
+}
+=== arithmetic on chars
+--- main.cgr:3:12: operator - cannot be applied to char and char; a char is no number: convert it with int(c) (the value of a digit is int(c) - int('0'))
+func main() {
+	c := '7'
+	println(c - '0')
+}
+=== a default value in the else block
+--- main.cgr:3:16: the else block of x := ... else { must leave with return, break or continue; for a default value write x := e.or(v)
+func main() {
+	var o Option<int>
+	x := o else { 5 }
+	println(x)
+}
+=== struct declared without type
+--- main.cgr:1:1: a struct is declared as type Name struct { ... }
+struct P {
+	x int
+}
+func main() {}
+=== contains on a set
+--- main.cgr:3:11: set<int> has no method 'contains' (available: len, has, add, addAll, delete, values, clear, sorted, sort, union, intersect, difference, isSubset, equals); did you mean has?
+func main() {
+	var s set<int>
+	println(s.contains(1))
+}
+=== contains on a map
+--- main.cgr:3:11: map<int, int> has no method 'contains' (available: len, has, get, set, delete, keys, values, clear); did you mean has?
+func main() {
+	var m map<int, int>
+	println(m.contains(1))
 }
 === a variable named set compared with <
 --- main.cgr:3:5: 'set <' is read as the start of the type set<...>; if set is a variable here, rename it (map and set are names of types)

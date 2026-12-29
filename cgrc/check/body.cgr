@@ -682,7 +682,11 @@ private func (c Checker) arith(pos diag.Pos, op int, x, y ast.Expr, lt, rt types
 		return Ok(c.u.tString)
 	}
 	if !lt.isNumeric() || !rt.isNumeric() {
-		return Err(fail(pos, "operator " + lexer.kindName(op) + " cannot be applied to " + lt.text() + " and " + rt.text()))
+		msg := "operator " + lexer.kindName(op) + " cannot be applied to " + lt.text() + " and " + rt.text()
+		if lt.kind == types.CHAR || rt.kind == types.CHAR {
+			msg += "; a char is no number: convert it with int(c) (the value of a digit is int(c) - int('0'))"
+		}
+		return Err(fail(pos, msg))
 	}
 	if op == lexer.REM && (lt.isFloat() || rt.isFloat()) {
 		return Err(fail(pos, "operator % cannot be applied to float"))

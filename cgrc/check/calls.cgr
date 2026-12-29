@@ -383,13 +383,18 @@ private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.T
 	if fn := fnOpt {
 		hidden = fn.priv && !c.mod.isMap
 	}
+	// contains is the method of arrays and strings; a map or a set has has.
+	hasHint := ""
+	if sel.name == "contains" {
+		hasHint = "; did you mean has?"
+	}
 	if xt.isMap() && hidden {
 		return Err(fail(sel.pos, xt.text() + " has no method '" + sel.name +
-			"' (available: len, has, get, set, delete, keys, values, clear)"))
+			"' (available: len, has, get, set, delete, keys, values, clear)" + hasHint))
 	}
 	if xt.isSet() && hidden {
 		return Err(fail(sel.pos, xt.text() + " has no method '" + sel.name + "' (available: len, has, add, addAll, delete, values, clear, sorted, sort, " +
-			"union, intersect, difference, isSubset, equals)"))
+			"union, intersect, difference, isSubset, equals)" + hasHint))
 	}
 	fn := fnOpt else {
 		if f := xt.info().field(sel.name) {
