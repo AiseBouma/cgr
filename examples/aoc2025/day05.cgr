@@ -1,0 +1,106 @@
+// Advent of Code 2025, day 5: Cafeteria. The input is a list of ranges of fresh ingredient IDs, a blank line, and a
+// list of IDs; part 1 counts the IDs that are in some range.
+//
+// The ranges may overlap, so the program first sorts them and joins the ones that overlap or touch; an ID is then
+// looked up in the joined ranges by binary search.
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day05.cgr input.txt` solves your input.
+
+const EXAMPLE = `3-5
+10-14
+16-20
+12-18
+
+1
+5
+8
+11
+17
+32
+`
+
+type Range struct {
+	first int
+	last  int
+}
+
+func (r Range) less(o Range) bool {
+	return r.first < o.first
+}
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	var ranges []Range
+	var ids []int
+	for _, line := range strings.lines(text) {
+		if line == "" {
+			continue
+		}
+		dash := strings.index(line, "-")
+		if dash >= 0 {
+			first := number(strings.substr(line, 0, dash))
+			last := number(strings.substr(line, dash + 1, line.len()))
+			ranges.append(Range{first: first, last: last})
+		} else {
+			ids.append(number(line))
+		}
+	}
+	fresh := merge(ranges)
+	count := 0
+	for _, id := range ids {
+		if contains(fresh, id) {
+			count++
+		}
+	}
+	println("part 1:", count)
+}
+
+// merge gives the ranges sorted, with the ranges that overlap or touch joined into one.
+func merge(ranges []Range) []Range {
+	ranges.sort()
+	var r []Range
+	for _, x := range ranges {
+		if r.len() > 0 && x.first <= r[r.len() - 1].last + 1 {
+			r[r.len() - 1].last = math.max(r[r.len() - 1].last, x.last)
+		} else {
+			r.append(x)
+		}
+	}
+	return r
+}
+
+// contains reports whether id is in one of the sorted ranges, which do not overlap.
+func contains(ranges []Range, id int) bool {
+	lo := 0
+	hi := ranges.len() // the range with id, if any, is in ranges[lo:hi]
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if id < ranges[mid].first {
+			hi = mid
+		} else if id > ranges[mid].last {
+			lo = mid + 1
+		} else {
+			return true
+		}
+	}
+	return false
+}
+
+// number is the integer in s; the puzzle input has only valid numbers.
+func number(s string) int {
+	return strings.atoi(strings.trim(s)) else {
+		panic("not a number: " + s)
+	}
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}
