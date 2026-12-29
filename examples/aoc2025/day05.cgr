@@ -1,8 +1,8 @@
 // Advent of Code 2025, day 5: Cafeteria. The input is a list of ranges of fresh ingredient IDs, a blank line, and a
-// list of IDs; part 1 counts the IDs that are in some range.
+// list of IDs; part 1 counts the IDs that are in some range, part 2 all the IDs that the ranges hold.
 //
-// The ranges may overlap, so the program first sorts them and joins the ones that overlap or touch; an ID is then
-// looked up in the joined ranges by binary search.
+// The ranges may overlap, so the program first sorts them and joins the ones that overlap or touch. In part 1 an ID is
+// looked up in the joined ranges by binary search; in part 2 the lengths of the joined ranges are added up.
 //
 // Without arguments the program solves the example of the puzzle; `cgrc -run day05.cgr input.txt` solves your input.
 
@@ -56,6 +56,11 @@ func main() {
 		}
 	}
 	println("part 1:", count)
+	all := 0
+	for _, r := range fresh {
+		all += r.last - r.first + 1
+	}
+	println("part 2:", all)
 }
 
 // merge gives the ranges sorted, with the ranges that overlap or touch joined into one.
