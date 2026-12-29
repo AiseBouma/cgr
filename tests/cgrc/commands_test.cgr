@@ -323,6 +323,34 @@ func testEmbedErrors(t testing.T) {
 	}
 }
 
+// The warning for a[x] in for x := range a over integers (with one name, range gives the elements, not the
+// positions as in Go): once per loop, and not for the positions (for i, _ := range a) or for another array.
+func testRangeIndexWarning(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	dir := t.tempDir()
+	src := `func main() {
+	a := []int{2, 0, 1}
+	names := []string{"x", "y", "z"}
+	for i := range a {
+		println(a[i], a[i] + 1, names[i])
+	}
+	for i, _ := range a {
+		println(a[i])
+	}
+}
+`
+	os.writeFile(dir + "/main.cgr", src) else e {
+		t.fatal(e)
+		return
+	}
+	out := harness.cgrcIn(cgrc, dir, []string{"-check", "main.cgr"})
+	harness.expect(t, "cgrc -check", out, 0, []string{"main.cgr:5:12: warning: i is an element of a, not a position: " +
+		"with one name, range gives the elements; for the positions write for i, _ := range a"}, []string{"main.cgr:5:15", "main.cgr:5:25", "main.cgr:8:"})
+}
+
 // cgrc bindings: testdata/webview/bindings.js is what it writes for bindall.cgr, bindings.d.ts what -ts writes (tsc
 // checks it, if there is tsc; node checks the JavaScript, if there is node), and examples/webview/bindings.js is up
 // to date.

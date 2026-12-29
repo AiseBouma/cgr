@@ -308,6 +308,9 @@ private func (p Parser) topDecl(f ast.File) Result<bool, string> {
 		if t.kind == lexer.IDENT && p.text(t) == "extern" && !priv && (p.peekKind(1) == lexer.STRING || p.peekKind(1) == lexer.LBRACE) {
 			p.externDecl(f)?
 		} else {
+			if t.kind == lexer.STRUCT {
+				return Err(p.here("a struct is declared as type Name struct { ... }"))
+			}
 			return Err(p.here("expected 'type', 'func' or 'const', got " + p.describe(t)))
 		}
 	}
@@ -514,6 +517,9 @@ private func (p Parser) typeRef() Result<ast.TypeRef, string> {
 	}
 	return Ok(tr)
 }
+
+// GO_SLICE is the error for a slice written as in Go, a[i:j].
+const GO_SLICE = "a part of an array or string is written a[i..j] (or a[i..], a[..j]), not with ':'"
 
 // literalType reads the type of a map or set literal, map<K, V> or set<T>. A variable may be named map or set, but the
 // parser always takes `map <` and `set <` for the start of the type, so a comparison like `set < 1` cannot be written;
@@ -1006,6 +1012,19 @@ private func (p Parser) stmt() Result<ast.Stmt, string> {
 			return Err(p.here("expected '{' after 'else' (x := e else { ... }), got " + p.describe(p.tok())))
 		}
 		le.els = p.block()?
+		if le.name != "_" && le.els.stmts.len() > 0 {
+			// x := e else { v }: a default value, written as in languages where a block has a value.
+			switch le.els.stmts[le.els.stmts.len() - 1] {
+			case ExprStmt(es):
+				switch es.x {
+				case Call(_):
+				default:
+					return Err(at(es.pos, "the else block of x := ... else { must leave with return, break or continue; " +
+						"for a default value write x := e.or(v)"))
+				}
+			default:
+			}
+		}
 		return Ok(ast.Stmt.LetElse(le))
 	default:
 		return Ok(st)
@@ -1542,8 +1561,14 @@ private func (p Parser) postfix() Result<ast.Expr, string> {
 			lb := posOf(p.next())
 			p.exprLev++
 			i := ast.Expr.Nil
+			if p.kind() == lexer.COLON {
+				return Err(p.here(GO_SLICE))
+			}
 			if p.kind() != lexer.DOTDOT {
 				i = p.expr()?
+			}
+			if p.kind() == lexer.COLON {
+				return Err(p.here(GO_SLICE))
 			}
 			if p.accept(lexer.DOTDOT) { // a[i..j], a[i..], a[..j], a[..]: a copy
 				hi := ast.Expr.Nil

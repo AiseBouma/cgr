@@ -40,7 +40,8 @@ for line := f.readLine() { ... }      // as long as an Option or Result gives a 
 ```
 
 `range` works on arrays, strings (positions and characters, counted in characters), maps and channels or links (the
-received values until the channel is closed). **With one name, `range` gives the values**, not the positions as in Go.
+received values until the channel is closed). **With one name, `range` gives the values**, not the positions as in Go;
+the compiler warns about `a[x]` in `for x := range a` over integers, which indexes `a` with its own elements.
 The loop variables are new in every iteration; assigning to them does not change the array. The array or string is
 evaluated once; for an array the length at the start counts. A map may be changed during `range`: deleted keys are
 skipped, new keys are not visited.

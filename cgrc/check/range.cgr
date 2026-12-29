@@ -43,7 +43,8 @@ private func (c Checker) rangeFor(s ast.RangeFor) Result<bool, Fail> {
 	if xt.isChanLike() {
 		return c.rangeChan(s, rx)
 	}
-	if s.val == "" { // one name: the values (characters, elements, values of a map)
+	oneName := s.val == ""
+	if oneName { // one name: the values (characters, elements, values of a map)
 		s.key, s.val, s.valPos = "_", s.key, s.keyPos
 	}
 	if xt.isMap() {
@@ -77,9 +78,59 @@ private func (c Checker) rangeFor(s ast.RangeFor) Result<bool, Fail> {
 		cond: ast.Expr.Binary(ast.Binary{t: types.NO_TYPE, pos: pos, op: lexer.LSS, x: ident(pos, "#ri"), y: ident(pos, "#rn")}),
 		post: ast.Stmt.Assign(ast.Assign{pos: pos, lhs: ident(pos, "#ri"), rhs: intLit(pos, 1), op: lexer.ADD}), body: body}
 	c.stmt(ast.Stmt.VarDecl(rn))?
-	c.stmt(ast.Stmt.For(loop))?
+	watched := c.rangeValues.len()
+	if oneName && xt.kind == types.ARRAY && xt.elem().isInteger() && c.mod.id == 0 && s.val != "_" {
+		switch s.x {
+		case Ident(a):
+			if av := c.lookup(a.name)? {
+				c.rangeValues.append(RangeValue{array: av.pos, value: s.valPos})
+			}
+		default:
+		}
+	}
+	checked := c.stmt(ast.Stmt.For(loop))
+	c.rangeValues.truncate(watched)
+	checked else e {
+		return Err(e)
+	}
 	c.pop()
 	s.lowered = ast.Stmt.Block(ast.Block{pos: pos, stmts: []ast.Stmt{ast.Stmt.VarDecl(rx), ast.Stmt.VarDecl(rn), ast.Stmt.For(loop)}})
+	return Ok(true)
+}
+
+// RangeValue is a loop for x := range a over an array of integers: the places where a and x are declared.
+type RangeValue struct {
+	array  diag.Pos
+	value  diag.Pos
+	warned bool
+}
+
+// rangeIndexWarning warns about a[x] in such a loop. With one name, range gives the elements, not the positions as in
+// Go, so a[x] indexes a with its own elements: that can be meant (a permutation), but mostly the positions were.
+private func (c Checker) rangeIndexWarning(n ast.Index) Result<bool, Fail> {
+	switch n.x {
+	case Ident(a):
+		switch n.index {
+		case Ident(x):
+			av := c.lookup(a.name)? else {
+				return Ok(false)
+			}
+			xv := c.lookup(x.name)? else {
+				return Ok(false)
+			}
+			for i := 0; i < c.rangeValues.len(); i++ {
+				rv := c.rangeValues[i]
+				if rv.array == av.pos && rv.value == xv.pos && !rv.warned {
+					c.rangeValues[i].warned = true
+					c.mod.warnings.append(c.posText(n.pos) + ": warning: " + x.name + " is an element of " + a.name +
+						", not a position: with one name, range gives the elements; for the positions write for " + x.name +
+							", _ := range " + a.name)
+				}
+			}
+		default:
+		}
+	default:
+	}
 	return Ok(true)
 }
 
