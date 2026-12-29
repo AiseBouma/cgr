@@ -1,0 +1,62 @@
+// Advent of Code 2025, day 9: Movie Theater. The input is a list of red tiles (x,y) on a grid. Part 1 finds the
+// largest rectangle with red tiles at two opposite corners; its area counts tiles, so it is (|dx| + 1) * (|dy| + 1).
+//
+// Without arguments the program solves the example of the puzzle; `cgrc -run day09.cgr input.txt` solves your input.
+
+const EXAMPLE = `7,1
+11,1
+11,7
+9,7
+9,5
+2,5
+2,3
+7,3
+`
+
+type Tile struct {
+	x int
+	y int
+}
+
+func main() {
+	text := input(EXAMPLE) else err {
+		println(err)
+		return
+	}
+	var tiles []Tile
+	for _, line := range strings.lines(text) {
+		if line == "" {
+			continue
+		}
+		xy := strings.split(line, ",")
+		tiles.append(Tile{x: number(xy[0]), y: number(xy[1])})
+	}
+	largest := 0
+	for i := 0; i < tiles.len(); i++ {
+		for j := i + 1; j < tiles.len(); j++ {
+			largest = math.max(largest, area(tiles[i], tiles[j]))
+		}
+	}
+	println("part 1:", largest)
+}
+
+// area is the number of tiles in the rectangle with corners a and b.
+func area(a, b Tile) int {
+	return (math.abs(a.x - b.x) + 1) * (math.abs(a.y - b.y) + 1)
+}
+
+// number is the integer in s; the puzzle input has only valid numbers.
+func number(s string) int {
+	return strings.atoi(strings.trim(s)) else {
+		panic("not a number: " + s)
+	}
+}
+
+// input is the text of the file named on the command line, or else example.
+func input(example string) Result<string, string> {
+	args := os.args()
+	if args.len() < 2 {
+		return Ok(example)
+	}
+	return os.readFile(args[1])
+}
