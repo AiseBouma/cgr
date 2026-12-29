@@ -1,6 +1,7 @@
 // Advent of Code 2025, day 6: Trash Compactor. The input is a worksheet of problems written side by side: each problem
 // is a few columns wide, with its numbers one below the other and + or * on the last line, and a column of spaces
-// between two problems. Part 1 adds up the answers of the problems.
+// between two problems. Part 1 adds up the answers of the problems. In part 2 each column of a problem is a number,
+// with its digits from top to bottom (and the last line still gives the operator).
 //
 // Without arguments the program solves the example of the puzzle; `cgrc -run day06.cgr input.txt` solves your input.
 
@@ -26,33 +27,55 @@ func main() {
 	for i := 0; i < rows.len(); i++ {
 		rows[i] = rows[i] + strings.repeat(" ", width - rows[i].len())
 	}
-	total := 0
+	byRow := 0
+	byColumn := 0
 	start := 0 // the first column of the current problem
 	for col := 0; col <= width; col++ {
 		if col < width && !blank(rows, col) {
 			continue
 		}
 		if col > start {
-			total += solve(rows, start, col)
+			product := strings.contains(strings.substr(rows[rows.len() - 1], start, col), "*")
+			byRow += solve(rowNumbers(rows, start, col), product)
+			byColumn += solve(columnNumbers(rows, start, col), product)
 		}
 		start = col + 1
 	}
-	println("part 1:", total)
+	println("part 1:", byRow)
+	println("part 2:", byColumn)
 }
 
-// solve is the answer of the problem in the columns first to end (not included): each row but the last holds a number,
-// and the last row holds the operator.
-func solve(rows []string, first, end int) int {
-	ops := rows[rows.len() - 1]
-	product := strings.contains(strings.substr(ops, first, end), "*")
+// rowNumbers gives the numbers of the problem in the columns first to end (not included) as part 1 reads them: one in
+// each row but the last.
+func rowNumbers(rows []string, first, end int) []int {
+	var r []int
+	for i := 0; i < rows.len() - 1; i++ {
+		r.append(number(strings.substr(rows[i], first, end)))
+	}
+	return r
+}
+
+// columnNumbers gives the numbers of the problem in the columns first to end (not included) as part 2 reads them: one
+// in each column, with its digits from top to bottom in the rows but the last.
+func columnNumbers(rows []string, first, end int) []int {
+	var r []int
+	for col := first; col < end; col++ {
+		digits := ""
+		for i := 0; i < rows.len() - 1; i++ {
+			digits += strings.substr(rows[i], col, col + 1)
+		}
+		r.append(number(digits))
+	}
+	return r
+}
+
+// solve adds up the numbers, or multiplies them if product.
+func solve(numbers []int, product bool) int {
 	r := 0
 	if product {
 		r = 1
 	}
-	for i := 0; i < rows.len() - 1; i++ {
-		n := strings.atoi(strings.trim(strings.substr(rows[i], first, end))) else {
-			panic("not a number in: " + rows[i])
-		}
+	for _, n := range numbers {
 		if product {
 			r *= n
 		} else {
@@ -60,6 +83,13 @@ func solve(rows []string, first, end int) int {
 		}
 	}
 	return r
+}
+
+// number is the integer in s, which may have spaces around it.
+func number(s string) int {
+	return strings.atoi(strings.trim(s)) else {
+		panic("not a number: " + s)
+	}
 }
 
 // blank reports whether column col holds only spaces.
