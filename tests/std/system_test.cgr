@@ -744,6 +744,54 @@ func testProcessInput(t testing.T) {
 	}
 }
 
+// A character that a program writes in two pieces (progs/split.cgr) reaches read, readLine and errors whole: the
+// output was once made into text a piece at a time, which turned each half into U+FFFD. Needs cgrc on the PATH.
+func testProcessSplitCharacters(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	exe := path.join(t.tempDir(), "split")
+	b := os.exec(cgrc, []string{"-o", exe, "progs/split.cgr"}).or(os.Output{code: 1})
+	os.remove("progs/split.c").or(false) // (cgrc writes the C file next to the program)
+	if !b.ok() {
+		t.fatal(b.stderr)
+	}
+	p := os.Command{name: exe, separateErrors: true}.start() else e {
+		t.fatal(e)
+		return
+	}
+	var pieces []string
+	for {
+		s := p.read() else {
+			break
+		}
+		pieces.append(s)
+	}
+	p.wait()
+	if got := pieces.join(""); got != "é😀\n" {
+		t.errorf("read: %q in pieces %q", got, pieces)
+	}
+	if pieces.len() < 2 {
+		t.errorf("the output came in one piece (%q): the test did not split a character", pieces)
+	}
+	if got := p.errors(); got != "é😀\n" {
+		t.errorf("errors: %q", got)
+	}
+	q := os.Command{name: exe}.start() else e {
+		t.fatal(e)
+		return
+	}
+	var lines []string
+	for line := range q {
+		lines.append(line)
+	}
+	q.wait()
+	if lines != []string{"é😀", "é😀"} {
+		t.errorf("readLine: %q", lines)
+	}
+}
+
 // readAll reads the output of p until the program has ended, and gives it.
 func readAll(p os.Process) string {
 	got := ""
