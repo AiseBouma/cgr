@@ -7051,14 +7051,35 @@ static bool cgr_ext_os_sysExecutable(cgr_str *path) {
 static int64_t cgr_ext_os_sysStartError(int64_t h) { return ((cgr_sproc *)(intptr_t)h)->err; }
 static int64_t cgr_ext_os_sysStartPid(int64_t h) { return ((cgr_sproc *)(intptr_t)h)->pid; }
 
-/* waits until there is output or the program has ended; with take, gives (and removes) the output so far */
+/* The number of bytes of b[0..n) up to the end of its last whole UTF-8 character: a character that the program has
+   only partly written yet (its first bytes at the end of b) is left out, so that it is not turned into U+FFFD
+   characters when the output is made into a string a piece at a time. Bytes that cannot start or continue a character
+   are counted (they become U+FFFD anyway). */
+static size_t cgr_utf8_whole(const uint8_t *b, size_t n) {
+    size_t i = n, back = 0;
+    while (i > 0 && back < 3 && (b[i - 1] & 0xC0) == 0x80) { i--; back++; }   /* continuation bytes at the end */
+    if (i == 0) return n;
+    uint8_t c = b[i - 1];
+    size_t need = c >= 0xF0 && c <= 0xF4 ? 4 : c >= 0xE0 && c < 0xF0 ? 3 : c >= 0xC2 && c < 0xE0 ? 2 : 1;
+    return need > back + 1 ? i - 1 : n;   /* the character that starts at i - 1 has not come in completely */
+}
+/* takes the first k bytes of *buf (of *len) as a string, and moves the rest to the front */
+static cgr_str *cgr_sproc_take(uint8_t *buf, size_t *len, size_t k) {
+    cgr_str *s = cgr_str_from_buf(buf ? buf : (const uint8_t *)"", (int64_t)k);
+    if (k < *len) memmove(buf, buf + k, *len - k);
+    *len -= k;
+    return s;
+}
+
+/* waits until there is output or the program has ended; with take, gives (and removes) the output so far: up to the
+   last whole character while the program runs (the rest comes with the next output), everything at the end */
 static cgr_str *cgr_ext_os_sysStartRead(int64_t h, bool take) {
     cgr_sproc *p = (cgr_sproc *)(intptr_t)h;
     for (;;) {
         pthread_mutex_lock(&p->mu);
-        if ((take && p->len) || p->done) {
-            cgr_str *s = cgr_str_from_buf(p->buf ? p->buf : (const uint8_t *)"", take ? (int64_t)p->len : 0);
-            if (take) p->len = 0;
+        size_t whole = p->done ? p->len : cgr_utf8_whole(p->buf, p->len);
+        if ((take && whole) || p->done) {
+            cgr_str *s = take ? cgr_sproc_take(p->buf, &p->len, whole) : cgr_str_from_buf((const uint8_t *)"", 0);
             pthread_mutex_unlock(&p->mu);
             return s;
         }
@@ -7139,12 +7160,12 @@ static void cgr_ext_os_sysStartCloseInput(int64_t h) {
     if (!n->users) cgr_netfd_free(n);
 #endif
 }
-/* gives (and removes) what the program wrote to its standard error so far, without waiting (Command.separateErrors) */
+/* gives (and removes) what the program wrote to its standard error so far, without waiting (Command.separateErrors):
+   up to the last whole character while it runs, everything at the end */
 static cgr_str *cgr_ext_os_sysStartErrors(int64_t h) {
     cgr_sproc *p = (cgr_sproc *)(intptr_t)h;
     pthread_mutex_lock(&p->mu);
-    cgr_str *s = cgr_str_from_buf(p->ebuf ? p->ebuf : (const uint8_t *)"", (int64_t)p->elen);
-    p->elen = 0;
+    cgr_str *s = cgr_sproc_take(p->ebuf, &p->elen, p->done ? p->elen : cgr_utf8_whole(p->ebuf, p->elen));
     pthread_mutex_unlock(&p->mu);
     return s;
 }
