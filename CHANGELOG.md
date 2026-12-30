@@ -11,6 +11,15 @@ or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatib
   pieces (more than 64 KB of output at once, or a write in the middle of a character) reached `read`, `readLine` and
   `errors` as U+FFFD characters. A character that has not come in completely is now kept until the rest comes, or the
   program ends (found while writing the language client of cgrstudio, whose message lengths count bytes).
+* The language server (`cgrc -lsp`), found while writing cgrstudio:
+  * A test file was checked as a module on its own, so every name of the module it tests was an error. It is now
+    checked as `cgrc test` builds it, with that module (or the main program).
+  * References and rename left out the test files, so a rename broke the tests. They now also look in the test files
+    of the project that contain the name.
+  * The analysis of a file was kept as long as the text of that file was the same, so after a change in another file
+    (a new import) references and rename could be out of date. It is now made again after a change in any file.
+  * A file of a folder module that `main.cgr` does not import (another program of the project does) was checked
+    without the other files of its folder.
 
 ## 0.9.4
 

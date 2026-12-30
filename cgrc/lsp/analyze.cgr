@@ -58,11 +58,16 @@ type Info struct {
 	completed  bool
 }
 
-// Analysis is what the last check of an open file found out about its names, and for which text.
+// Analysis is what the last check of an open file found out about its names, and for which text; edits is the number
+// of changes to the open files when it was made (another file can change what a file means: a new import).
 type Analysis struct {
-	text string
-	info Info
+	text  string
+	edits int
+	info  Info
 }
+
+// RUNNER is the name of the main file the editor makes up to check a test file or a module (as cgrc test does).
+const RUNNER = "cgr test runner"
 
 // projectRoot is the project directory of a file: the nearest directory upwards with a main.cgr (imports are paths
 // from there), otherwise the directory of the file itself.
@@ -137,6 +142,10 @@ func analyze(p string, overlay map<string, []byte>, info Info, stdDir string) ma
 	out := map<string, []Diagnostic>{}
 	text := readFile(p, overlay)
 	root := projectRoot(p, overlay)
+	if strings.hasSuffix(p, "_test.cgr") {
+		checkTests(p, root, overlay, out, info, stdDir)
+		return out
+	}
 	if hasMain(text) {
 		runCheck(p, root, false, overlay, out, info, stdDir)
 		return out
@@ -149,15 +158,43 @@ func analyze(p string, overlay map<string, []byte>, info Info, stdDir string) ma
 			}
 		}
 	}
+	if module := load.moduleFolder(root, p, overlay); module != "" { // with the other files of its folder
+		prog := load.source(RUNNER, runner(module), root, stdDir, overlay)
+		checkProgram(prog, p, false, overlay, out, info, stdDir)
+		return out
+	}
 	runCheck(p, root, true, overlay, out, info, stdDir)
 	return out
+}
+
+// checkTests checks the test file at p in the program that cgrc test makes of it: with the module or the main program
+// it tests (see load.testTarget).
+private func checkTests(p, root string, overlay map<string, []byte>, out map<string, []Diagnostic>, info Info, stdDir string) {
+	mainFile, module := load.testTarget(root, p, overlay)
+	prog := load.editorTests(root, mainFile, module, p, runner(module), stdDir, overlay)
+	checkProgram(prog, p, false, overlay, out, info, stdDir)
+}
+
+// runner is the text of a main file that imports module (if not "").
+private func runner(module string) []byte {
+	if module == "" {
+		return []byte("func main() {\n}\n")
+	}
+	return []byte("import \"" + module + "\"\n\nfunc main() {\n}\n")
 }
 
 // runCheck checks the program (or with library a module on its own) with entry as its main file and adds the errors to
 // out. The result is the set of project files it read (None if the syntax was wrong).
 private func runCheck(entry, root string, library bool, overlay map<string, []byte>, out map<string, []Diagnostic>, info Info,
 	stdDir string) Option<set<string>> {
-	prog := load.source(entry, readFile(entry, overlay), root, stdDir, overlay)
+	return checkProgram(load.source(entry, readFile(entry, overlay), root, stdDir, overlay), entry, library, overlay, out,
+		info, stdDir)
+}
+
+// checkProgram is runCheck for a program that has been loaded; errors without a file of the project are shown at the
+// start of entry.
+private func checkProgram(prog load.Program, entry string, library bool, overlay map<string, []byte>,
+	out map<string, []Diagnostic>, info Info, stdDir string) Option<set<string>> {
 	var loaded Option<set<string>>
 	errs := prog.errs
 	tooMany := prog.tooMany
@@ -175,6 +212,9 @@ private func runCheck(entry, root string, library bool, overlay map<string, []by
 		ci := check.Info{}
 		r := check.checkInfo(prog.mods, prog.files, stdDir, library, ci)
 		for _, x := range ci.refs {
+			if x.pos.file > 0 && prog.files[x.pos.file - 1] == RUNNER {
+				continue
+			}
 			info.refs.append(Ref{pos: named(prog.files, x.pos), name: x.name, def: named(prog.files, x.def), kind: x.kind,
 				detail: x.detail, isDef: x.isDef})
 		}
@@ -242,6 +282,9 @@ private func parseError(e string, files []string) Error {
 // be internal) are shown at the start of the file that was checked.
 private func add(out map<string, []Diagnostic>, overlay map<string, []byte>, entry string, e Error) {
 	file, line, col := e.pos.file, e.pos.line, e.pos.col
+	if file == RUNNER {
+		file = ""
+	}
 	if file == "" || strings.hasPrefix(file, "std/") || !path.isAbs(file) {
 		if file != "" && !path.isAbs(file) && !strings.hasPrefix(file, "std/") {
 			if wd := os.workingDir().ok() {

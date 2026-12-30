@@ -612,102 +612,6 @@ private func isTestName(n string) bool {
 	return c >= byte('A') && c <= byte('Z')
 }
 
-// hasMain: does the file declare func main (then it is a main program)?
-private func hasMain(file string) bool {
-	f := parseOnly(file).ok() else {
-		return false
-	}
-	for _, fn := range f.funcs {
-		if fn.name == "main" && !fn.method {
-			return true
-		}
-	}
-	return false
-}
-
-// relPath is filepath.Rel(base, target) for absolute paths.
-private func relPath(base, target string) string {
-	return path.rel(base, target).or(target)
-}
-
-// folderModule: is the folder relDir (of the project at root) a module of its own, so that a test file in it belongs to
-// the whole folder? Yes when it has .cgr files and either the file x.cgr next to the test file is missing, or a program
-// of the project imports the folder (rather than its files one by one).
-private func folderModule(root, relDir, target string) bool {
-	if relDir == "." || strings.hasPrefix(relDir, "..") {
-		return false
-	}
-	hasFiles := false
-	for _, n := range os.listDir(pathJoin(root, relDir)).or([]string{}) {
-		if strings.hasSuffix(n, ".cgr") && !strings.hasSuffix(n, "_test.cgr") {
-			hasFiles = true
-		}
-	}
-	if !hasFiles {
-		return false
-	}
-	if !os.exists(target) {
-		return true
-	}
-	return importedAsFolder(root, root, relDir)
-}
-
-// importedAsFolder: does a .cgr file below dir (of the project at root) import the module path p?
-private func importedAsFolder(root, dir, p string) bool {
-	names := os.listDir(dir) else {
-		return false
-	}
-	names.sort(func(a, b string) bool { return a < b })
-	for _, n := range names {
-		f := pathJoin(dir, n)
-		if os.isDir(f) {
-			if strings.hasPrefix(n, ".") || n == "node_modules" || n == "build" || n == "dist" {
-				continue
-			}
-			if importedAsFolder(root, f, p) {
-				return true
-			}
-		} else if strings.hasSuffix(n, ".cgr") {
-			src := os.readFile(f).or("")
-			for _, line := range strings.split(src, "\n") {
-				if importOf(line) == p {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-// importOf gives the path of a line `import "p"` or `import name "p"` (^\s*import\s+(?:name\s+)?"([^"]+)"), or "".
-private func importOf(line string) string {
-	s := strings.trim(line)
-	if !strings.hasPrefix(s, "import") {
-		return ""
-	}
-	s = strings.trimPrefix(s, "import")
-	if s == "" || !(strings.hasPrefix(s, " ") || strings.hasPrefix(s, "\t")) {
-		return ""
-	}
-	s = strings.trim(s)
-	if !strings.hasPrefix(s, "\"") { // an alias first
-		parts := strings.fields(s)
-		if parts.len() < 2 {
-			return ""
-		}
-		s = strings.trim(strings.trimPrefix(s, parts[0]))
-	}
-	if !strings.hasPrefix(s, "\"") {
-		return ""
-	}
-	s = strings.trimPrefix(s, "\"")
-	end := strings.index(s, "\"")
-	if end <= 0 {
-		return ""
-	}
-	return strings.substr(s, 0, end)
-}
-
 // testFile builds the tests of one test file and runs them; false if something failed.
 private func testFile(file string, o TestOpts) bool {
 	start := time.now()
@@ -736,18 +640,7 @@ private func testFile(file string, o TestOpts) bool {
 	// the module under test: x.cgr next to x_test.cgr
 	root := projectRoot(dir)
 	absFile := cbuild.absPath(file)
-	target := strings.trimSuffix(absFile, "_test.cgr") + ".cgr"
-	mainFile, module := "", ""
-	if relDir := relPath(root, path.dir(absFile)); folderModule(root, relDir, target) {
-		module = relDir // a test file of a folder module belongs to the whole folder
-	} else if os.exists(target) {
-		rel := relPath(root, target)
-		if rel == "main.cgr" || hasMain(target) {
-			mainFile = target
-		} else {
-			module = strings.trimSuffix(rel, ".cgr")
-		}
-	}
+	mainFile, module := load.testTarget(root, absFile, map<string, []byte>{})
 	// the runner: main calls the test named by the first argument
 	prefix := ""
 	var b []string
