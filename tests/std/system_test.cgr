@@ -631,6 +631,142 @@ func testCommandInherit(t testing.T) {
 	}
 }
 
+// os.Process with Command.pipe and Command.separateErrors (progs/echo.cgr): writing its input, read for output that
+// does not end with a newline (a prompt), the standard error kept apart, closeInput as the end of the input, and the
+// errors of write. Needs cgrc on the PATH.
+func testProcessInput(t testing.T) {
+	cgrc := os.lookPath("cgrc") else {
+		t.skip("cgrc is not on the PATH")
+		return
+	}
+	exe := path.join(t.tempDir(), "echo")
+	b := os.exec(cgrc, []string{"-o", exe, "progs/echo.cgr"}).or(os.Output{code: 1})
+	os.remove("progs/echo.c").or(false) // (cgrc writes the C file next to the program)
+	if !b.ok() {
+		t.fatal(b.stderr)
+	}
+	p := os.Command{name: exe, pipe: true, separateErrors: true}.start() else e {
+		t.fatal(e)
+		return
+	}
+	// The prompt has no newline: read gives it, readLine would wait for the line.
+	if got := readUntil(p, "> "); got != "> " {
+		t.errorf("the prompt: %q", got)
+	}
+	p.write("first\n") else e {
+		t.fatal(e)
+	}
+	if got := readUntil(p, "> "); got != "got first\n> " {
+		t.errorf("after the first line: %q", got)
+	}
+	// A large input (more than a pipe holds) while the program answers every line.
+	var big []string
+	for i := 0; i < 20000; i++ {
+		big.append("line " + strings.itoa(i))
+	}
+	p.write(big.join("\n") + "\n") else e {
+		t.fatal(e)
+	}
+	answers := readUntil(p, "got line 19999\n> ")
+	if strings.count(answers, "got line ") != 20000 {
+		t.errorf("%d answers to 20000 lines", strings.count(answers, "got line "))
+	}
+	// The standard error is apart: no "log" in the output, every line in errors.
+	time.sleep(100 * time.MILLISECOND)
+	errs := p.errors()
+	if strings.contains(answers, "log ") || !strings.hasPrefix(errs, "log first\nlog line 0\n") {
+		t.errorf("the standard error: %q", strings.substr(errs, 0, 40))
+	}
+	// The end of the input.
+	p.closeInput()
+	p.closeInput() // twice is fine
+	if e := p.write("more\n").err() {
+		if e != "os.Process.write: the input is closed" {
+			t.errorf("write after closeInput: %s", e)
+		}
+	} else {
+		t.error("write after closeInput gives no error")
+	}
+	rest := readAll(p)
+	code := p.wait()
+	if rest != "end of input\n" || code != 0 {
+		t.errorf("the end: %q, exit code %d", rest, code)
+	}
+	if p.errors() != "" || p.read().isSome() {
+		t.error("something is left after the end")
+	}
+
+	// A program that ends: write then says it no longer reads (or the program has ended).
+	q := os.Command{name: exe, pipe: true}.start() else e {
+		t.fatal(e)
+		return
+	}
+	q.write("quit\n") else e {
+		t.fatal(e)
+	}
+	var lines []string
+	for line := range q {
+		lines.append(line)
+	}
+	if lines != []string{"> bye"} || q.wait() != 5 {
+		t.errorf("quit: %v", lines)
+	}
+	if q.write("x\n").isOk() {
+		t.error("write to a program that has ended")
+	}
+	// Without separateErrors the standard error comes with the output; without pipe write is an error.
+	r := os.Command{name: exe, pipe: true}.start() else e {
+		t.fatal(e)
+		return
+	}
+	r.write("a\n") else e {
+		t.fatal(e)
+	}
+	r.closeInput()
+	all := readAll(r)
+	r.wait()
+	if !strings.contains(all, "got a\n") || !strings.contains(all, "log a\n") || r.errors() != "" {
+		t.errorf("output and standard error together: %q", all)
+	}
+	n := os.Command{name: exe}.start() else e {
+		t.fatal(e)
+		return
+	}
+	if e := n.write("x\n").err() {
+		if e != "os.Process.write: the input of the program is not a pipe (set Command.pipe)" {
+			t.errorf("write without pipe: %s", e)
+		}
+	} else {
+		t.error("write without pipe gives no error")
+	}
+	if n.readLine().or("") != "> end of input" || n.wait() != 0 {
+		t.error("without pipe the input is empty")
+	}
+}
+
+// readAll reads the output of p until the program has ended, and gives it.
+func readAll(p os.Process) string {
+	got := ""
+	for {
+		s := p.read() else {
+			return got
+		}
+		got += s
+	}
+}
+
+// readUntil reads output of p until it ends with end (or the program ends), and gives it.
+func readUntil(p os.Process, end string) string {
+	got := ""
+	for !strings.hasSuffix(got, end) {
+		s := p.read() else {
+			return got
+		}
+		got += s
+	}
+	return got
+}
+
 // After a window opened under a Dutch locale, numbers still read and write with a point (progs/locale.cgr). Needs
 // cgrc on the PATH, xvfb-run (or a display) and the locale nl_NL.UTF-8.
 func testLocaleAfterWindow(t testing.T) {

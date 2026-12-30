@@ -6692,6 +6692,10 @@ typedef struct cgr_sproc {
     pthread_mutex_t mu;
     uint8_t *buf;
     size_t len, cap;
+    uint8_t *ebuf;                    /* the standard error, when it is kept apart (Command.separateErrors) */
+    size_t elen, ecap;
+    bool pipe;                        /* the standard input is a pipe that sysStartWrite writes to */
+    bool separate;                    /* the standard error goes to ebuf */
     bool done;
     int err, code;
     int64_t pid;
@@ -6700,11 +6704,12 @@ typedef struct cgr_sproc {
     cgr_netfd *n;                     /* fds[0], for the waiting coroutine */
     atomic_int refs;                  /* the thread and the program: the last one frees it */
 #ifdef _WIN32
-    HANDLE proc, rd;
-    HANDLE reader;                    /* the reading thread, to cancel a read that never ends */
-    atomic_bool rdone;
+    HANDLE proc, rd, erd, wr;         /* the program, its output, its standard error, its input */
+    HANDLE reader, ereader;           /* the reading threads, to cancel a read that never ends */
+    atomic_bool rdone, erdone;
 #else
-    int rd;
+    int rd, erd;                      /* its output and its standard error (-1: none) */
+    cgr_netfd *wn;                    /* its input, for the coroutine that writes (NULL: none or closed) */
 #endif
 } cgr_sproc;
 
@@ -6712,6 +6717,7 @@ static void cgr_sproc_unref(cgr_sproc *p) {
     if (atomic_fetch_sub(&p->refs, 1) != 1) return;
     pthread_mutex_destroy(&p->mu);
     free(p->buf);
+    free(p->ebuf);
     if (p->fds[1] >= 0) close(p->fds[1]);
     free(p);
 }
@@ -6720,17 +6726,25 @@ static void cgr_sproc_notify(cgr_sproc *p) {
     ssize_t w = write(p->fds[1], &c, 1);   /* non-blocking: a full pipe already wakes the reader */
     (void)w;
 }
+static void cgr_sproc_append(uint8_t **buf, size_t *len, size_t *cap, const uint8_t *b, size_t n) {
+    if (*len + n > *cap) {
+        size_t c = *cap ? *cap * 2 : 4096;
+        while (c < *len + n) c *= 2;
+        uint8_t *nb = (uint8_t *)realloc(*buf, c);
+        if (nb) { *buf = nb; *cap = c; }
+    }
+    if (*len + n <= *cap) { memcpy(*buf + *len, b, n); *len += n; }
+}
 static void cgr_sproc_add(cgr_sproc *p, const uint8_t *b, size_t n) {
     pthread_mutex_lock(&p->mu);
-    if (p->len + n > p->cap) {
-        size_t c = p->cap ? p->cap * 2 : 4096;
-        while (c < p->len + n) c *= 2;
-        uint8_t *nb = (uint8_t *)realloc(p->buf, c);
-        if (nb) { p->buf = nb; p->cap = c; }
-    }
-    if (p->len + n <= p->cap) { memcpy(p->buf + p->len, b, n); p->len += n; }
+    cgr_sproc_append(&p->buf, &p->len, &p->cap, b, n);
     pthread_mutex_unlock(&p->mu);
     cgr_sproc_notify(p);
+}
+static void cgr_sproc_adderr(cgr_sproc *p, const uint8_t *b, size_t n) {
+    pthread_mutex_lock(&p->mu);
+    cgr_sproc_append(&p->ebuf, &p->elen, &p->ecap, b, n);
+    pthread_mutex_unlock(&p->mu);
 }
 static void cgr_sproc_end(cgr_sproc *p, int code) {
     pthread_mutex_lock(&p->mu);
@@ -6748,29 +6762,44 @@ static void *cgr_sproc_thread(void *arg) {
     int st = 0;
     bool exited = false;
     int64_t until = 0;
-    for (; p->rd >= 0;) {   /* (with inherit there is nothing to read: only wait) */
-        struct pollfd pf = { .fd = p->rd, .events = POLLIN };
-        int r = poll(&pf, 1, 200);
+    while (p->rd >= 0 || p->erd >= 0) {   /* (with inherit there is nothing to read: only wait) */
+        struct pollfd pf[2] = { { .fd = p->rd, .events = POLLIN }, { .fd = p->erd, .events = POLLIN } };
+        int r = poll(pf, 2, 200);   /* (poll leaves out a negative fd) */
         if (r < 0 && errno != EINTR) break;
-        if (r > 0) {
+        for (int i = 0; r > 0 && i < 2; i++) {
+            int *fd = i == 0 ? &p->rd : &p->erd;
+            if (*fd < 0 || !pf[i].revents) continue;
             uint8_t b[65536];
-            ssize_t k = read(p->rd, b, sizeof b);
-            if (k > 0) cgr_sproc_add(p, b, (size_t)k);
-            else if (k == 0 || (errno != EAGAIN && errno != EINTR)) break;
+            ssize_t k = read(*fd, b, sizeof b);
+            if (k > 0) {
+                if (i == 0) cgr_sproc_add(p, b, (size_t)k);
+                else cgr_sproc_adderr(p, b, (size_t)k);
+            } else if (k == 0 || (errno != EAGAIN && errno != EINTR)) {
+                close(*fd);
+                *fd = -1;
+            }
         }
         if (!exited) {
             if (waitpid(pid, &st, WNOHANG) == pid) { exited = true; until = cgr_mono() + 2000000000LL; }
         } else if (cgr_mono() > until) break;
     }
     if (p->rd >= 0) close(p->rd);
+    if (p->erd >= 0) close(p->erd);
     if (!exited) while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     cgr_sproc_end(p, WIFEXITED(st) ? WEXITSTATUS(st) : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : 1);
     return NULL;
 }
 
 static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, char *dir) {
-    int out[2] = { -1, -1 };
+    int out[2] = { -1, -1 }, in[2] = { -1, -1 }, er[2] = { -1, -1 };
+    p->rd = p->erd = -1;
     if (!p->inherit && pipe2(out, O_CLOEXEC)) return errno;
+    if (!p->inherit && ((p->pipe && pipe2(in, O_CLOEXEC)) || (p->separate && pipe2(er, O_CLOEXEC)))) {
+        int e = errno;
+        int fs[] = { out[0], out[1], in[0], in[1], er[0], er[1] };
+        for (int i = 0; i < 6; i++) if (fs[i] >= 0) close(fs[i]);
+        return e;
+    }
     posix_spawn_file_actions_t fa;
     posix_spawnattr_t at;
     posix_spawn_file_actions_init(&fa);
@@ -6778,9 +6807,10 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
     if (!p->inherit) {
         posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
         posix_spawnattr_setpgroup(&at, 0);
-        posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+        if (in[0] >= 0) posix_spawn_file_actions_adddup2(&fa, in[0], 0);
+        else posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
         posix_spawn_file_actions_adddup2(&fa, out[1], 1);
-        posix_spawn_file_actions_adddup2(&fa, out[1], 2);
+        posix_spawn_file_actions_adddup2(&fa, er[1] >= 0 ? er[1] : out[1], 2);
     } else {
         fflush(stdout);   /* (what this program wrote comes before what the other one writes) */
         fflush(stderr);
@@ -6798,9 +6828,17 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
     posix_spawn_file_actions_destroy(&fa);
     posix_spawnattr_destroy(&at);
     if (out[1] >= 0) close(out[1]);
-    if (r) { if (out[0] >= 0) close(out[0]); return r; }
+    if (in[0] >= 0) close(in[0]);
+    if (er[1] >= 0) close(er[1]);
+    if (r) {
+        int fs[] = { out[0], in[1], er[0] };
+        for (int i = 0; i < 3; i++) if (fs[i] >= 0) close(fs[i]);
+        return r;
+    }
     p->pid = pid;
     p->rd = out[0];
+    p->erd = er[0];
+    if (in[1] >= 0) p->wn = cgr_netfd_new(in[1], 3);   /* (non-blocking: a full pipe makes the coroutine wait) */
     return 0;
 }
 #else
@@ -6812,21 +6850,36 @@ static void *cgr_sproc_reader(void *arg) {
     atomic_store(&p->rdone, true);
     return NULL;
 }
+static void *cgr_sproc_ereader(void *arg) {
+    cgr_sproc *p = (cgr_sproc *)arg;
+    uint8_t b[65536];
+    DWORD got;
+    while (ReadFile(p->erd, b, sizeof b, &got, NULL) && got > 0) cgr_sproc_adderr(p, b, got);
+    atomic_store(&p->erdone, true);
+    return NULL;
+}
 static void *cgr_sproc_thread(void *arg) {
     cgr_sproc *p = (cgr_sproc *)arg;
-    pthread_t rt;
+    pthread_t rt, et;
     bool rok = !p->inherit && pthread_create(&rt, NULL, cgr_sproc_reader, p) == 0;
     if (rok) p->reader = pthread_gethandle(rt);
+    bool eok = p->erd && pthread_create(&et, NULL, cgr_sproc_ereader, p) == 0;
+    if (eok) p->ereader = pthread_gethandle(et);
     WaitForSingleObject(p->proc, INFINITE);
     DWORD code = 1;
     GetExitCodeProcess(p->proc, &code);
     CloseHandle(p->proc);
+    for (int i = 0; i < 200 && ((rok && !atomic_load(&p->rdone)) || (eok && !atomic_load(&p->erdone))); i++) Sleep(10);
     if (rok) {
-        for (int i = 0; i < 200 && !atomic_load(&p->rdone); i++) Sleep(10);
         while (!atomic_load(&p->rdone)) { CancelSynchronousIo(p->reader); Sleep(10); }
         pthread_join(rt, NULL);
     }
+    if (eok) {
+        while (!atomic_load(&p->erdone)) { CancelSynchronousIo(p->ereader); Sleep(10); }
+        pthread_join(et, NULL);
+    }
     if (p->rd) CloseHandle(p->rd);
+    if (p->erd) CloseHandle(p->erd);
     cgr_sproc_end(p, (int)code);
     return NULL;
 }
@@ -6849,7 +6902,7 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
     }
     wenv[k++] = 0;
     if (k == 1) wenv[k++] = 0;
-    HANDLE in[2] = { 0, 0 }, out[2] = { 0, 0 };
+    HANDLE in[2] = { 0, 0 }, out[2] = { 0, 0 }, er[2] = { 0, 0 };
     pthread_mutex_lock(&cgr_proc_lock);
     if (p->inherit) {   /* this program's standard handles (copies that the program inherits), and its console */
         fflush(stdout);
@@ -6876,11 +6929,13 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
             p->pid = (int64_t)pi.dwProcessId;
         } else err = cgr_w_errno(GetLastError());
         for (int i = 0; i < 3; i++) if (std[i]) CloseHandle(std[i]);
-    } else if (!CreatePipe(&in[0], &in[1], &sa, 0) || !CreatePipe(&out[0], &out[1], &sa, 0)) {
+    } else if (!CreatePipe(&in[0], &in[1], &sa, 0) || !CreatePipe(&out[0], &out[1], &sa, 0) ||
+               (p->separate && !CreatePipe(&er[0], &er[1], &sa, 0))) {
         err = cgr_w_errno(GetLastError());
     } else {
         SetHandleInformation(in[1], HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(out[0], HANDLE_FLAG_INHERIT, 0);
+        if (er[0]) SetHandleInformation(er[0], HANDLE_FLAG_INHERIT, 0);
         STARTUPINFOW si;
         PROCESS_INFORMATION pi;
         memset(&si, 0, sizeof si);
@@ -6889,17 +6944,20 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
         si.dwFlags = STARTF_USESTDHANDLES;
         si.hStdInput = in[0];
         si.hStdOutput = out[1];
-        si.hStdError = out[1];
+        si.hStdError = er[1] ? er[1] : out[1];
         if (CreateProcessW(NULL, wcmd, NULL, NULL, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, wenv, wdir, &si, &pi)) {
             CloseHandle(pi.hThread);
             p->proc = pi.hProcess;
             p->pid = (int64_t)pi.dwProcessId;
             p->rd = out[0];
             out[0] = 0;
+            p->erd = er[0];
+            er[0] = 0;
+            if (p->pipe) { p->wr = in[1]; in[1] = 0; }   /* (else the input ends at once: closed below) */
         } else err = cgr_w_errno(GetLastError());
     }
-    HANDLE hs[] = { in[0], in[1], out[0], out[1] };
-    for (int i = 0; i < 4; i++) if (hs[i]) CloseHandle(hs[i]);
+    HANDLE hs[] = { in[0], in[1], out[0], out[1], er[0], er[1] };
+    for (int i = 0; i < 6; i++) if (hs[i]) CloseHandle(hs[i]);
     pthread_mutex_unlock(&cgr_proc_lock);
     free(wcmd); free(wdir); free(wenv);
     return err;
@@ -6908,10 +6966,15 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
 
 /* starts the program; the handle, also when it failed (sysProcStartError tells) */
 static int64_t cgr_ext_os_sysStart(cgr_str *name, cgr_str *args, int64_t nargs, cgr_str *dir, cgr_str *env, int64_t nenv,
-                                   cgr_str *unset, int64_t nunset, bool inherit) {
+                                   cgr_str *unset, int64_t nunset, bool inherit, bool pipe, bool separate) {
     cgr_sproc *p = (cgr_sproc *)calloc(1, sizeof *p);
     if (!p) cgr_panic("out of memory", 0);
     p->inherit = inherit;
+    p->pipe = pipe && !inherit;
+    p->separate = separate && !inherit;
+#ifndef _WIN32
+    p->rd = p->erd = -1;
+#endif
     pthread_mutex_init(&p->mu, NULL);
     p->fds[0] = p->fds[1] = -1;
     atomic_init(&p->refs, 1);
@@ -7020,9 +7083,75 @@ static bool cgr_ext_os_sysStartDone(int64_t h) {
     return d;
 }
 static int64_t cgr_ext_os_sysStartCode(int64_t h) { return ((cgr_sproc *)(intptr_t)h)->code; }
+
+/* writes s to the input of the program (Command.pipe); 0, -1 when the input is not a pipe or was closed, -2 when the
+   program no longer reads it (a broken pipe), or another errno. On Unix the coroutine waits while the pipe is full (the others
+   go on); on Windows the write waits until the program has taken it. */
+static int64_t cgr_ext_os_sysStartWrite(int64_t h, cgr_str *s) {
+    cgr_sproc *p = (cgr_sproc *)(intptr_t)h;
+    const uint8_t *d = s->data;
+    size_t left = (size_t)s->size;
+#ifdef _WIN32
+    if (!p->wr) return -1;
+    while (left) {
+        DWORD put = 0;
+        if (!WriteFile(p->wr, d, left > 0x40000000 ? 0x40000000 : (DWORD)left, &put, NULL)) {
+            DWORD e = GetLastError();
+            return e == ERROR_BROKEN_PIPE || e == ERROR_NO_DATA ? -2 : cgr_w_errno(e);
+        }
+        d += put;
+        left -= put;
+    }
+#else
+    if (!p->wn) return -1;
+    while (left) {
+        ssize_t k = write(p->wn->fd, d, left);
+        if (k > 0) { d += k; left -= (size_t)k; continue; }
+        if (k < 0 && errno == EINTR) continue;
+        if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            cgr_netfd *n = p->wn;
+            int e = cgr_net_wait(n, 1, 0);   /* (EBADF: closeInput closed it meanwhile, and p->wn is NULL) */
+            if (e == EBADF) return -1;
+            if (e) return e;
+            if (!p->wn) return -1;
+            continue;
+        }
+        return k < 0 ? (errno == EPIPE ? -2 : errno) : EIO;
+    }
+#endif
+    return 0;
+}
+/* closes the input of the program: it reads the end of its input */
+static void cgr_ext_os_sysStartCloseInput(int64_t h) {
+    cgr_sproc *p = (cgr_sproc *)(intptr_t)h;
+#ifdef _WIN32
+    if (p->wr) { CloseHandle(p->wr); p->wr = 0; }
+#else
+    cgr_netfd *n = p->wn;
+    if (!n) return;
+    p->wn = NULL;
+    cgr_net_forget(n);   /* as net's close: a coroutine that waits in sysStartWrite wakes up with EBADF */
+    close(n->fd);
+    n->fd = -1;
+    n->closed = true;
+    cgr_net_wake(n, 0, false);
+    cgr_net_wake(n, 1, false);
+    if (!n->users) cgr_netfd_free(n);
+#endif
+}
+/* gives (and removes) what the program wrote to its standard error so far, without waiting (Command.separateErrors) */
+static cgr_str *cgr_ext_os_sysStartErrors(int64_t h) {
+    cgr_sproc *p = (cgr_sproc *)(intptr_t)h;
+    pthread_mutex_lock(&p->mu);
+    cgr_str *s = cgr_str_from_buf(p->ebuf ? p->ebuf : (const uint8_t *)"", (int64_t)p->elen);
+    p->elen = 0;
+    pthread_mutex_unlock(&p->mu);
+    return s;
+}
 /* releases the handle (after the end) */
 static void cgr_ext_os_sysStartFree(int64_t h) {
     cgr_sproc *p = (cgr_sproc *)(intptr_t)h;
+    cgr_ext_os_sysStartCloseInput(h);
     if (p->n) {
         cgr_net_forget(p->n);
         cgr_netfd_free(p->n);
