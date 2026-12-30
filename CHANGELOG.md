@@ -5,7 +5,7 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
-## 0.9.5 (not released yet)
+## 0.9.5
 
 * The output of an `os.Process` was made into text a piece at a time, so a character that a program wrote in two
   pieces (more than 64 KB of output at once, or a write in the middle of a character) reached `read`, `readLine` and
