@@ -710,6 +710,48 @@ func testLSPCompletionSet(t testing.T) {
 	}
 }
 
+// A test file is checked in the program that cgrc test makes of it (with the module it tests), and references and
+// rename of a name of the module include the test files that use it.
+func testLSPTestFiles(t testing.T) {
+	dir := t.tempDir()
+	write(dir, "main.cgr", "import \"calc\"\n\nfunc main() {\n\tprintln(calc.quadruple(2))\n}\n")
+	calcText := "func double(x int) int {\n\treturn 2 * x\n}\n"
+	calc := write(dir, "calc/calc.cgr", calcText)
+	more := write(dir, "calc/more.cgr", "func quadruple(x int) int {\n\treturn double(double(x))\n}\n")
+	testText := "func testDouble(t testing.T) {\n\tif double(21) != 42 {\n\t\tt.error(\"double\")\n\t}\n}\n"
+	test := write(dir, "calc/calc_test.cgr", testText)
+	other := write(dir, "other_test.cgr", "func testNothing(t testing.T) {\n}\n")
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	c.initialize(t, dir)
+	c.open(test, testText)
+	if got := c.diagnostics(t, test); got.len() != 0 {
+		t.errorf("calc_test.cgr: %v", got)
+	}
+	c.change(test, 2, testText + "\nfunc testMissing(t testing.T) {\n\tmissing()\n}\n")
+	if got := c.diagnostics(t, test); got.len() != 1 || !strings.contains(got[0], "missing") {
+		t.errorf("error in calc_test.cgr: %v", got)
+	}
+	c.change(test, 3, testText)
+	c.diagnostics(t, test)
+	c.open(calc, calcText)
+	c.diagnostics(t, calc)
+	withDecl := json.object().set("context", json.object().set("includeDeclaration", json.boolean(true)))
+	var places []string
+	for _, l := range c.at(t, "textDocument/references", calc, calcText, "double", 1, withDecl).get("result").items() {
+		places.append(path.base(l.get("uri").stringOr("")) + ":" + strings.itoa(l.get("range").get("start").get("line").intOr(-1)))
+	}
+	if got := places.join(" "); got != "calc.cgr:0 calc_test.cgr:1 more.cgr:1 more.cgr:1" {
+		t.errorf("references of double: %s", got)
+	}
+	r := c.at(t, "textDocument/rename", calc, calcText, "double", 1, newName("twice"))
+	if edits(r, calc) != 1 || edits(r, more) != 2 || edits(r, test) != 1 || edits(r, other) != 0 {
+		t.errorf("rename double: %s", r.encode())
+	}
+}
+
 // The analysis of a file is made again when another open file changes: here main.cgr starts to import calc, after
 // which the references of double in calc.cgr include more.cgr.
 func testLSPAnalysisFollowsOtherFiles(t testing.T) {
@@ -735,5 +777,25 @@ func testLSPAnalysisFollowsOtherFiles(t testing.T) {
 	c.change(main, 2, "import \"calc\"\n\nfunc main() {\n\tprintln(calc.quadruple(2))\n}\n")
 	if n := c.at(t, "textDocument/references", calc, calcText, "double", 1, withDecl).get("result").len(); n != 3 {
 		t.errorf("references of double after main.cgr imports calc: %d", n)
+	}
+}
+
+// A file of a folder module that main.cgr does not import (another program of the project does) is checked with the
+// other files of the folder.
+func testLSPFolderModuleOutsideMain(t testing.T) {
+	dir := t.tempDir()
+	write(dir, "main.cgr", "func main() {\n\tprintln(1)\n}\n")
+	write(dir, "tools/gen.cgr", "import \"lib\"\n\nfunc main() {\n\tprintln(lib.twice(2))\n}\n")
+	write(dir, "lib/a.cgr", "func double(x int) int {\n\treturn 2 * x\n}\n")
+	bText := "func twice(x int) int {\n\treturn double(x)\n}\n"
+	b := write(dir, "lib/b.cgr", bText)
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	c.initialize(t, dir)
+	c.open(b, bText)
+	if got := c.diagnostics(t, b); got.len() != 0 {
+		t.errorf("lib/b.cgr: %v", got)
 	}
 }

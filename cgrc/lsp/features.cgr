@@ -55,6 +55,9 @@ func (s Server) feature(method string, params json.Value) Result<json.Value, str
 		if ref.def.line == 0 {
 			return Ok(json.array())
 		}
+		if method == "textDocument/references" {
+			info = s.withTests(p, info, ref)
+		}
 		refs := sameSymbol(info, ref)
 		out := json.array()
 		if method == "textDocument/documentHighlight" {
@@ -96,7 +99,7 @@ func (s Server) feature(method string, params json.Value) Result<json.Value, str
 				" is not a valid name (a letter or _, then letters, digits and _; not a keyword)")
 		}
 		changes := json.object()
-		for _, r := range sameSymbol(info, ref) {
+		for _, r := range sameSymbol(s.withTests(p, info, ref), ref) {
 			uri := pathToURI(r.pos.file)
 			if !changes.has(uri) {
 				changes.set(uri, json.array())
@@ -107,6 +110,52 @@ func (s Server) feature(method string, params json.Value) Result<json.Value, str
 		return Ok(json.object().set("changes", changes))
 	}
 	return Ok(json.null())
+}
+
+// withTests gives info with the names of the test programs that can use the name of ref added: the test files of the
+// project that contain it (a test file is not part of the program that p is analysed in), so that references and
+// rename include the tests.
+private func (s Server) withTests(p string, info Info, ref Ref) Info {
+	all := Info{}
+	all.refs.append(info.refs)
+	o := s.overlay()
+	for _, f := range testFiles(projectRoot(p, o), o) {
+		if f != p && strings.contains(string(readFile(f, o)), ref.name) {
+			analyze(f, o, all, s.stdDir)
+		}
+	}
+	return all
+}
+
+// testFiles gives the test files (_test.cgr) below root, on disk and open in the editor, sorted. The folders that cgrc
+// test leaves out are left out (.x, _x, node_modules).
+private func testFiles(root string, overlay map<string, []byte>) []string {
+	var seen set<string>
+	addTestFiles(root, seen)
+	for f, _ := range overlay {
+		if strings.hasSuffix(f, "_test.cgr") && !strings.hasPrefix(path.rel(root, f).or(".."), "..") {
+			seen.add(f)
+		}
+	}
+	files := seen.values()
+	files.sort(func(a, b string) bool { return a < b })
+	return files
+}
+
+private func addTestFiles(dir string, seen set<string>) {
+	names := os.listDir(dir) else {
+		return
+	}
+	for _, n := range names {
+		f := path.join(dir, n)
+		if os.isDir(f) {
+			if !strings.hasPrefix(n, ".") && !strings.hasPrefix(n, "_") && n != "node_modules" {
+				addTestFiles(f, seen)
+			}
+		} else if strings.hasSuffix(n, "_test.cgr") {
+			seen.add(f)
+		}
+	}
 }
 
 private func location(file string, r Range) json.Value {

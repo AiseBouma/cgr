@@ -283,8 +283,10 @@ compiler as a language server (`cgrc -lsp`). Everything the compiler knows is av
 | Commands | *cgr: Run this program* (▷ button; in a test file it runs the tests), *cgr: Debug this program*, *cgr: Build this program*, *cgr: Run the tests in this file*, *cgr: Run the tests in this folder*, *cgr: Restart the language server* |
 
 A file with `func main` is checked as a program. A module is checked as part of the program in the nearest directory
-upwards that has a `main.cgr`, so wrong uses of the module also show; a module that nothing imports yet is checked on
-its own.
+upwards that has a `main.cgr`, so wrong uses of the module also show; a module that this program does not import is
+checked on its own (a file of a folder module with the other files of its folder). A test file is checked as `cgrc
+test` builds it, with the module or program it tests. References and rename also look in the test files of the
+project.
 
 **Installing.**
 

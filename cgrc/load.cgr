@@ -170,6 +170,142 @@ private func (l Loader) checkPkgLang(p pkgs.Package, v pkgs.Lang, file string) R
 	return Ok(v)
 }
 
+// editorTests is tests for an editor: the files in overlay are read from there, and packages are not fetched.
+func editorTests(root, mainFile, module, testFile string, runner []byte, stdDir string, overlay map<string, []byte>) Program {
+	l := Loader{root: root, stdDir: stdDir, overlay: overlay}
+	l.runTests(mainFile, module, testFile, runner) else {
+	}
+	l.prog.stdPaths = l.stdPaths
+	return l.prog
+}
+
+// moduleFolder gives the folder module (its import path) that the file p (an absolute path in the project at root)
+// is a part of, by the rule of testTarget, or "": a file of a folder that a program of the project imports as a whole.
+func moduleFolder(root, p string, overlay map<string, []byte>) string {
+	relDir := path.rel(root, path.dir(p)).or(path.dir(p))
+	if isFolderModule(root, relDir, p, overlay) {
+		return relDir
+	}
+	return ""
+}
+
+// testTarget says what the test file testFile (an absolute path in the project at root) tests, as cgrc test builds it
+// (see tests): the main program (mainFile) or a module (its import path). A test file in a folder that is a module of
+// its own belongs to the whole folder; otherwise x_test.cgr tests x.cgr; without an x.cgr both are "" (the test file is
+// a program by itself). The files in overlay are read from there.
+func testTarget(root, testFile string, overlay map<string, []byte>) (string, string) {
+	target := strings.trimSuffix(testFile, "_test.cgr") + ".cgr"
+	relDir := path.rel(root, path.dir(testFile)).or(path.dir(testFile))
+	if isFolderModule(root, relDir, target, overlay) {
+		return "", relDir
+	}
+	if !os.exists(target) && !overlay.has(target) {
+		return "", ""
+	}
+	rel := path.rel(root, target).or(target)
+	if rel == "main.cgr" || declaresMain(target, overlay) {
+		return target, ""
+	}
+	return "", strings.trimSuffix(rel, ".cgr")
+}
+
+// declaresMain: does the file declare func main (then it is a main program)? Not if its syntax is wrong.
+private func declaresMain(file string, overlay map<string, []byte>) bool {
+	src := overlay.get(file).or(os.readBytes(file).or([]byte{}))
+	toks := lexer.lex(src) else {
+		return false
+	}
+	toks.setFile(1)
+	f, errs := parser.parse(toks)
+	if errs.list.len() > 0 {
+		return false
+	}
+	for _, fn := range f.funcs {
+		if fn.name == "main" && !fn.method {
+			return true
+		}
+	}
+	return false
+}
+
+// isFolderModule: is the folder relDir (of the project at root) a module of its own, so that a test file in it belongs to
+// the whole folder? Yes when it has .cgr files and either the file x.cgr next to the test file is missing, or a program
+// of the project imports the folder (rather than its files one by one).
+private func isFolderModule(root, relDir, target string, overlay map<string, []byte>) bool {
+	if relDir == "." || strings.hasPrefix(relDir, "..") {
+		return false
+	}
+	hasFiles := false
+	for _, n := range os.listDir(path.join(root, relDir)).or([]string{}) {
+		if strings.hasSuffix(n, ".cgr") && !strings.hasSuffix(n, "_test.cgr") {
+			hasFiles = true
+		}
+	}
+	if !hasFiles {
+		return false
+	}
+	if !os.exists(target) && !overlay.has(target) {
+		return true
+	}
+	return importedAsFolder(root, root, relDir)
+}
+
+// importedAsFolder: does a .cgr file below dir (of the project at root) import the module path p?
+private func importedAsFolder(root, dir, p string) bool {
+	names := os.listDir(dir) else {
+		return false
+	}
+	names.sort(func(a, b string) bool { return a < b })
+	for _, n := range names {
+		f := path.join(dir, n)
+		if os.isDir(f) {
+			if strings.hasPrefix(n, ".") || n == "node_modules" || n == "build" || n == "dist" {
+				continue
+			}
+			if importedAsFolder(root, f, p) {
+				return true
+			}
+		} else if strings.hasSuffix(n, ".cgr") {
+			src := os.readFile(f).or("")
+			for _, line := range strings.split(src, "\n") {
+				if importOf(line) == p {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// importOf gives the path of a line `import "p"` or `import name "p"` (^\s*import\s+(?:name\s+)?"([^"]+)"), or "".
+private func importOf(line string) string {
+	s := strings.trim(line)
+	if !strings.hasPrefix(s, "import") {
+		return ""
+	}
+	s = strings.trimPrefix(s, "import")
+	if s == "" || !(strings.hasPrefix(s, " ") || strings.hasPrefix(s, "\t")) {
+		return ""
+	}
+	s = strings.trim(s)
+	if !strings.hasPrefix(s, "\"") { // an alias first
+		parts := strings.fields(s)
+		if parts.len() < 2 {
+			return ""
+		}
+		s = strings.trim(strings.trimPrefix(s, parts[0]))
+	}
+	if !strings.hasPrefix(s, "\"") {
+		return ""
+	}
+	s = strings.trimPrefix(s, "\"")
+	end := strings.index(s, "\"")
+	if end <= 0 {
+		return ""
+	}
+	return strings.substr(s, 0, end)
+}
+
 private func (l Loader) runTests(mainFile, module, testFile string, runner []byte) Result<bool, string> {
 	l.start()?
 	l.readTranslations()?
