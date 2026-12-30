@@ -5,6 +5,13 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
+## 0.9.4 (not released yet)
+
+* `os.Process` can talk to a program: with `Command.pipe` its standard input is a pipe (`p.write`, `p.closeInput`),
+  `p.read` gives the output as it comes in (not cut into lines, so also a prompt or a message with a length in front),
+  and with `Command.separateErrors` the standard error is kept apart (`p.errors`). This is what a language server or a
+  debugger needs (found while writing cgrstudio, an IDE in cgr).
+
 ## 0.9.3
 
 * `cgrc/bootstrap.sh` builds the compiler with the `cgrc` of release 0.9.2 (was 0.9.1), the first release whose

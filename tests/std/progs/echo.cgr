@@ -1,0 +1,22 @@
+// echo: a program for testProcessInput in system_test.cgr. It writes a prompt without a newline, then answers every
+// line of its input with "got <line>" on its output and "log <line>" on its standard error, until "quit" (exit code
+// 5) or the end of its input ("end of input", exit code 0).
+
+func main() {
+	in := os.stdin()
+	for {
+		print("> ")
+		line := in.readLine() else {
+			println("end of input")
+			return
+		}
+		if line == "quit" {
+			println("bye")
+			os.exit(5)
+		}
+		println("got " + line)
+		os.stderr().write("log " + line + "\n") else {
+			return
+		}
+	}
+}

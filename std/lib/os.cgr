@@ -511,6 +511,12 @@ type Command struct {
 	// inherit gives the program the standard input, output and error of this program (a terminal stays a terminal),
 	// as a shell does: output then gives empty stdout and stderr, and a Process from start no lines (only the end)
 	inherit bool
+	// pipe makes the standard input of a Process (from start) a pipe: write sends it text, closeInput ends it. Without
+	// it the input is empty. (Not with inherit; output takes its input from input.)
+	pipe bool
+	// separateErrors keeps the standard error of a Process apart from its output: errors gives what came in there. Without
+	// it both come in as one stream. (Not with inherit.)
+	separateErrors bool
 }
 
 // Output is what a program that has finished left behind.
@@ -548,13 +554,17 @@ func (c Command) output() Result<Output, string> {
 }
 
 // Process is a program that runs alongside this one, started with Command.start. Its standard output and error come
-// in as one stream of lines; its input is empty.
+// in as one stream, read as lines (readLine) or as it comes (read); with Command.separateErrors the standard error is
+// kept apart (errors). Its input is empty, or with Command.pipe a pipe to write to (write, closeInput).
 type Process struct {
 	h       int
 	pid     int    // the process id
 	rest    string // output that has come in but has not been read yet
+	errRest string // standard error that has come in but has not been taken yet (separateErrors)
 	code    int
 	inherit bool // started with Command.inherit: in the process group of this program
+	pipe    bool // started with Command.pipe: write and closeInput work
+	closed  bool // closeInput was called
 }
 
 // start starts the program and returns at once; read its output with readLine (or for line := range p) and end with
@@ -567,12 +577,78 @@ func (c Command) start() Result<Process, string> {
 		envs.append(k + "=" + c.env[k])
 	}
 	h := sysStart(c.name, c.args.join("\0"), c.args.len(), c.dir, envs.join("\0"), envs.len(), c.unset.join("\0"), c.unset.len(),
-		c.inherit)
+		c.inherit, c.pipe, c.separateErrors)
 	if e := sysStartError(h); e != 0 {
 		sysStartFree(h)
 		return Err(failure("os.run", c.name, e))
 	}
-	return Ok(Process{h: h, pid: sysStartPid(h), code: -1, inherit: c.inherit})
+	return Ok(Process{h: h, pid: sysStartPid(h), code: -1, inherit: c.inherit, pipe: c.pipe && !c.inherit})
+}
+
+// read gives the output that has come in since the last read, as it came (not cut into lines: what a program writes
+// without a newline, such as a prompt or a message with a length in front, comes too), and None when the program has
+// ended and everything has been read. It waits until there is output; the other coroutines go on meanwhile. Output
+// that readLine has taken in but not given yet comes first.
+func (p Process) read() Option<string> {
+	for {
+		if p.rest != "" {
+			s := p.rest
+			p.rest = ""
+			return Some(s)
+		}
+		if p.h == 0 {
+			return None
+		}
+		p.rest = sysStartRead(p.h, true)
+		if sysStartDone(p.h) {
+			p.finish()
+		}
+	}
+}
+
+// write sends s to the standard input of the program (started with Command.pipe). It returns when the program has
+// the text in its input (the other coroutines go on while the pipe is full). An error when the input is not a pipe,
+// was closed, or the program no longer reads it (it ended).
+func (p Process) write(s string) Result<int, string> {
+	if !p.pipe {
+		return Err("os.Process.write: the input of the program is not a pipe (set Command.pipe)")
+	}
+	if p.closed {
+		return Err("os.Process.write: the input is closed")
+	}
+	if p.h == 0 {
+		return Err("os.Process.write: the program has ended")
+	}
+	if e := sysStartWrite(p.h, s); e != 0 {
+		if e == -2 {
+			return Err("os.Process.write: the program no longer reads its input")
+		}
+		if e == -1 {
+			return Err("os.Process.write: the input is closed")
+		}
+		return Err("os.Process.write: " + reason(e))
+	}
+	return Ok(s.size())
+}
+
+// closeInput closes the standard input of the program (started with Command.pipe): it reads the end of its input. A
+// second call does nothing.
+func (p Process) closeInput() {
+	p.closed = true
+	if p.h != 0 {
+		sysStartCloseInput(p.h)
+	}
+}
+
+// errors gives (and removes) what the program has written to its standard error so far, without waiting (started with
+// Command.separateErrors; else its standard error comes with the output and this is ""). After the end, what is left.
+func (p Process) errors() string {
+	if p.h != 0 {
+		p.errRest += sysStartErrors(p.h)
+	}
+	s := p.errRest
+	p.errRest = ""
+	return s
 }
 
 // readLine gives the next line of output (without the "\n" or "\r\n"), and None when the program has ended and
@@ -643,6 +719,7 @@ func (p Process) kill() Result<bool, string> {
 
 private func (p Process) finish() {
 	p.code = sysStartCode(p.h)
+	p.errRest += sysStartErrors(p.h)
 	sysStartFree(p.h)
 	p.h = 0
 }
@@ -753,8 +830,11 @@ private func sysProcError(h int) int
 private func sysProcOut(h int, which int) string
 private func sysProcCode(h int) int
 private func sysProcFree(h int)
+private func sysStartWrite(h int, s string) int
+private func sysStartCloseInput(h int)
+private func sysStartErrors(h int) string
 private func sysStart(name string, args string, nargs int, dir string, env string, nenv int, unset string, nunset int,
-	inherit bool) int
+	inherit bool, pipe bool, separate bool) int
 private func sysStartError(h int) int
 private func sysStartPid(h int) int
 private func sysStartRead(h int, take bool) string
