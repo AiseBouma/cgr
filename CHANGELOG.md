@@ -5,7 +5,7 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
-## 0.9.4 (not released yet)
+## 0.9.4
 
 * `os.Process` can talk to a program: with `Command.pipe` its standard input is a pipe (`p.write`, `p.closeInput`),
   `p.read` gives the output as it comes in (not cut into lines, so also a prompt or a message with a length in front),
