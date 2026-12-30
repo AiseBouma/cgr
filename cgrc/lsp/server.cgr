@@ -18,6 +18,7 @@ type Server struct {
 	ticks     chan Tick                // the timers that went off
 	published map<string, set<string>> // per analysed file: the files that got diagnostics from it
 	cache     map<string, Analysis>    // per open file: the names of the last analysis, and the text it was of
+	edits     int                      // the number of changes to the open files (and the files on disk) so far
 	shutdown  bool
 }
 
@@ -161,8 +162,9 @@ func (s Server) handle(body string) bool {
 		caps.set("codeLensProvider", json.object())
 		reply(id, json.object().set("capabilities", caps).set("serverInfo", json.object().set("name", json.str("cgr")).set(
 			"version", json.str("0.1"))))
-	case "initialized", "$/setTrace", "$/cancelRequest", "workspace/didChangeConfiguration",
-		"workspace/didChangeWatchedFiles":
+	case "workspace/didChangeWatchedFiles":
+		s.edits++
+	case "initialized", "$/setTrace", "$/cancelRequest", "workspace/didChangeConfiguration":
 	case "shutdown":
 		s.shutdown = true
 		reply(id, json.null())
@@ -173,6 +175,9 @@ func (s Server) handle(body string) bool {
 		p := uriToPath(td.get("uri").stringOr("")) else err {
 			logf(method + ": " + err)
 			return false
+		}
+		if method != "textDocument/didSave" {
+			s.edits++
 		}
 		switch method {
 		case "textDocument/didOpen":
@@ -253,7 +258,7 @@ private func (s Server) check(p string) {
 	o := s.overlay()
 	info := Info{}
 	diags := analyze(p, o, info, s.stdDir)
-	s.cache[p] = Analysis{text: d.text, info: info}
+	s.cache[p] = Analysis{text: d.text, edits: s.edits, info: info}
 	old := s.published.get(p).or(set<string>{})
 	var now set<string>
 	for f, _ := range diags {

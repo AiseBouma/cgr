@@ -58,10 +58,12 @@ type Info struct {
 	completed  bool
 }
 
-// Analysis is what the last check of an open file found out about its names, and for which text.
+// Analysis is what the last check of an open file found out about its names, and for which text; edits is the number
+// of changes to the open files when it was made (another file can change what a file means: a new import).
 type Analysis struct {
-	text string
-	info Info
+	text  string
+	edits int
+	info  Info
 }
 
 // projectRoot is the project directory of a file: the nearest directory upwards with a main.cgr (imports are paths

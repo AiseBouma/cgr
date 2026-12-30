@@ -116,7 +116,7 @@ private func location(file string, r Range) json.Value {
 // infoFor returns the names of the program of path, for exactly this text (analysed again if it changed since).
 private func (s Server) infoFor(p, text string) Info {
 	if a := s.cache.get(p) {
-		if a.text == text {
+		if a.text == text && a.edits == s.edits {
 			return a.info
 		}
 	}
@@ -126,7 +126,7 @@ private func (s Server) infoFor(p, text string) Info {
 	analyze(p, o, info, s.stdDir)
 	if d := s.docs.get(p) {
 		if d.text == text {
-			s.cache[p] = Analysis{text: text, info: info}
+			s.cache[p] = Analysis{text: text, edits: s.edits, info: info}
 		}
 	}
 	return info

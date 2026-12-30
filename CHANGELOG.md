@@ -11,6 +11,9 @@ or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatib
   pieces (more than 64 KB of output at once, or a write in the middle of a character) reached `read`, `readLine` and
   `errors` as U+FFFD characters. A character that has not come in completely is now kept until the rest comes, or the
   program ends (found while writing the language client of cgrstudio, whose message lengths count bytes).
+* The language server (`cgrc -lsp`), found while writing cgrstudio:
+  * The analysis of a file was kept as long as the text of that file was the same, so after a change in another file
+    (a new import) references and rename could be out of date. It is now made again after a change in any file.
 
 ## 0.9.4
 

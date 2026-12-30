@@ -709,3 +709,31 @@ func testLSPCompletionSet(t testing.T) {
 		t.errorf("s.: %s", got)
 	}
 }
+
+// The analysis of a file is made again when another open file changes: here main.cgr starts to import calc, after
+// which the references of double in calc.cgr include more.cgr.
+func testLSPAnalysisFollowsOtherFiles(t testing.T) {
+	dir := t.tempDir()
+	mainText := "func main() {\n\tprintln(1)\n}\n"
+	main := write(dir, "main.cgr", mainText)
+	calcText := "func double(x int) int {\n\treturn 2 * x\n}\n"
+	calc := write(dir, "calc/calc.cgr", calcText)
+	write(dir, "calc/more.cgr", "func quadruple(x int) int {\n\treturn double(double(x))\n}\n")
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	c.initialize(t, dir)
+	c.open(main, mainText)
+	c.diagnostics(t, main)
+	c.open(calc, calcText)
+	c.diagnostics(t, calc)
+	withDecl := json.object().set("context", json.object().set("includeDeclaration", json.boolean(true)))
+	if n := c.at(t, "textDocument/references", calc, calcText, "double", 1, withDecl).get("result").len(); n != 1 {
+		t.errorf("references of double in calc.cgr on its own: %d", n)
+	}
+	c.change(main, 2, "import \"calc\"\n\nfunc main() {\n\tprintln(calc.quadruple(2))\n}\n")
+	if n := c.at(t, "textDocument/references", calc, calcText, "double", 1, withDecl).get("result").len(); n != 3 {
+		t.errorf("references of double after main.cgr imports calc: %d", n)
+	}
+}
