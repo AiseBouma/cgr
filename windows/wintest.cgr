@@ -65,6 +65,10 @@ func main() {
 		child(args)
 		return
 	}
+	if args.len() >= 2 && args[1] == "--echo" { // started by the test of talking to a program
+		echo()
+		return
+	}
 	if args.len() >= 2 && args[1] == "--inherit" { // started by the test of inherit: a program with our input and output
 		println("before")
 		o := (os.Command{name: "cmd", args: []string{"/c", "more & exit 3"}, inherit: true}).output()
@@ -271,6 +275,74 @@ func child(args []string) {
 	os.exit(7)
 }
 
+// echo writes a prompt without a newline, then answers every line of its input with "got <line>" on its output and
+// "log <line>" on its standard error, until the end of its input.
+func echo() {
+	in := os.stdin()
+	for {
+		print("> ")
+		line := in.readLine() else {
+			println("end of input")
+			os.exit(4)
+			return
+		}
+		println("got " + line)
+		os.stderr().write("log " + line + "\n") else {
+			return
+		}
+	}
+}
+
+// readUntil reads output of p until it ends with end, or until the end of the program.
+func readUntil(p os.Process, end string) string {
+	got := ""
+	for !strings.hasSuffix(got, end) {
+		s := p.read() else {
+			return got
+		}
+		got += strings.replace(s, "\r\n", "\n")
+	}
+	return got
+}
+
+// talking checks Command.pipe and Command.separateErrors: writing the input of a program while it runs (also more
+// than a pipe holds), read for output without a newline, the standard error apart, and closeInput.
+func talking(t Tally, self string) {
+	p := os.Command{name: self, args: []string{"--echo"}, pipe: true, separateErrors: true}.start() else e {
+		t.check("start with pipe", false, e)
+		return
+	}
+	t.check("read gives a prompt without a newline", readUntil(p, "> ") == "> ", "")
+	t.check("write to the input", p.write("first\n").or(0) == 6, "")
+	got := readUntil(p, "> ")
+	t.check("the answer to a line", got == "got first\n> ", got)
+	var many []string
+	for i := 0; i < 20000; i++ {
+		many.append("line " + strings.itoa(i))
+	}
+	t.check("write more than a pipe holds", p.write(many.join("\n") + "\n").or(0) > 0, "")
+	answers := readUntil(p, "got line 19999\n> ")
+	t.check("every line answered", strings.count(answers, "got line ") == 20000 && !strings.contains(answers, "log "),
+		strings.itoa(strings.count(answers, "got line ")) + " answers")
+	p.closeInput()
+	t.check("write after closeInput is an error", !isOk(p.write("x\n")), "it wrote")
+	rest := readUntil(p, "\u{0}")
+	code := p.wait()
+	t.check("closeInput ends the input", rest == "end of input\n" && code == 4, rest + " " + strings.itoa(code))
+	errs := strings.replace(p.errors(), "\r\n", "\n")
+	t.check("the standard error apart", strings.hasPrefix(errs, "log first\nlog line 0\n") && strings.count(errs, "log ") == 20001,
+		strings.itoa(strings.count(errs, "log ")) + " lines")
+	t.check("write after the end is an error", !isOk(p.write("x\n")), "it wrote")
+
+	q := os.Command{name: self, args: []string{"--echo"}}.start() else e {
+		t.check("start without pipe", false, e)
+		return
+	}
+	t.check("without pipe write is an error", !isOk(q.write("x\n")), "it wrote")
+	all := readUntil(q, "\u{0}")
+	t.check("without pipe the input is empty", all == "> end of input\n" && q.wait() == 4, all)
+}
+
 func programs(t Tally, self string) {
 	// the program itself, with arguments that need quoting
 	tricky := []string{"plain", "with space", "", "quote\"inside", "back\\slash", "trailing\\", "\\\"both\\\"", "ünï €", "a  b\tc"}
@@ -361,6 +433,8 @@ func programs(t Tally, self string) {
 		}
 	}
 	t.check("coroutines run meanwhile", ticks > 0, "no ticks")
+
+	talking(t, self)
 
 	// os.Command.start: lines as they come, the exit code, kill of a program and what it started
 	t.check("lookPath finds cmd", os.lookPath("cmd").isSome() || !windows(), "")
