@@ -419,3 +419,27 @@ func testLSPStdio(t testing.T) {
 		t.errorf("no answer to initialize: %q\n%s", out.stdout, out.stderr)
 	}
 }
+
+// cgrc gdb-script gives the gdb script of the VS Code extension (to standard output, or with -o to a file), so that a
+// debugger can take the one that fits the compiler.
+func testGdbScript(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	want := os.readFile("../../editors/vscode/debug/cgr_gdb.py") else e {
+		t.fatal(e)
+		return
+	}
+	dir := t.tempDir()
+	out := harness.cgrcIn(cgrc, dir, []string{"gdb-script"})
+	if out.code != 0 || out.stdout != want {
+		t.errorf("cgrc gdb-script: exit code %d, %d bytes of %d\n%s", out.code, out.stdout.size(), want.size(), out.stderr)
+	}
+	harness.expect(t, "cgrc gdb-script -o", harness.cgrcIn(cgrc, dir, []string{"gdb-script", "-o", "g.py"}), 0, []string{}, []string{})
+	if os.readFile(path.join(dir, "g.py")).or("") != want {
+		t.error("cgrc gdb-script -o g.py: not the script")
+	}
+	harness.expect(t, "cgrc gdb-script x", harness.cgrcIn(cgrc, dir, []string{"gdb-script", "x"}), 2,
+		[]string{"usage: cgrc gdb-script [-o file]"}, []string{})
+}

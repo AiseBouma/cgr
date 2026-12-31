@@ -326,7 +326,7 @@ class Adapter {
     await this.gdb.send('-gdb-set confirm off');
     await this.gdb.send('-gdb-set pagination off');
     await this.gdb.send('-gdb-set print thread-events off');
-    await this.gdb.consoleCmd('source ' + path.join(__dirname, '..', 'debug', 'cgr_gdb.py').replace(/\\/g, '/'));
+    await this.gdb.consoleCmd('source ' + this.gdbScript(cgrc, dir).replace(/\\/g, '/'));
     await this.gdb.consoleCmd('skip -gfi *.c');
     await this.gdb.consoleCmd('skip -gfi *.h');
     const r = await this.gdb.send('-file-exec-and-symbols ' + mi(exe));
@@ -367,6 +367,16 @@ class Adapter {
     this.program = program;
     this.event('initialized');
     return {};
+  }
+
+  // gdbScript gives the gdb script that shows cgr values: the one of cgrc (cgrc gdb-script, since cgr 0.9.6), which
+  // follows the C names that this cgrc generates, or else the copy in the extension.
+  gdbScript(cgrc, dir) {
+    const file = path.join(dir, 'cgr_gdb.py');
+    const r = cp.spawnSync(cgrc, ['gdb-script', '-o', file], { encoding: 'utf8', windowsHide: true });
+    if (r.status === 0 && fs.existsSync(file)) return file;
+    log('cgrc gdb-script: ' + (r.error ? r.error.message : r.stderr) + '; the script of the extension is used');
+    return path.join(__dirname, '..', 'debug', 'cgr_gdb.py');
   }
 
   // launchNoDebug is Run Without Debugging: an ordinary build (cgrc, the program next to its source, as the command

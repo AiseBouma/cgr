@@ -31,6 +31,7 @@ source.cgr → lexer → parser → checker → codegen → source.c → cc → 
 | `cgrc doc ...` | show documentation (see [Documentation](#doc)) |
 | `cgrc app new/dev/build/doctor` | desktop apps with the module webview (see [webview](#mod-webview)) |
 | `cgrc bindings main.cgr` | write `bindings.js` for the structs bound with `w.bindAll` (see [webview](#mod-webview)) |
+| `cgrc gdb-script [-o file]` | write the gdb script that shows cgr values (see [Debugging](#debugging)) |
 
 The C compiler is called with `-O2 -pthread -fno-strict-aliasing` and `-lm`. The C file is self-contained, so it can
 also be built elsewhere with any C11 compiler that has POSIX threads.
@@ -57,6 +58,18 @@ A cgr function `f` is the C function `cgr_fn_f` (in a module the module comes fi
 `strings.upper`, `cgr_fn_u_lib_calc__div` for `div` in `lib/calc.cgr`); set a breakpoint on a line with `break crash.cgr:2`, and on a
 panic with `break cgr_panic`. In Visual Studio Code all of this is done for you, with cgr names and values: see
 [Debugging in VS Code](#debugging).
+
+To see cgr values in gdb itself, load the script that the VS Code extension uses; `cgrc gdb-script` writes the one
+that fits the compiler, which knows its C names (to standard output, or with `-o` to a file):
+
+```text
+$ cgrc gdb-script -o cgr_gdb.py
+$ gdb -ex "source cgr_gdb.py" -ex "break crash.cgr:2" -ex run -ex cgr-locals ./crash
+```
+
+It adds the commands `cgr-locals` (the variables of the selected frame), `cgr-children EXPR` (the parts of a value),
+`cgr-eval TEXT` (a name such as `p.name` or `a[2]`) and `cgr-panic` (the message of a panic, at `cgr_panic`); each
+prints one line of JSON, for debugger front ends.
 
 ## Building faster {#build-cache}
 
@@ -337,7 +350,8 @@ arguments, environment variables or a fixed program:
 ```
 
 The extension contains a debug adapter that drives gdb; a script loaded into gdb reads the objects of the program by
-their type numbers and shows them as cgr values. Not shown are constants, and coroutines that are not running at the
+their type numbers and shows them as cgr values. It takes the script from `cgrc gdb-script`, so it fits the compiler
+that built the program (with a `cgrc` older than 0.9.6, the copy in the extension). Not shown are constants, and coroutines that are not running at the
 moment of the stop (a coroutine's stack is only visible while it runs). macOS (lldb) is not supported.
 
 **Other editors.** Neovim, Helix, Emacs, Sublime Text and every other editor that speaks the Language Server Protocol
