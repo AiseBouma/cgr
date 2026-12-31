@@ -6,7 +6,7 @@ what comes next, is the same for both.
 
 ## What is in the bundle {#bundle}
 
-The release bundle (`cgr-0.9.5-linux-x86_64.tar.gz` or `cgr-0.9.5-windows-x86_64.zip`) contains:
+The release bundle (`cgr-0.9.6-linux-x86_64.tar.gz` or `cgr-0.9.6-windows-x86_64.zip`) contains:
 
 | File | What it is |
 |---|---|
@@ -15,7 +15,7 @@ The release bundle (`cgr-0.9.5-linux-x86_64.tar.gz` or `cgr-0.9.5-windows-x86_64
 | `cgr-getting-started.pdf` | this guide |
 | `cgr-manual.pdf` | the cgr Programmer's Manual: the language, the standard library and the tools |
 | `cgr-designer-manual.pdf` | the cgr GUI Designer Manual |
-| `cgr-0.9.5.vsix` | the cgr extension for Visual Studio Code |
+| `cgr-0.9.6.vsix` | the cgr extension for Visual Studio Code |
 | `LICENSE` | the license |
 
 `cgrc` translates a cgr program into C and has a C compiler turn that into a normal executable, so besides the bundle
@@ -63,8 +63,8 @@ VS Code.
 Unpack the bundle and put its folder on your `PATH`; the designer finds `cgrc` there.
 
 ```sh
-tar xzf cgr-0.9.5-linux-x86_64.tar.gz
-mv cgr-0.9.5-linux-x86_64 ~/cgr
+tar xzf cgr-0.9.6-linux-x86_64.tar.gz
+mv cgr-0.9.6-linux-x86_64 ~/cgr
 echo 'export PATH="$HOME/cgr:$PATH"' >> ~/.bashrc
 ```
 
@@ -169,8 +169,8 @@ another MSYS2 environment such as `mingw64`), programs that use `http`, `gzip` o
 
 ## Install cgrc and the designer {#windows-install}
 
-1. Unpack `cgr-0.9.5-windows-x86_64.zip` (right-click, **Extract All…**) and move the folder
-   `cgr-0.9.5-windows-x86_64` to, for example, `C:\cgr`.
+1. Unpack `cgr-0.9.6-windows-x86_64.zip` (right-click, **Extract All…**) and move the folder
+   `cgr-0.9.6-windows-x86_64` to, for example, `C:\cgr`.
 2. Add `C:\cgr` to the `PATH` as you did for MSYS2 (it can go below `C:\msys64\ucrt64\bin`). The designer finds
    `cgrc.exe` on the `PATH`.
 
@@ -241,8 +241,8 @@ program into `build/` (on Windows an `.exe` with your icon and version informati
   colors and fonts, and the code the designer generates.
 * **Use an editor.** Visual Studio Code with the cgr extension shows errors while you type, completes names, formats on
   save, and runs and debugs programs with F5 (with gdb). Install the extension from the bundle: in VS Code, open the
-  Extensions view, choose **…** (Views and More Actions) › **Install from VSIX…** and pick `cgr-0.9.5.vsix`, or
-  run `code --install-extension cgr-0.9.5.vsix` in the bundle's folder. It finds `cgrc` on the `PATH`.
+  Extensions view, choose **…** (Views and More Actions) › **Install from VSIX…** and pick `cgr-0.9.6.vsix`, or
+  run `code --install-extension cgr-0.9.6.vsix` in the bundle's folder. It finds `cgrc` on the `PATH`.
 * **The tools.** `cgrc test` runs the tests in `*_test.cgr` files, `cgrc fmt -w` formats source code, `cgrc get` adds
   packages, and `cgrc app new` makes a desktop app without the designer.
 
