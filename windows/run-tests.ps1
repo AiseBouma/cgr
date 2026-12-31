@@ -351,6 +351,20 @@ if (-not $Only) {
         $env:PATH = $savedPath
     }
 
+    # ---------- os.Command.terminal (ConPTY), from tests/std ----------
+    Say ""
+    Say "== a program in a pseudo-console (os.Command.terminal: testProcessTerminal of tests/std)"
+    $stdtests = Join-Path $work "tests\std"
+    if (-not (Test-Path $stdtests)) {
+        New-Item -ItemType Directory -Path (Join-Path $work "tests") -Force | Out-Null
+        Copy-Item -Recurse (Join-Path $kit "tests\std") $stdtests
+    }
+    $lines = & $cgrc test -v -timeout 5m -run ProcessTerminal $stdtests 2>&1
+    $code = $LASTEXITCODE
+    foreach ($l in $lines) { Say ("    " + $l) }
+    $ran = ($lines | Out-String) -match "--- PASS: testProcessTerminal"
+    Result "os.Command.terminal (ConPTY)" ($code -eq 0 -and $ran) ("exit code " + $code)
+
     # ---------- cgrc test ----------
     Say ""
     Say "== cgrc test (tests in a _test.cgr file; testing.catch without fork)"

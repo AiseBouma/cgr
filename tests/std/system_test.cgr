@@ -747,13 +747,17 @@ func testProcessInput(t testing.T) {
 // os.Process with Command.terminal: the program sees a terminal of the size asked for (80 by 24 without), typing echoes,
 // resize tells the program (SIGWINCH), Ctrl+C stops it, and closeInput types Ctrl+D. Linux (sh, stty, cat, sleep).
 func testProcessTerminal(t testing.T) {
+	if os.platform() == "windows" {
+		windowsTerminal(t)
+		return
+	}
 	if os.platform() != "linux" {
 		if e := os.Command{name: "sh", terminal: true}.start().err() {
-			if !strings.contains(e, "only available on Linux") {
+			if !strings.contains(e, "only available on Linux and Windows") {
 				t.errorf("terminal elsewhere: %s", e)
 			}
 		} else {
-			t.error("a terminal outside Linux")
+			t.error("a terminal on " + os.platform())
 		}
 		return
 	}
@@ -841,6 +845,66 @@ func testProcessTerminal(t testing.T) {
 	if os.Command{name: "true", terminal: true, inherit: true}.start().isOk() {
 		t.error("terminal with inherit")
 	}
+}
+
+// windowsTerminal is testProcessTerminal on Windows, where the terminal is a pseudo-console (ConPTY) that shows the
+// console of the program as escape sequences (so only parts of the output are compared): cmd runs a command typed
+// into it, resize works, Ctrl+C stops a command, and exit gives its code.
+private func windowsTerminal(t testing.T) {
+	p := os.Command{name: "cmd", args: []string{"/d"}, terminal: true, columns: 100, rows: 30}.start() else e {
+		t.fatal(e)
+		return
+	}
+	// The command line is echoed as typed; only cmd makes "hello-world" of it.
+	p.write("echo hello-%COMSPEC:~0,0%world\r") else e {
+		t.fatal(e)
+	}
+	if got := readContaining(p, "hello-world"); !strings.contains(got, "hello-world") {
+		t.errorf("a command typed into cmd: %q", got)
+	}
+	p.resize(120, 40) else e {
+		t.error(e)
+	}
+	p.write("exit 3\r") else e {
+		t.fatal(e)
+	}
+	readAll(p)
+	if code := p.wait(); code != 3 {
+		t.errorf("exit 3: exit code %d", code)
+	}
+	if e := p.resize(10, 10).err() {
+		if e != "os.Process.resize: the program has ended" {
+			t.errorf("resize after the end: %s", e)
+		}
+	}
+	// Ctrl+C stops ping, which would take half a minute.
+	q := os.Command{name: "ping", args: []string{"-n", "30", "127.0.0.1"}, terminal: true}.start() else e {
+		t.fatal(e)
+		return
+	}
+	readContaining(q, "127.0.0.1")
+	time.sleep(1500 * time.MILLISECOND)
+	start := time.now()
+	q.write("\x03") else e {
+		t.fatal(e)
+	}
+	readAll(q)
+	q.wait()
+	if took := time.since(start); took > 15 * time.SECOND {
+		t.errorf("Ctrl+C: ping ended after %v", took)
+	}
+}
+
+// readContaining reads the output of p until it contains s, or the program has ended.
+func readContaining(p os.Process, s string) string {
+	got := ""
+	for !strings.contains(got, s) {
+		piece := p.read() else {
+			break
+		}
+		got += piece
+	}
+	return got
 }
 
 // A character that a program writes in two pieces (progs/split.cgr) reaches read, readLine and errors whole: the

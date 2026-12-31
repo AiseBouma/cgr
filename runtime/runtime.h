@@ -6712,6 +6712,8 @@ typedef struct cgr_sproc {
     atomic_int refs;                  /* the thread and the program: the last one frees it */
 #ifdef _WIN32
     HANDLE proc, rd, erd, wr;         /* the program, its output, its standard error, its input */
+    void *hpc;                        /* its pseudo-console (Command.terminal; ConPTY), or NULL */
+    atomic_llong lastread;            /* when output came last (cgr_mono), to close the pseudo-console after it */
     HANDLE reader, ereader;           /* the reading threads, to cancel a read that never ends */
     atomic_bool rdone, erdone;
 #else
@@ -6919,15 +6921,45 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
     return 0;
 }
 #else
+/* ConPTY (Windows 10 1809 and newer), looked up when it is needed: a program for older Windows still starts, and
+   Command.terminal gives an error there. */
+typedef HRESULT (WINAPI *cgr_create_pc_fn)(COORD, HANDLE, HANDLE, DWORD, void **);
+typedef HRESULT (WINAPI *cgr_resize_pc_fn)(void *, COORD);
+typedef void (WINAPI *cgr_close_pc_fn)(void *);
+static cgr_create_pc_fn cgr_create_pc;
+static cgr_resize_pc_fn cgr_resize_pc;
+static cgr_close_pc_fn cgr_close_pc;
+static bool cgr_conpty(void) {
+    static atomic_int state;   /* 0 not looked up, 1 there, 2 missing */
+    int s = atomic_load(&state);
+    if (!s) {
+        HMODULE k = GetModuleHandleW(L"kernel32.dll");
+        cgr_create_pc = k ? (cgr_create_pc_fn)(void (*)(void))GetProcAddress(k, "CreatePseudoConsole") : NULL;
+        cgr_resize_pc = k ? (cgr_resize_pc_fn)(void (*)(void))GetProcAddress(k, "ResizePseudoConsole") : NULL;
+        cgr_close_pc = k ? (cgr_close_pc_fn)(void (*)(void))GetProcAddress(k, "ClosePseudoConsole") : NULL;
+        s = cgr_create_pc && cgr_resize_pc && cgr_close_pc ? 1 : 2;
+        atomic_store(&state, s);
+    }
+    return s == 1;
+}
+#ifndef PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE
+#define PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE 0x00020016
+#endif
 static int64_t cgr_ext_os_sysStartResize(int64_t h, int64_t cols, int64_t rows) {
-    (void)h; (void)cols; (void)rows;
-    return -1;
+    cgr_sproc *p = (cgr_sproc *)(intptr_t)h;
+    if (!p->hpc) return -1;
+    COORD size = { (SHORT)(cols > 32767 ? 32767 : cols), (SHORT)(rows > 32767 ? 32767 : rows) };
+    HRESULT r = cgr_resize_pc(p->hpc, size);
+    return r == S_OK ? 0 : cgr_w_errno((DWORD)(r & 0xFFFF));
 }
 static void *cgr_sproc_reader(void *arg) {
     cgr_sproc *p = (cgr_sproc *)arg;
     uint8_t b[65536];
     DWORD got;
-    while (ReadFile(p->rd, b, sizeof b, &got, NULL) && got > 0) cgr_sproc_add(p, b, got);
+    while (ReadFile(p->rd, b, sizeof b, &got, NULL) && got > 0) {
+        atomic_store(&p->lastread, cgr_mono());
+        cgr_sproc_add(p, b, got);
+    }
     atomic_store(&p->rdone, true);
     return NULL;
 }
@@ -6950,6 +6982,14 @@ static void *cgr_sproc_thread(void *arg) {
     DWORD code = 1;
     GetExitCodeProcess(p->proc, &code);
     CloseHandle(p->proc);
+    if (p->hpc) {
+        /* The output of a pseudo-console only ends when it is closed: first what the program showed last (until no
+           output came for 100 ms, at most two seconds), then close it, which the reader reads to the end. */
+        int64_t until = cgr_mono() + 2000000000LL;
+        while (cgr_mono() < until && cgr_mono() - atomic_load(&p->lastread) < 100000000LL) Sleep(20);
+        cgr_close_pc(p->hpc);
+        p->hpc = NULL;
+    }
     for (int i = 0; i < 200 && ((rok && !atomic_load(&p->rdone)) || (eok && !atomic_load(&p->erdone))); i++) Sleep(10);
     if (rok) {
         while (!atomic_load(&p->rdone)) { CancelSynchronousIo(p->reader); Sleep(10); }
@@ -7010,6 +7050,51 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
             p->pid = (int64_t)pi.dwProcessId;
         } else err = cgr_w_errno(GetLastError());
         for (int i = 0; i < 3; i++) if (std[i]) CloseHandle(std[i]);
+    } else if (p->terminal) {   /* a pseudo-console (ConPTY): it has the pipes, the program only the console */
+        SECURITY_ATTRIBUTES own = { sizeof own, NULL, FALSE };
+        void *hpc = NULL;
+        LPPROC_THREAD_ATTRIBUTE_LIST attrs = NULL;
+        SIZE_T size = 0;
+        COORD wh = { (SHORT)(p->cols > 32767 ? 32767 : p->cols), (SHORT)(p->rows > 32767 ? 32767 : p->rows) };
+        if (!cgr_conpty()) err = ENOSYS;
+        else if (!CreatePipe(&in[0], &in[1], &own, 0) || !CreatePipe(&out[0], &out[1], &own, 0)) err = cgr_w_errno(GetLastError());
+        else if (cgr_create_pc(wh, in[0], out[1], 0, &hpc) != S_OK) err = EIO;
+        else {
+            InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+            attrs = (LPPROC_THREAD_ATTRIBUTE_LIST)malloc(size);
+            if (!attrs || !InitializeProcThreadAttributeList(attrs, 1, 0, &size) ||
+                !UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, hpc, sizeof hpc, NULL, NULL)) {
+                err = attrs ? cgr_w_errno(GetLastError()) : ENOMEM;
+            } else {
+                STARTUPINFOEXW si;
+                PROCESS_INFORMATION pi;
+                memset(&si, 0, sizeof si);
+                memset(&pi, 0, sizeof pi);
+                si.StartupInfo.cb = sizeof si;
+                /* (invalid standard handles: else a program can take those of this program instead of the console) */
+                si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+                si.StartupInfo.hStdInput = si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
+                si.lpAttributeList = attrs;
+                if (CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                                   wenv, wdir, &si.StartupInfo, &pi)) {
+                    CloseHandle(pi.hThread);
+                    p->proc = pi.hProcess;
+                    p->pid = (int64_t)pi.dwProcessId;
+                    p->hpc = hpc;
+                    hpc = NULL;
+                    p->rd = out[0];
+                    out[0] = 0;
+                    p->wr = in[1];
+                    in[1] = 0;
+                    atomic_store(&p->lastread, cgr_mono());
+                } else err = cgr_w_errno(GetLastError());
+            }
+            if (attrs) {
+                DeleteProcThreadAttributeList(attrs);
+                free(attrs);
+            }
+        }
+        if (hpc) cgr_close_pc(hpc);
     } else if (!CreatePipe(&in[0], &in[1], &sa, 0) || !CreatePipe(&out[0], &out[1], &sa, 0) ||
                (p->separate && !CreatePipe(&er[0], &er[1], &sa, 0))) {
         err = cgr_w_errno(GetLastError());
