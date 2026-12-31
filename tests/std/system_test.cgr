@@ -744,6 +744,105 @@ func testProcessInput(t testing.T) {
 	}
 }
 
+// os.Process with Command.terminal: the program sees a terminal of the size asked for (80 by 24 without), typing echoes,
+// resize tells the program (SIGWINCH), Ctrl+C stops it, and closeInput types Ctrl+D. Linux (sh, stty, cat, sleep).
+func testProcessTerminal(t testing.T) {
+	if os.platform() != "linux" {
+		if e := os.Command{name: "sh", terminal: true}.start().err() {
+			if !strings.contains(e, "only available on Linux") {
+				t.errorf("terminal elsewhere: %s", e)
+			}
+		} else {
+			t.error("a terminal outside Linux")
+		}
+		return
+	}
+	p := os.Command{name: "sh", args: []string{"-c", "test -t 0 && test -t 1 && test -t 2 && echo tty; stty size; printf '> '; read x; echo \"got $x\""},
+		terminal: true, columns: 100, rows: 30}.start() else e {
+		t.fatal(e)
+		return
+	}
+	if got := readUntil(p, "> "); got != "tty\r\n30 100\r\n> " {
+		t.errorf("the start: %q", got)
+	}
+	p.write("hello\r") else e {
+		t.fatal(e)
+	}
+	if got, code := readAll(p), p.wait(); got != "hello\r\ngot hello\r\n" || code != 0 {
+		t.errorf("typing: %q, exit code %d", got, code)
+	}
+	if e := p.resize(10, 10).err() {
+		if e != "os.Process.resize: the program has ended" {
+			t.errorf("resize after the end: %s", e)
+		}
+	}
+
+	// The size at the start without columns and rows, and resize.
+	q := os.Command{name: "sh", args: []string{"-c", "trap 'stty size; exit 3' WINCH; stty size; while :; do sleep 0.05; done"}, terminal: true}.start() else e {
+		t.fatal(e)
+		return
+	}
+	if got := readUntil(q, "24 80\r\n"); got != "24 80\r\n" {
+		t.errorf("the size without columns and rows: %q", got)
+	}
+	q.resize(120, 40) else e {
+		t.fatal(e)
+	}
+	if got, code := readAll(q), q.wait(); got != "40 120\r\n" || code != 3 {
+		t.errorf("resize: %q, exit code %d", got, code)
+	}
+	if q.resize(0, 5).isOk() {
+		t.error("resize to 0 by 5")
+	}
+
+	// Ctrl+C stops the program (and what it started), as in a terminal.
+	r := os.Command{name: "sh", args: []string{"-c", "echo ready; sleep 30"}, terminal: true}.start() else e {
+		t.fatal(e)
+		return
+	}
+	readUntil(r, "ready\r\n")
+	time.sleep(100 * time.MILLISECOND) // (until sleep runs)
+	r.write("\x03") else e {
+		t.fatal(e)
+	}
+	readAll(r)
+	if code := r.wait(); code != 128 + 2 {
+		t.errorf("Ctrl+C: exit code %d", code)
+	}
+
+	// closeInput types Ctrl+D: cat ends.
+	c := os.Command{name: "cat", terminal: true}.start() else e {
+		t.fatal(e)
+		return
+	}
+	c.write("abc\r") else e {
+		t.fatal(e)
+	}
+	readUntil(c, "abc\r\nabc\r\n")
+	c.closeInput()
+	readAll(c)
+	if code := c.wait(); code != 0 {
+		t.errorf("Ctrl+D: exit code %d", code)
+	}
+
+	// Without terminal there is nothing to resize, and terminal does not go with inherit.
+	n := os.Command{name: "true"}.start() else e {
+		t.fatal(e)
+		return
+	}
+	if e := n.resize(80, 24).err() {
+		if e != "os.Process.resize: the program has no terminal (set Command.terminal)" {
+			t.errorf("resize without terminal: %s", e)
+		}
+	} else {
+		t.error("resize without terminal")
+	}
+	n.wait()
+	if os.Command{name: "true", terminal: true, inherit: true}.start().isOk() {
+		t.error("terminal with inherit")
+	}
+}
+
 // A character that a program writes in two pieces (progs/split.cgr) reaches read, readLine and errors whole: the
 // output was once made into text a piece at a time, which turned each half into U+FFFD. Needs cgrc on the PATH.
 func testProcessSplitCharacters(t testing.T) {

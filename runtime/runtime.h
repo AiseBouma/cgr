@@ -6309,6 +6309,8 @@ static cgr_str *cgr_ext_net_errorText(int64_t e) {
 #ifndef _WIN32
 #include <spawn.h>
 #include <sys/wait.h>
+#include <sys/ioctl.h>
+#include <termios.h>
 extern char **environ;
 typedef struct cgr_proc {
     char *name, **argv, **envp, *dir;
@@ -6687,7 +6689,10 @@ static void cgr_ext_os_sysProcFree(int64_t h) { cgr_proc_unref((cgr_proc *)(intp
    keeps the output open, the thread stops reading two seconds later (as Go's WaitDelay). On Unix the program gets a
    process group of its own, so that kill can stop everything it started.
    With inherit (Command.inherit) the program gets the standard input, output and error of this program instead and
-   stays in its process group (on Windows: its console), as a program started from a shell; the thread only waits. */
+   stays in its process group (on Windows: its console), as a program started from a shell; the thread only waits.
+   With terminal (Command.terminal) its standard input, output and error are a pseudo-terminal instead: the program
+   runs in a session of its own with that terminal as its controlling terminal (as in a terminal window), the thread
+   reads what it shows from the master side, and sysStartWrite types into it. */
 typedef struct cgr_sproc {
     pthread_mutex_t mu;
     uint8_t *buf;
@@ -6700,6 +6705,8 @@ typedef struct cgr_sproc {
     int err, code;
     int64_t pid;
     bool inherit;                     /* the program has the standard input, output and error of this program */
+    bool terminal;                    /* the program has a pseudo-terminal (Command.terminal) */
+    int cols, rows;                   /* its size at the start */
     int fds[2];                       /* the notify pipe */
     cgr_netfd *n;                     /* fds[0], for the waiting coroutine */
     atomic_int refs;                  /* the thread and the program: the last one frees it */
@@ -6709,6 +6716,7 @@ typedef struct cgr_sproc {
     atomic_bool rdone, erdone;
 #else
     int rd, erd;                      /* its output and its standard error (-1: none) */
+    int ptm;                          /* the master side of its pseudo-terminal, for sysStartResize (-1: none) */
     cgr_netfd *wn;                    /* its input, for the coroutine that writes (NULL: none or closed) */
 #endif
 } cgr_sproc;
@@ -6790,9 +6798,78 @@ static void *cgr_sproc_thread(void *arg) {
     return NULL;
 }
 
+/* starts the program with a pseudo-terminal as its standard input, output and error (Command.terminal): in a session of
+   its own (POSIX_SPAWN_SETSID, which glibc applies before the file actions), in which opening the terminal makes it the
+   controlling terminal (Linux). This program never opens the other side, so reading the master side ends (EIO) when
+   the program and what it started have closed it. */
+static int cgr_sproc_spawn_tty(cgr_sproc *p, char *name, char **argv, char **envp, char *dir) {
+#if defined(__linux__) && defined(POSIX_SPAWN_SETSID)
+    int m = posix_openpt(O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (m < 0) return errno;
+    char tty[128];
+    if (grantpt(m) || unlockpt(m) || ptsname_r(m, tty, sizeof tty)) {
+        int e = errno;
+        close(m);
+        return e;
+    }
+    struct winsize ws = { .ws_row = (unsigned short)p->rows, .ws_col = (unsigned short)p->cols };
+    ioctl(m, TIOCSWINSZ, &ws);
+    posix_spawn_file_actions_t fa;
+    posix_spawnattr_t at;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawnattr_init(&at);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSID);
+    posix_spawn_file_actions_addopen(&fa, 0, tty, O_RDWR, 0);
+    posix_spawn_file_actions_adddup2(&fa, 0, 1);
+    posix_spawn_file_actions_adddup2(&fa, 0, 2);
+    int r = 0;
+    if (dir) {
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 29))
+        posix_spawn_file_actions_addchdir_np(&fa, dir);
+#else
+        r = ENOSYS;
+#endif
+    }
+    pid_t pid = 0;
+    if (!r) r = posix_spawnp(&pid, name, &fa, &at, argv, envp);
+    posix_spawn_file_actions_destroy(&fa);
+    posix_spawnattr_destroy(&at);
+    int rd = r ? -1 : fcntl(m, F_DUPFD_CLOEXEC, 0), wr = r ? -1 : fcntl(m, F_DUPFD_CLOEXEC, 0);
+    if (!r && (rd < 0 || wr < 0)) r = errno;
+    if (r) {
+        if (rd >= 0) close(rd);
+        if (wr >= 0) close(wr);
+        close(m);
+        if (pid > 0) {   /* (it started, but there is no way to read it: stop it) */
+            kill(-pid, SIGKILL);
+            while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+        }
+        return r;
+    }
+    p->pid = pid;
+    p->ptm = m;
+    p->rd = rd;
+    p->wn = cgr_netfd_new(wr, 3);   /* (this makes the master side non-blocking, also for the thread: it polls first) */
+    return 0;
+#else
+    (void)p; (void)name; (void)argv; (void)envp; (void)dir;
+    return ENOSYS;
+#endif
+}
+
+/* sets the size of the pseudo-terminal of the program (Command.terminal), which gets SIGWINCH; 0, -1 when it has
+   none, or an errno */
+static int64_t cgr_ext_os_sysStartResize(int64_t h, int64_t cols, int64_t rows) {
+    cgr_sproc *p = (cgr_sproc *)(intptr_t)h;
+    if (p->ptm < 0) return -1;
+    struct winsize ws = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)cols };
+    return ioctl(p->ptm, TIOCSWINSZ, &ws) ? errno : 0;
+}
+
 static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, char *dir) {
     int out[2] = { -1, -1 }, in[2] = { -1, -1 }, er[2] = { -1, -1 };
     p->rd = p->erd = -1;
+    if (p->terminal) return cgr_sproc_spawn_tty(p, name, argv, envp, dir);
     if (!p->inherit && pipe2(out, O_CLOEXEC)) return errno;
     if (!p->inherit && ((p->pipe && pipe2(in, O_CLOEXEC)) || (p->separate && pipe2(er, O_CLOEXEC)))) {
         int e = errno;
@@ -6842,6 +6919,10 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
     return 0;
 }
 #else
+static int64_t cgr_ext_os_sysStartResize(int64_t h, int64_t cols, int64_t rows) {
+    (void)h; (void)cols; (void)rows;
+    return -1;
+}
 static void *cgr_sproc_reader(void *arg) {
     cgr_sproc *p = (cgr_sproc *)arg;
     uint8_t b[65536];
@@ -6966,14 +7047,18 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
 
 /* starts the program; the handle, also when it failed (sysProcStartError tells) */
 static int64_t cgr_ext_os_sysStart(cgr_str *name, cgr_str *args, int64_t nargs, cgr_str *dir, cgr_str *env, int64_t nenv,
-                                   cgr_str *unset, int64_t nunset, bool inherit, bool pipe, bool separate) {
+                                   cgr_str *unset, int64_t nunset, bool inherit, bool pipe, bool separate, bool terminal,
+                                   int64_t cols, int64_t rows) {
     cgr_sproc *p = (cgr_sproc *)calloc(1, sizeof *p);
     if (!p) cgr_panic("out of memory", 0);
+    p->terminal = terminal && !inherit;
     p->inherit = inherit;
-    p->pipe = pipe && !inherit;
-    p->separate = separate && !inherit;
+    p->pipe = (pipe || p->terminal) && !inherit;
+    p->separate = separate && !inherit && !p->terminal;
+    p->cols = cols > 0 && cols < 65536 ? (int)cols : 80;
+    p->rows = rows > 0 && rows < 65536 ? (int)rows : 24;
 #ifndef _WIN32
-    p->rd = p->erd = -1;
+    p->rd = p->erd = p->ptm = -1;
 #endif
     pthread_mutex_init(&p->mu, NULL);
     p->fds[0] = p->fds[1] = -1;
@@ -7173,6 +7258,9 @@ static cgr_str *cgr_ext_os_sysStartErrors(int64_t h) {
 static void cgr_ext_os_sysStartFree(int64_t h) {
     cgr_sproc *p = (cgr_sproc *)(intptr_t)h;
     cgr_ext_os_sysStartCloseInput(h);
+#ifndef _WIN32
+    if (p->ptm >= 0) { close(p->ptm); p->ptm = -1; }
+#endif
     if (p->n) {
         cgr_net_forget(p->n);
         cgr_netfd_free(p->n);
