@@ -521,7 +521,8 @@ type Command struct {
 	// window: the program sees a terminal (it may use colours and move the cursor, read keys one by one, and Ctrl+C
 	// typed with write stops it), read gives what it shows (with "\r\n" for new lines, and the terminal's own echo of
 	// what is typed), write types, and resize changes the size. Set TERM in env for the kind of terminal the caller
-	// shows. columns and rows give the size at the start (0: 80 by 24). Linux only for now. (Not with inherit; it
+	// shows. columns and rows give the size at the start (0: 80 by 24). On Linux a pseudo-terminal, on Windows (10 1809 and
+	// newer) a pseudo-console (ConPTY), which shows the program's console as escape sequences. (Not with inherit; it
 	// implies pipe, and the standard error comes with the output.)
 	terminal bool
 	columns  int
@@ -589,8 +590,8 @@ func (c Command) start() Result<Process, string> {
 	if c.terminal && c.inherit {
 		return Err("os.Command.start: terminal and inherit do not go together")
 	}
-	if c.terminal && platform() != "linux" {
-		return Err("os.Command.start: a terminal (Command.terminal) is only available on Linux for now")
+	if c.terminal && platform() != "linux" && platform() != "windows" {
+		return Err("os.Command.start: a terminal (Command.terminal) is only available on Linux and Windows")
 	}
 	h := sysStart(c.name, c.args.join("\0"), c.args.len(), c.dir, envs.join("\0"), envs.len(), c.unset.join("\0"), c.unset.len(),
 		c.inherit, c.pipe, c.separateErrors, c.terminal, c.columns, c.rows)
