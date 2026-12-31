@@ -6945,6 +6945,14 @@ static bool cgr_conpty(void) {
 #ifndef PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE
 #define PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE 0x00020016
 #endif
+/* whether this process ignores Ctrl+C (SetConsoleCtrlHandler(NULL, TRUE), or inherited: a process started with
+   CREATE_NEW_PROCESS_GROUP and its children ignore it): bit 0 of ConsoleFlags in the process parameters of the PEB,
+   which no function gives (x64: the PEB at gs:0x60, its ProcessParameters at 0x20, their ConsoleFlags at 0x18) */
+static bool cgr_ignores_ctrl_c(void) {
+    const char *peb = (const char *)__readgsqword(0x60);
+    const char *params = peb ? *(const char *const *)(peb + 0x20) : NULL;
+    return params && (*(const ULONG *)(params + 0x18) & 1);
+}
 static int64_t cgr_ext_os_sysStartResize(int64_t h, int64_t cols, int64_t rows) {
     cgr_sproc *p = (cgr_sproc *)(intptr_t)h;
     if (!p->hpc) return -1;
@@ -7075,8 +7083,14 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
                 si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
                 si.StartupInfo.hStdInput = si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
                 si.lpAttributeList = attrs;
-                if (CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
-                                   wenv, wdir, &si.StartupInfo, &pi)) {
+                /* A program inherits ignoring Ctrl+C; in a terminal, Ctrl+C typed should reach it (cgr_proc_lock is
+                   held: no other program starts meanwhile). */
+                bool ignored = cgr_ignores_ctrl_c() && SetConsoleCtrlHandler(NULL, FALSE);
+                BOOL made = CreateProcessW(NULL, wcmd, NULL, NULL, FALSE, CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                                           wenv, wdir, &si.StartupInfo, &pi);
+                DWORD made_err = made ? 0 : GetLastError();
+                if (ignored) SetConsoleCtrlHandler(NULL, TRUE);
+                if (made) {
                     CloseHandle(pi.hThread);
                     p->proc = pi.hProcess;
                     p->pid = (int64_t)pi.dwProcessId;
@@ -7087,7 +7101,7 @@ static int cgr_sproc_spawn(cgr_sproc *p, char *name, char **argv, char **envp, c
                     p->wr = in[1];
                     in[1] = 0;
                     atomic_store(&p->lastread, cgr_mono());
-                } else err = cgr_w_errno(GetLastError());
+                } else err = cgr_w_errno(made_err);
             }
             if (attrs) {
                 DeleteProcThreadAttributeList(attrs);
