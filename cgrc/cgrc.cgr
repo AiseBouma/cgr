@@ -8,6 +8,7 @@
 //	cgrc -lsp
 //	cgrc doc [-all] [-src] [-u] [-json] [-raw] [what]
 //	cgrc bindings [-o file] [-ts] main.cgr
+//	cgrc gdb-script [-o file]
 //	cgrc fmt [-l] [-w] [-d] [file.cgr or directory ...]
 //	cgrc app new|dev|build|doctor
 //
@@ -67,6 +68,8 @@ func main() {
 			os.exit(tools.docMain(sub, pathJoin(cbuild.findRoot(all[0]), "std")))
 		case "bindings":
 			os.exit(tools.bindingsMain(sub, pathJoin(cbuild.findRoot(all[0]), "std")))
+		case "gdb-script":
+			os.exit(gdbScriptMain(sub))
 		case "-lsp", "--lsp": // the language server (-stdio is accepted for editors that add it)
 			for _, a := range sub {
 				if a != "-stdio" && a != "--stdio" {
@@ -325,6 +328,36 @@ private func runProgram(exe string, args []string) int {
 
 private func pathJoin(a, b string) string {
 	return path.join(a, b)
+}
+
+// ---------- cgrc gdb-script ----------
+
+// GDB_SCRIPT is the gdb script that shows the values of a program built with cgrc -g as cgr values (the one of the VS
+// Code extension): it follows the C names that this cgrc generates, so a debugger should take it from here.
+const GDB_SCRIPT = embed.text("../editors/vscode/debug/cgr_gdb.py")
+
+// gdbScriptMain is cgrc gdb-script: it writes the gdb script to standard output, or with -o to a file.
+private func gdbScriptMain(args []string) int {
+	f := flag.parse(args, []flag.Flag{flag.str("o", "", "write the script to this file")}) else err {
+		println("usage: cgrc gdb-script [-o file]")
+		println(err)
+		return 2
+	}
+	if f.args().len() > 0 {
+		println("usage: cgrc gdb-script [-o file]")
+		return 2
+	}
+	out := f.str("o")
+	if out == "" {
+		os.stdout().write(GDB_SCRIPT)
+		os.stdout().flush()
+		return 0
+	}
+	os.writeFile(out, GDB_SCRIPT) else err {
+		println("cgrc gdb-script: " + err)
+		return 1
+	}
+	return 0
 }
 
 // ---------- cgrc get ----------

@@ -1,5 +1,6 @@
-# cgr_gdb.py: shows the values of a cgr program in gdb as cgr values. The debug adapter of the VS Code extension
-# (src/debugAdapter.js) loads it with `source` and calls its commands; they print one line of JSON.
+# cgr_gdb.py: shows the values of a cgr program in gdb as cgr values. cgrc embeds it (cgrc gdb-script writes it), since
+# it follows the C names that cgrc generates. The debug adapter of the VS Code extension (src/debugAdapter.js) loads it
+# with `source` and calls its commands; they print one line of JSON.
 #
 #   cgr-locals                 the variables of the selected frame: [{name, value, type, expr, expandable}]
 #   cgr-children EXPR          the fields, elements or entries of the value of the C expression EXPR

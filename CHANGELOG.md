@@ -5,6 +5,14 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
+## 0.9.6
+
+* `cgrc gdb-script [-o file]` writes the gdb script that shows the values of a program built with `cgrc -g` as cgr
+  values, with the commands `cgr-locals`, `cgr-children`, `cgr-eval` and `cgr-panic`. It came only with the VS Code
+  extension, while it has to follow the C names that the compiler generates; now every debugger front end (and gdb
+  on its own) can take the one that fits the compiler. The debug adapter of the extension uses it (found while
+  writing the debugger of cgrstudio).
+
 ## 0.9.5
 
 * The output of an `os.Process` was made into text a piece at a time, so a character that a program wrote in two
