@@ -5,6 +5,14 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
+## Unreleased
+
+* `os.Command.terminal` starts a program with a pseudo-terminal as its standard input, output and error (Linux for
+  now), with `columns` and `rows` for its size and `os.Process.resize` to change it: the program sees a terminal, as
+  in a terminal window, so a shell shows its prompt and edits the command line, Ctrl+C typed with `write` stops what
+  runs in it, and full-screen programs work. It is for the terminal panel of cgrstudio, which needed it for programs
+  that only work in a terminal.
+
 ## 0.9.6
 
 * `cgrc gdb-script [-o file]` writes the gdb script that shows the values of a program built with `cgrc -g` as cgr

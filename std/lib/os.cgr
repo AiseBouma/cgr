@@ -517,6 +517,15 @@ type Command struct {
 	// separateErrors keeps the standard error of a Process apart from its output: errors gives what came in there. Without
 	// it both come in as one stream. (Not with inherit.)
 	separateErrors bool
+	// terminal gives a Process (from start) a pseudo-terminal as its standard input, output and error, as in a terminal
+	// window: the program sees a terminal (it may use colours and move the cursor, read keys one by one, and Ctrl+C
+	// typed with write stops it), read gives what it shows (with "\r\n" for new lines, and the terminal's own echo of
+	// what is typed), write types, and resize changes the size. Set TERM in env for the kind of terminal the caller
+	// shows. columns and rows give the size at the start (0: 80 by 24). Linux only for now. (Not with inherit; it
+	// implies pipe, and the standard error comes with the output.)
+	terminal bool
+	columns  int
+	rows     int
 }
 
 // Output is what a program that has finished left behind.
@@ -557,14 +566,15 @@ func (c Command) output() Result<Output, string> {
 // in as one stream, read as lines (readLine) or as it comes (read); with Command.separateErrors the standard error is
 // kept apart (errors). Its input is empty, or with Command.pipe a pipe to write to (write, closeInput).
 type Process struct {
-	h       int
-	pid     int    // the process id
-	rest    string // output that has come in but has not been read yet
-	errRest string // standard error that has come in but has not been taken yet (separateErrors)
-	code    int
-	inherit bool // started with Command.inherit: in the process group of this program
-	pipe    bool // started with Command.pipe: write and closeInput work
-	closed  bool // closeInput was called
+	h        int
+	pid      int    // the process id
+	rest     string // output that has come in but has not been read yet
+	errRest  string // standard error that has come in but has not been taken yet (separateErrors)
+	code     int
+	inherit  bool // started with Command.inherit: in the process group of this program
+	pipe     bool // started with Command.pipe: write and closeInput work
+	closed   bool // closeInput was called
+	terminal bool // started with Command.terminal: resize works, and closeInput types Ctrl+D
 }
 
 // start starts the program and returns at once; read its output with readLine (or for line := range p) and end with
@@ -576,13 +586,20 @@ func (c Command) start() Result<Process, string> {
 	for _, k := range c.env.sortedKeys() {
 		envs.append(k + "=" + c.env[k])
 	}
+	if c.terminal && c.inherit {
+		return Err("os.Command.start: terminal and inherit do not go together")
+	}
+	if c.terminal && platform() != "linux" {
+		return Err("os.Command.start: a terminal (Command.terminal) is only available on Linux for now")
+	}
 	h := sysStart(c.name, c.args.join("\0"), c.args.len(), c.dir, envs.join("\0"), envs.len(), c.unset.join("\0"), c.unset.len(),
-		c.inherit, c.pipe, c.separateErrors)
+		c.inherit, c.pipe, c.separateErrors, c.terminal, c.columns, c.rows)
 	if e := sysStartError(h); e != 0 {
 		sysStartFree(h)
 		return Err(failure("os.run", c.name, e))
 	}
-	return Ok(Process{h: h, pid: sysStartPid(h), code: -1, inherit: c.inherit, pipe: c.pipe && !c.inherit})
+	return Ok(Process{h: h, pid: sysStartPid(h), code: -1, inherit: c.inherit, pipe: (c.pipe || c.terminal) && !c.inherit,
+		terminal: c.terminal})
 }
 
 // read gives the output that has come in since the last read, as it came (not cut into lines: what a program writes
@@ -632,8 +649,13 @@ func (p Process) write(s string) Result<int, string> {
 }
 
 // closeInput closes the standard input of the program (started with Command.pipe): it reads the end of its input. A
-// second call does nothing.
+// second call does nothing. With Command.terminal it types Ctrl+D instead (the end of the input at the start of a
+// line), and write still works.
 func (p Process) closeInput() {
+	if p.terminal {
+		p.write("\x04").or(0)
+		return
+	}
 	p.closed = true
 	if p.h != 0 {
 		sysStartCloseInput(p.h)
@@ -691,6 +713,24 @@ func (p Process) wait() int {
 		}
 	}
 	return p.code
+}
+
+// resize changes the size of the terminal of the program (started with Command.terminal) to columns by rows; the
+// program is told (SIGWINCH).
+func (p Process) resize(columns int, rows int) Result<bool, string> {
+	if !p.terminal {
+		return Err("os.Process.resize: the program has no terminal (set Command.terminal)")
+	}
+	if columns < 1 || rows < 1 || columns > 65535 || rows > 65535 {
+		return Err("os.Process.resize: " + strings.itoa(columns) + " by " + strings.itoa(rows) + " is not a size")
+	}
+	if p.h == 0 {
+		return Err("os.Process.resize: the program has ended")
+	}
+	if e := sysStartResize(p.h, columns, rows); e != 0 {
+		return Err("os.Process.resize: " + reason(e))
+	}
+	return Ok(true)
 }
 
 // running reports whether the program has not been seen to end yet.
@@ -834,8 +874,9 @@ private func sysStartWrite(h int, s string) int
 private func sysStartCloseInput(h int)
 private func sysStartErrors(h int) string
 private func sysStart(name string, args string, nargs int, dir string, env string, nenv int, unset string, nunset int,
-	inherit bool, pipe bool, separate bool) int
+	inherit bool, pipe bool, separate bool, terminal bool, cols int, rows int) int
 private func sysStartError(h int) int
+private func sysStartResize(h int, cols int, rows int) int
 private func sysStartPid(h int) int
 private func sysStartRead(h int, take bool) string
 private func sysStartDone(h int) bool
