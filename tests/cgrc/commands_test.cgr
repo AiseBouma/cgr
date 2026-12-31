@@ -443,3 +443,104 @@ func testGdbScript(t testing.T) {
 	harness.expect(t, "cgrc gdb-script x", harness.cgrcIn(cgrc, dir, []string{"gdb-script", "x"}), 2,
 		[]string{"usage: cgrc gdb-script [-o file]"}, []string{})
 }
+
+// SET_PROGRAM is the program of testGdbSet: it stops at the line "stop", where gdb changes its values; afterwards it
+// replaces the strings that gdb put in (which must have been stored as the program stores them: unbinding an element or
+// field that was not bound panics), and makes garbage, so that a wrong registration shows.
+const SET_PROGRAM = `type P struct {
+	name string
+	n    int
+}
+
+const K = P{name: "k", n: 1}
+
+func main() {
+	s := "abc"
+	p := P{name: "x", n: 2}
+	xs := []string{"a", "b"}
+	ns := []int{1, 2}
+	k := K
+	c := 'a'
+	ok := false
+	f := 0.5
+	println("stop")
+	println(s, p.name, p.n, xs[1], ns[0], k.name, k.n, string(c), ok, f)
+	s = "s2"
+	p.name = "p2"
+	xs[1] = "x2"
+	for i := 0; i < 20000; i++ {
+		xs.append(strings.repeat("y", i % 40))
+		if xs.len() > 100 {
+			xs = xs[..2]
+		}
+	}
+	println(s, p.name, xs[1])
+}
+`
+
+// cgr-set of the gdb script (cgrc gdb-script) changes values of a program built with cgrc -g: numbers, bools, chars,
+// and strings in a variable, a field and an element, which the program can replace again; a constant and values of
+// other types are refused. Needs gdb.
+func testGdbSet(t testing.T) {
+	cgrc := harness.compiler() else {
+		t.skip("no cgrc: set CGRC or put cgrc on the PATH")
+		return
+	}
+	if !os.exec("gdb", []string{"--version"}).or(os.Output{code: 1}).ok() {
+		t.skip("no gdb")
+	}
+	if os.platform() == "windows" {
+		t.skip("gdb is tested on Linux")
+	}
+	dir := t.tempDir()
+	os.writeFile(path.join(dir, "main.cgr"), SET_PROGRAM).or(0)
+	harness.expect(t, "cgrc -g", harness.cgrcIn(cgrc, dir, []string{"-g", "-o", "prog", "main.cgr"}), 0, []string{}, []string{})
+	harness.expect(t, "cgrc gdb-script", harness.cgrcIn(cgrc, dir, []string{"gdb-script", "-o", "cgr_gdb.py"}), 0, []string{}, []string{})
+	line := 0
+	for i, l := range strings.split(SET_PROGRAM, "\n") {
+		if strings.contains(l, `println("stop")`) {
+			line = i + 2 // (the line after it: the values are set by then)
+		}
+	}
+	sets := [][]string{
+		{"s", `"new \u00e9t\u00e9"`}, {"p.name", "`field`"}, {"p.n", "-7"}, {"xs[1]", `"element"`}, {"ns[0]", "0x2a"},
+		{"c", "'z'"}, {"ok", "true"}, {"f", "2.25"},
+		{"k.name", `"no"`}, {"k.n", "5"}, {"xs", "1"}, {"ns[1]", `"x"`}, {"ok", "yes"}, {"s", "plain"},
+	}
+	cmds := "source cgr_gdb.py\nbreak main.cgr:" + strings.itoa(line) + "\nrun\n"
+	for _, c := range sets {
+		cmds += "cgr-set " + json.object().set("name", json.str(c[0])).set("value", json.str(c[1])).toString() + "\n"
+	}
+	cmds += "delete\ncontinue\n"
+	os.writeFile(path.join(dir, "cmds.gdb"), cmds).or(0)
+	out := os.Command{name: "gdb", args: []string{"-q", "-batch", "-x", "cmds.gdb", "./prog"}, dir: dir}.output() else e {
+		t.fatal(e)
+		return
+	}
+	text := out.stdout + out.stderr
+	for _, want := range []string{
+		`{"name": "s", "value": "\"new été\"", "type": "string"`,
+		`{"name": "p.name", "value": "\"field\"", "type": "string"`,
+		`{"name": "p.n", "value": "-7", "type": "int"`,
+		`{"name": "xs[1]", "value": "\"element\"", "type": "string"`,
+		`{"name": "ns[0]", "value": "42", "type": "int"`,
+		`{"name": "c", "value": "'z'", "type": "char"`,
+		`{"name": "ok", "value": "true", "type": "bool"`,
+		`{"name": "f", "value": "2.25", "type": "float"`,
+		`{"error": "k.name is part of a constant, which cannot change"}`,
+		`{"error": "k.n is part of a constant, which cannot change"}`,
+		`{"error": "a value of type []string cannot be changed here; only numbers, bools, chars and strings"}`,
+		`{"error": "\"x\" is not a whole number"}`,
+		`{"error": "a bool is true or false"}`,
+		`{"error": "a string is written in quotes: \"text\" (or ` + "`text`" + `)"}`,
+		"new été field -7 element 42 k 1 z true 2.25\n",
+		"s2 p2 x2\n",
+	} {
+		if !strings.contains(text, want) {
+			t.errorf("no %s in:\n%s", want, text)
+		}
+	}
+	if strings.contains(text, "panic") {
+		t.errorf("a panic:\n%s", text)
+	}
+}

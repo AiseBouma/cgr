@@ -5,6 +5,14 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
+## Unreleased
+
+* The gdb script (`cgrc gdb-script`) has the command `cgr-set`, which gives a variable, a field or an element of a
+  stopped program a new value written as in cgr: numbers, bools, chars and strings (also in a field or an element of
+  an array), but not a part of a constant. A string is an object, so storing a new one must register it as the
+  generated code does; the runtime has functions for that (`cgr_debug_string`, `cgr_debug_store`), only in builds
+  without optimisation. For the debugger of cgrstudio, which could only change numbers and bools.
+
 ## 0.9.8
 
 * `os.Command.terminal` also works on Windows (10 1809 and newer), with a pseudo-console (ConPTY); `os.Process.resize`

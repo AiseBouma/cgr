@@ -3711,6 +3711,53 @@ static cgr_str *cgr_str_from_buf(const uint8_t *p, int64_t n) {
     return s;
 }
 
+/* ---- for debuggers ----
+   The command cgr-set of the gdb script (cgrc gdb-script) changes a value of a program that is stopped under gdb. A
+   string is an object, so storing a new one must do what the generated code does (the parents of the child, the
+   support forest): these functions do that, called from gdb. Only in builds without optimisation (cgrc -g), which are
+   the ones that run under a debugger; used, so that they stay although the program does not call them. */
+#ifndef __OPTIMIZE__
+/* a new string of the n bytes at p (UTF-8), for cgr_debug_store */
+__attribute__((used, noinline)) static void *cgr_debug_string(const char *p, int64_t n) {
+    return cgr_str_from_buf((const uint8_t *)p, n);
+}
+/* *slot = v, where slot is a variable (owner NULL: a root, as CGR_SET), a heap field of the object owner (as
+   CGR_FSTORE) or an element of the array of references owner (as CGR_ESTORE); 0, 1 when owner is a constant (frozen),
+   2 when slot is not one of its fields or elements */
+__attribute__((used, noinline)) static int cgr_debug_store(void *owner, void **slot, void *v) {
+    void *old = *slot;
+    if (!owner) {
+        *slot = v;
+        if (old && old != v) cgr_drop((cgr_header *)old);
+        return 0;
+    }
+    cgr_header *o = (cgr_header *)owner;
+    if (o->frozen) return 1;
+    const cgr_type *t = CGR_TYPE(o);
+    uint32_t fidx = CGR_AIDX;
+    if (t->arr == CGR_ARR_REFS) {
+        cgr_arr *a = (cgr_arr *)o;
+        if ((void **)slot < (void **)a->data || (void **)slot >= (void **)a->data + a->len) return 2;
+    } else {
+        if (t->arr) return 2;
+        uint32_t lo, hi;
+        cgr_ref_fields(o, t, &lo, &hi);
+        fidx = lo;
+        while (fidx < hi && CGR_FIELD(o, fidx) != slot) fidx++;
+        if (fidx == hi) return 2;
+    }
+    if (old == v) return 0;
+    cgr_pbind(v, o, fidx);
+    *slot = v;
+    cgr_punbind(old, o, fidx);
+    return 0;
+}
+/* whether the object o is a constant, whose values must not change (for the values that cgr-set writes directly) */
+__attribute__((used, noinline)) static int cgr_debug_frozen(void *o) {
+    return o && ((cgr_header *)o)->frozen;
+}
+#endif
+
 /* string(a) for a []char: every character as UTF-8 (an invalid code point as U+FFFD). */
 static cgr_str *cgr_str_from_chars(cgr_arr *a) {
     const int32_t *c = (const int32_t *)a->data;
