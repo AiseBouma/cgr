@@ -291,6 +291,7 @@ compiler as a language server (`cgrc -lsp`). Everything the compiler knows is av
 | Find all references | Shift+F12; other uses of the name under the cursor are highlighted |
 | Rename | F2, for variables, functions, methods, fields, types and constants, in every file of the project |
 | Completion | after `.` the fields and methods (or a module's contents), otherwise every name that fits, and keywords |
+| Parameters | while you type the arguments of a call, the signature of the function with the parameter you are at, and its comment |
 | Outline | constants, types with fields, functions and methods (Ctrl+Shift+O) |
 | Formatting | Format Document (Shift+Alt+F) and on save (setting **cgr.formatOnSave**): the same as `cgrc fmt` |
 | Tests | *▶ run test* above every test in a `_test.cgr` file, *▶ run all tests* above the first |
