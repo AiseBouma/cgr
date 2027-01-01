@@ -799,3 +799,94 @@ func testLSPFolderModuleOutsideMain(t testing.T) {
 		t.errorf("lib/b.cgr: %v", got)
 	}
 }
+
+const SIG_HEAD = `// helper gives a.
+func helper(a int, b string) int {
+	return a
+}
+
+type Box struct {
+	w int
+}
+
+func (b Box) grow(by int, m map<string, int>) Box {
+	return b
+}
+
+`
+
+// Signature help: the signature of the call the cursor is in (| in each text), with its parameters and the one at the
+// cursor; also while the call has no ) yet, for a method with an argument missing, for built-ins, and none outside a
+// call or in a declaration.
+func testLSPSignatureHelp(t testing.T) {
+	dir := t.tempDir()
+	main := write(dir, "main.cgr", SIG_HEAD + "func main() {}\n")
+	c := startServer(t, dir) else {
+		return
+	}
+	defer c.stop(t)
+	caps := c.initialize(t, dir)
+	if caps.get("signatureHelpProvider").get("triggerCharacters").len() != 2 {
+		t.errorf("capability signatureHelpProvider: %s", caps.get("signatureHelpProvider").toString())
+	}
+	c.open(main, SIG_HEAD + "func main() {}\n")
+	version := 1
+	for _, tc := range [][]string{
+		{"\tx := helper(1, |)\n\tprintln(x)", "func helper(a int, b string) int|a int,b string|1|helper gives a."},
+		{"\tx := helper(|)\n\tprintln(x)", "func helper(a int, b string) int|a int,b string|0|helper gives a."},
+		{"\tx := helper(1, |\n\tprintln(x)", "func helper(a int, b string) int|a int,b string|1|helper gives a."},
+		{"\tprintln(strings.repeat(\"é, (\", helper(|\n", "func helper(a int, b string) int|a int,b string|0|helper gives a."},
+		{"\tprintln(strings.repeat(\"é, (\", |))", "func repeat(s string, n int) string|s string,n int|1|repeat returns"},
+		{"\tb := Box{}\n\tb.grow(2, |)", "func (b Box) grow(by int, m map<string, int>) Box|by int,m map<string, int>|1|"},
+		{"\tfmt.printf(\"%d %d\", 1, 2|)", "func printf(format string, args ...)|format string,args ...|1|printf writes"},
+		{"\txs := []int{1}\n\txs.append(|)", "[]int.append(x, ...) []T|x,...|0|adds x"},
+		{"\tf := func(x int, y int) int { return x }\n\tf(1, |)", "f func(int, int) int|int,int|1|"},
+		{"\tprintln(helper(1, \"a\")|)", ""},
+		{"\tx := 1|", ""},
+	} {
+		text := SIG_HEAD + "func main() {\n" + tc[0] + "\n}\n"
+		before := strings.substr(text, 0, strings.index(text, "|"))
+		lines := strings.split(before, "\n")
+		version++
+		c.change(main, version, strings.replace(text, "|", ""))
+		c.send("textDocument/signatureHelp", json.object().set("textDocument", json.object().set("uri", json.str(uri(main)))).set(
+			"position", json.object().set("line", json.integer(lines.len() - 1)).set("character", json.integer(utf16(lines[lines.len() - 1])))), true)
+		r := c.answer(t).get("result")
+		got := ""
+		if r.kind() == "object" {
+			sig := r.get("signatures").at(0)
+			label := sig.get("label").stringOr("")
+			var params []string
+			for _, p := range sig.get("parameters").items() {
+				params.append(strings.substr(label, p.get("label").at(0).intOr(0), p.get("label").at(1).intOr(0)))
+			}
+			got = label + "|" + params.join(",") + "|" + strings.itoa(r.get("activeParameter").intOr(-1)) + "|"
+			if want := strings.split(tc[1], "|"); want.len() == 4 && want[3] != "" &&
+				strings.contains(sig.get("documentation").get("value").stringOr(""), want[3]) {
+				got += want[3]
+			}
+		}
+		if got != tc[1] {
+			t.errorf("%q: got %q, want %q", tc[0], got, tc[1])
+		}
+	}
+	// In a declaration, a signature is not asked for.
+	version++
+	text := SIG_HEAD + "func other(x int) {}\n\nfunc main() {}\n"
+	c.change(main, version, text)
+	lines := strings.split(text, "\n")
+	for i, l := range lines {
+		if strings.hasPrefix(l, "func other(") {
+			c.send("textDocument/signatureHelp", json.object().set("textDocument", json.object().set("uri", json.str(uri(main)))).set(
+				"position", json.object().set("line", json.integer(i)).set("character", json.integer(12))), true)
+			if r := c.answer(t).get("result"); r.kind() != "null" {
+				t.errorf("a declaration: %s", r.toString())
+			}
+		}
+	}
+}
+
+// utf16 is the length of s in UTF-16 units (the characters of the tests are all in the BMP).
+private func utf16(s string) int {
+	return s.len()
+}

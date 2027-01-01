@@ -21,6 +21,8 @@ Support for the cgr language:
 * **Rename** (F2): a variable, function, method, field, type or constant, in every file of the project.
 * **Completion**: after a `.` the fields and methods (or what a module offers); otherwise the names that can be used
   there, and the keywords.
+* **Parameters** (signature help): while you type the arguments of a call, the signature of the function with the
+  parameter you are at (Ctrl+Shift+Space shows it again).
 * **Outline**: constants, types with their fields, functions and methods (also for *Go to Symbol*, Ctrl+Shift+O).
 * **Formatting** (Format Document, Shift+Alt+F, and on save): the same as `cgrc fmt`. A file with syntax errors is
   left as it is. Formatting on save is done by the extension itself (setting `cgr.formatOnSave`, on by default), so

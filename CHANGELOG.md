@@ -5,6 +5,14 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
+## Unreleased
+
+* The language server (`cgrc -lsp`) shows the parameters of a function while its arguments are typed
+  (`textDocument/signatureHelp`): the signature of the function or method of the call the cursor is in, the parameter
+  the cursor is at, and the comment of the function; also while the call has no `)` yet. The checker now records the
+  method of a call before it checks the arguments, so that hover and go to definition also work on a method call with
+  an argument missing.
+
 ## 0.9.9
 
 * The gdb script (`cgrc gdb-script`) has the command `cgr-set`, which gives a variable, a field or an element of a

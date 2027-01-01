@@ -426,6 +426,7 @@ private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.T
 			}
 		}
 	}
+	c.refFunc(sel.namePos, sel.name, fn) // (before the arguments: the language server knows the method of a call being typed)
 	if e.args.len() != fn.params.len() - 1 {
 		return Err(fail(e.pos, display(fn) + " expects " + strings.itoa(fn.params.len() - 1) + " argument(s), got " +
 			strings.itoa(e.args.len())))
@@ -447,7 +448,6 @@ private func (c Checker) methodCall(e ast.Call, sel ast.Selector) Result<types.T
 	args.append(e.args)
 	e.args = args
 	e.callee = Some(fn)
-	c.refFunc(sel.namePos, sel.name, fn)
 	e.changes = xt.isMap() && (sel.name == "set" || sel.name == "delete" || sel.name == "clear") || xt.isSet() &&
 		SET_CHANGES.has(sel.name)
 	c.cur().calls.append(fn)

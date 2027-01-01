@@ -158,6 +158,8 @@ func (s Server) handle(body string) bool {
 		caps.set("documentHighlightProvider", json.boolean(true))
 		caps.set("renameProvider", json.object().set("prepareProvider", json.boolean(true)))
 		caps.set("completionProvider", json.object().set("triggerCharacters", json.array().add(json.str("."))))
+		caps.set("signatureHelpProvider", json.object().set("triggerCharacters", json.array().add(json.str("(")).add(
+			json.str(","))).set("retriggerCharacters", json.array().add(json.str(")"))))
 		caps.set("documentSymbolProvider", json.boolean(true)).set("documentFormattingProvider", json.boolean(true))
 		caps.set("codeLensProvider", json.object())
 		reply(id, json.object().set("capabilities", caps).set("serverInfo", json.object().set("name", json.str("cgr")).set(
@@ -203,7 +205,8 @@ func (s Server) handle(body string) bool {
 		}
 		s.schedule(p, delay)
 	case "textDocument/hover", "textDocument/definition", "textDocument/references", "textDocument/documentHighlight",
-		"textDocument/prepareRename", "textDocument/rename", "textDocument/completion", "textDocument/documentSymbol":
+		"textDocument/prepareRename", "textDocument/rename", "textDocument/completion", "textDocument/documentSymbol",
+		"textDocument/signatureHelp":
 		switch s.feature(method, params) {
 		case Ok(v):
 			reply(id, v)
