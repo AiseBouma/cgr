@@ -68,8 +68,11 @@ $ gdb -ex "source cgr_gdb.py" -ex "break crash.cgr:2" -ex run -ex cgr-locals ./c
 ```
 
 It adds the commands `cgr-locals` (the variables of the selected frame), `cgr-children EXPR` (the parts of a value),
-`cgr-eval TEXT` (a name such as `p.name` or `a[2]`) and `cgr-panic` (the message of a panic, at `cgr_panic`); each
-prints one line of JSON, for debugger front ends.
+`cgr-eval TEXT` (a name such as `p.name` or `a[2]`), `cgr-panic` (the message of a panic, at `cgr_panic`) and
+`cgr-set {"name": TEXT, "value": V}`, which gives a variable, field or element a new value written as in cgr (`42`,
+`2.5`, `true`, `'x'`, `"text"`); each prints one line of JSON, for debugger front ends. `cgr-set` changes numbers,
+bools, chars and strings, but not a part of a constant; a new string is stored the way the program itself stores
+one, with functions that the runtime has in builds without optimisation (`cgrc -g`).
 
 ## Building faster {#build-cache}
 

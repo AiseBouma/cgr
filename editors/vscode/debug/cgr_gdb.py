@@ -6,11 +6,14 @@
 #   cgr-children EXPR          the fields, elements or entries of the value of the C expression EXPR
 #   cgr-eval TEXT              a cgr expression (x, p.name, a[2], m["key"]) in the selected frame: one item
 #   cgr-panic                  the message of the panic the program stopped in (in cgr_panic)
+#   cgr-set JSON               {"name": TEXT, "value": V}: gives the variable, field or element TEXT (as cgr-eval) the
+#                              value V, written as in cgr (42, 1.5, true, 'x', "text"); then the item as cgr-eval
 #
 # A program built with cgrc -g keeps the cgr names in its C names: a variable x is v_x_<n> (a captured variable that
 # can change lives in a cell, v__hcell<k>_x_<n>; n counts within the function), a field f is f_f, a struct P is
 # cgr_S_P, a function f is cgr_fn_f (in a module with the tag of the module first: cgr_fn_s_strings__upper). Every object starts with a header whose tid indexes cgr_types, the table with the name of its type.
 
+import ast
 import gdb
 import json
 import re
@@ -630,6 +633,126 @@ class Panic(gdb.Command):
         safe(run)(arg, from_tty)
 
 
+# ---------- changing a value ----------
+
+SLOT_CAST = re.compile(r"^\(\((cgr_\w+) \*\)\((.+)\)\)$")             # ((cgr_str *)(E)): an object seen with its type
+SLOT_ELEM = re.compile(r"^\(\((.+?)\s*\*\)\((.+)\)->data\)\[(\d+)\]$")  # ((T *)(A)->data)[i]: an element of A
+SLOT_FIELD = re.compile(r"^\((.+)\)->f_\w+$")                            # (O)->f_x: a field of O
+SLOT_NAME = re.compile(r"^[A-Za-z_]\w*$")                                # a variable
+
+
+def slot_of(expr):
+    """(the C lvalue of the value of item expression expr, the object it is part of: None for a variable, "" unknown)"""
+    m = SLOT_CAST.match(expr)
+    if m:
+        expr = m.group(2)
+    m = SLOT_ELEM.match(expr)
+    if m:
+        return expr, m.group(2)
+    m = SLOT_FIELD.match(expr)
+    if m:
+        return expr, m.group(1)
+    if SLOT_NAME.match(expr):
+        return expr, None
+    return expr, ""
+
+
+def cgr_literal(text, typ):
+    """The value of the cgr literal text for a value of type typ: an int, a float or bytes (a string)."""
+    t = text.strip()
+    if typ == "bool":
+        if t not in ("true", "false"):
+            raise gdb.error("a bool is true or false")
+        return 1 if t == "true" else 0
+    if typ == "string":
+        if len(t) >= 2 and t[0] == t[-1] == "`":
+            return t[1:-1].encode("utf-8")
+        if len(t) >= 2 and t[0] == t[-1] == '"':
+            try:
+                return ast.literal_eval(t).encode("utf-8", "surrogatepass")
+            except (ValueError, SyntaxError):
+                pass
+        raise gdb.error('a string is written in quotes: "text" (or `text`)')
+    if typ == "char":
+        if len(t) >= 3 and t[0] == t[-1] == "'":
+            try:
+                c = ast.literal_eval(t)
+                if len(c) == 1:
+                    return ord(c)
+            except (ValueError, SyntaxError):
+                pass
+        raise gdb.error("a char is written in quotes: 'x'")
+    if typ == "float":
+        try:
+            return float(t.replace("_", ""))
+        except ValueError:
+            raise gdb.error("%s is not a number" % t)
+    try:
+        n = int(t.replace("_", ""), 0)
+    except ValueError:
+        raise gdb.error("%s is not a whole number" % t)
+    if typ == "int" and not -2**63 <= n < 2**63:
+        raise gdb.error("%s does not fit in an int" % t)
+    if typ in ("uint", "byte") and n < 0:
+        raise gdb.error("a %s is not negative" % typ)
+    if typ == "uint" and n >= 2**64:
+        raise gdb.error("%s does not fit in a uint" % t)
+    if typ == "byte" and n > 255:
+        raise gdb.error("a byte is at most 255")
+    return n
+
+
+def debug_call(expr):
+    try:
+        return ev(expr)
+    except gdb.error as e:
+        if "cgr_debug_" in str(e):
+            raise gdb.error("strings can be changed in programs built with cgrc -g of cgr 0.9.9 or newer")
+        raise
+
+
+def set_value(arg):
+    a = json.loads(arg)
+    name, text = a["name"], a["value"]
+    item = evaluate(name)
+    typ = item["type"]
+    if typ not in ("int", "uint", "byte", "float", "bool", "char", "string"):
+        raise gdb.error("a value of type %s cannot be changed here; only numbers, bools, chars and strings"
+                        % (typ or "?"))
+    value = cgr_literal(text, typ)
+    slot, owner = slot_of(item["expr"])
+    if typ == "string":
+        if owner == "":
+            raise gdb.error("this string cannot be changed here")
+        buf = int(ev("(char *)malloc(%d)" % max(len(value), 1)))
+        if not buf:
+            raise gdb.error("no memory in the program")
+        try:
+            if value:
+                gdb.selected_inferior().write_memory(buf, value)
+            s = int(debug_call("cgr_debug_string((const char *)%d, %d)" % (buf, len(value))))
+        finally:
+            ev("(void)free((void *)%d)" % buf)
+        r = int(debug_call("cgr_debug_store((void *)(%s), (void **)&(%s), (void *)%d)" % (owner or "0", slot, s)))
+        if r == 1:
+            raise gdb.error("%s is part of a constant, which cannot change" % name)
+        if r != 0:
+            raise gdb.error("this string cannot be changed here")
+    else:
+        if owner and int(debug_call("cgr_debug_frozen((void *)(%s))" % owner)):
+            raise gdb.error("%s is part of a constant, which cannot change" % name)
+        ev("%s = %s" % (slot, repr(value)))
+    return evaluate(name)
+
+
+class Set(gdb.Command):
+    def __init__(self):
+        super().__init__("cgr-set", gdb.COMMAND_DATA)
+
+    def invoke(self, arg, from_tty):
+        safe(set_value)(arg, from_tty)
+
+
 IDENT = re.compile(r'"(?:[^"\\]|\\.)*"|\b([A-Za-z_]\w*)((?:\.[A-Za-z_]\w*)*)')
 
 
@@ -676,3 +799,4 @@ Children()
 Cond()
 Eval()
 Panic()
+Set()
