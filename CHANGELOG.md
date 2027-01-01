@@ -5,7 +5,7 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
-## Unreleased
+## 0.9.9
 
 * The gdb script (`cgrc gdb-script`) has the command `cgr-set`, which gives a variable, a field or an element of a
   stopped program a new value written as in cgr: numbers, bools, chars and strings (also in a field or an element of
