@@ -5,7 +5,7 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
-## Unreleased
+## 0.9.10
 
 * The language server (`cgrc -lsp`) shows the parameters of a function while its arguments are typed
   (`textDocument/signatureHelp`): the signature of the function or method of the call the cursor is in, the parameter
