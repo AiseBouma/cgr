@@ -5,7 +5,7 @@ still change; every change that can break code is marked **Breaking** here. A mo
 version its `cgr.mod` asks for, so a breaking change of the language applies only to code that asks for its version
 or later (see *Compatibility* in the manual). From 1.0 on, cgr promises compatibility as Go does with Go 1.
 
-## Unreleased
+## 0.9.11
 
 * The language server on Windows: an error that the checker gives as text names its file with `\` (or with the drive
   letter in another case) where the list of files of the program has `/`; it was then not found in that file, but
