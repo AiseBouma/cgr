@@ -252,14 +252,16 @@ private type Error struct {
 // files of the program, so that a name with a colon is found too.
 private func parseError(e string, files []string) Error {
 	best := ""
+	eb := []byte(e)
 	for _, f := range files {
-		if f != "" && f.size() > best.size() && strings.hasPrefix(e, f + ":") {
+		if f != "" && f.size() > best.size() && f.size() < eb.len() && eb[f.size()] == byte(':') &&
+			samePath(string(eb[..f.size()]), f) {
 			best = f
 		}
 	}
 	rest := e
 	if best != "" {
-		rest = strings.trimPrefix(e, best + ":")
+		rest = string(eb[best.size() + 1..])
 	}
 	if a := strings.cut(rest, ":") {
 		if b := strings.cut(a[1], ": ") {
@@ -276,6 +278,22 @@ private func parseError(e string, files []string) Error {
 		return Error{pos: Pos{file: best}, msg: strings.trim(rest)}
 	}
 	return Error{msg: e}
+}
+
+// samePath says whether a and b name the same file as the compiler writes them: on Windows with \ or / and the
+// drive letter in either case (D:\dir\f.cgr and d:/dir/f.cgr).
+private func samePath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	norm := func(p string) string {
+		p = strings.replace(p, "\\", "/")
+		if p.size() >= 2 && p[1] == ':' {
+			p = strings.lower(p[..1]) + p[1..]
+		}
+		return p
+	}
+	return norm(a) == norm(b)
 }
 
 // add converts an error of the compiler into a diagnostic of its file. Errors in the standard library (which can only
