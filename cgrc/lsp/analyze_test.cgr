@@ -1,0 +1,21 @@
+// Tests of analyze.cgr inside. cgrc test looks for the modules from the nearest folder with a main.cgr, which cgrc/
+// does not have: run them with a main.cgr there for the time (cd cgrc && echo 'func main() {}' > main.cgr && cgrc test
+// lsp; rm main.cgr).
+
+// An error of the checker given as text names its file as the compiler writes it, which on Windows may differ from
+// the name in the list of files (\ for /, the case of the drive letter): it still belongs to that file.
+func testParseError(t testing.T) {
+	files := []string{"D:/a/proj/main.cgr", "D:/a/proj/tools/extra.cgr", "/home/x/p:q/main.cgr"}
+	for _, c := range [](string, string, int, int, string){
+		("D:\\a\\proj\\tools\\extra.cgr:2:9: unknown name 'nothing'", "D:/a/proj/tools/extra.cgr", 2, 9, "unknown name 'nothing'"),
+		("d:/a/proj/main.cgr:3:1: missing return", "D:/a/proj/main.cgr", 3, 1, "missing return"),
+		("D:/a/proj/main.cgr: cannot read it", "D:/a/proj/main.cgr", 0, 0, "cannot read it"),
+		("/home/x/p:q/main.cgr:1:2: é ü", "/home/x/p:q/main.cgr", 1, 2, "é ü"),
+		("C:\\other.cgr:1:1: no", "", 0, 0, "C:\\other.cgr:1:1: no"),
+	} {
+		got := parseError(c.0, files)
+		if got.pos.file != c.1 || got.pos.line != c.2 || got.pos.col != c.3 || got.msg != c.4 {
+			t.errorf("parseError(%q) = %q %d:%d %q", c.0, got.pos.file, got.pos.line, got.pos.col, got.msg)
+		}
+	}
+}
